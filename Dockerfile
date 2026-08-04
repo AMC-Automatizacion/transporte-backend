@@ -1,65 +1,65 @@
-# Multi-stage build: Reduce image size by separating build and runtime
-# Stage 1: Builder
+# Microservicio: transporte · Modulo: Cuadro de Colores
+# Construccion multietapa: separa compilacion de ejecucion para reducir la imagen.
+
+# Etapa 1: construccion
 FROM node:20 AS builder
 
 WORKDIR /app
 
-# Copy package files
 COPY package*.json ./
 COPY tsconfig*.json ./
 COPY nest-cli.json ./
 
-# Install dependencies
 RUN npm ci
 
-# Copy source code
 COPY src ./src
 
-# Build NestJS application
+# PENDIENTE M-01 (etapa E0.d): cuando exista prisma/schema.prisma, descomentar las dos
+# lineas siguientes. El cliente de Prisma DEBE generarse dentro de la imagen y nunca
+# copiarse desde la maquina de desarrollo: incluye binarios especificos de la plataforma
+# y es la causa mas frecuente de fallo al contenerizar con Prisma.
+# COPY prisma ./prisma
+# RUN npx prisma generate
+
 RUN npm run build
 
-# Stage 2: Runtime
+# Etapa 2: ejecucion
 FROM node:20-slim
 
 WORKDIR /app
 
-# Install dumb-init (manejo de señales) y LibreOffice (soffice) para convertir
-# plantillas DOCX/ODT -> PDF en documento-generico. fonts-liberation da las
-# fuentes tipo Arial/Times que usan las plantillas Word.
+# dumb-init para el manejo correcto de señales.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    dumb-init libreoffice-writer fonts-liberation \
+    dumb-init \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy package files
 COPY package*.json ./
 
-# Install only production dependencies
 RUN npm ci --omit=dev
 
-# Copy built application from builder stage
 COPY --from=builder /app/dist ./dist
 
-# Assets del motor pdfmake (generacion de documentos): el pdf-engine lee las fuentes Roboto de
-# /app/fonts y el membrete de /app/src/assets. Sin esto, el backend no arranca (valida al iniciar).
+# PENDIENTE M-01: copiar el cliente de Prisma generado en la etapa de construccion.
+# COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+# COPY --from=builder /app/prisma ./prisma
+
+# Motor pdfmake para la matriz consolidada y las ordenes de servicio: las fuentes Roboto
+# en /app/fonts y el membrete institucional en /app/src/assets.
 COPY fonts ./fonts
 COPY src/assets ./src/assets
 
-# Create non-root user for security
+# Usuario no privilegiado.
 RUN groupadd -g 1001 nodejs
 RUN useradd -m -u 1001 -g nodejs nestjs
 
-# El backend crea /app/uploads/soportes al arrancar. Como uploads es un volumen, Docker
-# lo inicializa con el dueño de esta carpeta en la imagen: la dejamos como nestjs para que
-# el usuario no-root pueda escribir (si no, EACCES y el contenedor reinicia en bucle).
+# uploads se monta como volumen; Docker lo inicializa con el dueño de esta carpeta en la
+# imagen. Debe ser nestjs para que el usuario no-root pueda escribir los documentos.
 RUN mkdir -p /app/uploads && chown -R nestjs:nodejs /app/uploads
 
 USER nestjs
 
-# Expose port
-EXPOSE 3002
+EXPOSE 3003
 
-# Use dumb-init to handle signals
 ENTRYPOINT ["dumb-init", "--"]
 
-# Start application
 CMD ["node", "dist/main"]

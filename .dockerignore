@@ -1,8 +1,8 @@
-# Microservicio: ModuloInstruccion Backend
+# Microservicio: transporte · Modulo: Cuadro de Colores
 # Archivo: .dockerignore
 # Responsabilidad: Reducir el contexto de build de Docker (velocidad e imagen limpia).
-#   El Dockerfile solo copia package*, tsconfig*, nest-cli.json y src/; aun asi
-#   excluimos lo pesado/sensible para acelerar el envio del contexto.
+#   El Dockerfile copia package*, tsconfig*, nest-cli.json, src/, fonts/ y prisma/;
+#   aun asi excluimos lo pesado o sensible para acelerar el envio del contexto.
 
 # Dependencias y build (se reinstalan/regeneran dentro de la imagen)
 node_modules
@@ -26,9 +26,9 @@ tmp-*.js
 tmp_*.js
 debug-*.js
 
-# Documentacion y scripts que no necesita el runtime
+# Documentacion que no necesita el runtime.
+# prisma/ NO se excluye: el esquema y las migraciones deben entrar en la imagen.
 docs
-db
 
 # Uploads: se montan como volumen en runtime, no van en la imagen
 uploads

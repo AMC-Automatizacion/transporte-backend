@@ -1,60 +1,66 @@
-# Microservicio: ModuloInstruccion Backend
+# Microservicio: transporte
+# Modulo: Cuadro de Colores
 # Archivo: docker-compose.yml
-# Responsabilidad: Orquestar BD + backend + frontend del modulo Instruccion.
-#   Nombres/puertos alineados con nginx.conf y app.config.ts (ver docs/SERVIDOR.md).
+# Responsabilidad: Orquestar base de datos, backend y frontend del Modulo Transportes.
+#   Los puertos evitan colision con el modulo de Instruccion (5433, 3002, 5175).
 #   El bloque `environment:` SOBREESCRIBE lo que venga de `env_file: .env`, por eso
-#   la conexion de BD apunta a la red interna de Docker (instrucciondb) y el
-#   backend oye en 3002, sin tocar las CORE_API_* del .env.
+#   la conexion apunta a la red interna de Docker (transportedb:5432).
+#
+# Las migraciones NO se aplican al arrancar: son un paso explicito del despliegue
+# con `npx prisma migrate deploy`. Ver docs/IMPLEMENTATION_GUIDE.md seccion 14.4.
 
 services:
-  instrucciondb:
-    image: postgres:18                 # igualar a la version de tu Postgres local
-    container_name: instrucciondb
+  transportedb:
+    image: postgres:18
+    container_name: transportedb
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: "2026"
-      POSTGRES_DB: amcInstruccion
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?defina DB_PASSWORD en el archivo .env}"
+      POSTGRES_DB: transportedb
+      TZ: America/Guayaquil
     ports:
-      - "5433:5432"                    # externo 5433 (evita chocar con Postgres del SO)
+      - "5434:5432"                  # externo 5434 (evita chocar con Instruccion en 5433)
     volumes:
-      - instruccion_pgdata:/var/lib/postgresql/data
+      # PostgreSQL 18+ NO admite el montaje en /var/lib/postgresql/data: la imagen
+      # guarda los datos en un subdirectorio con la version mayor y el contenedor
+      # entra en bucle de reinicio si se monta la ruta antigua. El montaje va un
+      # nivel arriba. Ver docker-library/postgres#1259.
+      - transporte_pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d amcInstruccion"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d transportedb"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  instruccion-app:                     # <- NOMBRE EXACTO que espera nginx.conf
-    image: instruccion-backend:latest
-    container_name: instruccion-app
+  transporte-app:                    # NOMBRE EXACTO que espera el nginx del frontend
+    image: transporte-backend:latest
+    container_name: transporte-app
     restart: unless-stopped
     depends_on:
-      instrucciondb:
+      transportedb:
         condition: service_healthy
     env_file:
-      - .env                           # reutiliza CORE_API_* y demas
-    environment:                       # estos ganan sobre .env (red interna Docker)
-      PORT: "3002"                     # el backend DEBE oir en 3002 (nginx apunta ahi)
-      DB_HOST: instrucciondb           # nombre del servicio de BD
-      DB_PORT: "5432"                  # interno (dentro de la red docker)
-      DB_USER: postgres
-      DB_PASSWORD: "2026"
-      DB_NAME: amcInstruccion
+      - .env
+    environment:                     # estos ganan sobre .env (red interna de Docker)
+      PORT: "3003"
+      DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
+      CORS_ORIGINS: "http://localhost:5176"
+      TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
+      MODO_IDENTIDAD_PROVISIONAL: "false"
     ports:
-      - "3002:3002"                    # opcional: acceso directo al backend
+      - "3003:3003"
     volumes:
-      - ./uploads:/app/uploads         # persistencia de archivos y plantillas
+      - ./uploads:/app/uploads       # persistencia de documentos emitidos
 
-  instruccion-front:
-    image: instruccion-frontend:latest # imagen construida desde el repo del frontend
-    container_name: instruccion-front
+  transporte-front:
+    image: transporte-frontend:latest
+    container_name: transporte-front
     restart: unless-stopped
     depends_on:
-      - instruccion-app
+      - transporte-app
     ports:
-      - "5175:5175"                    # el nginx interno del front escucha 5175
-      # - "80:5175"                    # alternativa: publicar en el puerto 80
+      - "5176:5176"
 
 volumes:
-  instruccion_pgdata:
+  transporte_pgdata:
