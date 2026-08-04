@@ -13,9 +13,14 @@ export interface AppConfig {
     port: number;
     prefijoApi: string;
   };
-  /** Cadena de conexión que consume Prisma. Ver docs/IMPLEMENTATION_GUIDE.md §15.3 */
   baseDatos: {
+    /** Cadena de conexión que consume Prisma. Ver docs/IMPLEMENTATION_GUIDE.md §15.3 */
     url: string;
+    /**
+     * Registro de consultas de Prisma: activo en desarrollo, inactivo en producción.
+     * Se deriva de LOG_LEVEL. Ver docs/FASE4-arquitectura-tecnica.md §7.1.
+     */
+    registroConsultas: boolean;
   };
   /**
    * Zona horaria de evaluación de las ventanas de carga.
@@ -49,6 +54,7 @@ export const appConfig: AppConfig = {
   },
   baseDatos: {
     url: process.env.DATABASE_URL ?? '',
+    registroConsultas: (process.env.LOG_LEVEL ?? 'info') === 'debug',
   },
   zonaHoraria: process.env.TZ ?? 'America/Guayaquil',
   modoIdentidadProvisional: aBooleano(

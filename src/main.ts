@@ -57,6 +57,10 @@ async function bootstrap() {
 
   app.useGlobalFilters(new AllExceptionsFilter());
 
+  // Sin esto, OnModuleDestroy nunca se ejecuta ante SIGTERM o SIGINT y la conexión de
+  // Prisma queda abierta al detener el contenedor. Ver docs/IMPLEMENTATION_GUIDE.md §13.2.
+  app.enableShutdownHooks();
+
   // RT-05: la cabecera de identidad de pruebas nunca debe quedar activa en producción.
   if (appConfig.modoIdentidadProvisional) {
     logger.warn(

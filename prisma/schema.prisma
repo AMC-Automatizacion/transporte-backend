@@ -1,0 +1,24 @@
+// Microservicio: transporte
+// Modulo: Cuadro de Colores
+// Archivo: schema.prisma
+// Responsabilidad: Definir el esquema de datos del Cuadro de Colores Operativo.
+// Desarrollador: Steven Matute
+// Fecha: 2026-08-04
+//
+// Configuracion conforme a docs/IMPLEMENTATION_GUIDE.md seccion 13.1.
+//
+// Los 27 modelos y los 11 enumerados se incorporan en el modulo M-02, tomados de
+// docs/FASE4-diseno-base-datos.md seccion 10. El modelo esta disenado y aprobado:
+// no se improvisa.
+//
+// Nomenclatura obligatoria: modelo en PascalCase, campos en camelCase, y siempre
+// @map y @@map hacia el snake_case con prefijo por tabla que usa la institucion.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}

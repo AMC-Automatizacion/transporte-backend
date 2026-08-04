@@ -11,13 +11,14 @@
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { PrismaModule } from './prisma/prisma.module';
 
 // Los seis submódulos del Cuadro de Colores se incorporan en las etapas E3 a E8 de
-// docs/IMPLEMENTATION_GUIDE.md §6, y PrismaModule (@Global) en E0.d:
-//   PrismaModule · ConfiguracionModule · TalentoOperativoModule · CuadroDiarioModule
+// docs/IMPLEMENTATION_GUIDE.md §6:
+//   ConfiguracionModule · TalentoOperativoModule · CuadroDiarioModule
 //   OperativosModule · TransporteModule · DocumentosModule · AuthModule
 @Module({
-  imports: [],
+  imports: [PrismaModule],
   controllers: [AppController],
   providers: [AppService],
 })

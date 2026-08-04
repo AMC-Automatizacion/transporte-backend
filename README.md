@@ -14,16 +14,22 @@ npm run build          # debe salir con código 0
 npm run lint           # debe salir con código 0
 ```
 
-Prisma se incorpora en la etapa E0.d:
+## Prisma
+
+**Fijado en 6.x** deliberadamente. El motivo está en `prisma/README.md`.
 
 ```bash
-npx prisma generate
-npx prisma migrate dev
-npx prisma db seed
+npm run prisma:generate    # genera el cliente
+npm run prisma:migrate     # desarrollo: genera y aplica la migración
+npm run prisma:deploy      # producción: aplica lo pendiente
+npm run prisma:status      # migraciones pendientes
 ```
 
 Las migraciones **no** se aplican al arrancar el contenedor: son un paso explícito del
-despliegue con `npx prisma migrate deploy`.
+despliegue. Un arranque que modifica el esquema puede dejar la base a medias.
+
+Solo la capa `infrastructure` de cada submódulo toca `PrismaService`. Los controladores y los
+servicios de aplicación nunca lo inyectan.
 
 ## Variables de entorno
 
