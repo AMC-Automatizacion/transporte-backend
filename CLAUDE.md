@@ -1,0 +1,177 @@
+# CLAUDE.md — Transporte Backend
+
+Microservicio backend del **Módulo Transportes / Cuadro de Colores Operativo** de la
+Agencia Metropolitana de Control (AMC), Quito.
+
+> Este repositorio contiene **un solo módulo**. Los módulos del sistema de Instrucción fueron
+> retirados: no hay TypeORM, no hay funciones almacenadas `fu_*`, no hay carpeta `db/`.
+> Si encuentras referencias a ellos, son residuos que deben eliminarse.
+
+---
+
+## 1. Qué hace este sistema
+
+El Cuadro de Colores es el **compilado diario** de los operativos que la AMC ejecutará al día
+siguiente. No es una herramienta de planificación: cada dirección planifica en sus propios
+instrumentos y aquí se consolida qué personal se moviliza, a qué punto y con qué vehículo.
+
+El proyecto nació de dos problemas concretos:
+
+1. Una sola persona consolidaba todo a mano y **renunció durante el levantamiento**, sin traspaso.
+2. El cuadro circulaba por WhatsApp y los intervenidos se anticipaban al operativo.
+
+De ahí sus dos entregables: **nueve formularios independientes** que reparten la carga entre
+departamentos, y **órdenes de servicio individuales** que entregan a cada funcionario solo su
+propia asignación.
+
+---
+
+## 2. Stack
+
+| Capa | Tecnología |
+|---|---|
+| Framework | NestJS 11 + TypeScript estricto |
+| Acceso a datos | **Prisma ORM** |
+| Base de datos | PostgreSQL 18, base `transportedb` |
+| Validación | `class-validator` + `class-transformer` |
+| Contenedor | Docker, construcción multietapa |
+| Puerto | **3003** |
+| Zona horaria | `America/Guayaquil` — las ventanas de carga dependen de ella |
+
+**Prohibido:** `typeorm`, `@nestjs/typeorm`, `dataSource.query`, funciones `fu_*`,
+`$queryRawUnsafe`, y cualquier dependencia fuera del stack sin autorización previa.
+
+---
+
+## 3. Cómo ejecutar
+
+```bash
+npm install
+npx prisma generate
+npx prisma migrate dev          # desarrollo
+npx prisma db seed
+npm run start:dev               # http://localhost:3003
+
+npm run build                   # debe salir con código 0
+npm run lint                    # debe salir con código 0
+```
+
+Docker: `docker compose up -d`. Las migraciones **no** se aplican al arrancar el contenedor;
+son un paso explícito del despliegue con `npx prisma migrate deploy`.
+
+---
+
+## 4. Arquitectura
+
+Cuatro capas por submódulo:
+
+```
+src/modules/<submodulo>/
+├── presentation/     Controllers + DTO. Sin reglas de negocio, sin Prisma
+├── application/      Services y policies. Sin HTTP, sin Prisma directo
+├── domain/           Objetos de valor con comportamiento. Sin dependencias externas
+└── infrastructure/   Repositories. Único punto que toca PrismaService
+```
+
+Seis submódulos, uno por contexto delimitado:
+
+| Submódulo | Responsabilidad |
+|---|---|
+| `configuracion` | Los nueve formularios, catálogos, ventanas de carga, parámetros de política |
+| `talento-operativo` | Personal, disponibilidad, historial y **todas las reglas de descanso** |
+| `cuadro-diario` | Ciclo de vida de la jornada: apertura, estados, cierre |
+| `operativos` | Núcleo. Registro, edición y asignación de personal |
+| `transporte` | Asignación de conductor y vehículo. **Solo dos campos** |
+| `documentos` | Matriz consolidada y órdenes de servicio |
+
+### Comunicación entre submódulos
+
+Solo por **servicios publicados**. Prohibido importar el repositorio de otro submódulo.
+
+| Origen | Destino | Servicio |
+|---|---|---|
+| `operativos` | `talento-operativo` | `ElegibilidadService.verificar()` → veredicto y motivo, **no datos del funcionario** |
+| `operativos` | `configuracion` | `FormulariosService.obtenerDefinicion()` |
+| `transporte` | `operativos` | `OperativosService.asignarTransporte()` |
+| `documentos` | `operativos`, `transporte` | Servicios de consulta |
+| Todos | `cuadro-diario` | `CuadroDiarioService.puedeEscribir()` |
+
+---
+
+## 5. Los seis roles
+
+| Rol | Escritura |
+|---|---|
+| `DMIP_OPERATIVOS` | Formularios 1, 2, 3, 4 |
+| `DMIP_INSPECCIONES` | Formularios 5, 6, 8 |
+| `DMIT_INSTRUCTOR` | Formularios 7, 9 y cupo de una persona en el 6 |
+| `DAF` | **Solo `conductorId` y `vehiculoId`**, en los nueve formularios |
+| `DIRECTOR` | Solo lectura. Único que ve la matriz, exporta el PDF y emite órdenes |
+| `ADMINISTRADOR` | Catálogos, personal y parámetros |
+
+### Cadena de autorización
+
+```
+IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → ValidationPipe → Service
+     401             403              403                423              400          409
+```
+
+`FormularioRolGuard` consulta `t_formulario`, **nunca confía en el cuerpo de la petición**.
+
+---
+
+## 6. Reglas invariables
+
+1. **Las reglas de descanso viven solo en `talento-operativo`.** Si aparecen en otro submódulo,
+   es un defecto. Ver skill `reglas-descanso`.
+2. **Los umbrales son parámetros, nunca constantes.** Ocho valores viven en
+   `t_parametro_politica` y se leen con `ParametroPoliticaService`.
+3. **`ActualizarTransporteDto` tiene exactamente dos propiedades.** No le agregues ninguna:
+   es la garantía de que la DAF no toque el resto del operativo.
+4. **Conductor y vehículo nacen nulos** al registrar. Solo la DAF los completa.
+5. **Toda escritura multitabla en `$transaction`**, con la auditoría dentro.
+6. **Los eventos se emiten después de confirmar la transacción**, nunca dentro.
+7. **Cada validación cita su regla** en el comentario: `RN-24`, `RN-43`, etc.
+8. **Los mensajes de error se escriben para el funcionario**, no para el desarrollador.
+
+---
+
+## 7. Lo que NO se debe inventar
+
+Doce puntos siguen sin definición del negocio. Están en `docs/IMPLEMENTATION_GUIDE.md` §0.1.
+Los más frecuentes:
+
+- Matriz de correspondencia zonal ↔ punto de encuentro
+- Base de personal con teléfono y tipo de contrato
+- Catálogo de conductores y vehículos
+- Momento de verificación del condicionante nocturno
+- Contradicción del formulario 9: condicionante nocturno y a la vez vehículo no habilitado
+
+**Si tu tarea necesita uno de ellos, detente y pregunta.** No completes con un valor razonable:
+perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
+
+---
+
+## 8. Documentación
+
+| Necesito | Archivo |
+|---|---|
+| Guía de implementación, orden y listas de verificación | `docs/IMPLEMENTATION_GUIDE.md` |
+| Reglas de negocio con su fuente | `docs/FASE2-documentacion-funcional.md` §8 |
+| Las 32 validaciones | `docs/FASE2-documentacion-funcional.md` §19 |
+| Catálogos de los nueve formularios | `docs/FASE2-documentacion-funcional.md` §16.3 |
+| Agregados, objetos de valor, eventos | `docs/FASE3-analisis-dominio.md` |
+| Contratos de API | `docs/FASE4-arquitectura-tecnica.md` §8 |
+| Diccionario de datos, restricciones, índices | `docs/FASE4-diseno-base-datos.md` |
+
+---
+
+## 9. Reglas para Claude en este repositorio
+
+1. Antes de escribir código, lee el apartado correspondiente de `docs/IMPLEMENTATION_GUIDE.md`.
+2. Respeta la cabecera de comentario por archivo.
+3. Cero variables, imports o funciones sin usar. Sin `console.log`. Sin `any`.
+4. Español en nombres, comentarios y mensajes.
+5. Commits cortos, en español, estilo convencional, una línea. **Nunca atribuyas a Claude ni a IA.**
+6. Antes de dar por terminada una tarea: `npm run build` y `npm run lint` con código de salida 0.
+7. No subir `.claude/`, `.env`, `dist/`, `node_modules/` ni archivos temporales.

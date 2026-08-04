@@ -1,0 +1,60 @@
+# Microservicio: ModuloInstruccion Backend
+# Archivo: docker-compose.yml
+# Responsabilidad: Orquestar BD + backend + frontend del modulo Instruccion.
+#   Nombres/puertos alineados con nginx.conf y app.config.ts (ver docs/SERVIDOR.md).
+#   El bloque `environment:` SOBREESCRIBE lo que venga de `env_file: .env`, por eso
+#   la conexion de BD apunta a la red interna de Docker (instrucciondb) y el
+#   backend oye en 3002, sin tocar las CORE_API_* del .env.
+
+services:
+  instrucciondb:
+    image: postgres:18                 # igualar a la version de tu Postgres local
+    container_name: instrucciondb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "2026"
+      POSTGRES_DB: amcInstruccion
+    ports:
+      - "5433:5432"                    # externo 5433 (evita chocar con Postgres del SO)
+    volumes:
+      - instruccion_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d amcInstruccion"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  instruccion-app:                     # <- NOMBRE EXACTO que espera nginx.conf
+    image: instruccion-backend:latest
+    container_name: instruccion-app
+    restart: unless-stopped
+    depends_on:
+      instrucciondb:
+        condition: service_healthy
+    env_file:
+      - .env                           # reutiliza CORE_API_* y demas
+    environment:                       # estos ganan sobre .env (red interna Docker)
+      PORT: "3002"                     # el backend DEBE oir en 3002 (nginx apunta ahi)
+      DB_HOST: instrucciondb           # nombre del servicio de BD
+      DB_PORT: "5432"                  # interno (dentro de la red docker)
+      DB_USER: postgres
+      DB_PASSWORD: "2026"
+      DB_NAME: amcInstruccion
+    ports:
+      - "3002:3002"                    # opcional: acceso directo al backend
+    volumes:
+      - ./uploads:/app/uploads         # persistencia de archivos y plantillas
+
+  instruccion-front:
+    image: instruccion-frontend:latest # imagen construida desde el repo del frontend
+    container_name: instruccion-front
+    restart: unless-stopped
+    depends_on:
+      - instruccion-app
+    ports:
+      - "5175:5175"                    # el nginx interno del front escucha 5175
+      # - "80:5175"                    # alternativa: publicar en el puerto 80
+
+volumes:
+  instruccion_pgdata:
