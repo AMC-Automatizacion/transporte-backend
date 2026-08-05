@@ -13,14 +13,14 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './common/auth/auth.module';
 import { CommonModule } from './common/common.module';
+import { ConfiguracionModule } from './modules/configuracion/configuracion.module';
 import { PrismaModule } from './prisma/prisma.module';
 
-// Los seis submódulos del Cuadro de Colores se incorporan en las etapas E3 a E8 de
-// docs/IMPLEMENTATION_GUIDE.md §6:
-//   ConfiguracionModule · TalentoOperativoModule · CuadroDiarioModule
-//   OperativosModule · TransporteModule · DocumentosModule · AuthModule
+// Submódulos pendientes de las etapas E4 a E8 de docs/IMPLEMENTATION_GUIDE.md §6:
+//   TalentoOperativoModule · CuadroDiarioModule · OperativosModule
+//   TransporteModule · DocumentosModule
 @Module({
-  imports: [PrismaModule, CommonModule, AuthModule],
+  imports: [PrismaModule, CommonModule, AuthModule, ConfiguracionModule],
   controllers: [AppController],
   providers: [AppService],
 })

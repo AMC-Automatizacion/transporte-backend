@@ -1,0 +1,135 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Parámetros de política
+ * Archivo: reglas-parametro.spec.ts
+ * Responsabilidad: Verificar la validación de rango, tipo y dominio.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-05
+ */
+
+import { TipoParametro, type ParametroPolitica } from '@prisma/client';
+
+import { motivoDeRechazo } from './reglas-parametro';
+
+const parametro = (parcial: Partial<ParametroPolitica>): ParametroPolitica =>
+  ({
+    id: 1,
+    clave: 'CLAVE',
+    valor: '1',
+    tipo: TipoParametro.ENTERO,
+    descripcion: 'x',
+    unidad: null,
+    minimo: null,
+    maximo: null,
+    modificadoPor: null,
+    modificadoEn: new Date(),
+    ...parcial,
+  }) as ParametroPolitica;
+
+const JORNADA = parametro({
+  clave: 'JORNADA_MAXIMA_HORAS',
+  tipo: TipoParametro.DECIMAL,
+  unidad: 'horas',
+  minimo: '8',
+  maximo: '16',
+});
+
+const TOPE = parametro({
+  clave: 'TOPE_SALIDAS_PESADAS',
+  tipo: TipoParametro.ENTERO,
+  unidad: 'salidas',
+  minimo: '1',
+  maximo: '6',
+});
+
+describe('motivoDeRechazo', () => {
+  describe('rango de los valores numéricos', () => {
+    it('acepta un valor dentro del rango', () => {
+      expect(motivoDeRechazo(JORNADA, '12')).toBeUndefined();
+    });
+
+    it('acepta los extremos', () => {
+      expect(motivoDeRechazo(JORNADA, '8')).toBeUndefined();
+      expect(motivoDeRechazo(JORNADA, '16')).toBeUndefined();
+    });
+
+    it('rechaza por encima del máximo, nombrando el límite y su unidad', () => {
+      const motivo = motivoDeRechazo(JORNADA, '30');
+      expect(motivo).toBe(
+        'El valor máximo admitido para JORNADA_MAXIMA_HORAS es 16 horas.',
+      );
+    });
+
+    it('rechaza por debajo del mínimo', () => {
+      expect(motivoDeRechazo(JORNADA, '4')).toContain('mínimo');
+    });
+
+    it('acepta decimales con coma o con punto', () => {
+      expect(motivoDeRechazo(JORNADA, '10.5')).toBeUndefined();
+      expect(motivoDeRechazo(JORNADA, '10,5')).toBeUndefined();
+    });
+  });
+
+  describe('tipo declarado', () => {
+    it('rechaza un decimal en un parámetro entero', () => {
+      expect(motivoDeRechazo(TOPE, '3.5')).toContain('enteros');
+    });
+
+    it('rechaza texto en un parámetro numérico', () => {
+      expect(motivoDeRechazo(TOPE, 'tres')).toContain('enteros');
+    });
+
+    it('rechaza el valor vacío', () => {
+      expect(motivoDeRechazo(TOPE, '   ')).toContain('no puede quedar vacío');
+    });
+
+    it('acepta verdadero y falso en un booleano', () => {
+      const bandera = parametro({ tipo: TipoParametro.BOOLEANO });
+      expect(motivoDeRechazo(bandera, 'true')).toBeUndefined();
+      expect(motivoDeRechazo(bandera, 'FALSE')).toBeUndefined();
+      expect(motivoDeRechazo(bandera, 'quizá')).toContain('verdadero o falso');
+    });
+  });
+
+  describe('dominio de los parámetros de texto', () => {
+    const periodo = parametro({
+      clave: 'PERIODO_COMPUTO_SALIDAS',
+      tipo: TipoParametro.TEXTO,
+    });
+
+    it('acepta los tres períodos declarados', () => {
+      for (const valor of ['SEMANAL', 'QUINCENAL', 'MENSUAL']) {
+        expect(motivoDeRechazo(periodo, valor)).toBeUndefined();
+      }
+    });
+
+    it('rechaza un período que no está en la lista', () => {
+      expect(motivoDeRechazo(periodo, 'MENSUALMENTE')).toContain(
+        'SEMANAL, QUINCENAL, MENSUAL',
+      );
+    });
+
+    const hora = parametro({
+      clave: 'HORA_CIERRE_DEPARTAMENTAL',
+      tipo: TipoParametro.TEXTO,
+    });
+
+    it('acepta una hora bien formada', () => {
+      expect(motivoDeRechazo(hora, '15:00')).toBeUndefined();
+      expect(motivoDeRechazo(hora, '00:00')).toBeUndefined();
+      expect(motivoDeRechazo(hora, '23:59')).toBeUndefined();
+    });
+
+    it('rechaza una hora mal escrita: el evaluador de ventanas no podría leerla', () => {
+      expect(motivoDeRechazo(hora, '15h00')).toContain('HH:MM');
+      expect(motivoDeRechazo(hora, '25:00')).toContain('HH:MM');
+      expect(motivoDeRechazo(hora, '3:00')).toContain('HH:MM');
+    });
+
+    it('no restringe un texto sin dominio declarado', () => {
+      const libre = parametro({ clave: 'OTRO', tipo: TipoParametro.TEXTO });
+      expect(motivoDeRechazo(libre, 'cualquier cosa')).toBeUndefined();
+    });
+  });
+});
