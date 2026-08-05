@@ -159,12 +159,19 @@ export class CatalogosService {
       );
     }
 
+    // Las claves son NOMBRES DE COLUMNA, no propiedades del modelo: la traza la lee
+    // quien investiga un cambio en la base, y una auditoría que unas veces dice
+    // `nombre` y otras `pcto_activo` obliga a traducir mentalmente en cada consulta.
     const cambios = this.auditoria.compararCambios(
-      { nombre: punto.nombre, zonalId: punto.zonalId, activo: punto.activo },
       {
-        nombre: nombre ?? punto.nombre,
-        zonalId,
-        activo: datos.activo ?? punto.activo,
+        pcto_nombre: punto.nombre,
+        zona_id: punto.zonalId,
+        pcto_activo: punto.activo,
+      },
+      {
+        pcto_nombre: nombre ?? punto.nombre,
+        zona_id: zonalId,
+        pcto_activo: datos.activo ?? punto.activo,
       },
     );
     if (cambios.length === 0) return punto;
@@ -260,8 +267,11 @@ export class CatalogosService {
     }
 
     const cambios = this.auditoria.compararCambios(
-      { nombre: tipo.nombre, activo: tipo.activo },
-      { nombre: nombre ?? tipo.nombre, activo: datos.activo ?? tipo.activo },
+      { tico_nombre: tipo.nombre, tico_activo: tipo.activo },
+      {
+        tico_nombre: nombre ?? tipo.nombre,
+        tico_activo: datos.activo ?? tipo.activo,
+      },
     );
     if (cambios.length === 0) return tipo;
 
@@ -360,14 +370,14 @@ export class CatalogosService {
 
     const cambios = this.auditoria.compararCambios(
       {
-        sigla: institucion.sigla,
-        nombre: institucion.nombre,
-        activo: institucion.activo,
+        inst_sigla: institucion.sigla,
+        inst_nombre: institucion.nombre,
+        inst_activo: institucion.activo,
       },
       {
-        sigla: sigla ?? institucion.sigla,
-        nombre: nombre ?? institucion.nombre,
-        activo: datos.activo ?? institucion.activo,
+        inst_sigla: sigla ?? institucion.sigla,
+        inst_nombre: nombre ?? institucion.nombre,
+        inst_activo: datos.activo ?? institucion.activo,
       },
     );
     if (cambios.length === 0) return institucion;

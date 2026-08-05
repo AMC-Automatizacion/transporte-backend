@@ -335,9 +335,10 @@ describe('CatalogosService · modificación', () => {
       expect.objectContaining({
         entidad: 't_punto_encuentro',
         accion: AccionAuditoria.ACTUALIZAR,
+        // La traza nombra la COLUMNA, no la propiedad del modelo.
         cambios: [
           {
-            campo: 'nombre',
+            campo: 'pcto_nombre',
             valorAnterior: 'Punto',
             valorNuevo: 'Punto renombrado',
           },
