@@ -56,6 +56,90 @@ valor de cinco fases de análisis está precisamente en distinguir lo acordado d
 
 ---
 
+> **Los dos pendientes que siguen no vienen del análisis, sino de la implementación.** Aparecieron
+> el 2026-08-05 al crear el esquema (módulo M-02): son **columnas obligatorias del modelo aprobado
+> cuyos valores el insumo `catalogos-hoja2.json` no trae**. Sin ellos no se puede insertar ni una
+> sola fila en `t_formulario`, y sin `t_formulario` no hay nada. Ver `M02_ESQUEMA_BASE_DATOS.md` §8.
+
+### PV-26 · Qué formularios son «patrulla» · `form_es_patrulla`
+
+> **Es el más grave de los cinco bloqueantes.** No produce un dato feo: produce una persona en
+> patrulla dos días seguidos.
+
+| | |
+|---|---|
+| **Qué falta** | Qué formularios activan la regla de descanso de patrulla consecutiva |
+| **Por qué no se puede inferir** | Deducirlo del nombre del formulario es exactamente la inferencia que el proyecto prohíbe. El formulario 4 se llama «Patrulla» pero **no tiene la composición de personal que RN-31 atribuye a las patrullas** |
+| **Bloquea** | E1 · siembra de `t_formulario`. La columna es obligatoria |
+| **Provisional** | Ninguno. **No se sembró ningún valor**: la tabla está vacía |
+| **A quién pedirlo** | Product Owner |
+| **Reglas afectadas** | **RN-24**, y con ella RN-31 y RN-32 |
+
+**Evidencia disponible, para que la decisión no parta de cero:**
+
+| # | Formulario | Personal admitido | ¿Encaja con RN-31 y RN-32? |
+|---|---|---|---|
+| 4 | **Patrulla** ECU Diurna | Instrucción + Unidad de Operativos | **No** |
+| 5 | **Patrulla** Reacción Diurna (UIG-UIT) | Inspectores Generales + Técnicos | **Sí, exacto** |
+| 6 | **Patrulla** Reacción Nocturna | Instrucción + Generales + Técnicos | **Sí, exacto** |
+| 1, 2, 3, 7, 8, 9 | — | — | No se denominan patrulla |
+
+Los formularios **5 y 6 son inequívocos**: RN-31 describe la patrulla como *un inspector general y
+un inspector técnico*, y RN-32 añade *una persona de Instrucción* en la nocturna. Eso es,
+literalmente, la composición de esos dos formularios.
+
+**La duda es el formulario 4.** Lleva «Patrulla» en el nombre pero su personal es Instrucción y
+Unidad de Operativos, que no es la integración de RN-31. Ya fue punto bloqueante B-02 del análisis
+por su propiedad departamental.
+
+**Pregunta para la sesión:**
+
+> ¿El formulario 4 «Patrulla ECU Diurna» cuenta para la regla de descanso? Es decir: quien salió
+> en ECU Diurna ayer, ¿puede salir hoy en Reacción Diurna o Nocturna, y a la inversa?
+
+Conviene confirmar también la formulación, porque **el bloqueo es cruzado entre formularios**: quien
+salió en cualquier patrulla no puede salir en ninguna otra al día siguiente. No es «no repetir el
+mismo formulario».
+
+- [ ] Resuelto · `es_patrulla` verdadero en los formularios: ____________________
+- [ ] Confirmado que el bloqueo es cruzado entre patrullas · Fecha: ________
+
+---
+
+### PV-25 · Color de acento de los nueve formularios · `form_color_acento`
+
+| | |
+|---|---|
+| **Qué falta** | Un valor hexadecimal por formulario. La columna es `CHAR(7) NOT NULL` |
+| **Por qué no se puede inferir** | El Excel aprobado solo define el color de **fondo** del banner. El insumo trae `colorFondo` y `colorNombre`, no el acento |
+| **Bloquea** | E1 · siembra de `t_formulario` |
+| **Provisional** | Ninguno. **No se sembró ningún valor** |
+| **A quién pedirlo** | DNP, o resolverlo por medición. Ver abajo |
+| **Regla afectada** | Ninguna de negocio. Solo presentación |
+
+**Antes de pedir nueve hexadecimales, conviene resolver para qué sirven.** `FASE2` lo describe como
+«valor hexadecimal complementario» y `FASE3` lo incluye en el objeto `IdentidadVisual`, pero
+**ninguna pantalla de `FASE5` lo consume**: los wireframes y los mockups aplican el color de fondo
+del banner y nada más.
+
+Hay una hipótesis que encaja y que resolvería además **PV-23**, hoy abierto. `FASE5` §10.2 advierte
+que los nueve colores de banner son pastel, que **no se eligieron con criterio de contraste**, y que
+si alguno no alcanza el umbral de accesibilidad *«la solución que no altera el dato institucional es
+oscurecer el texto del banner, no cambiar el color de fondo»*. Eso es, precisamente, un color
+complementario por formulario.
+
+**Opciones, en el orden en que conviene plantearlas:**
+
+| # | Opción | Consecuencia |
+|---|---|---|
+| 1 | **La columna no tiene uso real** | Se hace opcional o se retira. Es más honesto que llenarla con datos que nadie mira |
+| 2 | **El acento es el color del texto sobre el banner** | Se resuelve midiendo contraste sobre los nueve fondos. **Cierra PV-23 de paso** |
+| 3 | **La DNP entrega los nueve valores** | Si existe una paleta complementaria oficial en el manual de marca |
+
+- [ ] Resuelto · Opción elegida: ________ · Fecha: ________
+
+---
+
 ## 2. ALTOS · afectan reglas de negocio
 
 ### PV-04 · Contradicción del formulario 9 · AMC-CBQ
@@ -185,13 +269,29 @@ El PO advirtió que cada dirección maneja hoy su propio formato.
 
 | Prioridad | Cantidad | Efecto si no se resuelve |
 |---|---|---|
-| Bloqueantes | 3 | No se puede poblar la base ni operar con datos reales |
+| Bloqueantes | **5** | No se puede poblar la base ni operar con datos reales |
 | Altos | 5 | Reglas de negocio incompletas o provisionales |
 | Medios | 12 | Comportamientos supuestos, documentados como tales |
 | De diseño | 4 | Interfaz funcional pero no alineada al manual de marca |
 
-**Los tres bloqueantes son responsabilidad de personas concretas:** la matriz zonal ↔ punto y la
-base de personal las entrega el Product Owner; el catálogo de conductores, la DAF.
+**Los cinco bloqueantes tienen responsable concreto:** la matriz zonal ↔ punto, la base de personal
+y **la definición de qué formularios son patrulla (PV-26)** las entrega el Product Owner; el
+catálogo de conductores, la DAF; el color de acento (PV-25), la DNP, si es que la columna resulta
+necesaria.
+
+### Orden sugerido para la sesión
+
+| # | Pendiente | Por qué primero |
+|---|---|---|
+| 1 | **PV-26** · qué formularios son patrulla | Es el único cuyo error no produce un dato incorrecto sino **una persona agotada**. Y basta una respuesta de una línea |
+| 2 | **PV-01** · matriz zonal ↔ punto | Sin ella el filtrado en cascada no funciona en ninguna pantalla |
+| 3 | **PV-02** · base de personal con tipo de contrato | Sin el tipo de contrato, RN-26 no se puede evaluar |
+| 4 | **PV-25** · color de acento | Se resuelve preguntando si la columna sirve para algo |
+| 5 | **PV-03** · conductores y vehículos | Depende de la DAF, no del PO. Puede ir en paralelo |
+
+> **PV-25 y PV-26 no vienen del análisis.** Aparecieron al implementar el esquema el 2026-08-05.
+> Son columnas obligatorias del modelo aprobado cuyos valores ninguna fuente aporta: el diseño las
+> exigió y el insumo no las cubre. Documentado en `M02_ESQUEMA_BASE_DATOS.md` §8.
 
 ---
 
