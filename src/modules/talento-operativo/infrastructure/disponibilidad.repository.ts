@@ -21,6 +21,7 @@ import type {
   Prisma,
 } from '@prisma/client';
 
+import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 export interface NuevaAusencia {
@@ -33,8 +34,10 @@ export interface NuevaAusencia {
 }
 
 @Injectable()
-export class DisponibilidadRepository {
-  constructor(private readonly prisma: PrismaService) {}
+export class DisponibilidadRepository extends RepositorioPrisma {
+  constructor(prisma: PrismaService) {
+    super(prisma);
+  }
 
   /** Períodos de una persona, del más reciente al más antiguo. */
   async listarDeFuncionario(funcionarioId: number): Promise<Disponibilidad[]> {
@@ -110,11 +113,5 @@ export class DisponibilidadRepository {
     cliente: Prisma.TransactionClient,
   ): Promise<Disponibilidad> {
     return cliente.disponibilidad.delete({ where: { id } });
-  }
-
-  async ejecutarEnTransaccion<T>(
-    operacion: (cliente: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T> {
-    return this.prisma.$transaction(operacion);
   }
 }

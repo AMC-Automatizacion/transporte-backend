@@ -32,8 +32,8 @@ import {
   MinLength,
 } from 'class-validator';
 
+import { exigirEnumerado } from '../../../../common/utilidades/enumerado';
 import { PATRON_HORA } from '../../../../common/utilidades/hora';
-import { ValidacionError } from '../../../../common/errors/errores-dominio';
 import type { EstadoVentana } from '../../application/ventana-carga.service';
 
 const MENSAJE_HORA =
@@ -159,17 +159,10 @@ export function aVentanaResponse(ventana: {
  * Interpreta el rol que llega en la ruta.
  *
  * Sin esta comprobación, un valor cualquiera llegaría hasta Prisma y saldría como
- * error no controlado. El mensaje enumera los seis roles porque quien administra
- * necesita saber cuáles existen, no solo que se equivocó.
+ * error no controlado. La comprobación vive en `common/utilidades/enumerado.ts`, que
+ * es la misma que usan los filtros del maestro de personal: un solo mensaje para el
+ * mismo problema.
  */
 export function aRolDepartamental(valor: string): RolDepartamental {
-  const roles = Object.values(RolDepartamental);
-  if ((roles as string[]).includes(valor)) {
-    return valor as RolDepartamental;
-  }
-
-  throw new ValidacionError(
-    `«${valor}» no es un rol del cuadro. Los roles son: ${roles.join(', ')}.`,
-    { rolRecibido: valor },
-  );
+  return exigirEnumerado(valor, RolDepartamental, 'el rol del cuadro');
 }

@@ -45,6 +45,7 @@ import {
 } from 'class-validator';
 
 import type { PersonaElegible } from '../../application/personal-elegible.service';
+import { comoFechaIso } from '../../application/reglas-personal';
 
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MENSAJE_FECHA = 'La fecha se escribe como AAAA-MM-DD.';
@@ -234,8 +235,8 @@ export function aDisponibilidadResponse(
   return {
     id: periodo.id,
     estado: periodo.estado,
-    desde: periodo.desde.toISOString().slice(0, 10),
-    hasta: periodo.hasta.toISOString().slice(0, 10),
+    desde: comoFechaIso(periodo.desde),
+    hasta: comoFechaIso(periodo.hasta),
     motivo: periodo.motivo,
     registradoPor: periodo.registradoPor,
   };

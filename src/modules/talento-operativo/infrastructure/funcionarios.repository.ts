@@ -30,6 +30,7 @@ import type {
   RolDepartamental,
 } from '@prisma/client';
 
+import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 /** Campos que la administración puede modificar de un funcionario. */
@@ -45,22 +46,39 @@ export interface CambiosFuncionario {
   activo?: boolean;
 }
 
+/**
+ * Lo mínimo para elegir a una persona: sin cédula y sin teléfono.
+ *
+ * Es la forma en la que el maestro sale del submódulo hacia quien arma el cuadro.
+ */
+export interface DatosParaSeleccion {
+  id: number;
+  apellidos: string;
+  nombres: string;
+  area: AreaPersonal;
+  cargo: string | null;
+}
+
 export interface FiltroPersonal {
   direccion?: RolDepartamental;
   area?: AreaPersonal;
-  soloActivos?: boolean;
+  /** Por omisión el maestro devuelve solo el personal vigente. */
+  incluirInactivos?: boolean;
 }
 
 @Injectable()
-export class FuncionariosRepository {
-  constructor(private readonly prisma: PrismaService) {}
+export class FuncionariosRepository extends RepositorioPrisma {
+  constructor(prisma: PrismaService) {
+    super(prisma);
+  }
 
   async listar(filtro: FiltroPersonal = {}): Promise<Funcionario[]> {
     return this.prisma.funcionario.findMany({
       where: {
         direccion: filtro.direccion,
         area: filtro.area,
-        activo: filtro.soloActivos === false ? undefined : true,
+        // `undefined` deja el filtro fuera de la consulta y devuelve ambos estados.
+        activo: filtro.incluirInactivos ? undefined : true,
       },
       orderBy: [{ apellidos: 'asc' }, { nombres: 'asc' }],
     });
@@ -71,12 +89,25 @@ export class FuncionariosRepository {
    *
    * Recibe las áreas y no el formulario: el repositorio no sabe qué es un formulario,
    * y averiguarlo es del servicio, que lo pide al submódulo de configuración.
+   *
+   * NO TRAE LA CÉDULA NI EL TELÉFONO, y es una medida de seguridad, no una
+   * optimización. Esta consulta alimenta la lista que ven los departamentales; el DTO
+   * ya los excluye, pero si el dato nunca se carga, un descuido futuro en el mapeo
+   * tampoco puede filtrarlo. La defensa que no depende de recordar algo es la única
+   * que aguanta.
    */
-  async listarPorAreas(areas: AreaPersonal[]): Promise<Funcionario[]> {
+  async listarPorAreas(areas: AreaPersonal[]): Promise<DatosParaSeleccion[]> {
     if (areas.length === 0) return [];
 
     return this.prisma.funcionario.findMany({
       where: { activo: true, area: { in: areas } },
+      select: {
+        id: true,
+        apellidos: true,
+        nombres: true,
+        area: true,
+        cargo: true,
+      },
       orderBy: [{ apellidos: 'asc' }, { nombres: 'asc' }],
     });
   }
@@ -107,11 +138,5 @@ export class FuncionariosRepository {
   /** RF-055. Cuántos operativos históricos registran a esta persona. */
   async contarAsignaciones(funcionarioId: number): Promise<number> {
     return this.prisma.asignacionPersonal.count({ where: { funcionarioId } });
-  }
-
-  async ejecutarEnTransaccion<T>(
-    operacion: (cliente: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T> {
-    return this.prisma.$transaction(operacion);
   }
 }

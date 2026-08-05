@@ -58,11 +58,23 @@ const CIFRAS_SECUENCIAL = 3;
 const PATRON_COMPLETO = /^([A-Z]{1,12})-(\d{3})-(\d{2})-([A-Z]{3})-(\d{4})$/;
 
 export class IdentificadorOperativo {
+  /**
+   * La fecha se guarda como COPIA y no se expone.
+   *
+   * `readonly` impide reasignar la referencia, no mutar el objeto: con la fecha
+   * pública, `identificador.fecha.setFullYear(1999)` cambiaba un objeto de valor desde
+   * fuera, y con él el código impreso en una orden de servicio ya emitida. Se accede
+   * por `fechaOperativa`, que devuelve otra copia.
+   */
+  private readonly fecha: Date;
+
   private constructor(
     readonly prefijo: string,
     readonly secuencial: number,
-    readonly fecha: Date,
-  ) {}
+    fecha: Date,
+  ) {
+    this.fecha = new Date(fecha.getTime());
+  }
 
   /**
    * Compone el identificador de un operativo.

@@ -120,6 +120,17 @@ export function cubre(periodo: Periodo, fecha: Date): boolean {
  * —Quito lo está—, y una persona figuraría disponible el día que empieza su reposo
  * médico.
  */
+/**
+ * Escribe una fecha de calendario como `AAAA-MM-DD`.
+ *
+ * Es la operación inversa de `aFechaUtc` y estaba escrita dos veces: en el servicio,
+ * para los mensajes, y en el DTO, para la respuesta. Dos copias del mismo corte de
+ * cadena que podían divergir en el momento en que una de las dos cambiara de huso.
+ */
+export function comoFechaIso(fecha: Date): string {
+  return fecha.toISOString().slice(0, 10);
+}
+
 export function aFechaUtc(texto: string): Date | undefined {
   const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
   if (!partes) return undefined;

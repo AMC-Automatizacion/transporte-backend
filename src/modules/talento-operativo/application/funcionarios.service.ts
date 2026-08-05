@@ -39,6 +39,7 @@ import {
 } from '../../../common/errors/errores-dominio';
 import {
   CambiosFuncionario,
+  DatosParaSeleccion,
   FiltroPersonal,
   FuncionariosRepository,
 } from '../infrastructure/funcionarios.repository';
@@ -97,8 +98,13 @@ export class FuncionariosService {
     return funcionario;
   }
 
-  /** Personal activo de las áreas indicadas. Lo consume la consulta de elegibles. */
-  async listarPorAreas(areas: AreaPersonal[]): Promise<Funcionario[]> {
+  /**
+   * Personal activo de las áreas indicadas, **sin cédula ni teléfono**.
+   *
+   * Lo consume la consulta de elegibles. El recorte se hace en la propia consulta a la
+   * base, no al componer la respuesta: ver el comentario del repositorio.
+   */
+  async listarPorAreas(areas: AreaPersonal[]): Promise<DatosParaSeleccion[]> {
     return this.repositorio.listarPorAreas(areas);
   }
 

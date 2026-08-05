@@ -21,6 +21,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma, RolDepartamental, VentanaCarga } from '@prisma/client';
 
+import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 /** Campos que la administración puede modificar de una ventana. */
@@ -35,8 +36,10 @@ export interface CambiosVentana {
 }
 
 @Injectable()
-export class VentanasRepository {
-  constructor(private readonly prisma: PrismaService) {}
+export class VentanasRepository extends RepositorioPrisma {
+  constructor(prisma: PrismaService) {
+    super(prisma);
+  }
 
   /** Las seis ventanas, en el orden en que se presentan al administrador. */
   async listar(): Promise<VentanaCarga[]> {
@@ -53,16 +56,5 @@ export class VentanasRepository {
     cliente: Prisma.TransactionClient,
   ): Promise<VentanaCarga> {
     return cliente.ventanaCarga.update({ where: { rol }, data: cambios });
-  }
-
-  /**
-   * Ejecuta la operación dentro de una transacción.
-   * Mismo patrón que los otros dos repositorios del submódulo; la extracción a una
-   * unidad de trabajo compartida sigue registrada como refactor pendiente.
-   */
-  async ejecutarEnTransaccion<T>(
-    operacion: (cliente: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T> {
-    return this.prisma.$transaction(operacion);
   }
 }

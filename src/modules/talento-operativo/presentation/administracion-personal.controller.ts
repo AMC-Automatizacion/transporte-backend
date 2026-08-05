@@ -43,6 +43,7 @@ import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { RolesGuard } from '../../../common/auth/guards/roles.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
+import { interpretarEnumerado } from '../../../common/utilidades/enumerado';
 import { DisponibilidadService } from '../application/disponibilidad.service';
 import { FuncionariosService } from '../application/funcionarios.service';
 import { aFechaUtc } from '../application/reglas-personal';
@@ -82,9 +83,9 @@ export class AdministracionPersonalController {
     @Query('incluirInactivos') incluirInactivos?: string,
   ): Promise<FuncionarioResponseDto[]> {
     const personal = await this.funcionarios.listar({
-      direccion: interpretar(direccion, RolDepartamental, 'dirección'),
-      area: interpretar(area, AreaPersonal, 'área'),
-      soloActivos: incluirInactivos === 'true' ? false : undefined,
+      direccion: interpretarEnumerado(direccion, RolDepartamental, 'dirección'),
+      area: interpretarEnumerado(area, AreaPersonal, 'área'),
+      incluirInactivos: incluirInactivos === 'true',
     });
 
     return personal.map(aFuncionarioResponse);
@@ -171,32 +172,8 @@ export class AdministracionPersonalController {
     @Param('periodoId', ParseIntPipe) periodoId: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<void> {
-    await this.funcionarios.obtener(id);
-    await this.disponibilidad.retirar(periodoId, usuario.usuarioId);
+    await this.disponibilidad.retirar(id, periodoId, usuario.usuarioId);
   }
-}
-
-/**
- * Interpreta un valor de enumerado que llega como parámetro de consulta.
- * Un valor desconocido se rechaza con el listado de los válidos: quien filtra necesita
- * saber qué puede pedir, no solo que se equivocó.
- */
-function interpretar<T extends Record<string, string>>(
-  valor: string | undefined,
-  enumerado: T,
-  nombre: string,
-): T[keyof T] | undefined {
-  if (valor === undefined || valor === '') return undefined;
-
-  const valores = Object.values(enumerado);
-  if (!valores.includes(valor)) {
-    throw new ValidacionError(
-      `«${valor}» no es un valor de ${nombre}. Los valores son: ${valores.join(', ')}.`,
-      { valor },
-    );
-  }
-
-  return valor as T[keyof T];
 }
 
 function exigirFecha(texto: string, cual: string): Date {

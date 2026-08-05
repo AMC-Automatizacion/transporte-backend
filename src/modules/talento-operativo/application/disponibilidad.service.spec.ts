@@ -307,7 +307,7 @@ describe('DisponibilidadService · retiro', () => {
   it('elimina el período y deja constancia de que existió', async () => {
     const { servicio, eliminar, registrar } = armar([periodo()]);
 
-    await servicio.retirar(1, 6);
+    await servicio.retirar(1, 1, 6);
 
     expect(eliminar).toHaveBeenCalledWith(1, CLIENTE);
     expect(registrar).toHaveBeenCalledWith(
@@ -319,15 +319,27 @@ describe('DisponibilidadService · retiro', () => {
   it('un período inexistente produce 404', async () => {
     const { servicio } = armar();
 
-    await expect(servicio.retirar(999, 6)).rejects.toBeInstanceOf(
+    await expect(servicio.retirar(1, 999, 6)).rejects.toBeInstanceOf(
       RecursoNoEncontradoError,
     );
+  });
+
+  it('NO retira el período de otra persona, aunque el identificador exista', async () => {
+    // La ruta es /personal/:id/disponibilidad/:periodoId. Sin esta comprobación, un
+    // identificador equivocado borraba la ausencia de otro funcionario y la traza no
+    // decía nada del error.
+    const { servicio, eliminar } = armar([periodo({ funcionarioId: 7 })]);
+
+    await expect(servicio.retirar(1, 1, 6)).rejects.toBeInstanceOf(
+      RecursoNoEncontradoError,
+    );
+    expect(eliminar).not.toHaveBeenCalled();
   });
 
   it('no retira un período que no es de una persona', async () => {
     const { servicio } = armar([periodo({ funcionarioId: null })]);
 
-    await expect(servicio.retirar(1, 6)).rejects.toBeInstanceOf(
+    await expect(servicio.retirar(1, 1, 6)).rejects.toBeInstanceOf(
       RecursoNoEncontradoError,
     );
   });

@@ -25,6 +25,7 @@ import type {
   Zonal,
 } from '@prisma/client';
 
+import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 /** Punto de encuentro acompañado de la zonal a la que pertenece. */
@@ -40,8 +41,10 @@ export interface CatalogosDelimitados {
 }
 
 @Injectable()
-export class CatalogosRepository {
-  constructor(private readonly prisma: PrismaService) {}
+export class CatalogosRepository extends RepositorioPrisma {
+  constructor(prisma: PrismaService) {
+    super(prisma);
+  }
 
   // ─────────────────────────── Lectura ───────────────────────────
 
@@ -238,19 +241,5 @@ export class CatalogosRepository {
 
   async contarOperativosConInstitucion(institucionId: number): Promise<number> {
     return this.prisma.operativoInstitucion.count({ where: { institucionId } });
-  }
-
-  /**
-   * Ejecuta la operación dentro de una transacción.
-   *
-   * Mismo patrón que `ParametroPoliticaRepository`: solo la capa de infraestructura
-   * puede tocar PrismaService. La extracción a una unidad de trabajo compartida está
-   * registrada como refactor pendiente; no se hizo aquí para no modificar M-06, que
-   * está a la espera de aprobación.
-   */
-  async ejecutarEnTransaccion<T>(
-    operacion: (cliente: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T> {
-    return this.prisma.$transaction(operacion);
   }
 }

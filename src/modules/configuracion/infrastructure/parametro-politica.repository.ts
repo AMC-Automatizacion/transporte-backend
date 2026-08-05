@@ -13,11 +13,14 @@
 import { Injectable } from '@nestjs/common';
 import type { ParametroPolitica, Prisma } from '@prisma/client';
 
+import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 @Injectable()
-export class ParametroPoliticaRepository {
-  constructor(private readonly prisma: PrismaService) {}
+export class ParametroPoliticaRepository extends RepositorioPrisma {
+  constructor(prisma: PrismaService) {
+    super(prisma);
+  }
 
   async listar(): Promise<ParametroPolitica[]> {
     return this.prisma.parametroPolitica.findMany({ orderBy: { id: 'asc' } });
@@ -37,19 +40,5 @@ export class ParametroPoliticaRepository {
       where: { clave },
       data: { valor, modificadoPor },
     });
-  }
-
-  /**
-   * Ejecuta la operación dentro de una transacción.
-   *
-   * Vive aquí y no en el servicio porque solo la capa de infraestructura puede tocar
-   * PrismaService. Cuando un servicio necesite abarcar VARIOS repositorios en una
-   * misma transacción —el registro de un operativo escribe cinco tablas— convendrá
-   * extraer una unidad de trabajo compartida en lugar de repetir esto.
-   */
-  async ejecutarEnTransaccion<T>(
-    operacion: (cliente: Prisma.TransactionClient) => Promise<T>,
-  ): Promise<T> {
-    return this.prisma.$transaction(operacion);
   }
 }

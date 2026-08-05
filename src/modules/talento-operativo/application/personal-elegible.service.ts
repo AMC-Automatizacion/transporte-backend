@@ -24,9 +24,10 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { AreaPersonal, Funcionario } from '@prisma/client';
+import type { AreaPersonal } from '@prisma/client';
 
 import { FormulariosService } from '../../configuracion/application/formularios.service';
+import type { DatosParaSeleccion } from '../infrastructure/funcionarios.repository';
 import { DisponibilidadService } from './disponibilidad.service';
 import { FuncionariosService } from './funcionarios.service';
 
@@ -86,7 +87,11 @@ export class PersonalElegibleService {
   }
 }
 
-function aPersonaElegible(funcionario: Funcionario): PersonaElegible {
+/**
+ * La conversión es directa porque el repositorio ya trae solo estos campos: la cédula
+ * y el teléfono nunca llegaron hasta aquí.
+ */
+function aPersonaElegible(funcionario: DatosParaSeleccion): PersonaElegible {
   return {
     id: funcionario.id,
     apellidos: funcionario.apellidos,

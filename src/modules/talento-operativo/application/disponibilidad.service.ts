@@ -38,6 +38,7 @@ import {
 } from '../infrastructure/disponibilidad.repository';
 import { FuncionariosService } from './funcionarios.service';
 import {
+  comoFechaIso,
   ESTADOS_DE_PERSONA,
   ESTADOS_QUE_EXCLUYEN,
   seSolapan,
@@ -122,7 +123,12 @@ export class DisponibilidadService {
           cambios: [
             {
               campo: 'disp_estado',
-              valorNuevo: `${datos.estado} · funcionario ${funcionario.id} · ${comoTexto(datos.desde)} a ${comoTexto(datos.hasta)}`,
+              valorNuevo: this.resumen(
+                datos.estado,
+                funcionario.id,
+                datos.desde,
+                datos.hasta,
+              ),
             },
           ],
           usuario: usuarioId,
@@ -142,14 +148,24 @@ export class DisponibilidadService {
    * ella, y conservarla desactivada obligaría a filtrar por ese estado en cada consulta
    * de RN-30, con el riesgo de que un olvido excluya a alguien que sí está disponible.
    * La traza de auditoría conserva la constancia de que existió y de quién la retiró.
+   *
+   * EXIGE EL FUNCIONARIO, y no solo el período. La ruta es
+   * `/administracion/personal/:id/disponibilidad/:periodoId`: sin comprobar que el
+   * período pertenece a esa persona, un identificador equivocado borraba la ausencia
+   * de OTRO funcionario, y quien lo hizo creía haber corregido la de este. La traza
+   * quedaría impecable sobre el período borrado y no diría nada del error.
    */
-  async retirar(id: number, usuarioId: number): Promise<void> {
+  async retirar(
+    funcionarioId: number,
+    id: number,
+    usuarioId: number,
+  ): Promise<void> {
     const ausencia = await this.repositorio.buscarPorId(id);
 
-    if (!ausencia || ausencia.funcionarioId === null) {
+    if (!ausencia || ausencia.funcionarioId !== funcionarioId) {
       throw new RecursoNoEncontradoError(
-        `No existe un período de disponibilidad de personal con identificador ${id}.`,
-        { id },
+        `El funcionario ${funcionarioId} no tiene registrado un período de disponibilidad con identificador ${id}.`,
+        { funcionarioId, id },
       );
     }
 
@@ -164,7 +180,12 @@ export class DisponibilidadService {
           cambios: [
             {
               campo: 'disp_estado',
-              valorAnterior: `${ausencia.estado} · funcionario ${ausencia.funcionarioId} · ${comoTexto(ausencia.desde)} a ${comoTexto(ausencia.hasta)}`,
+              valorAnterior: this.resumen(
+                ausencia.estado,
+                funcionarioId,
+                ausencia.desde,
+                ausencia.hasta,
+              ),
             },
           ],
           usuario: usuarioId,
@@ -189,8 +210,8 @@ export class DisponibilidadService {
   private exigirRango(desde: Date, hasta: Date): void {
     if (hasta < desde) {
       throw new ValidacionError(
-        `La ausencia no puede terminar antes de empezar: del ${comoTexto(desde)} al ${comoTexto(hasta)}.`,
-        { desde: comoTexto(desde), hasta: comoTexto(hasta) },
+        `La ausencia no puede terminar antes de empezar: del ${comoFechaIso(desde)} al ${comoFechaIso(hasta)}.`,
+        { desde: comoFechaIso(desde), hasta: comoFechaIso(hasta) },
       );
     }
   }
@@ -215,18 +236,26 @@ export class DisponibilidadService {
 
     if (choque) {
       throw new ValidacionError(
-        `La persona ya tiene registrado un período del ${comoTexto(choque.desde)} al ${comoTexto(choque.hasta)}, que se cruza con el que intenta registrar. Retire el anterior o ajuste las fechas.`,
+        `La persona ya tiene registrado un período del ${comoFechaIso(choque.desde)} al ${comoFechaIso(choque.hasta)}, que se cruza con el que intenta registrar. Retire el anterior o ajuste las fechas.`,
         {
           periodoExistenteId: choque.id,
-          desde: comoTexto(choque.desde),
-          hasta: comoTexto(choque.hasta),
+          desde: comoFechaIso(choque.desde),
+          hasta: comoFechaIso(choque.hasta),
         },
       );
     }
   }
-}
 
-/** `AAAA-MM-DD` en UTC, que es como se guardan las columnas `@db.Date`. */
-function comoTexto(fecha: Date): string {
-  return fecha.toISOString().slice(0, 10);
+  /**
+   * Resumen de la ausencia para la traza. **No incluye el motivo**, a propósito: es lo
+   * que puede describir una condición de salud.
+   */
+  private resumen(
+    estado: EstadoDisponibilidad,
+    funcionarioId: number,
+    desde: Date,
+    hasta: Date,
+  ): string {
+    return `${estado} · funcionario ${funcionarioId} · ${comoFechaIso(desde)} a ${comoFechaIso(hasta)}`;
+  }
 }
