@@ -19,10 +19,19 @@ import express from 'express';
 import { appConfig } from './config/app.config';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
+import { correlacionMiddleware } from './common/interceptors/correlacion.middleware';
+import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { LoggerService } from './common/logger/logger.service';
 
 async function bootstrap() {
   const logger = new Logger('Arranque');
-  const app = await NestFactory.create(AppModule);
+  // bufferLogs retiene los mensajes de arranque anteriores a useLogger y los vuelca
+  // por el registrador definitivo. Sin esto, las primeras líneas salen sin formato.
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+
+  // PRIMERO de todo: el identificador de correlación debe estar disponible para
+  // cualquier petición, incluidas las que no emparejan con ninguna ruta.
+  app.use(correlacionMiddleware);
 
   // Todas las rutas cuelgan de /api/v1. Ver docs/FASE4-arquitectura-tecnica.md §8.1.
   app.setGlobalPrefix(appConfig.server.prefijoApi);
@@ -55,7 +64,13 @@ async function bootstrap() {
   }
   app.use('/uploads', express.static(raizCargas));
 
-  app.useGlobalFilters(new AllExceptionsFilter());
+  // Toda la aplicación emite el mismo formato estructurado, incluidos los mensajes
+  // internos de NestJS: un registro donde la mitad de las líneas son JSON y la otra
+  // mitad texto con color no es explotable.
+  const registro = app.get(LoggerService);
+  app.useLogger(registro);
+  app.useGlobalInterceptors(new LoggingInterceptor(registro));
+  app.useGlobalFilters(new AllExceptionsFilter(registro));
 
   // Sin esto, OnModuleDestroy nunca se ejecuta ante SIGTERM o SIGINT y la conexión de
   // Prisma queda abierta al detener el contenedor. Ver docs/IMPLEMENTATION_GUIDE.md §13.2.
