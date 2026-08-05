@@ -54,7 +54,15 @@ npm run start:dev               # http://localhost:3003
 
 npm run build                   # debe salir con código 0
 npm run lint                    # debe salir con código 0
+
+npm test                        # unitarias: no necesitan base de datos
+npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
+npm run prisma:verificar        # 27 tablas, 11 enums, 24 CHECK, 7 índices parciales
 ```
+
+Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
+dependieran de la base dentro de `npm test`, esa suite fallaría por el entorno y dejaría de ser
+una señal útil.
 
 Docker: `docker compose up -d`. Las migraciones **no** se aplican al arrancar el contenedor;
 son un paso explícito del despliegue con `npx prisma migrate deploy`.

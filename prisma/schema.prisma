@@ -154,6 +154,11 @@ model Formulario {
   politicaVehiculo  PoliticaVehiculo  @default(CONDICIONAL) @map("form_politica_vehiculo")
   condicionanteNoct Boolean           @default(false) @map("form_condicionante_noct")
   esPatrulla        Boolean           @default(false) @map("form_es_patrulla")
+  /// RN-20. Habilita la opcion ADICIONALES con captura de texto libre en el tipo de
+  /// control. Agregada en M-07: el modelo guardaba el texto en oper_tipo_libre pero no
+  /// registraba en que formularios se ofrece la opcion. Segun el insumo aprobado son
+  /// el 2 (PMO) y el 8 (INSP).
+  permiteCapturaLibre Boolean         @default(false) @map("form_permite_captura_libre")
   orden             Int               @map("form_orden")
   vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
   vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date

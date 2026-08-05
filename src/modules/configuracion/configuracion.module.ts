@@ -10,20 +10,44 @@
  * CTX-05 · Configuración Institucional. Define el marco normativo del cuadro para
  * que se modifique sin intervención técnica.
  *
- * `ParametroPoliticaService` se EXPORTA porque lo consumen otros submódulos por
- * servicio publicado, nunca por su repositorio: `talento-operativo` para las
- * políticas de descanso (M-12) y este mismo submódulo para las ventanas (M-08).
+ * Los servicios se EXPORTAN porque otros submódulos los consumen por servicio
+ * publicado, nunca por su repositorio:
+ *
+ * | Servicio | Quién lo consume |
+ * |---|---|
+ * | `ParametroPoliticaService` | `talento-operativo` (M-12) y las ventanas (M-08) |
+ * | `FormulariosService` | `operativos` (M-14) para la definición del formulario |
+ * | `CatalogosService` | `operativos` (M-14) para validar punto, tipo e institución |
  */
 
 import { Module } from '@nestjs/common';
 
+import { CatalogosService } from './application/catalogos.service';
+import { FormulariosService } from './application/formularios.service';
 import { ParametroPoliticaService } from './application/parametro-politica.service';
+import { CatalogosRepository } from './infrastructure/catalogos.repository';
+import { FormulariosRepository } from './infrastructure/formularios.repository';
 import { ParametroPoliticaRepository } from './infrastructure/parametro-politica.repository';
+import { AdministracionCatalogosController } from './presentation/administracion-catalogos.controller';
+import { FormulariosController } from './presentation/formularios.controller';
 import { ParametrosController } from './presentation/parametros.controller';
+import { ZonalesController } from './presentation/zonales.controller';
 
 @Module({
-  controllers: [ParametrosController],
-  providers: [ParametroPoliticaService, ParametroPoliticaRepository],
-  exports: [ParametroPoliticaService],
+  controllers: [
+    ParametrosController,
+    FormulariosController,
+    ZonalesController,
+    AdministracionCatalogosController,
+  ],
+  providers: [
+    ParametroPoliticaService,
+    ParametroPoliticaRepository,
+    FormulariosService,
+    FormulariosRepository,
+    CatalogosService,
+    CatalogosRepository,
+  ],
+  exports: [ParametroPoliticaService, FormulariosService, CatalogosService],
 })
 export class ConfiguracionModule {}

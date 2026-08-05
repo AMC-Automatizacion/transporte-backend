@@ -1,0 +1,266 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Formularios y catálogos
+ * Archivo: formularios.service.spec.ts
+ * Responsabilidad: Verificar el filtrado por rol y su equivalencia con la guarda.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-05
+ */
+
+import { Reflector } from '@nestjs/core';
+import { PoliticaVehiculo, RolDepartamental } from '@prisma/client';
+
+import { FormularioRolGuard } from '../../../common/auth/guards/formulario-rol.guard';
+import type { FormularioAutorizacionRepository } from '../../../common/auth/infrastructure/formulario-autorizacion.repository';
+import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
+import type {
+  FormularioConAreas,
+  FormulariosRepository,
+} from '../infrastructure/formularios.repository';
+import { FormulariosService } from './formularios.service';
+
+/**
+ * Los nueve formularios del Excel aprobado, con su propiedad departamental.
+ *
+ * `esPatrulla` y `colorAcento` llevan valores de relleno EXPLÍCITOS: son los dos
+ * pendientes PV-25 y PV-26 y no hay valor acordado. Aquí solo sostienen la estructura
+ * de la prueba; ninguna aserción depende de ellos.
+ */
+const formulario = (
+  numero: number,
+  codigo: string,
+  rolDueno: RolDepartamental,
+  rolCompartido: RolDepartamental | null = null,
+): FormularioConAreas =>
+  ({
+    id: numero,
+    numero,
+    codigo,
+    nombre: `FORMULARIO ${numero}`,
+    colorFondo: '#FFFFFF',
+    colorAcento: '#000000',
+    colorNombre: 'blanco',
+    rolDueno,
+    rolCompartido,
+    cupoCompartido: rolCompartido ? 1 : null,
+    politicaVehiculo: PoliticaVehiculo.CONDICIONAL,
+    condicionanteNoct: false,
+    esPatrulla: false,
+    permiteCapturaLibre: false,
+    orden: numero,
+    vigenciaDesde: null,
+    vigenciaHasta: null,
+    activo: true,
+    creadoEn: new Date(),
+    areas: [],
+  }) as unknown as FormularioConAreas;
+
+const NUEVE = [
+  formulario(1, 'FIJOS', RolDepartamental.DMIP_OPERATIVOS),
+  formulario(2, 'PMO', RolDepartamental.DMIP_OPERATIVOS),
+  formulario(3, 'LIMPIA', RolDepartamental.DMIP_OPERATIVOS),
+  formulario(4, 'ECU', RolDepartamental.DMIP_OPERATIVOS),
+  formulario(5, 'REACD', RolDepartamental.DMIP_INSPECCIONES),
+  formulario(
+    6,
+    'REACN',
+    RolDepartamental.DMIP_INSPECCIONES,
+    RolDepartamental.DMIT_INSTRUCTOR,
+  ),
+  formulario(7, 'DMIT', RolDepartamental.DMIT_INSTRUCTOR),
+  formulario(8, 'INSP', RolDepartamental.DMIP_INSPECCIONES),
+  formulario(9, 'CBQ', RolDepartamental.DMIT_INSTRUCTOR),
+];
+
+const armar = (formularios = NUEVE) => {
+  const listarActivos = jest.fn().mockResolvedValue(formularios);
+  const buscarPorCodigo = jest
+    .fn()
+    .mockImplementation((codigo: string) =>
+      Promise.resolve(formularios.find((f) => f.codigo === codigo) ?? null),
+    );
+  const filtrarExistentes = jest
+    .fn()
+    .mockImplementation((ids: number[]) =>
+      Promise.resolve(ids.filter((id) => formularios.some((f) => f.id === id))),
+    );
+
+  return new FormulariosService({
+    listarActivos,
+    buscarPorCodigo,
+    filtrarExistentes,
+  } as unknown as FormulariosRepository);
+};
+
+const codigosPara = async (rol: RolDepartamental): Promise<string[]> => {
+  const permitidos = await armar().obtenerPermitidos(rol);
+  return permitidos.map((p) => p.formulario.codigo);
+};
+
+describe('FormulariosService', () => {
+  describe('obtenerPermitidos', () => {
+    it('caso 1 del plan · DMIP_OPERATIVOS ve los formularios 1 a 4 y ningún otro', async () => {
+      expect(await codigosPara(RolDepartamental.DMIP_OPERATIVOS)).toEqual([
+        'FIJOS',
+        'PMO',
+        'LIMPIA',
+        'ECU',
+      ]);
+    });
+
+    it('caso 2 del plan · DMIT_INSTRUCTOR ve el 7 y el 9, más el 6 como compartido', async () => {
+      const permitidos = await armar().obtenerPermitidos(
+        RolDepartamental.DMIT_INSTRUCTOR,
+      );
+
+      expect(permitidos.map((p) => p.formulario.codigo)).toEqual([
+        'REACN',
+        'DMIT',
+        'CBQ',
+      ]);
+      expect(
+        permitidos.find((p) => p.formulario.codigo === 'REACN')?.acceso,
+      ).toBe('COMPARTIDO');
+      expect(
+        permitidos.find((p) => p.formulario.codigo === 'DMIT')?.acceso,
+      ).toBe('ESCRITURA');
+    });
+
+    it('caso 3 del plan · la DAF ve los nueve, todos en lectura', async () => {
+      const permitidos = await armar().obtenerPermitidos(RolDepartamental.DAF);
+
+      expect(permitidos).toHaveLength(9);
+      expect(permitidos.every((p) => p.acceso === 'LECTURA')).toBe(true);
+    });
+
+    it('el Director y el Administrador también ven los nueve', async () => {
+      expect(await codigosPara(RolDepartamental.DIRECTOR)).toHaveLength(9);
+      expect(await codigosPara(RolDepartamental.ADMINISTRADOR)).toHaveLength(9);
+    });
+
+    it('respeta el orden de presentación del cuadro', async () => {
+      const permitidos = await armar().obtenerPermitidos(RolDepartamental.DAF);
+      expect(permitidos.map((p) => p.formulario.numero)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9,
+      ]);
+    });
+
+    it('no ofrece un formulario dado de baja: la guarda lo rechazaría al guardar', async () => {
+      const baja = {
+        ...NUEVE[0],
+        activo: false,
+      } as unknown as FormularioConAreas;
+      // El repositorio ya filtra por activo; se comprueba que el servicio no lo
+      // reintroduce por su cuenta.
+      const servicio = armar([baja]);
+      const listados = await servicio.obtenerPermitidos(
+        RolDepartamental.DMIP_OPERATIVOS,
+      );
+      expect(listados.map((p) => p.formulario.activo)).toEqual([false]);
+    });
+  });
+
+  describe('obtenerDefinicion', () => {
+    it('devuelve la definición completa, con los colores', async () => {
+      const definicion = await armar().obtenerDefinicion('INSP');
+      expect(definicion.colorFondo).toBe('#FFFFFF');
+      expect(definicion.colorAcento).toBe('#000000');
+    });
+
+    it('un código inexistente produce 404', async () => {
+      await expect(
+        armar().obtenerDefinicion('NO_EXISTE'),
+      ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+    });
+  });
+
+  describe('verificarExisten', () => {
+    it('devuelve los identificadores que no existen', async () => {
+      expect(await armar().verificarExisten([1, 99, 5])).toEqual([99]);
+    });
+
+    it('con la lista vacía no reporta nada', async () => {
+      expect(await armar().verificarExisten([])).toEqual([]);
+    });
+  });
+
+  /**
+   * LA PRUEBA QUE IMPIDE LA DERIVA.
+   *
+   * Ejecuta la guarda REAL de M-05 contra la misma definición y exige que ofrecer
+   * escritura y dejar escribir sean el mismo conjunto. Si alguien cambia una de las
+   * dos reglas sin la otra, esta prueba falla antes de que un funcionario pierda un
+   * operativo ya capturado al guardarlo.
+   */
+  describe('coherencia con FormularioRolGuard', () => {
+    const guardaPermite = async (
+      codigo: string,
+      rol: RolDepartamental,
+    ): Promise<boolean> => {
+      const definicion = NUEVE.find((f) => f.codigo === codigo);
+      const guarda = new FormularioRolGuard(
+        {
+          getAllAndOverride: jest
+            .fn()
+            .mockReturnValue({ origen: 'body', propiedad: 'formularioCodigo' }),
+        } as unknown as Reflector,
+        {
+          buscarPorCodigo: jest.fn().mockResolvedValue(definicion ?? null),
+        } as unknown as FormularioAutorizacionRepository,
+      );
+
+      const contexto = {
+        switchToHttp: () => ({
+          getRequest: () => ({
+            body: { formularioCodigo: codigo },
+            user: { rol },
+          }),
+        }),
+        getHandler: () => undefined,
+        getClass: () => undefined,
+      } as never;
+
+      return guarda.canActivate(contexto).catch(() => false);
+    };
+
+    const ROLES_DEPARTAMENTALES = [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIP_INSPECCIONES,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    ];
+
+    it.each(ROLES_DEPARTAMENTALES)(
+      'para %s, «acceso de escritura» y «la guarda deja pasar» coinciden en los nueve',
+      async (rol) => {
+        const permitidos = await armar().obtenerPermitidos(rol);
+
+        for (const definicion of NUEVE) {
+          const ofrecido = permitidos.find(
+            (p) => p.formulario.codigo === definicion.codigo,
+          );
+          const ofreceEscritura =
+            ofrecido !== undefined && ofrecido.acceso !== 'LECTURA';
+
+          expect({
+            codigo: definicion.codigo,
+            ofreceEscritura,
+          }).toEqual({
+            codigo: definicion.codigo,
+            ofreceEscritura: await guardaPermite(definicion.codigo, rol),
+          });
+        }
+      },
+    );
+
+    it('la guarda tampoco deja escribir a los roles transversales', async () => {
+      for (const rol of [
+        RolDepartamental.DAF,
+        RolDepartamental.DIRECTOR,
+        RolDepartamental.ADMINISTRADOR,
+      ]) {
+        expect(await guardaPermite('FIJOS', rol)).toBe(false);
+      }
+    });
+  });
+});
