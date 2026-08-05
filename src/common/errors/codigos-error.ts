@@ -51,6 +51,9 @@ export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];
 /** Código genérico de los fallos no controlados. */
 export const CODIGO_ERROR_INTERNO = 'ERROR_INTERNO';
 
+/** Código de la petición sin identidad resuelta. Es el 401 de la cadena. */
+export const CODIGO_NO_AUTENTICADO = 'NO_AUTENTICADO';
+
 /** Código de los datos con forma incorrecta que no encajan en ningún otro. */
 export const CODIGO_VALIDACION = 'VALIDACION';
 

@@ -27,6 +27,7 @@ import type { Request, Response } from 'express';
 import { ApplicationError } from '../errors/application.error';
 import {
   CODIGO_ERROR_INTERNO,
+  CODIGO_NO_AUTENTICADO,
   CODIGO_NO_ENCONTRADO,
   CODIGO_VALIDACION,
   CODIGOS_ERROR,
@@ -106,11 +107,35 @@ export class AllExceptionsFilter implements ExceptionFilter {
 }
 
 /**
+ * Mensajes por omisión de NestJS. Están en inglés y describen el mecanismo, no la
+ * situación: nunca deben llegar al funcionario. Cuando aparecen se reemplazan por el
+ * texto operativo del módulo.
+ */
+const MENSAJES_DE_NEST = new Set([
+  'Unauthorized',
+  'Forbidden resource',
+  'Forbidden',
+  'Not Found',
+  'Internal Server Error',
+]);
+
+/** Devuelve el mensaje de la excepción solo si fue escrito para el funcionario. */
+function mensajeOperativo(mensajes: string[], respaldo: string): string {
+  const primero = mensajes[0];
+  return primero && !MENSAJES_DE_NEST.has(primero) ? primero : respaldo;
+}
+
+/**
  * Traduce las excepciones de NestJS al formato del módulo.
  *
  * El caso importante es el 400 del ValidationPipe con `forbidNonWhitelisted`: es el
  * que rechaza los campos que la DAF no puede escribir, y debe salir con el código
  * CAMPOS_NO_PERMITIDOS y la lista de campos rechazados. Ver §16.2 de la guía.
+ *
+ * El mensaje NOMBRA los campos rechazados en lugar de describir el caso de la DAF.
+ * `forbidNonWhitelisted` protege a todos los contratos del módulo, no solo al de
+ * transporte: un texto fijo sobre conductor y vehículo desorientaba al administrador
+ * que edita un parámetro. Detectado al probar M-06.
  */
 function traducirHttpException(excepcion: HttpException): {
   statusCode: number;
@@ -128,11 +153,11 @@ function traducirHttpException(excepcion: HttpException): {
       .filter((campo): campo is string => campo !== undefined);
 
     if (camposRechazados.length > 0) {
+      const enumerados = camposRechazados.join(', ');
       return {
         statusCode: estado,
         codigo: CODIGOS_ERROR.CAMPOS_NO_PERMITIDOS,
-        mensaje:
-          'Transportes solo puede modificar el conductor y el vehículo. El resto de la planificación llega bloqueado.',
+        mensaje: `Esta operación no permite modificar ${enumerados}. Retire ${camposRechazados.length === 1 ? 'ese campo' : 'esos campos'} y vuelva a enviar.`,
         detalles: { camposRechazados },
       };
     }
@@ -145,6 +170,31 @@ function traducirHttpException(excepcion: HttpException): {
     };
   }
 
+  if (estado === HttpStatus.UNAUTHORIZED) {
+    return {
+      statusCode: estado,
+      codigo: CODIGO_NO_AUTENTICADO,
+      mensaje: mensajeOperativo(
+        mensajes,
+        'No se pudo identificar al usuario de la petición. Vuelva a iniciar sesión.',
+      ),
+    };
+  }
+
+  // PER-05. El 403 sin código propio proviene del RolesGuard, que solo decide si el
+  // rol figura entre los autorizados. Los 403 con motivo —formulario ajeno, cupo
+  // compartido— viajan como AutorizacionError y no llegan hasta aquí.
+  if (estado === HttpStatus.FORBIDDEN) {
+    return {
+      statusCode: estado,
+      codigo: CODIGOS_ERROR.ROL_NO_AUTORIZADO,
+      mensaje: mensajeOperativo(
+        mensajes,
+        'Su rol no tiene permiso para realizar esta operación.',
+      ),
+    };
+  }
+
   if (estado === HttpStatus.NOT_FOUND) {
     return {
       statusCode: estado,
@@ -153,10 +203,17 @@ function traducirHttpException(excepcion: HttpException): {
     };
   }
 
+  // El estado se compara como número: `HttpStatus` no declara un miembro por cada
+  // código posible y el umbral es un rango, no un valor del enumerado.
+  const numerico: number = estado;
+
   return {
     statusCode: estado,
     codigo: CODIGO_ERROR_INTERNO,
-    mensaje: mensajes[0] ?? excepcion.message,
+    mensaje:
+      numerico >= ESTADO_ERROR_SERVIDOR
+        ? MENSAJE_GENERICO
+        : mensajeOperativo(mensajes, MENSAJE_GENERICO),
   };
 }
 
