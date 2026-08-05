@@ -150,10 +150,17 @@ export class CatalogosService {
 
     if (datos.zonalId !== undefined) await this.exigirZonal(datos.zonalId);
 
-    if (nombre !== undefined && nombre !== punto.nombre) {
+    // La comprobación se hace si cambia el nombre O LA ZONAL. `uq_punto_nombre_zonal`
+    // es compuesto: mover un punto a otra zonal donde ya existe esa denominación
+    // infringe la restricción igual que renombrarlo, y sin esta rama el fallo llegaba
+    // desde la base como error no controlado.
+    const cambiaDenominacion = nombre !== undefined && nombre !== punto.nombre;
+    const cambiaZonal = zonalId !== punto.zonalId;
+
+    if (cambiaDenominacion || cambiaZonal) {
       const existentes = await this.repositorio.nombresDePuntosDeZonal(zonalId);
       this.exigirDenominacionLibre(
-        nombre,
+        nombre ?? punto.nombre,
         existentes.filter((fila) => fila.id !== id).map((fila) => fila.nombre),
         'punto de encuentro',
       );
@@ -194,27 +201,15 @@ export class CatalogosService {
     id: number,
     usuarioId: number,
   ): Promise<ResultadoBaja<PuntoEncuentro>> {
-    const punto = await this.exigirPunto(id);
-    const usos = await this.repositorio.contarOperativosConPunto(id);
-
-    if (!punto.activo) {
-      return this.bajaSinCambio(punto, usos, punto.nombre);
-    }
-
-    const registro = await this.escribirConTraza(
-      't_punto_encuentro',
-      AccionAuditoria.ELIMINAR,
-      usuarioId,
-      (cliente) =>
+    return this.darDeBaja(usuarioId, {
+      entidad: 't_punto_encuentro',
+      campoActivo: 'pcto_activo',
+      buscar: () => this.exigirPunto(id),
+      denominacion: (punto) => punto.nombre,
+      contarUsos: () => this.repositorio.contarOperativosConPunto(id),
+      desactivar: (cliente) =>
         this.repositorio.actualizarPunto(id, { activo: false }, cliente),
-      [{ campo: 'pcto_activo', valorAnterior: 'true', valorNuevo: 'false' }],
-    );
-
-    return {
-      registro,
-      usosHistoricos: usos,
-      mensaje: this.mensajeDeBaja(punto.nombre, usos),
-    };
+    });
   }
 
   // ───────────── Administración · tipos de control ─────────────
@@ -293,25 +288,15 @@ export class CatalogosService {
     id: number,
     usuarioId: number,
   ): Promise<ResultadoBaja<TipoControl>> {
-    const tipo = await this.exigirTipoControl(id);
-    const usos = await this.repositorio.contarOperativosConTipoControl(id);
-
-    if (!tipo.activo) return this.bajaSinCambio(tipo, usos, tipo.nombre);
-
-    const registro = await this.escribirConTraza(
-      't_tipo_control',
-      AccionAuditoria.ELIMINAR,
-      usuarioId,
-      (cliente) =>
+    return this.darDeBaja(usuarioId, {
+      entidad: 't_tipo_control',
+      campoActivo: 'tico_activo',
+      buscar: () => this.exigirTipoControl(id),
+      denominacion: (tipo) => tipo.nombre,
+      contarUsos: () => this.repositorio.contarOperativosConTipoControl(id),
+      desactivar: (cliente) =>
         this.repositorio.actualizarTipoControl(id, { activo: false }, cliente),
-      [{ campo: 'tico_activo', valorAnterior: 'true', valorNuevo: 'false' }],
-    );
-
-    return {
-      registro,
-      usosHistoricos: usos,
-      mensaje: this.mensajeDeBaja(tipo.nombre, usos),
-    };
+    });
   }
 
   // ─────────────── Administración · instituciones ───────────────
@@ -400,27 +385,15 @@ export class CatalogosService {
     id: number,
     usuarioId: number,
   ): Promise<ResultadoBaja<Institucion>> {
-    const institucion = await this.exigirInstitucion(id);
-    const usos = await this.repositorio.contarOperativosConInstitucion(id);
-
-    if (!institucion.activo) {
-      return this.bajaSinCambio(institucion, usos, institucion.sigla);
-    }
-
-    const registro = await this.escribirConTraza(
-      't_institucion',
-      AccionAuditoria.ELIMINAR,
-      usuarioId,
-      (cliente) =>
+    return this.darDeBaja(usuarioId, {
+      entidad: 't_institucion',
+      campoActivo: 'inst_activo',
+      buscar: () => this.exigirInstitucion(id),
+      denominacion: (institucion) => institucion.sigla,
+      contarUsos: () => this.repositorio.contarOperativosConInstitucion(id),
+      desactivar: (cliente) =>
         this.repositorio.actualizarInstitucion(id, { activo: false }, cliente),
-      [{ campo: 'inst_activo', valorAnterior: 'true', valorNuevo: 'false' }],
-    );
-
-    return {
-      registro,
-      usosHistoricos: usos,
-      mensaje: this.mensajeDeBaja(institucion.sigla, usos),
-    };
+    });
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────
@@ -457,16 +430,56 @@ export class CatalogosService {
     });
   }
 
-  /** Una baja repetida no escribe ni audita: la traza diría que no cambió nada. */
-  private bajaSinCambio<T>(
-    registro: T,
-    usos: number,
-    denominacion: string,
-  ): ResultadoBaja<T> {
+  /**
+   * Baja lógica de un valor de catálogo (RF-058 e INV-22).
+   *
+   * Los tres catálogos se dan de baja igual y solo cambian en cuatro datos: la tabla,
+   * la columna de estado, cómo se busca el registro y de dónde sale su denominación.
+   * Estaban escritos tres veces, con la diferencia de que cada copia podía divergir en
+   * el mensaje o en el orden de las comprobaciones.
+   */
+  private async darDeBaja<T extends { id: number; activo: boolean }>(
+    usuarioId: number,
+    catalogo: {
+      entidad: string;
+      campoActivo: string;
+      buscar: () => Promise<T>;
+      denominacion: (registro: T) => string;
+      contarUsos: () => Promise<number>;
+      desactivar: (cliente: Prisma.TransactionClient) => Promise<T>;
+    },
+  ): Promise<ResultadoBaja<T>> {
+    const registro = await catalogo.buscar();
+    const usos = await catalogo.contarUsos();
+    const denominacion = catalogo.denominacion(registro);
+
+    // Una baja repetida no escribe ni audita: la traza diría que no cambió nada.
+    if (!registro.activo) {
+      return {
+        registro,
+        usosHistoricos: usos,
+        mensaje: `${denominacion} ya estaba fuera de uso. No se modificó nada.`,
+      };
+    }
+
+    const desactivado = await this.escribirConTraza(
+      catalogo.entidad,
+      AccionAuditoria.ELIMINAR,
+      usuarioId,
+      catalogo.desactivar,
+      [
+        {
+          campo: catalogo.campoActivo,
+          valorAnterior: 'true',
+          valorNuevo: 'false',
+        },
+      ],
+    );
+
     return {
-      registro,
+      registro: desactivado,
       usosHistoricos: usos,
-      mensaje: `${denominacion} ya estaba fuera de uso. No se modificó nada.`,
+      mensaje: this.mensajeDeBaja(denominacion, usos),
     };
   }
 

@@ -35,6 +35,11 @@ services:
 
   transporte-app:                    # NOMBRE EXACTO que espera el nginx del frontend
     image: transporte-backend:latest
+    # Sin `build:`, `docker compose up --build` levantaba la imagen ANTERIOR sin avisar:
+    # el contenedor arrancaba sin el codigo recien compilado y aparentaba que el modulo
+    # no se habia integrado. Con `build:` la imagen conserva el mismo nombre y `up -d`
+    # sigue reutilizandola si ya existe; lo que cambia es que `--build` ahora funciona.
+    build: .
     container_name: transporte-app
     restart: unless-stopped
     depends_on:
@@ -52,13 +57,24 @@ services:
       - "3003:3003"
     volumes:
       - ./uploads:/app/uploads       # persistencia de documentos emitidos
+    # El punto de comprobacion es el mismo que consulta el frontend. Sin el, el
+    # contenedor figuraba como "Up" desde el primer instante aunque Nest todavia no
+    # estuviera escuchando, y `depends_on` no podia esperar a que lo estuviera.
+    healthcheck:
+      test:
+        ["CMD-SHELL", "node -e \"require('node:http').get('http://127.0.0.1:3003/api/v1/estado', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   transporte-front:
     image: transporte-frontend:latest
     container_name: transporte-front
     restart: unless-stopped
     depends_on:
-      - transporte-app
+      transporte-app:
+        condition: service_healthy
     ports:
       - "5176:5176"
 

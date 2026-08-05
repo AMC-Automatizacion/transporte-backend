@@ -64,8 +64,12 @@ Las pruebas de integración viven en `test/` con su propia configuración, a pro
 dependieran de la base dentro de `npm test`, esa suite fallaría por el entorno y dejaría de ser
 una señal útil.
 
-Docker: `docker compose up -d`. Las migraciones **no** se aplican al arrancar el contenedor;
-son un paso explícito del despliegue con `npx prisma migrate deploy`.
+Docker: `docker compose up -d --build`. Las migraciones **no** se aplican al arrancar el
+contenedor; son un paso explícito del despliegue con `npx prisma migrate deploy`.
+
+El servicio `transporte-app` declara `build:` **e** `image:`: sin lo primero, `--build` levantaba
+la imagen anterior sin avisar. Tiene comprobación de salud contra `/api/v1/estado`, y el frontend
+espera a que esté sana.
 
 ---
 

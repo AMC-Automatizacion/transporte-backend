@@ -18,30 +18,57 @@
 
 import { Injectable, LoggerService as LoggerNest } from '@nestjs/common';
 
-import { appConfig } from '../../config/app.config';
 import { obtenerContexto } from '../contexto/contexto-peticion';
 import { marcaDeTiempo } from '../utilidades/marca-tiempo';
+import { sinAcentos } from '../utilidades/texto';
 
 export type NivelRegistro = 'error' | 'warn' | 'info' | 'debug';
 
-/** Campos cuyo valor nunca sale en un registro, se pasen como se pasen. */
-const CAMPOS_SUPRIMIDOS = [
+/**
+ * Raíces de nombre cuyo valor nunca sale en un registro.
+ *
+ * SE COMPARAN COMO SUBCADENA sobre el nombre normalizado —minúsculas, sin acentos y
+ * sin separadores—, no por igualdad exacta. La lista anterior era exacta y sensible a
+ * mayúsculas, de modo que `telefono` se suprimía pero `telefonoContacto`,
+ * `Telefono` y `cedulaFuncionario` salían íntegros. Con M-09 esos nombres compuestos
+ * son la norma, no la excepción.
+ *
+ * `clave` NO figura, y es deliberado: en castellano designa tanto una contraseña como
+ * la clave de un parámetro, y suprimirla borraba de la traza QUÉ parámetro de política
+ * se había modificado. Las contraseñas se cubren con `password`, `contrasena` y
+ * `claveacceso`.
+ */
+const RAICES_SUPRIMIDAS = [
   'telefono',
-  'telefonos',
   'cedula',
-  'cedulas',
-  'datoAislado',
-  'oser_dato_aislado',
+  'datoaislado',
   'token',
-  'accessToken',
   'authorization',
   'password',
-  'clave',
   'contrasena',
-  'contraseña',
+  'claveacceso',
+  'secreto',
+  'apikey',
 ];
 
 const SUPRIMIDO = '[suprimido]';
+const CIRCULAR = '[referencia circular]';
+const PROFUNDO = '[profundidad excedida]';
+
+/** Más allá de este anidamiento el registro deja de ser legible y se corta. */
+const PROFUNDIDAD_MAXIMA = 6;
+
+/** Nombre comparable: sin acentos, sin separadores y en minúsculas. */
+function normalizarNombre(nombre: string): string {
+  return sinAcentos(nombre)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function debeSuprimirse(nombre: string): boolean {
+  const normalizado = normalizarNombre(nombre);
+  return RAICES_SUPRIMIDAS.some((raiz) => normalizado.includes(raiz));
+}
 
 const ORDEN_NIVEL: Record<NivelRegistro, number> = {
   error: 0,
@@ -106,7 +133,7 @@ export class LoggerService implements LoggerNest {
       ...suprimirDatosPersonales(adicionales),
     };
 
-    const salida = JSON.stringify(registro);
+    const salida = serializar(registro, mensaje, nivel);
 
     if (nivel === 'error') {
       console.error(salida);
@@ -119,33 +146,73 @@ export class LoggerService implements LoggerNest {
 }
 
 /**
+ * Serializa el registro sin poder fallar.
+ *
+ * `JSON.stringify` lanza ante un BigInt o una estructura que la supresión no haya
+ * podido normalizar. Que el registrador tumbe la petición que estaba registrando es
+ * el peor final posible, así que ante el fallo se emite una línea mínima que conserva
+ * el mensaje y avisa de lo ocurrido.
+ */
+function serializar(
+  registro: Record<string, unknown>,
+  mensaje: string,
+  nivel: NivelRegistro,
+): string {
+  try {
+    return JSON.stringify(registro);
+  } catch {
+    return JSON.stringify({
+      momento: marcaDeTiempo(),
+      nivel,
+      modulo: 'transporte',
+      mensaje,
+      advertencia: 'Los datos adicionales no se pudieron serializar.',
+    });
+  }
+}
+
+/**
  * Reemplaza el valor de los campos sensibles, recorriendo objetos y arreglos.
  * Se exporta para poder probarlo por separado.
+ *
+ * Protegido contra referencias circulares y anidamientos desmedidos: el registrador
+ * lo invoca también el filtro de excepciones, y un desbordamiento de pila AHÍ dejaría
+ * la petición sin respuesta y sin traza. Un objeto de Express pasado por descuido a
+ * `logger.error` basta para provocarlo.
  */
 export function suprimirDatosPersonales(valor: DatosRegistro): DatosRegistro;
 export function suprimirDatosPersonales(valor: unknown): unknown;
 export function suprimirDatosPersonales(valor: unknown): unknown {
-  if (Array.isArray(valor)) {
-    return valor.map((elemento) => suprimirDatosPersonales(elemento));
-  }
+  return recorrer(valor, new WeakSet<object>(), 0);
+}
 
+function recorrer(
+  valor: unknown,
+  vistos: WeakSet<object>,
+  profundidad: number,
+): unknown {
   if (valor === null || typeof valor !== 'object') {
     return valor;
   }
 
+  if (vistos.has(valor)) return CIRCULAR;
+  if (profundidad >= PROFUNDIDAD_MAXIMA) return PROFUNDO;
+
+  vistos.add(valor);
+
+  if (Array.isArray(valor)) {
+    return valor.map((elemento) => recorrer(elemento, vistos, profundidad + 1));
+  }
+
+  if (valor instanceof Date) return valor.toISOString();
+
   const resultado: Record<string, unknown> = {};
-  for (const [clave, contenido] of Object.entries(
+  for (const [nombre, contenido] of Object.entries(
     valor as Record<string, unknown>,
   )) {
-    resultado[clave] = CAMPOS_SUPRIMIDOS.includes(clave)
+    resultado[nombre] = debeSuprimirse(nombre)
       ? SUPRIMIDO
-      : suprimirDatosPersonales(contenido);
+      : recorrer(contenido, vistos, profundidad + 1);
   }
   return resultado;
 }
-
-/** Nivel mínimo efectivo, expuesto para diagnóstico del arranque. */
-export const nivelConfigurado = (): string =>
-  appConfig.baseDatos.registroConsultas
-    ? 'debug'
-    : (process.env.LOG_LEVEL ?? 'info');

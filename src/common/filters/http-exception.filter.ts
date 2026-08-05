@@ -97,6 +97,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return { ...base, ...traducirHttpException(excepcion) };
     }
 
+    const deLaBase = traducirErrorPrisma(excepcion);
+    if (deLaBase) {
+      return { ...base, ...deLaBase };
+    }
+
     return {
       ...base,
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -104,6 +109,62 @@ export class AllExceptionsFilter implements ExceptionFilter {
       mensaje: MENSAJE_GENERICO,
     };
   }
+}
+
+/**
+ * Traduce los errores de Prisma que corresponden a una situación del usuario y no a
+ * una falla del servidor.
+ *
+ * Sin esta traducción, dos infracciones ordinarias salían como `500` con el mensaje
+ * genérico: la del índice único —dos administradores creando el mismo valor de
+ * catálogo a la vez— y la del registro inexistente —modificar algo que otro acaba de
+ * dar de baja—. Ambas son cosas que el funcionario puede entender y resolver.
+ *
+ * Se reconocen por su `code`, sin importar `@prisma/client`: el filtro es transversal
+ * y no debe depender de la capa de datos.
+ */
+function traducirErrorPrisma(excepcion: unknown):
+  | {
+      statusCode: number;
+      codigo: string;
+      mensaje: string;
+    }
+  | undefined {
+  if (typeof excepcion !== 'object' || excepcion === null) return undefined;
+
+  const codigo = (excepcion as { code?: unknown }).code;
+
+  // P2002 · infracción de restricción única.
+  if (codigo === 'P2002') {
+    return {
+      statusCode: HttpStatus.CONFLICT,
+      codigo: CODIGO_VALIDACION,
+      mensaje:
+        'Ese valor ya está registrado. Actualice la pantalla y compruebe si otra persona acaba de crearlo.',
+    };
+  }
+
+  // P2025 · el registro sobre el que se iba a operar ya no existe.
+  if (codigo === 'P2025') {
+    return {
+      statusCode: HttpStatus.NOT_FOUND,
+      codigo: CODIGO_NO_ENCONTRADO,
+      mensaje:
+        'El registro que intenta modificar ya no existe. Actualice la pantalla.',
+    };
+  }
+
+  // P2003 · infracción de clave foránea.
+  if (codigo === 'P2003') {
+    return {
+      statusCode: HttpStatus.CONFLICT,
+      codigo: CODIGO_VALIDACION,
+      mensaje:
+        'El registro está en uso por otra información del cuadro y no se puede modificar así.',
+    };
+  }
+
+  return undefined;
 }
 
 /**

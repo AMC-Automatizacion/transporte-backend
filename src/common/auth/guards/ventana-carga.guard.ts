@@ -12,7 +12,12 @@
  * conforme al criterio de redacción de FASE2 §19.5.
  */
 
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import type { Request } from 'express';
 
 import { VentanaCerradaError } from '../../errors/errores-dominio';
@@ -42,7 +47,13 @@ export class VentanaCargaGuard implements CanActivate {
     }
 
     const usuario = peticion.user;
-    if (!usuario) return true;
+    if (!usuario) {
+      // Falla CERRADA. Antes devolvía `true`, dando por hecho que `IdentidadGuard` se
+      // había ejecutado antes; un endpoint que declarara esta guarda sin aquella, o en
+      // otro orden, habría admitido escrituras sin ventana y sin identidad. Es el
+      // mismo criterio que ya aplicaba `FormularioRolGuard`.
+      throw new ForbiddenException('La identidad no está resuelta.');
+    }
 
     const ventana = await this.repositorio.buscarPorRol(usuario.rol);
     const veredicto = this.evaluador.evaluar(ventana);

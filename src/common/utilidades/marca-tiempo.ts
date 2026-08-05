@@ -22,6 +22,29 @@ import { appConfig } from '../../config/app.config';
 type ParteFecha = 'year' | 'month' | 'day' | 'hour' | 'minute' | 'second';
 
 /**
+ * Formateadores memorizados por zona horaria.
+ *
+ * Construir un `Intl.DateTimeFormat` es de las operaciones más caras de la biblioteca
+ * estándar: carga y compila los datos de la zona. Estas tres funciones se invocan en
+ * CADA línea de registro y en CADA evaluación de ventana, de modo que se construía uno
+ * nuevo varias veces por petición. Memorizarlos no cambia el resultado: el formateador
+ * no guarda estado entre llamadas.
+ */
+const formateadores = new Map<string, Intl.DateTimeFormat>();
+
+function formateador(
+  clave: string,
+  construir: () => Intl.DateTimeFormat,
+): Intl.DateTimeFormat {
+  const memorizado = formateadores.get(clave);
+  if (memorizado) return memorizado;
+
+  const nuevo = construir();
+  formateadores.set(clave, nuevo);
+  return nuevo;
+}
+
+/**
  * Devuelve la fecha en ISO 8601 con el desfase de la zona indicada.
  * @example "2026-08-05T09:14:22-05:00"
  */
@@ -29,20 +52,24 @@ export function marcaDeTiempo(
   fecha: Date = new Date(),
   zonaHoraria: string = appConfig.zonaHoraria,
 ): string {
-  const formateador = new Intl.DateTimeFormat('en-CA', {
-    timeZone: zonaHoraria,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZoneName: 'longOffset',
-  });
+  const conDesfase = formateador(
+    `marca:${zonaHoraria}`,
+    () =>
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: zonaHoraria,
+        hour12: false,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'longOffset',
+      }),
+  );
 
   const partes = new Map<string, string>(
-    formateador.formatToParts(fecha).map((parte) => [parte.type, parte.value]),
+    conDesfase.formatToParts(fecha).map((parte) => [parte.type, parte.value]),
   );
 
   const valor = (tipo: ParteFecha): string => partes.get(tipo) ?? '00';
@@ -77,12 +104,16 @@ export function horaEnZona(
   fecha: Date = new Date(),
   zonaHoraria: string = appConfig.zonaHoraria,
 ): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: zonaHoraria,
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(fecha);
+  return formateador(
+    `hora:${zonaHoraria}`,
+    () =>
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: zonaHoraria,
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+  ).format(fecha);
 }
 
 /** Día de la semana ISO en la zona indicada: 1 es lunes y 7 es domingo. */
@@ -90,10 +121,15 @@ export function diaIsoEnZona(
   fecha: Date = new Date(),
   zonaHoraria: string = appConfig.zonaHoraria,
 ): number {
-  const nombre = new Intl.DateTimeFormat('en-US', {
-    timeZone: zonaHoraria,
-    weekday: 'short',
-  }).format(fecha);
+  const nombre = formateador(
+    `dia:${zonaHoraria}`,
+    () =>
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: zonaHoraria,
+        weekday: 'short',
+      }),
+  ).format(fecha);
+
   const dias: Record<string, number> = {
     Mon: 1,
     Tue: 2,
@@ -103,5 +139,15 @@ export function diaIsoEnZona(
     Sat: 6,
     Sun: 7,
   };
-  return dias[nombre] ?? 1;
+
+  const dia = dias[nombre];
+  if (dia === undefined) {
+    // Antes devolvía 1 en silencio. Un lunes supuesto desplaza la ventana de carga de
+    // un rol un día entero, y nadie lo notaría hasta que un departamento perdiera la
+    // suya. Es RT-03: mejor un fallo visible que una hora incorrecta.
+    throw new Error(
+      `No se pudo determinar el día de la semana en la zona ${zonaHoraria}.`,
+    );
+  }
+  return dia;
 }

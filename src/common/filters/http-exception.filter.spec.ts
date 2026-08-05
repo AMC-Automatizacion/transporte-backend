@@ -137,6 +137,31 @@ describe('AllExceptionsFilter', () => {
       expect(cuerpo.mensaje).toContain('soporte técnico');
     });
 
+    it('traduce la infracción de unicidad de Prisma a un 409 comprensible', () => {
+      const cuerpo = atrapar(
+        Object.assign(new Error('Unique constraint failed'), {
+          code: 'P2002',
+          meta: { target: ['tico_nombre'] },
+        }),
+      );
+
+      expect(cuerpo.statusCode).toBe(409);
+      expect(cuerpo.mensaje).toContain('ya está registrado');
+      // El nombre de la columna no se le muestra al funcionario.
+      expect(cuerpo.mensaje).not.toContain('tico_nombre');
+    });
+
+    it('traduce el registro inexistente de Prisma a un 404', () => {
+      const cuerpo = atrapar(
+        Object.assign(new Error('Record to update not found'), {
+          code: 'P2025',
+        }),
+      );
+
+      expect(cuerpo.statusCode).toBe(404);
+      expect(cuerpo.codigo).toBe('RECURSO_NO_ENCONTRADO');
+    });
+
     it('no devuelve el mensaje de un error no controlado', () => {
       const cuerpo = atrapar(new Error('password=admin host=transportedb'));
 

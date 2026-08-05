@@ -79,8 +79,3 @@ export function buscarPerfilPrueba(
     roles: [perfil.rol],
   };
 }
-
-/** Perfiles disponibles, para diagnóstico. */
-export const PERFILES_PRUEBA_DISPONIBLES = PERFILES.map(
-  (perfil) => `${perfil.usuarioId}=${perfil.rol}`,
-).join(', ');

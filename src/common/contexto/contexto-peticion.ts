@@ -20,7 +20,7 @@ import type { RolDepartamental } from '@prisma/client';
 export interface ContextoPeticion {
   /** Identificador que enlaza toda la petición, del clic a la consulta. */
   correlacionId: string;
-  /** Se llena cuando IdentidadGuard resuelve al usuario. Llega en M-05. */
+  /** Lo completa `IdentidadGuard` al resolver al usuario. */
   usuarioId?: number;
   rol?: RolDepartamental;
   metodo: string;
@@ -42,14 +42,9 @@ export function obtenerContexto(): ContextoPeticion | undefined {
   return almacen.getStore();
 }
 
-/** Devuelve el identificador de correlación en curso. */
-export function obtenerCorrelacionId(): string | undefined {
-  return almacen.getStore()?.correlacionId;
-}
-
 /**
- * Completa la identidad una vez resuelta. Lo invocará IdentidadGuard en M-05, que
- * se ejecuta después de este interceptor.
+ * Completa la identidad una vez resuelta. Lo invoca `IdentidadGuard`, que se ejecuta
+ * después del middleware de correlación.
  */
 export function registrarIdentidad(
   usuarioId: number,

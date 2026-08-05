@@ -41,13 +41,77 @@ describe('suprimirDatosPersonales', () => {
       token: 'abc',
       authorization: 'Bearer abc',
       password: 'x',
-      clave: 'y',
+      claveAcceso: 'y',
+      contraseña: 'z',
     });
     expect(resultado).toEqual({
       token: '[suprimido]',
       authorization: '[suprimido]',
       password: '[suprimido]',
-      clave: '[suprimido]',
+      claveAcceso: '[suprimido]',
+      contraseña: '[suprimido]',
+    });
+  });
+
+  describe('nombres compuestos, mayúsculas y acentos', () => {
+    it('suprime aunque el nombre lleve sufijo o prefijo', () => {
+      const resultado = suprimirDatosPersonales({
+        telefonoContacto: '099',
+        cedulaFuncionario: '1700000001',
+        accessToken: 'abc',
+        oser_dato_aislado: { horario: 'x' },
+      });
+      expect(resultado).toEqual({
+        telefonoContacto: '[suprimido]',
+        cedulaFuncionario: '[suprimido]',
+        accessToken: '[suprimido]',
+        oser_dato_aislado: '[suprimido]',
+      });
+    });
+
+    it('no depende de las mayúsculas', () => {
+      expect(
+        suprimirDatosPersonales({ Telefono: '099', CEDULA: '17' }),
+      ).toEqual({ Telefono: '[suprimido]', CEDULA: '[suprimido]' });
+    });
+
+    it('deja pasar `clave`: es la clave de un parámetro, no una contraseña', () => {
+      expect(
+        suprimirDatosPersonales({ clave: 'JORNADA_MAXIMA_HORAS' }),
+      ).toEqual({ clave: 'JORNADA_MAXIMA_HORAS' });
+    });
+  });
+
+  describe('estructuras que podrían tumbar al registrador', () => {
+    it('corta las referencias circulares en lugar de desbordar la pila', () => {
+      const nodo: Record<string, unknown> = { id: 1 };
+      nodo.mismo = nodo;
+
+      expect(suprimirDatosPersonales(nodo)).toEqual({
+        id: 1,
+        mismo: '[referencia circular]',
+      });
+    });
+
+    it('corta el anidamiento desmedido', () => {
+      const raiz: Record<string, unknown> = {};
+      let actual = raiz;
+      for (let nivel = 0; nivel < 12; nivel += 1) {
+        const hijo: Record<string, unknown> = {};
+        actual.hijo = hijo;
+        actual = hijo;
+      }
+
+      expect(JSON.stringify(suprimirDatosPersonales(raiz))).toContain(
+        '[profundidad excedida]',
+      );
+    });
+
+    it('normaliza las fechas para que sean legibles', () => {
+      const resultado = suprimirDatosPersonales({
+        momento: new Date('2026-08-05T12:00:00.000Z'),
+      });
+      expect(resultado).toEqual({ momento: '2026-08-05T12:00:00.000Z' });
     });
   });
 

@@ -356,6 +356,19 @@ describe('CatalogosService · modificación', () => {
       servicio.actualizarPunto(999, { nombre: 'Otro' }, 6),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
   });
+
+  it('comprueba el duplicado también al mover el punto de zonal', async () => {
+    // `uq_punto_nombre_zonal` es compuesto: la misma denominación en la zonal de
+    // destino infringe la restricción igual que un renombrado.
+    const { servicio, actualizarPunto } = armar({
+      puntos: [{ id: 99, nombre: 'Punto' }],
+    });
+
+    await expect(
+      servicio.actualizarPunto(10, { zonalId: 1 }, 6),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(actualizarPunto).not.toHaveBeenCalled();
+  });
 });
 
 describe('CatalogosService · baja lógica (RF-058)', () => {

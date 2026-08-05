@@ -36,6 +36,25 @@ import { ejecutarConContexto } from '../contexto/contexto-peticion';
 
 export const CABECERA_CORRELACION = 'x-correlation-id';
 
+/**
+ * Forma admisible del identificador que llega del cliente.
+ *
+ * SE VALIDA, no se acepta tal cual, por tres motivos concretos:
+ *
+ *   1. `audi_correlacion` es `VARCHAR(60)`. Un identificador más largo hace fallar la
+ *      inserción de la auditoría, y con ella la transacción completa: una cabecera mal
+ *      formada del cliente rompería toda escritura auditada.
+ *   2. El valor se devuelve como cabecera de respuesta. Con caracteres de control,
+ *      `setHeader` lanza y la petición muere con un 500 sin explicación útil.
+ *   3. Aparece en cada línea del registro. Restringir el alfabeto evita que un valor
+ *      arbitrario ensucie la traza que sirve para dar soporte.
+ *
+ * Un identificador que no cumple no se rechaza: se sustituye por uno generado aquí.
+ * La petición es legítima; lo dudoso es la cabecera, y perder la correlación es peor
+ * que perder el valor que propuso el cliente.
+ */
+const FORMATO_CORRELACION = /^[A-Za-z0-9._:-]{8,60}$/;
+
 /** Middleware de correlación. Se registra con `app.use()` antes de todo lo demás. */
 export function correlacionMiddleware(
   peticion: Request,
@@ -43,8 +62,9 @@ export function correlacionMiddleware(
   siguiente: NextFunction,
 ): void {
   const recibido = peticion.headers[CABECERA_CORRELACION];
+  const propuesto = Array.isArray(recibido) ? recibido[0] : recibido;
   const correlacionId =
-    (Array.isArray(recibido) ? recibido[0] : recibido) ?? randomUUID();
+    propuesto && FORMATO_CORRELACION.test(propuesto) ? propuesto : randomUUID();
 
   respuesta.setHeader(CABECERA_CORRELACION, correlacionId);
 
