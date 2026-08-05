@@ -1,0 +1,52 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Talento operativo
+ * Archivo: talento-operativo.module.ts
+ * Responsabilidad: Componer el submódulo de personal y publicar sus servicios.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-05
+ *
+ * CTX-03 · Talento Operativo. Aquí viven el maestro de personal, su disponibilidad y
+ * —a partir de M-12— **todas las reglas de descanso**. Si alguna aparece en otro
+ * submódulo, es un defecto: ver la regla 1 de CLAUDE.md.
+ *
+ * IMPORTA `ConfiguracionModule` para preguntarle qué áreas admite un formulario. Es
+ * una dependencia por SERVICIO PUBLICADO —`FormulariosService`—, nunca por repositorio,
+ * y no crea ciclo: la configuración no sabe nada del personal.
+ *
+ * | Servicio | Quién lo consumirá |
+ * |---|---|
+ * | `FuncionariosService` | `documentos` (M-24) para las órdenes de servicio |
+ * | `DisponibilidadService` | `operativos` (M-14) al validar una asignación |
+ * | `PersonalElegibleService` | `operativos` (M-14). En M-12 pasa a devolver el veredicto completo de las políticas de descanso |
+ */
+
+import { Module } from '@nestjs/common';
+
+import { ConfiguracionModule } from '../configuracion/configuracion.module';
+import { DisponibilidadService } from './application/disponibilidad.service';
+import { FuncionariosService } from './application/funcionarios.service';
+import { PersonalElegibleService } from './application/personal-elegible.service';
+import { DisponibilidadRepository } from './infrastructure/disponibilidad.repository';
+import { FuncionariosRepository } from './infrastructure/funcionarios.repository';
+import { AdministracionPersonalController } from './presentation/administracion-personal.controller';
+import { PersonalController } from './presentation/personal.controller';
+
+@Module({
+  imports: [ConfiguracionModule],
+  controllers: [AdministracionPersonalController, PersonalController],
+  providers: [
+    FuncionariosService,
+    FuncionariosRepository,
+    DisponibilidadService,
+    DisponibilidadRepository,
+    PersonalElegibleService,
+  ],
+  exports: [
+    FuncionariosService,
+    DisponibilidadService,
+    PersonalElegibleService,
+  ],
+})
+export class TalentoOperativoModule {}

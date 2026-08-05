@@ -14,13 +14,19 @@ import { AppService } from './app.service';
 import { AuthModule } from './common/auth/auth.module';
 import { CommonModule } from './common/common.module';
 import { ConfiguracionModule } from './modules/configuracion/configuracion.module';
+import { TalentoOperativoModule } from './modules/talento-operativo/talento-operativo.module';
 import { PrismaModule } from './prisma/prisma.module';
 
-// Submódulos pendientes de las etapas E4 a E8 de docs/IMPLEMENTATION_GUIDE.md §6:
-//   TalentoOperativoModule · CuadroDiarioModule · OperativosModule
-//   TransporteModule · DocumentosModule
+// Submódulos pendientes de las etapas E5 a E8 de docs/IMPLEMENTATION_GUIDE.md §6:
+//   CuadroDiarioModule · OperativosModule · TransporteModule · DocumentosModule
 @Module({
-  imports: [PrismaModule, CommonModule, AuthModule, ConfiguracionModule],
+  imports: [
+    PrismaModule,
+    CommonModule,
+    AuthModule,
+    ConfiguracionModule,
+    TalentoOperativoModule,
+  ],
   controllers: [AppController],
   providers: [AppService],
 })

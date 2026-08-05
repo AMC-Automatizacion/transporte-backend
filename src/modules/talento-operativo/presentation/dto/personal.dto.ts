@@ -1,0 +1,242 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Maestro de personal
+ * Archivo: personal.dto.ts
+ * Responsabilidad: Declarar los contratos de personal, ausencias y elegibles.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-05
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * DOS RESPUESTAS DISTINTAS PARA EL MISMO FUNCIONARIO, Y ES EL PUNTO DE ESTE ARCHIVO.
+ *
+ *   `FuncionarioResponseDto`   completo, con cédula y teléfono. Solo ADMINISTRADOR.
+ *   `PersonaElegibleResponseDto`  nombre, área y cargo. Es lo que ve quien arma el
+ *                                 cuadro, y no necesita más para elegir.
+ *
+ * RN-34 dice que el teléfono vive solo en el maestro. Que el DTO de selección no lo
+ * incluya no es una omisión: es la forma de que no pueda escaparse. Un campo que no
+ * existe en el contrato no se filtra por descuido en una pantalla nueva.
+ *
+ * Es también el caso 5 del plan —«modificar teléfono desde el operativo: imposible,
+ * el campo no existe en su DTO»—, aplicado ya desde aquí.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * ORDEN DE LOS DECORADORES: el mensaje que debe leer el administrador se declara EL
+ * ÚLTIMO. Criterio fijado en M-06.
+ */
+
+import {
+  AreaPersonal,
+  EstadoDisponibilidad,
+  RolDepartamental,
+  TipoContrato,
+  type Disponibilidad,
+  type Funcionario,
+} from '@prisma/client';
+import {
+  IsBoolean,
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
+
+import type { PersonaElegible } from '../../application/personal-elegible.service';
+
+const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
+const MENSAJE_FECHA = 'La fecha se escribe como AAAA-MM-DD.';
+
+export class CrearFuncionarioDto {
+  @Matches(/^\d{10}$/, {
+    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  })
+  @IsNotEmpty({ message: 'Indique la cédula del funcionario.' })
+  cedula: string;
+
+  @MaxLength(90, { message: 'Los apellidos no superan los 90 caracteres.' })
+  @IsString({ message: 'Los apellidos deben ser texto.' })
+  @IsNotEmpty({ message: 'Indique los apellidos del funcionario.' })
+  apellidos: string;
+
+  @MaxLength(90, { message: 'Los nombres no superan los 90 caracteres.' })
+  @IsString({ message: 'Los nombres deben ser texto.' })
+  @IsNotEmpty({ message: 'Indique los nombres del funcionario.' })
+  nombres: string;
+
+  @MaxLength(20, { message: 'El teléfono no supera los 20 caracteres.' })
+  @IsString({ message: 'El teléfono debe ser texto.' })
+  @IsOptional()
+  telefono?: string | null;
+
+  @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
+  @IsString({ message: 'El cargo debe ser texto.' })
+  @IsOptional()
+  cargo?: string | null;
+
+  @IsEnum(AreaPersonal, {
+    message: `El área admite estos valores: ${Object.values(AreaPersonal).join(', ')}.`,
+  })
+  @IsNotEmpty({ message: 'Indique el área del funcionario.' })
+  area: AreaPersonal;
+
+  @IsEnum(TipoContrato, {
+    message: `El tipo de contrato admite estos valores: ${Object.values(TipoContrato).join(', ')}.`,
+  })
+  @IsNotEmpty({
+    message:
+      'Indique el tipo de contrato. De él depende si la persona puede salir de noche o en fin de semana.',
+  })
+  tipoContrato: TipoContrato;
+
+  @IsEnum(RolDepartamental, {
+    message: `La dirección admite estos valores: ${Object.values(RolDepartamental).join(', ')}.`,
+  })
+  @IsNotEmpty({ message: 'Indique a qué dirección pertenece el funcionario.' })
+  direccion: RolDepartamental;
+}
+
+/** Todo opcional: se modifica lo que llega y se conserva lo demás. */
+export class ActualizarFuncionarioDto {
+  @Matches(/^\d{10}$/, {
+    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  })
+  @IsOptional()
+  cedula?: string;
+
+  @MaxLength(90, { message: 'Los apellidos no superan los 90 caracteres.' })
+  @IsString({ message: 'Los apellidos deben ser texto.' })
+  @IsOptional()
+  apellidos?: string;
+
+  @MaxLength(90, { message: 'Los nombres no superan los 90 caracteres.' })
+  @IsString({ message: 'Los nombres deben ser texto.' })
+  @IsOptional()
+  nombres?: string;
+
+  @MaxLength(20, { message: 'El teléfono no supera los 20 caracteres.' })
+  @IsString({ message: 'El teléfono debe ser texto.' })
+  @IsOptional()
+  telefono?: string | null;
+
+  @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
+  @IsString({ message: 'El cargo debe ser texto.' })
+  @IsOptional()
+  cargo?: string | null;
+
+  @IsEnum(AreaPersonal, { message: 'El área indicada no existe.' })
+  @IsOptional()
+  area?: AreaPersonal;
+
+  @IsEnum(TipoContrato, { message: 'El tipo de contrato indicado no existe.' })
+  @IsOptional()
+  tipoContrato?: TipoContrato;
+
+  @IsEnum(RolDepartamental, { message: 'La dirección indicada no existe.' })
+  @IsOptional()
+  direccion?: RolDepartamental;
+
+  @IsBoolean({ message: 'El estado del funcionario es verdadero o falso.' })
+  @IsOptional()
+  activo?: boolean;
+}
+
+export class CrearDisponibilidadDto {
+  @IsEnum(EstadoDisponibilidad, {
+    message:
+      'La situación admite estos valores: DISPONIBLE, VACACIONES, REPOSO_MEDICO, CALAMIDAD, PERMISO.',
+  })
+  @IsNotEmpty({ message: 'Indique la situación de la persona.' })
+  estado: EstadoDisponibilidad;
+
+  @Matches(PATRON_FECHA, { message: MENSAJE_FECHA })
+  @IsNotEmpty({ message: 'Indique desde qué día está ausente.' })
+  desde: string;
+
+  @Matches(PATRON_FECHA, { message: MENSAJE_FECHA })
+  @IsNotEmpty({ message: 'Indique hasta qué día está ausente.' })
+  hasta: string;
+
+  @MaxLength(220, { message: 'El motivo no supera los 220 caracteres.' })
+  @IsString({ message: 'El motivo debe ser texto.' })
+  @IsOptional()
+  motivo?: string | null;
+}
+
+// ─────────────────────────── Respuestas ───────────────────────────
+
+/** Ficha completa. **Solo la ve el ADMINISTRADOR.** */
+export interface FuncionarioResponseDto {
+  id: number;
+  cedula: string;
+  apellidos: string;
+  nombres: string;
+  telefono: string | null;
+  cargo: string | null;
+  area: AreaPersonal;
+  tipoContrato: TipoContrato;
+  direccion: RolDepartamental;
+  activo: boolean;
+}
+
+/** Lo que ve quien arma el cuadro. Sin cédula y sin teléfono, a propósito. */
+export interface PersonaElegibleResponseDto {
+  id: number;
+  apellidos: string;
+  nombres: string;
+  area: AreaPersonal;
+  cargo: string | null;
+}
+
+export interface DisponibilidadResponseDto {
+  id: number;
+  estado: EstadoDisponibilidad;
+  desde: string;
+  hasta: string;
+  motivo: string | null;
+  registradoPor: number;
+}
+
+export function aFuncionarioResponse(
+  funcionario: Funcionario,
+): FuncionarioResponseDto {
+  return {
+    id: funcionario.id,
+    cedula: funcionario.cedula,
+    apellidos: funcionario.apellidos,
+    nombres: funcionario.nombres,
+    telefono: funcionario.telefono,
+    cargo: funcionario.cargo,
+    area: funcionario.area,
+    tipoContrato: funcionario.tipoContrato,
+    direccion: funcionario.direccion,
+    activo: funcionario.activo,
+  };
+}
+
+export function aPersonaElegibleResponse(
+  persona: PersonaElegible,
+): PersonaElegibleResponseDto {
+  return {
+    id: persona.id,
+    apellidos: persona.apellidos,
+    nombres: persona.nombres,
+    area: persona.area,
+    cargo: persona.cargo,
+  };
+}
+
+export function aDisponibilidadResponse(
+  periodo: Disponibilidad,
+): DisponibilidadResponseDto {
+  return {
+    id: periodo.id,
+    estado: periodo.estado,
+    desde: periodo.desde.toISOString().slice(0, 10),
+    hasta: periodo.hasta.toISOString().slice(0, 10),
+    motivo: periodo.motivo,
+    registradoPor: periodo.registradoPor,
+  };
+}

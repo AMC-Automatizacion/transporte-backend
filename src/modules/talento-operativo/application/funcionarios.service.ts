@@ -1,0 +1,357 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Maestro de personal
+ * Archivo: funcionarios.service.ts
+ * Responsabilidad: Gobernar el alta, la modificación y la baja del personal.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-05
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * ESTE ES EL PRIMER MÓDULO QUE MANEJA DATOS PERSONALES. Cédula, teléfono y nombre de
+ * personas reales. Tres decisiones lo gobiernan, y las tres son deliberadas:
+ *
+ *   1. LA TRAZA NO GUARDA EL VALOR de la cédula ni del teléfono. Registra QUE
+ *      cambiaron, quién y cuándo. Ver §3 del documento del módulo.
+ *   2. EL TELÉFONO NO SALE en la consulta de personal elegible. RN-34 dice que vive
+ *      solo aquí; quien arma el cuadro elige personas, no las llama.
+ *   3. LA BAJA ES LÓGICA, siempre. `fk_asignacion_funcionario` es RESTRICT: borrar a
+ *      quien ya salió en un operativo fallaría en la base, y con razón.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+
+import { Injectable } from '@nestjs/common';
+import {
+  AccionAuditoria,
+  type AreaPersonal,
+  type Funcionario,
+  type RolDepartamental,
+  type TipoContrato,
+} from '@prisma/client';
+
+import {
+  AuditoriaService,
+  type CambioCampo,
+} from '../../../common/auditoria/auditoria.service';
+import {
+  RecursoNoEncontradoError,
+  ValidacionError,
+} from '../../../common/errors/errores-dominio';
+import {
+  CambiosFuncionario,
+  FiltroPersonal,
+  FuncionariosRepository,
+} from '../infrastructure/funcionarios.repository';
+import { esCedulaValida, esTelefonoValido } from './reglas-personal';
+
+export interface DatosFuncionario {
+  cedula: string;
+  apellidos: string;
+  nombres: string;
+  telefono?: string | null;
+  cargo?: string | null;
+  area: AreaPersonal;
+  tipoContrato: TipoContrato;
+  direccion: RolDepartamental;
+}
+
+/** Resultado de una baja, con lo que el administrador necesita saber. */
+export interface ResultadoBajaFuncionario {
+  funcionario: Funcionario;
+  operativosHistoricos: number;
+  mensaje: string;
+}
+
+/**
+ * Campos cuyo VALOR no se copia a la traza de auditoría.
+ *
+ * La auditoría demuestra quién cambió qué. Para eso basta con saber que el teléfono
+ * cambió; copiar el número replicaría un dato personal en una segunda tabla, con otra
+ * política de acceso y sin fecha de caducidad. El registro sigue siendo suficiente
+ * para pedir cuentas, que es su finalidad.
+ */
+const CAMPOS_PERSONALES = ['func_cedula', 'func_telefono'];
+const VALOR_OCULTO = '[dato personal]';
+
+@Injectable()
+export class FuncionariosService {
+  constructor(
+    private readonly repositorio: FuncionariosRepository,
+    private readonly auditoria: AuditoriaService,
+  ) {}
+
+  // ─────────────────────────── Consulta ───────────────────────────
+
+  async listar(filtro: FiltroPersonal = {}): Promise<Funcionario[]> {
+    return this.repositorio.listar(filtro);
+  }
+
+  async obtener(id: number): Promise<Funcionario> {
+    const funcionario = await this.repositorio.buscarPorId(id);
+    if (!funcionario) {
+      throw new RecursoNoEncontradoError(
+        `No existe un funcionario con identificador ${id}.`,
+        { id },
+      );
+    }
+    return funcionario;
+  }
+
+  /** Personal activo de las áreas indicadas. Lo consume la consulta de elegibles. */
+  async listarPorAreas(areas: AreaPersonal[]): Promise<Funcionario[]> {
+    return this.repositorio.listarPorAreas(areas);
+  }
+
+  // ─────────────────────────── Alta ───────────────────────────
+
+  async crear(
+    datos: DatosFuncionario,
+    usuarioId: number,
+  ): Promise<Funcionario> {
+    const limpio = this.normalizar(datos);
+    this.exigirIdentidadValida(limpio.cedula, limpio.telefono);
+
+    // Caso 1 del plan. La base lo respalda con `uq_funcionario_cedula`; comprobarlo
+    // antes permite decir de quién se trata en lugar de devolver un error del motor.
+    const existente = await this.repositorio.buscarPorCedula(limpio.cedula);
+    if (existente) {
+      throw new ValidacionError(
+        `La cédula ${limpio.cedula} ya está registrada a nombre de ${existente.apellidos} ${existente.nombres}. Si la persona reingresó, reactive su ficha en lugar de crear otra.`,
+        { cedula: limpio.cedula, funcionarioId: existente.id },
+      );
+    }
+
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const creado = await this.repositorio.crear(limpio, cliente);
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_funcionario',
+          entidadId: creado.id,
+          accion: AccionAuditoria.CREAR,
+          usuario: usuarioId,
+        },
+        cliente,
+      );
+
+      return creado;
+    });
+  }
+
+  // ─────────────────────────── Modificación ───────────────────────────
+
+  async actualizar(
+    id: number,
+    cambios: Partial<DatosFuncionario> & { activo?: boolean },
+    usuarioId: number,
+  ): Promise<Funcionario> {
+    const actual = await this.obtener(id);
+    const propuesto = this.componer(actual, cambios);
+
+    this.exigirIdentidadValida(propuesto.cedula, propuesto.telefono);
+
+    if (propuesto.cedula !== actual.cedula) {
+      const otro = await this.repositorio.buscarPorCedula(propuesto.cedula);
+      if (otro && otro.id !== id) {
+        throw new ValidacionError(
+          `La cédula ${propuesto.cedula} pertenece a otra ficha del maestro.`,
+          { cedula: propuesto.cedula },
+        );
+      }
+    }
+
+    const traza = this.trazaDe(actual, propuesto);
+    if (traza.length === 0) return actual;
+
+    return this.escribirConTraza(
+      id,
+      AccionAuditoria.ACTUALIZAR,
+      usuarioId,
+      propuesto,
+      traza,
+    );
+  }
+
+  // ─────────────────────────── Baja ───────────────────────────
+
+  /**
+   * Caso 3 del plan. La baja es LÓGICA, siempre.
+   *
+   * La rotación del personal es mensual, así que dar de baja es una operación
+   * frecuente, y el histórico de quién salió en cada operativo tiene que sobrevivir a
+   * ella: es lo que sostiene las reglas de descanso y las órdenes ya emitidas.
+   */
+  async desactivar(
+    id: number,
+    usuarioId: number,
+  ): Promise<ResultadoBajaFuncionario> {
+    const funcionario = await this.obtener(id);
+    const historicos = await this.repositorio.contarAsignaciones(id);
+    const nombre = `${funcionario.apellidos} ${funcionario.nombres}`;
+
+    if (!funcionario.activo) {
+      return {
+        funcionario,
+        operativosHistoricos: historicos,
+        mensaje: `${nombre} ya estaba fuera del maestro. No se modificó nada.`,
+      };
+    }
+
+    const actualizado = await this.escribirConTraza(
+      id,
+      AccionAuditoria.ELIMINAR,
+      usuarioId,
+      { activo: false },
+      [{ campo: 'func_activo', valorAnterior: 'true', valorNuevo: 'false' }],
+    );
+
+    return {
+      funcionario: actualizado,
+      operativosHistoricos: historicos,
+      mensaje: this.mensajeDeBaja(nombre, historicos),
+    };
+  }
+
+  /** Reingreso: la ficha vuelve al maestro con su historial intacto. */
+  async reactivar(id: number, usuarioId: number): Promise<Funcionario> {
+    const funcionario = await this.obtener(id);
+    if (funcionario.activo) return funcionario;
+
+    return this.escribirConTraza(
+      id,
+      AccionAuditoria.ACTUALIZAR,
+      usuarioId,
+      { activo: true },
+      [{ campo: 'func_activo', valorAnterior: 'false', valorNuevo: 'true' }],
+    );
+  }
+
+  // ─────────────────────────── Apoyo ───────────────────────────
+
+  private async escribirConTraza(
+    id: number,
+    accion: AccionAuditoria,
+    usuarioId: number,
+    cambios: CambiosFuncionario,
+    traza: CambioCampo[],
+  ): Promise<Funcionario> {
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const actualizado = await this.repositorio.actualizar(
+        id,
+        cambios,
+        cliente,
+      );
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_funcionario',
+          entidadId: id,
+          accion,
+          cambios: traza,
+          usuario: usuarioId,
+        },
+        cliente,
+      );
+
+      return actualizado;
+    });
+  }
+
+  private normalizar(datos: DatosFuncionario): DatosFuncionario {
+    const telefono = datos.telefono?.trim();
+    const cargo = datos.cargo?.trim();
+
+    return {
+      ...datos,
+      cedula: datos.cedula.trim(),
+      apellidos: datos.apellidos.trim().toUpperCase(),
+      nombres: datos.nombres.trim().toUpperCase(),
+      telefono: telefono && telefono.length > 0 ? telefono : null,
+      cargo: cargo && cargo.length > 0 ? cargo : null,
+    };
+  }
+
+  private componer(
+    actual: Funcionario,
+    cambios: Partial<DatosFuncionario> & { activo?: boolean },
+  ): CambiosFuncionario & { cedula: string; telefono: string | null } {
+    const propuesto = this.normalizar({
+      cedula: cambios.cedula ?? actual.cedula,
+      apellidos: cambios.apellidos ?? actual.apellidos,
+      nombres: cambios.nombres ?? actual.nombres,
+      telefono:
+        cambios.telefono === undefined ? actual.telefono : cambios.telefono,
+      cargo: cambios.cargo === undefined ? actual.cargo : cambios.cargo,
+      area: cambios.area ?? actual.area,
+      tipoContrato: cambios.tipoContrato ?? actual.tipoContrato,
+      direccion: cambios.direccion ?? actual.direccion,
+    });
+
+    return {
+      ...propuesto,
+      telefono: propuesto.telefono ?? null,
+      activo: cambios.activo ?? actual.activo,
+    };
+  }
+
+  /** La traza nombra columnas y OCULTA el valor de los campos personales. */
+  private trazaDe(
+    actual: Funcionario,
+    propuesto: CambiosFuncionario,
+  ): CambioCampo[] {
+    const antes = this.comoColumnas(actual);
+    const despues = this.comoColumnas(propuesto);
+
+    return this.auditoria.compararCambios(antes, despues).map((cambio) =>
+      CAMPOS_PERSONALES.includes(cambio.campo)
+        ? {
+            campo: cambio.campo,
+            valorAnterior: VALOR_OCULTO,
+            valorNuevo: VALOR_OCULTO,
+          }
+        : cambio,
+    );
+  }
+
+  private comoColumnas(
+    funcionario: Funcionario | CambiosFuncionario,
+  ): Record<string, unknown> {
+    return {
+      func_cedula: funcionario.cedula,
+      func_apellidos: funcionario.apellidos,
+      func_nombres: funcionario.nombres,
+      func_telefono: funcionario.telefono,
+      func_cargo: funcionario.cargo,
+      func_area: funcionario.area,
+      func_tipo_contrato: funcionario.tipoContrato,
+      func_direccion: funcionario.direccion,
+      func_activo: funcionario.activo,
+    };
+  }
+
+  private exigirIdentidadValida(
+    cedula: string,
+    telefono: string | null | undefined,
+  ): void {
+    if (!esCedulaValida(cedula)) {
+      throw new ValidacionError(
+        `La cédula ${cedula} no es válida. Debe tener diez dígitos y su dígito verificador debe corresponder.`,
+        { cedula },
+      );
+    }
+
+    if (telefono && !esTelefonoValido(telefono)) {
+      throw new ValidacionError(
+        'El teléfono debe contener entre siete y trece dígitos.',
+        {},
+      );
+    }
+  }
+
+  private mensajeDeBaja(nombre: string, historicos: number): string {
+    if (historicos === 0) {
+      return `${nombre} salió del maestro y ya no se ofrecerá al armar el cuadro. La ficha se conserva por si reingresa.`;
+    }
+    return `${nombre} salió del maestro y ya no se ofrecerá al armar el cuadro. La ficha no se elimina porque figura en ${historicos} operativo${historicos === 1 ? '' : 's'} anterior${historicos === 1 ? '' : 'es'}.`;
+  }
+}
