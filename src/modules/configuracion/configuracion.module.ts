@@ -18,6 +18,7 @@
  * | `ParametroPoliticaService` | `talento-operativo` (M-12) y las ventanas (M-08) |
  * | `FormulariosService` | `operativos` (M-14) para la definición del formulario |
  * | `CatalogosService` | `operativos` (M-14) para validar punto, tipo e institución |
+ * | `VentanaCargaService` | `cuadro-diario` (M-13) para saber si el cuadro admite cambios |
  */
 
 import { Module } from '@nestjs/common';
@@ -25,12 +26,16 @@ import { Module } from '@nestjs/common';
 import { CatalogosService } from './application/catalogos.service';
 import { FormulariosService } from './application/formularios.service';
 import { ParametroPoliticaService } from './application/parametro-politica.service';
+import { VentanaCargaService } from './application/ventana-carga.service';
 import { CatalogosRepository } from './infrastructure/catalogos.repository';
 import { FormulariosRepository } from './infrastructure/formularios.repository';
 import { ParametroPoliticaRepository } from './infrastructure/parametro-politica.repository';
+import { VentanasRepository } from './infrastructure/ventanas.repository';
 import { AdministracionCatalogosController } from './presentation/administracion-catalogos.controller';
+import { AdministracionVentanasController } from './presentation/administracion-ventanas.controller';
 import { FormulariosController } from './presentation/formularios.controller';
 import { ParametrosController } from './presentation/parametros.controller';
+import { VentanasController } from './presentation/ventanas.controller';
 import { ZonalesController } from './presentation/zonales.controller';
 
 @Module({
@@ -38,7 +43,9 @@ import { ZonalesController } from './presentation/zonales.controller';
     ParametrosController,
     FormulariosController,
     ZonalesController,
+    VentanasController,
     AdministracionCatalogosController,
+    AdministracionVentanasController,
   ],
   providers: [
     ParametroPoliticaService,
@@ -47,7 +54,14 @@ import { ZonalesController } from './presentation/zonales.controller';
     FormulariosRepository,
     CatalogosService,
     CatalogosRepository,
+    VentanaCargaService,
+    VentanasRepository,
   ],
-  exports: [ParametroPoliticaService, FormulariosService, CatalogosService],
+  exports: [
+    ParametroPoliticaService,
+    FormulariosService,
+    CatalogosService,
+    VentanaCargaService,
+  ],
 })
 export class ConfiguracionModule {}
