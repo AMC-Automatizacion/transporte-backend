@@ -28,7 +28,8 @@ yarn-debug.log*
 yarn-error.log*
 
 # Testing
-test/
+# `test/` NO se ignora: contiene las pruebas de integracion, que son codigo fuente.
+# La regla venia del proyecto plantilla, donde esa carpeta guardaba material desechable.
 coverage/
 
 # Migrations

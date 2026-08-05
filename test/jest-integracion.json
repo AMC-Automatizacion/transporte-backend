@@ -1,0 +1,12 @@
+{
+  "//": "Configuracion aparte de la de package.json: estas pruebas EXIGEN base de datos. Mezclarlas con las unitarias haria que 'npm test' fallara cuando el contenedor no esta levantado.",
+  "rootDir": "..",
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "testRegex": ".*\\.integracion-spec\\.ts$",
+  "transform": {
+    "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "setupFiles": ["<rootDir>/test/entorno-integracion.ts"],
+  "testEnvironment": "node",
+  "testTimeout": 30000
+}
