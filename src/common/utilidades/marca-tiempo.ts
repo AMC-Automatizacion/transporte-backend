@@ -64,3 +64,44 @@ export function marcaDeTiempo(
     `T${valor('hour')}:${valor('minute')}:${valor('second')}.${milisegundos}${desfase}`
   );
 }
+
+/**
+ * Hora del día en la zona indicada, en formato `HH:MM`.
+ *
+ * Las ventanas de carga se evalúan SIEMPRE en `America/Guayaquil`, no en la zona del
+ * proceso. Si esto se calculara con la hora local del servidor, los cierres de las
+ * 15H00 ocurrirían a otra hora y nadie lo notaría hasta que un departamento perdiera
+ * su ventana. Es el riesgo RT-03.
+ */
+export function horaEnZona(
+  fecha: Date = new Date(),
+  zonaHoraria: string = appConfig.zonaHoraria,
+): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: zonaHoraria,
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(fecha);
+}
+
+/** Día de la semana ISO en la zona indicada: 1 es lunes y 7 es domingo. */
+export function diaIsoEnZona(
+  fecha: Date = new Date(),
+  zonaHoraria: string = appConfig.zonaHoraria,
+): number {
+  const nombre = new Intl.DateTimeFormat('en-US', {
+    timeZone: zonaHoraria,
+    weekday: 'short',
+  }).format(fecha);
+  const dias: Record<string, number> = {
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+    Sun: 7,
+  };
+  return dias[nombre] ?? 1;
+}

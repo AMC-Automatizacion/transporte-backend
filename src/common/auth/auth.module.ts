@@ -1,0 +1,50 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Identidad y acceso
+ * Archivo: auth.module.ts
+ * Responsabilidad: Publicar la cadena de autorización a los submódulos de negocio.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-05
+ *
+ * Las guardas NO se registran de forma global a propósito. Cada endpoint declara las
+ * que le corresponden con `@UseGuards()`, porque la cadena no es la misma en todos:
+ * una consulta lleva Identidad y Roles, y una escritura lleva además FormularioRol y
+ * VentanaCarga. Registrarlas globalmente obligaría a excluir endpoints uno por uno,
+ * y una exclusión olvidada es un agujero silencioso.
+ *
+ * Orden obligatorio, de docs/IMPLEMENTATION_GUIDE.md §16.1:
+ *   IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard
+ *        401             403             403                423
+ */
+
+import { Global, Module } from '@nestjs/common';
+
+import { RolesGuard } from './guards/roles.guard';
+import { IdentidadGuard } from './guards/identidad.guard';
+import { FormularioRolGuard } from './guards/formulario-rol.guard';
+import { VentanaCargaGuard } from './guards/ventana-carga.guard';
+import { VentanaCargaEvaluador } from './application/ventana-carga.evaluador';
+import { FormularioAutorizacionRepository } from './infrastructure/formulario-autorizacion.repository';
+import { VentanaCargaRepository } from './infrastructure/ventana-carga.repository';
+
+@Global()
+@Module({
+  providers: [
+    IdentidadGuard,
+    RolesGuard,
+    FormularioRolGuard,
+    VentanaCargaGuard,
+    VentanaCargaEvaluador,
+    FormularioAutorizacionRepository,
+    VentanaCargaRepository,
+  ],
+  exports: [
+    IdentidadGuard,
+    RolesGuard,
+    FormularioRolGuard,
+    VentanaCargaGuard,
+    VentanaCargaEvaluador,
+  ],
+})
+export class AuthModule {}

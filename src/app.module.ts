@@ -11,6 +11,7 @@
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { AuthModule } from './common/auth/auth.module';
 import { CommonModule } from './common/common.module';
 import { PrismaModule } from './prisma/prisma.module';
 
@@ -19,7 +20,7 @@ import { PrismaModule } from './prisma/prisma.module';
 //   ConfiguracionModule · TalentoOperativoModule · CuadroDiarioModule
 //   OperativosModule · TransporteModule · DocumentosModule · AuthModule
 @Module({
-  imports: [PrismaModule, CommonModule],
+  imports: [PrismaModule, CommonModule, AuthModule],
   controllers: [AppController],
   providers: [AppService],
 })
