@@ -30,32 +30,76 @@ tomarse de forma explícita, no como efecto colateral de una instalación.
 Las migraciones **no se aplican al arrancar el contenedor**. Son un paso explícito del despliegue:
 un arranque que modifica el esquema puede dejar la base a medias.
 
+## Migraciones
+
+| # | Migración | Contenido |
+|---|---|---|
+| 1 | `esquema_inicial` | 27 tablas, 11 enumerados, 23 índices únicos y 31 claves foráneas |
+| 2 | `agrega_restricciones_verificacion` | **24 restricciones `CHECK`**: las 22 de FASE4-base-datos §7.1 más dos de `t_parametro_politica` |
+| 3 | `agrega_indices_parciales` | **7 índices con predicado**: los 6 del diseño más el único parcial de órdenes vigentes |
+| 4 | `agrega_valor_por_defecto_a_marcas_de_actualizacion` | `DEFAULT now()` en las columnas con `@updatedAt`. Ver más abajo |
+
 ## Elementos que Prisma no expresa
 
-Prisma no soporta restricciones `CHECK` ni índices parciales. Van en **migraciones manuales
-complementarias**, que se incorporan en el módulo M-02:
+Prisma no soporta restricciones `CHECK` ni predicados de índice. Van en migraciones manuales.
 
-| Migración | Contenido |
-|---|---|
-| `esquema_inicial` | Generada por Prisma: 27 tablas, 11 enumerados, 20 restricciones de unicidad |
-| `agrega_restricciones_verificacion` | Las 22 restricciones `CHECK` de FASE4-base-datos §7.1 |
-| `agrega_indices_parciales` | Los 6 índices parciales y el único parcial de órdenes vigentes |
+### Verificación automática
 
-> **Advertencia operativa.** Tras cada `prisma migrate dev` que regenere una tabla, **hay que
-> verificar que esos objetos siguen presentes**: Prisma no los detecta y puede perderlos.
->
-> ```bash
-> docker exec transportedb psql -U postgres -d transportedb -c "\d+ t_operativo"
-> ```
->
-> La restricción `ck_operativo_transporte` **nunca se elimina** para simplificar una migración:
-> es la que hace imposible almacenar un operativo `ASIGNADO` sin conductor.
+```bash
+npm run prisma:verificar
+```
 
-## Registro de las verificaciones
+Comprueba que están las 27 tablas, los 11 enumerados, las 24 restricciones y los 7 índices
+parciales. **Ejecutarlo después de cada migración estructural.** Si algo se perdió, falla con el
+nombre exacto del objeto ausente.
 
-| Fecha | Migración aplicada | `CHECK` presentes | Índices parciales | Verificó |
-|---|---|---|---|---|
-| — | *(pendiente de M-02)* | — | — | — |
+> La restricción `ck_operativo_transporte` **nunca se elimina** para simplificar una migración: es
+> la que hace imposible almacenar un operativo `ASIGNADO` sin conductor.
+
+### Los cuatro índices que NO se declaran en el esquema
+
+`idx_operativo_conductor`, `idx_disponibilidad_func`, `idx_disponibilidad_cond` e
+`idx_funcionario_area` **se retiraron a propósito de `schema.prisma`**.
+
+Se comprobó empíricamente: si se declaran ahí, Prisma no reconoce su predicado `WHERE`, los reporta
+como *«índice eliminado»* en cada comparación, y la siguiente migración **los recrearía completos**,
+destruyendo el predicado sin avisar. Al no declararlos, Prisma los ignora por completo y persisten.
+
+Es la solución al problema que advierte `docs/FASE4-diseno-base-datos.md` §10.7, y deja la deriva de
+índices en cero.
+
+### Deriva residual conocida y benigna
+
+`prisma migrate diff` sigue reportando una diferencia en el valor por defecto de los enumerados:
+
+```
+[*] Altered column `sapo_estado`
+    (default changed from Value(Enum("SOLICITADA")) to DbGenerated("'SOLICITADA'::e_estado_solicitud"))
+```
+
+**No es deriva real.** El valor por defecto en la base es exactamente el que declara el esquema; lo
+que ocurre es que el comparador de Prisma no reconoce la conversión de tipo de PostgreSQL como
+equivalente. La migración que propone es idempotente —`SET DEFAULT 'SOLICITADA'` sobre una columna
+que ya lo tiene— y **nunca toca restricciones ni índices**.
+
+**No hay que corregirla regenerando tablas.** Esa sí sería una pérdida real.
+
+### Por qué existe la cuarta migración
+
+`@updatedAt` de Prisma **no crea un valor por defecto en la base**: el cliente rellena la columna al
+escribir. Pero el diccionario de datos —FASE4-base-datos §6.13— especifica `DEFAULT now()` para
+`oper_actualizado_en` y `func_actualizado_en`.
+
+Sin ese valor por defecto, **cualquier inserción que no pase por Prisma falla** con
+`null value in column "oper_actualizado_en" violates not-null constraint`. Lo detectaron las pruebas
+de restricciones de M-02, que se ejecutan con `psql`.
+
+## Registro de verificaciones
+
+| Fecha | Migración aplicada | Tablas | Enumerados | `CHECK` | Parciales | Verificó |
+|---|---|---|---|---|---|---|
+| 2026-08-05 | `esquema_inicial` … `agrega_indices_parciales` | 27 | 11 | 24 | 7 | Steven Matute |
+| 2026-08-05 | `agrega_valor_por_defecto_a_marcas_de_actualizacion` | 27 | 11 | 24 | 7 | Steven Matute |
 
 ## Datos iniciales
 

@@ -3,16 +3,24 @@
 // Archivo: schema.prisma
 // Responsabilidad: Definir el esquema de datos del Cuadro de Colores Operativo.
 // Desarrollador: Steven Matute
-// Fecha: 2026-08-04
+// Fecha: 2026-08-05
 //
-// Configuracion conforme a docs/IMPLEMENTATION_GUIDE.md seccion 13.1.
+// Fuente: docs/FASE4-diseno-base-datos.md seccion 10, mas la tabla t_parametro_politica
+// de docs/IMPLEMENTATION_GUIDE.md seccion 5.1. Son 27 tablas y 11 enumerados.
+// El modelo esta disenado y aprobado: no se improvisa.
 //
-// Los 27 modelos y los 11 enumerados se incorporan en el modulo M-02, tomados de
-// docs/FASE4-diseno-base-datos.md seccion 10. El modelo esta disenado y aprobado:
-// no se improvisa.
+// Nomenclatura: modelo en PascalCase, campos en camelCase, y siempre @map y @@map hacia
+// el snake_case con prefijo por tabla que usa la institucion.
 //
-// Nomenclatura obligatoria: modelo en PascalCase, campos en camelCase, y siempre
-// @map y @@map hacia el snake_case con prefijo por tabla que usa la institucion.
+// ATENCION: las restricciones CHECK y los indices parciales NO se expresan aqui porque
+// Prisma no los soporta. Viven en las migraciones 0002 y 0003.
+//
+// Cuatro indices que el diseno declara como parciales -idx_operativo_conductor,
+// idx_disponibilidad_func, idx_disponibilidad_cond e idx_funcionario_area- se retiraron
+// deliberadamente de este archivo. Si se declaran aqui, Prisma no reconoce su predicado,
+// los reporta como "indice eliminado" y la siguiente migracion los recrearia COMPLETOS,
+// destruyendo el predicado en silencio. Al no declararlos, Prisma los ignora y persisten.
+// Comprobar con: npm run prisma:verificar. Ver prisma/README.md.
 
 generator client {
   provider = "prisma-client-js"
@@ -21,4 +29,640 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enumerados ───────────────────────────
+
+enum RolDepartamental {
+  DMIP_OPERATIVOS
+  DMIP_INSPECCIONES
+  DMIT_INSTRUCTOR
+  DAF
+  DIRECTOR
+  ADMINISTRADOR
+
+  @@map("e_rol_departamental")
+}
+
+enum EstadoCuadro {
+  BORRADOR
+  EN_TRANSPORTE
+  APROBADO
+  CERRADO
+
+  @@map("e_estado_cuadro")
+}
+
+/// Reemplaza los dos indicadores booleanos del diseno preliminar.
+/// Ver hallazgo HAL-01 de docs/FASE3-analisis-dominio.md.
+enum EstadoTransporte {
+  PENDIENTE
+  ASIGNADO
+  PROPIOS_MEDIOS
+
+  @@map("e_estado_transporte")
+}
+
+enum PoliticaVehiculo {
+  NO_APLICA
+  CONDICIONAL
+  REQUERIDO
+  OBLIGATORIO
+
+  @@map("e_politica_vehiculo")
+}
+
+enum AreaPersonal {
+  GENERAL
+  TECNICO
+  INSTRUCCION
+  OPERATIVOS
+  CCF
+
+  @@map("e_area_personal")
+}
+
+enum TipoContrato {
+  NOMBRAMIENTO
+  OCASIONAL
+
+  @@map("e_tipo_contrato")
+}
+
+enum EstadoDisponibilidad {
+  DISPONIBLE
+  VACACIONES
+  REPOSO_MEDICO
+  CALAMIDAD
+  PERMISO
+  MANTENIMIENTO
+
+  @@map("e_estado_disponibilidad")
+}
+
+enum TipoVentana {
+  SEMANAL
+  DIARIO
+  INTERVALO
+
+  @@map("e_tipo_ventana")
+}
+
+enum AccionAuditoria {
+  CREAR
+  ACTUALIZAR
+  ELIMINAR
+  CERRAR
+  REABRIR
+  EMITIR
+
+  @@map("e_accion_auditoria")
+}
+
+enum EstadoSolicitud {
+  SOLICITADA
+  ATENDIDA
+  RECHAZADA
+  VENCIDA
+
+  @@map("e_estado_solicitud")
+}
+
+/// Tipo del valor de un parametro de politica. Ver IMPLEMENTATION_GUIDE.md seccion 5.1.
+enum TipoParametro {
+  ENTERO
+  DECIMAL
+  TEXTO
+  BOOLEANO
+
+  @@map("e_tipo_parametro")
+}
+
+// ─────────────────── Configuracion institucional ───────────────────
+
+model Formulario {
+  id                Int               @id @default(autoincrement()) @map("form_id")
+  numero            Int               @unique(map: "uq_formulario_numero") @map("form_numero")
+  codigo            String            @unique(map: "uq_formulario_codigo") @map("form_codigo") @db.VarChar(40)
+  nombre            String            @map("form_nombre") @db.VarChar(160)
+  colorFondo        String            @map("form_color_fondo") @db.Char(7)
+  colorAcento       String            @map("form_color_acento") @db.Char(7)
+  colorNombre       String            @map("form_color_nombre") @db.VarChar(40)
+  rolDueno          RolDepartamental  @map("form_rol_dueno")
+  rolCompartido     RolDepartamental? @map("form_rol_compartido")
+  cupoCompartido    Int?              @map("form_cupo_compartido")
+  politicaVehiculo  PoliticaVehiculo  @default(CONDICIONAL) @map("form_politica_vehiculo")
+  condicionanteNoct Boolean           @default(false) @map("form_condicionante_noct")
+  esPatrulla        Boolean           @default(false) @map("form_es_patrulla")
+  orden             Int               @map("form_orden")
+  vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
+  vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date
+  activo            Boolean           @default(true) @map("form_activo")
+  creadoEn          DateTime          @default(now()) @map("form_creado_en") @db.Timestamptz(3)
+
+  prefijos      FormularioPrefijo[]
+  areas         FormularioArea[]
+  puntos        FormularioPunto[]
+  tiposControl  FormularioTipoControl[]
+  instituciones FormularioInstitucion[]
+  operativos    Operativo[]
+
+  @@index([orden], map: "idx_formulario_orden")
+  @@index([rolDueno], map: "idx_formulario_rol_dueno")
+  @@map("t_formulario")
+}
+
+/// Normaliza el arreglo de prefijos del diseno preliminar: el prefijo del identificador
+/// depende del area del personal asignado. El formulario 8 usa IG o IT.
+model FormularioPrefijo {
+  id               Int           @id @default(autoincrement()) @map("fpre_id")
+  formularioId     Int           @map("form_id")
+  prefijo          String        @map("fpre_prefijo") @db.VarChar(12)
+  areaAplica       AreaPersonal? @map("fpre_area_aplica")
+  esPredeterminado Boolean       @default(false) @map("fpre_es_predeterminado")
+
+  formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_prefijo_formulario")
+
+  @@unique([formularioId, areaAplica], map: "uq_formulario_prefijo_area")
+  @@index([formularioId], map: "idx_formulario_prefijo_form")
+  @@map("t_formulario_prefijo")
+}
+
+model FormularioArea {
+  formularioId Int          @map("form_id")
+  area         AreaPersonal @map("farea_area")
+  esCompartida Boolean      @default(false) @map("farea_es_compartida")
+
+  formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_area_formulario")
+
+  @@id([formularioId, area])
+  @@map("t_formulario_area")
+}
+
+model Zonal {
+  id     Int     @id @default(autoincrement()) @map("zona_id")
+  codigo String  @unique(map: "uq_zonal_codigo") @map("zona_codigo") @db.VarChar(30)
+  nombre String  @map("zona_nombre") @db.VarChar(90)
+  /// Marca el ambito distrital, que no es una zonal especifica.
+  esDmq  Boolean @default(false) @map("zona_es_dmq")
+  orden  Int     @map("zona_orden")
+  activo Boolean @default(true) @map("zona_activo")
+
+  puntos     PuntoEncuentro[]
+  operativos OperativoZonal[]
+
+  @@map("t_zonal")
+}
+
+model PuntoEncuentro {
+  id      Int     @id @default(autoincrement()) @map("pcto_id")
+  nombre  String  @map("pcto_nombre") @db.VarChar(200)
+  zonalId Int     @map("zona_id")
+  activo  Boolean @default(true) @map("pcto_activo")
+
+  zonal       Zonal             @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_punto_zonal")
+  formularios FormularioPunto[]
+  operativos  Operativo[]
+
+  @@unique([nombre, zonalId], map: "uq_punto_nombre_zonal")
+  @@index([zonalId], map: "idx_punto_zonal")
+  @@map("t_punto_encuentro")
+}
+
+model TipoControl {
+  id     Int     @id @default(autoincrement()) @map("tico_id")
+  nombre String  @unique(map: "uq_tipo_control_nombre") @map("tico_nombre") @db.VarChar(200)
+  activo Boolean @default(true) @map("tico_activo")
+
+  formularios FormularioTipoControl[]
+  operativos  Operativo[]
+
+  @@map("t_tipo_control")
+}
+
+model Institucion {
+  id     Int     @id @default(autoincrement()) @map("inst_id")
+  sigla  String  @unique(map: "uq_institucion_sigla") @map("inst_sigla") @db.VarChar(40)
+  nombre String  @map("inst_nombre") @db.VarChar(200)
+  activo Boolean @default(true) @map("inst_activo")
+
+  formularios FormularioInstitucion[]
+  operativos  OperativoInstitucion[]
+
+  @@map("t_institucion")
+}
+
+/// PENDIENTE PV-01: la matriz de correspondencia zonal ↔ punto de encuentro por
+/// formulario no esta en el Excel aprobado. La estructura existe; la carga queda
+/// pendiente de entrega del Product Owner.
+model FormularioPunto {
+  formularioId Int @map("form_id")
+  puntoId      Int @map("pcto_id")
+
+  formulario Formulario     @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_form_punto_form")
+  punto      PuntoEncuentro @relation(fields: [puntoId], references: [id], onDelete: Cascade, map: "fk_form_punto_punto")
+
+  @@id([formularioId, puntoId])
+  @@index([formularioId], map: "idx_formulario_punto_form")
+  @@map("t_formulario_punto")
+}
+
+model FormularioTipoControl {
+  formularioId Int @map("form_id")
+  tipoId       Int @map("tico_id")
+
+  formulario Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_form_tico_form")
+  tipo       TipoControl @relation(fields: [tipoId], references: [id], onDelete: Cascade, map: "fk_form_tico_tico")
+
+  @@id([formularioId, tipoId])
+  @@map("t_formulario_tipo_control")
+}
+
+model FormularioInstitucion {
+  formularioId  Int @map("form_id")
+  institucionId Int @map("inst_id")
+
+  formulario  Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_form_inst_form")
+  institucion Institucion @relation(fields: [institucionId], references: [id], onDelete: Cascade, map: "fk_form_inst_inst")
+
+  @@id([formularioId, institucionId])
+  @@map("t_formulario_institucion")
+}
+
+model VentanaCarga {
+  id            Int              @id @default(autoincrement()) @map("vcar_id")
+  rol           RolDepartamental @unique(map: "uq_ventana_rol") @map("vcar_rol")
+  tipo          TipoVentana      @map("vcar_tipo")
+  diaApertura   Int?             @map("vcar_dia_apertura") @db.SmallInt
+  horaApertura  String?          @map("vcar_hora_apertura") @db.VarChar(5)
+  diaCierre     Int?             @map("vcar_dia_cierre") @db.SmallInt
+  horaCierre    String?          @map("vcar_hora_cierre") @db.VarChar(5)
+  /// Las ventanas se evaluan SIEMPRE en esta zona horaria, no en la del servidor.
+  zonaHoraria   String           @default("America/Guayaquil") @map("vcar_zona_horaria") @db.VarChar(60)
+  mensajeCierre String           @map("vcar_mensaje_cierre") @db.VarChar(400)
+  activo        Boolean          @default(true) @map("vcar_activo")
+
+  @@map("t_ventana_carga")
+}
+
+/// Umbrales de politica institucional. Las policies LEEN estos valores; nunca una
+/// constante literal. Ver docs/IMPLEMENTATION_GUIDE.md seccion 5.
+model ParametroPolitica {
+  id            Int           @id @default(autoincrement()) @map("para_id")
+  clave         String        @unique(map: "uq_parametro_clave") @map("para_clave") @db.VarChar(60)
+  valor         String        @map("para_valor") @db.VarChar(120)
+  tipo          TipoParametro @map("para_tipo")
+  descripcion   String        @map("para_descripcion") @db.VarChar(300)
+  unidad        String?       @map("para_unidad") @db.VarChar(30)
+  minimo        String?       @map("para_minimo") @db.VarChar(120)
+  maximo        String?       @map("para_maximo") @db.VarChar(120)
+  modificadoPor Int?          @map("para_modificado_por")
+  modificadoEn  DateTime      @default(now()) @updatedAt @map("para_modificado_en") @db.Timestamptz(3)
+
+  @@map("t_parametro_politica")
+}
+
+// ───────────────────────── Talento operativo ─────────────────────────
+
+model Funcionario {
+  id            Int              @id @default(autoincrement()) @map("func_id")
+  cedula        String           @unique(map: "uq_funcionario_cedula") @map("func_cedula") @db.VarChar(13)
+  apellidos     String           @map("func_apellidos") @db.VarChar(90)
+  nombres       String           @map("func_nombres") @db.VarChar(90)
+  /// RN-34: unico origen del telefono. No se digita en el formulario de operativo.
+  telefono      String?          @map("func_telefono") @db.VarChar(20)
+  cargo         String?          @map("func_cargo") @db.VarChar(90)
+  /// Determina en que formularios puede participar.
+  area          AreaPersonal     @map("func_area")
+  /// RN-26 y RN-27: determina la jornada admisible.
+  tipoContrato  TipoContrato     @map("func_tipo_contrato")
+  direccion     RolDepartamental @map("func_direccion")
+  /// Baja logica. La rotacion del personal es mensual.
+  activo        Boolean          @default(true) @map("func_activo")
+  creadoEn      DateTime         @default(now()) @map("func_creado_en") @db.Timestamptz(3)
+  actualizadoEn DateTime         @default(now()) @updatedAt @map("func_actualizado_en") @db.Timestamptz(3)
+
+  asignaciones     AsignacionPersonal[]
+  disponibilidades Disponibilidad[]
+  historial        HistorialJornada[]
+  ordenes          OrdenServicio[]
+
+  @@index([tipoContrato], map: "idx_funcionario_contrato")
+  @@map("t_funcionario")
+}
+
+model Conductor {
+  id                 Int     @id @default(autoincrement()) @map("cond_id")
+  cedula             String  @unique(map: "uq_conductor_cedula") @map("cond_cedula") @db.VarChar(13)
+  nombreCompleto     String  @map("cond_nombre_completo") @db.VarChar(160)
+  telefono           String? @map("cond_telefono") @db.VarChar(20)
+  licenciaTipo       String? @map("cond_licencia_tipo") @db.VarChar(10)
+  vehiculoHabitualId Int?    @map("vehi_id")
+  activo             Boolean @default(true) @map("cond_activo")
+
+  vehiculoHabitual Vehiculo?        @relation(fields: [vehiculoHabitualId], references: [id], onDelete: SetNull, map: "fk_conductor_vehiculo")
+  operativos       Operativo[]
+  disponibilidades Disponibilidad[]
+
+  @@index([vehiculoHabitualId], map: "idx_conductor_vehiculo")
+  @@map("t_conductor")
+}
+
+model Vehiculo {
+  id          Int     @id @default(autoincrement()) @map("vehi_id")
+  placa       String  @unique(map: "uq_vehiculo_placa") @map("vehi_placa") @db.VarChar(10)
+  descripcion String? @map("vehi_descripcion") @db.VarChar(160)
+  activo      Boolean @default(true) @map("vehi_activo")
+
+  conductores      Conductor[]
+  operativos       Operativo[]
+  disponibilidades Disponibilidad[]
+
+  @@map("t_vehiculo")
+}
+
+/// RN-30 y RN-45: las ausencias excluyen a la persona, al conductor o al vehiculo.
+/// Las tres referencias son mutuamente excluyentes: exactamente una debe estar
+/// informada. Se protege con ck_disponibilidad_sujeto en la migracion 0002.
+model Disponibilidad {
+  id            Int                  @id @default(autoincrement()) @map("disp_id")
+  funcionarioId Int?                 @map("func_id")
+  conductorId   Int?                 @map("cond_id")
+  vehiculoId    Int?                 @map("vehi_id")
+  estado        EstadoDisponibilidad @map("disp_estado")
+  desde         DateTime             @map("disp_desde") @db.Date
+  hasta         DateTime             @map("disp_hasta") @db.Date
+  motivo        String?              @map("disp_motivo") @db.VarChar(220)
+  registradoPor Int                  @map("disp_registrado_por")
+  creadoEn      DateTime             @default(now()) @map("disp_creado_en") @db.Timestamptz(3)
+
+  funcionario Funcionario? @relation(fields: [funcionarioId], references: [id], onDelete: Cascade, map: "fk_disponibilidad_funcionario")
+  conductor   Conductor?   @relation(fields: [conductorId], references: [id], onDelete: Cascade, map: "fk_disponibilidad_conductor")
+  vehiculo    Vehiculo?    @relation(fields: [vehiculoId], references: [id], onDelete: Cascade, map: "fk_disponibilidad_vehiculo")
+
+  @@index([vehiculoId, desde, hasta], map: "idx_disponibilidad_vehi")
+  @@map("t_disponibilidad")
+}
+
+/// Proyeccion persistida que alimenta las politicas de descanso.
+/// Se actualiza con el evento CuadroCerrado, no en cada escritura.
+model HistorialJornada {
+  id            Int      @id @default(autoincrement()) @map("hist_id")
+  funcionarioId Int      @map("func_id")
+  fecha         DateTime @map("hist_fecha") @db.Date
+  /// RN-24: bloquea patrulla al dia siguiente.
+  fuePatrulla   Boolean  @default(false) @map("hist_fue_patrulla")
+  /// RN-25: suma al tope de salidas pesadas.
+  fueNocturna   Boolean  @default(false) @map("hist_fue_nocturna")
+  /// RN-25: suma al tope de salidas pesadas.
+  fueFinSemana  Boolean  @default(false) @map("hist_fue_fin_semana")
+  /// RN-36: control de jornada maxima.
+  horasJornada  Decimal  @default(0) @map("hist_horas_jornada") @db.Decimal(4, 1)
+  operativos    Int      @default(0) @map("hist_operativos") @db.SmallInt
+  consolidadoEn DateTime @default(now()) @map("hist_consolidado_en") @db.Timestamptz(3)
+
+  funcionario Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Cascade, map: "fk_historial_funcionario")
+
+  @@unique([funcionarioId, fecha], map: "uq_historial_func_fecha")
+  @@index([funcionarioId, fecha(sort: Desc)], map: "idx_historial_func_fecha")
+  @@map("t_historial_jornada")
+}
+
+// ─────────────────────── Planificacion operativa ───────────────────────
+
+model CuadroDiario {
+  id           Int          @id @default(autoincrement()) @map("cuad_id")
+  /// RN-05: un solo cuadro por fecha.
+  fecha        DateTime     @unique(map: "uq_cuadro_fecha") @map("cuad_fecha") @db.Date
+  ordenTrabajo String       @unique(map: "uq_cuadro_orden") @map("cuad_orden_trabajo") @db.VarChar(40)
+  /// RN-06: semana ISO 8601, derivada. Nunca se asigna desde el cliente.
+  nroSemana    Int          @map("cuad_nro_semana") @db.SmallInt
+  anioSemana   Int          @map("cuad_anio_semana") @db.SmallInt
+  estado       EstadoCuadro @default(BORRADOR) @map("cuad_estado")
+  cerradoPor   Int?         @map("cuad_cerrado_por")
+  cerradoEn    DateTime?    @map("cuad_cerrado_en") @db.Timestamptz(3)
+  reaperturas  Int          @default(0) @map("cuad_reaperturas") @db.SmallInt
+  creadoEn     DateTime     @default(now()) @map("cuad_creado_en") @db.Timestamptz(3)
+
+  operativos Operativo[]
+  capacidad  CapacidadFlota?
+
+  @@index([fecha(sort: Desc), estado], map: "idx_cuadro_fecha_estado")
+  @@map("t_cuadro_diario")
+}
+
+model Operativo {
+  id            Int    @id @default(autoincrement()) @map("oper_id")
+  cuadroId      Int    @map("cuad_id")
+  formularioId  Int    @map("form_id")
+  /// RN-09: codigo generado, nunca digitado.
+  identificador String @map("oper_identificador") @db.VarChar(50)
+  /// RN-12: reinicia cada dia, por formulario.
+  secuencial    Int    @map("oper_secuencial")
+
+  /// RN-07: formato HH:MM, solo :00 o :30.
+  horaInicio      String  @map("oper_hora_inicio") @db.VarChar(5)
+  horaFin         String  @map("oper_hora_fin") @db.VarChar(5)
+  /// Derivado: intersecta la franja nocturna.
+  esNocturno      Boolean @default(false) @map("oper_es_nocturno")
+  /// Derivado: la hora de fin es menor que la de inicio.
+  cruzaMedianoche Boolean @default(false) @map("oper_cruza_medianoche")
+  /// Derivado: contempla el cruce de medianoche.
+  duracionHoras   Decimal @map("oper_duracion_horas") @db.Decimal(4, 1)
+
+  puntoEncuentroId Int?    @map("pcto_id")
+  /// RN-20: punto capturado como adicional.
+  puntoLibre       String? @map("oper_punto_libre") @db.VarChar(220)
+  tipoControlId    Int?    @map("tico_id")
+  /// RN-20: tipo capturado como adicional.
+  tipoLibre        String? @map("oper_tipo_libre") @db.VarChar(220)
+
+  /// Asignacion logistica. Escritura EXCLUSIVA del rol DAF.
+  /// RN-40: conductor y vehiculo nacen nulos.
+  estadoTransporte EstadoTransporte @default(PENDIENTE) @map("oper_estado_transporte")
+  conductorId      Int?             @map("cond_id")
+  vehiculoId       Int?             @map("vehi_id")
+  asignadoEn       DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
+
+  observaciones String? @map("oper_observaciones") @db.Text
+  /// Derivado: permite filtrar sin abrir el documento JSON.
+  alertaActiva  Boolean @default(true) @map("oper_alerta_activa")
+  alertas       Json?   @map("oper_alertas") @db.JsonB
+
+  creadoPorRol     RolDepartamental @map("oper_creado_por_rol")
+  creadoPor        Int              @map("oper_creado_por")
+  modificadoPorRol RolDepartamental @map("oper_modificado_por_rol")
+  modificadoPor    Int              @map("oper_modificado_por")
+  /// Bloqueo optimista.
+  version          Int              @default(1) @map("oper_version")
+  creadoEn         DateTime         @default(now()) @map("oper_creado_en") @db.Timestamptz(3)
+  actualizadoEn    DateTime         @default(now()) @updatedAt @map("oper_actualizado_en") @db.Timestamptz(3)
+
+  cuadro         CuadroDiario    @relation(fields: [cuadroId], references: [id], onDelete: Cascade, map: "fk_operativo_cuadro")
+  formulario     Formulario      @relation(fields: [formularioId], references: [id], onDelete: Restrict, map: "fk_operativo_formulario")
+  puntoEncuentro PuntoEncuentro? @relation(fields: [puntoEncuentroId], references: [id], onDelete: Restrict, map: "fk_operativo_punto")
+  tipoControl    TipoControl?    @relation(fields: [tipoControlId], references: [id], onDelete: Restrict, map: "fk_operativo_tipo")
+  conductor      Conductor?      @relation(fields: [conductorId], references: [id], onDelete: Restrict, map: "fk_operativo_conductor")
+  vehiculo       Vehiculo?       @relation(fields: [vehiculoId], references: [id], onDelete: Restrict, map: "fk_operativo_vehiculo")
+
+  zonales       OperativoZonal[]
+  personal      AsignacionPersonal[]
+  instituciones OperativoInstitucion[]
+  ordenes       OrdenServicio[]
+  solicitudes   SolicitudApoyo[]
+  auditoria     Auditoria[]
+
+  @@unique([cuadroId, identificador], map: "uq_operativo_cuad_ident")
+  @@unique([cuadroId, formularioId, secuencial], map: "uq_operativo_cuad_form_sec")
+  @@index([cuadroId, formularioId, secuencial], map: "idx_operativo_cuad_form")
+  @@index([cuadroId, estadoTransporte], map: "idx_operativo_transporte")
+  @@index([creadoPorRol, cuadroId], map: "idx_operativo_creador")
+  @@index([puntoEncuentroId], map: "idx_operativo_punto")
+  @@map("t_operativo")
+}
+
+model AsignacionPersonal {
+  id             Int              @id @default(autoincrement()) @map("aper_id")
+  operativoId    Int              @map("oper_id")
+  funcionarioId  Int              @map("func_id")
+  /// PER-06: distingue al rol dueno del rol compartido en el formulario 6.
+  asignadoPorRol RolDepartamental @map("aper_asignado_por_rol")
+  esResponsable  Boolean          @default(false) @map("aper_es_responsable")
+  creadoEn       DateTime         @default(now()) @map("aper_creado_en") @db.Timestamptz(3)
+
+  operativo   Operativo   @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_asignacion_operativo")
+  funcionario Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_asignacion_funcionario")
+
+  /// INV-10: una persona no figura dos veces en el mismo operativo.
+  @@unique([operativoId, funcionarioId], map: "uq_asignacion_oper_func")
+  @@index([funcionarioId], map: "idx_asignacion_funcionario")
+  @@index([operativoId], map: "idx_asignacion_operativo")
+  @@map("t_asignacion_personal")
+}
+
+model OperativoZonal {
+  operativoId Int @map("oper_id")
+  zonalId     Int @map("zona_id")
+  /// RN-19: orden cuando la jornada se reparte entre zonales.
+  orden       Int @default(1) @map("ozon_orden") @db.SmallInt
+
+  operativo Operativo @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_oper_zonal_operativo")
+  zonal     Zonal     @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_oper_zonal_zonal")
+
+  @@id([operativoId, zonalId])
+  @@index([zonalId], map: "idx_operativo_zonal_zona")
+  @@map("t_operativo_zonal")
+}
+
+model OperativoInstitucion {
+  operativoId   Int @map("oper_id")
+  institucionId Int @map("inst_id")
+
+  operativo   Operativo   @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_oper_inst_operativo")
+  institucion Institucion @relation(fields: [institucionId], references: [id], onDelete: Restrict, map: "fk_oper_inst_institucion")
+
+  @@id([operativoId, institucionId])
+  @@map("t_operativo_institucion")
+}
+
+/// PENDIENTE PV-12: se registra y se notifica; el flujo de aceptacion o rechazo
+/// no esta definido por el negocio.
+model SolicitudApoyo {
+  id             Int              @id @default(autoincrement()) @map("sapo_id")
+  operativoId    Int              @map("oper_id")
+  rolSolicitante RolDepartamental @map("sapo_rol_solicitante")
+  rolRequerido   RolDepartamental @map("sapo_rol_requerido")
+  areaRequerida  AreaPersonal?    @map("sapo_area_requerida")
+  cantidad       Int              @default(1) @map("sapo_cantidad") @db.SmallInt
+  estado         EstadoSolicitud  @default(SOLICITADA) @map("sapo_estado")
+  observacion    String?          @map("sapo_observacion") @db.VarChar(400)
+  creadoEn       DateTime         @default(now()) @map("sapo_creado_en") @db.Timestamptz(3)
+
+  operativo Operativo @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_solicitud_operativo")
+
+  @@index([rolRequerido, estado], map: "idx_solicitud_requerido")
+  @@map("t_solicitud_apoyo")
+}
+
+// ─────────────────────────── Logistica ───────────────────────────
+
+/// RN-46: el sistema advierte cuando la demanda supera la capacidad, sin bloquear.
+model CapacidadFlota {
+  id                 Int      @id @default(autoincrement()) @map("capa_id")
+  cuadroId           Int      @unique(map: "uq_capacidad_cuadro") @map("cuad_id")
+  fecha              DateTime @unique(map: "uq_capacidad_fecha") @map("capa_fecha") @db.Date
+  vehiculosHabiles   Int      @map("capa_vehiculos_habiles") @db.SmallInt
+  conductoresHabiles Int      @map("capa_conductores_habiles") @db.SmallInt
+  observacion        String?  @map("capa_observacion") @db.VarChar(300)
+  declaradoPor       Int      @map("capa_declarado_por")
+  declaradoEn        DateTime @default(now()) @map("capa_declarado_en") @db.Timestamptz(3)
+
+  cuadro CuadroDiario @relation(fields: [cuadroId], references: [id], onDelete: Cascade, map: "fk_capacidad_cuadro")
+
+  @@map("t_capacidad_flota")
+}
+
+// ─────────────────── Entregables y trazabilidad ───────────────────
+
+model OrdenServicio {
+  id            Int      @id @default(autoincrement()) @map("oser_id")
+  operativoId   Int      @map("oper_id")
+  funcionarioId Int      @map("func_id")
+  codigo        String   @unique(map: "uq_orden_codigo") @map("oser_codigo") @db.VarChar(50)
+  /// INV-24: contenido congelado en la emision. SOLO horario, funcionario, conductor
+  /// y placa. El objeto se construye cerrado: la fuga es estructuralmente imposible.
+  datoAislado   Json     @map("oser_dato_aislado") @db.JsonB
+  emitidaPor    Int      @map("oser_emitida_por")
+  emitidaEn     DateTime @default(now()) @map("oser_emitida_en") @db.Timestamptz(3)
+  /// INV-25: una orden emitida es inmutable. La correccion genera una reemision.
+  vigente       Boolean  @default(true) @map("oser_vigente")
+  rutaPdf       String?  @map("oser_ruta_pdf") @db.VarChar(300)
+
+  operativo   Operativo   @relation(fields: [operativoId], references: [id], onDelete: Restrict, map: "fk_orden_operativo")
+  funcionario Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_orden_funcionario")
+
+  @@index([funcionarioId, emitidaEn(sort: Desc)], map: "idx_orden_funcionario")
+  @@index([operativoId], map: "idx_orden_operativo")
+  @@map("t_orden_servicio")
+}
+
+/// La traza sobrevive al registro auditado: es la unica relacion con SET NULL.
+/// Si al eliminar un operativo se borrara su traza, desapareceria justamente la
+/// evidencia de que existio y de quien lo elimino.
+model Auditoria {
+  id            BigInt           @id @default(autoincrement()) @map("audi_id")
+  operativoId   Int?             @map("oper_id")
+  entidad       String           @map("audi_entidad") @db.VarChar(60)
+  entidadId     Int              @map("audi_entidad_id")
+  accion        AccionAuditoria  @map("audi_accion")
+  campo         String?          @map("audi_campo") @db.VarChar(60)
+  valorAnterior String?          @map("audi_valor_anterior") @db.Text
+  valorNuevo    String?          @map("audi_valor_nuevo") @db.Text
+  usuario       Int              @map("audi_usuario")
+  rol           RolDepartamental @map("audi_rol")
+  correlacion   String?          @map("audi_correlacion") @db.VarChar(60)
+  momento       DateTime         @default(now()) @map("audi_momento") @db.Timestamptz(3)
+
+  operativo Operativo? @relation(fields: [operativoId], references: [id], onDelete: SetNull, map: "fk_auditoria_operativo")
+
+  @@index([operativoId, momento(sort: Desc)], map: "idx_auditoria_operativo")
+  @@index([entidad, entidadId], map: "idx_auditoria_entidad")
+  @@index([momento(sort: Desc)], map: "idx_auditoria_momento")
+  @@map("t_auditoria")
+}
+
+/// Provisional en su alcance: mantiene la identidad mientras el microservicio de
+/// Active Directory no este disponible. La columna de correspondencia ya existe
+/// para que la integracion no requiera migracion.
+model Usuario {
+  id              Int              @id @default(autoincrement()) @map("usua_id")
+  correo          String           @unique(map: "uq_usuario_correo") @map("usua_correo") @db.VarChar(160)
+  nombre          String           @map("usua_nombre") @db.VarChar(160)
+  rol             RolDepartamental @map("usua_rol")
+  identificadorAd String?          @map("usua_identificador_ad") @db.VarChar(120)
+  activo          Boolean          @default(true) @map("usua_activo")
+  creadoEn        DateTime         @default(now()) @map("usua_creado_en") @db.Timestamptz(3)
+
+  @@index([rol, activo], map: "idx_usuario_rol")
+  @@map("t_usuario")
 }
