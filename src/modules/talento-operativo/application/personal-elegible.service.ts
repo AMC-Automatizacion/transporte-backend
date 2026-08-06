@@ -29,6 +29,7 @@ import type { AreaPersonal } from '@prisma/client';
 import { FormulariosService } from '../../configuracion/application/formularios.service';
 import type { DatosParaSeleccion } from '../infrastructure/funcionarios.repository';
 import { DisponibilidadService } from './disponibilidad.service';
+import { ElegibilidadService } from './elegibilidad.service';
 import { FuncionariosService } from './funcionarios.service';
 
 /** Persona que puede recibir la asignación, con lo mínimo para elegirla. */
@@ -45,6 +46,15 @@ export interface ConsultaElegibles {
   /** Jornada del operativo. Se admite un rango para la planificación de varios días. */
   desde: Date;
   hasta: Date;
+  /**
+   * Horario del operativo. **Opcional.**
+   *
+   * Sin él la lista solo puede filtrar por área y ausencia, que es lo que M-10 hacía.
+   * Con él se aplican las seis reglas de descanso: sin horario no se puede saber si el
+   * turno es nocturno, si se solapa con otro ni cuántas horas sumaría.
+   */
+  horaInicio?: string;
+  horaFin?: string;
 }
 
 @Injectable()
@@ -53,6 +63,7 @@ export class PersonalElegibleService {
     private readonly formularios: FormulariosService,
     private readonly funcionarios: FuncionariosService,
     private readonly disponibilidad: DisponibilidadService,
+    private readonly elegibilidad: ElegibilidadService,
   ) {}
 
   /**
@@ -81,8 +92,28 @@ export class PersonalElegibleService {
       consulta.hasta,
     );
 
-    return candidatos
-      .filter((candidato) => !ausentes.has(candidato.id))
+    const disponibles = candidatos.filter(
+      (candidato) => !ausentes.has(candidato.id),
+    );
+
+    if (!consulta.horaInicio || !consulta.horaFin) {
+      return disponibles.map(aPersonaElegible);
+    }
+
+    // Con el horario ya se pueden aplicar las seis reglas de descanso (M-12). El
+    // filtrado en lote evita una consulta por candidato.
+    const elegibles = await this.elegibilidad.filtrarElegibles(
+      disponibles.map((candidato) => candidato.id),
+      {
+        fecha: consulta.desde,
+        horaInicio: consulta.horaInicio,
+        horaFin: consulta.horaFin,
+        esPatrulla: formulario.esPatrulla,
+      },
+    );
+
+    return disponibles
+      .filter((candidato) => elegibles.has(candidato.id))
       .map(aPersonaElegible);
   }
 }

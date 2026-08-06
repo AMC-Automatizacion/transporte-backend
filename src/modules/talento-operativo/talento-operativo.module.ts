@@ -27,10 +27,12 @@ import { Module } from '@nestjs/common';
 
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { DisponibilidadService } from './application/disponibilidad.service';
+import { ElegibilidadService } from './application/elegibilidad.service';
 import { FuncionariosService } from './application/funcionarios.service';
 import { HistorialJornadaService } from './application/historial-jornada.service';
 import { PersonalElegibleService } from './application/personal-elegible.service';
 import { DisponibilidadRepository } from './infrastructure/disponibilidad.repository';
+import { ElegibilidadRepository } from './infrastructure/elegibilidad.repository';
 import { FuncionariosRepository } from './infrastructure/funcionarios.repository';
 import { HistorialJornadaRepository } from './infrastructure/historial-jornada.repository';
 import { AdministracionPersonalController } from './presentation/administracion-personal.controller';
@@ -52,12 +54,15 @@ import { PersonalController } from './presentation/personal.controller';
     PersonalElegibleService,
     HistorialJornadaService,
     HistorialJornadaRepository,
+    ElegibilidadService,
+    ElegibilidadRepository,
   ],
   exports: [
     FuncionariosService,
     DisponibilidadService,
     PersonalElegibleService,
     HistorialJornadaService,
+    ElegibilidadService,
   ],
 })
 export class TalentoOperativoModule {}

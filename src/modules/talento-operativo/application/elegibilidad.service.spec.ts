@@ -1,0 +1,382 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Políticas de descanso
+ * Archivo: elegibilidad.service.spec.ts
+ * Responsabilidad: Verificar la resolución de umbrales, el contexto y el trabajo por lote.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-06
+ */
+
+import { TipoContrato, type Funcionario } from '@prisma/client';
+
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
+import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
+import type { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
+import type {
+  AsignacionDelDia,
+  ElegibilidadRepository,
+} from '../infrastructure/elegibilidad.repository';
+import { ElegibilidadService } from './elegibilidad.service';
+
+const dia = (texto: string): Date => new Date(`${texto}T00:00:00.000Z`);
+const MIERCOLES = dia('2026-08-05');
+
+const PARAMETROS: Record<string, string> = {
+  DIAS_DESCANSO_PATRULLA: '1',
+  TOPE_SALIDAS_PESADAS: '3',
+  JORNADA_MAXIMA_HORAS: '12',
+  FRANJA_NOCTURNA_INICIO: '20:00',
+  FRANJA_NOCTURNA_FIN: '05:00',
+  PERIODO_COMPUTO_SALIDAS: 'MENSUAL',
+};
+
+const funcionario = (
+  id: number,
+  parcial: Partial<Funcionario> = {},
+): Funcionario =>
+  ({
+    id,
+    cedula: `171003406${id}`,
+    apellidos: 'BENAVIDES',
+    nombres: 'FERNANDO',
+    telefono: '98 514 4231',
+    cargo: 'Inspector',
+    area: 'GENERAL',
+    tipoContrato: TipoContrato.OCASIONAL,
+    direccion: 'DMIP_INSPECCIONES',
+    activo: true,
+    creadoEn: new Date(),
+    actualizadoEn: new Date(),
+    ...parcial,
+  }) as unknown as Funcionario;
+
+const armar = (
+  opciones: {
+    parametros?: Record<string, string>;
+    personas?: Funcionario[];
+    ausencias?: Map<number, { estado: string; hasta: Date }>;
+    asignaciones?: AsignacionDelDia[];
+    patrullas?: Map<number, Date>;
+    salidas?: Map<number, number>;
+    conductor?: { id: number; nombreCompleto: string } | null;
+    ultimaPatrullaConductor?: Date | null;
+  } = {},
+) => {
+  const valores = { ...PARAMETROS, ...(opciones.parametros ?? {}) };
+
+  const salidasPesadasEnPeriodo = jest
+    .fn()
+    .mockResolvedValue(opciones.salidas ?? new Map());
+
+  // Las funciones simuladas que se pasan a expect() se conservan aparte del objeto:
+  // tomarlas como `repositorio.metodo` las desligaría de él.
+  const buscarFuncionarios = jest
+    .fn()
+    .mockResolvedValue(opciones.personas ?? [funcionario(1)]);
+  const ausenciasEnFecha = jest
+    .fn()
+    .mockResolvedValue(opciones.ausencias ?? new Map());
+  const asignacionesDelDia = jest
+    .fn()
+    .mockResolvedValue(opciones.asignaciones ?? []);
+  const ultimasPatrullas = jest
+    .fn()
+    .mockResolvedValue(opciones.patrullas ?? new Map());
+
+  const repositorio = {
+    buscarFuncionarios,
+    ausenciasEnFecha,
+    asignacionesDelDia,
+    ultimasPatrullas,
+    salidasPesadasEnPeriodo,
+    buscarConductor: jest
+      .fn()
+      .mockResolvedValue(
+        opciones.conductor === undefined
+          ? { id: 1, nombreCompleto: 'VIVANCO JORGE' }
+          : opciones.conductor,
+      ),
+    ausenciaDeConductor: jest.fn().mockResolvedValue(null),
+    ultimaPatrullaDeConductor: jest
+      .fn()
+      .mockResolvedValue(opciones.ultimaPatrullaConductor ?? null),
+  } as unknown as ElegibilidadRepository;
+
+  const parametros = {
+    obtenerEntero: jest
+      .fn()
+      .mockImplementation((clave: string) =>
+        Promise.resolve(Number(valores[clave])),
+      ),
+    obtenerDecimal: jest
+      .fn()
+      .mockImplementation((clave: string) =>
+        Promise.resolve(Number(valores[clave])),
+      ),
+    obtenerTexto: jest
+      .fn()
+      .mockImplementation((clave: string) => Promise.resolve(valores[clave])),
+  } as unknown as ParametroPoliticaService;
+
+  return {
+    servicio: new ElegibilidadService(repositorio, parametros),
+    buscarFuncionarios,
+    ausenciasEnFecha,
+    asignacionesDelDia,
+    ultimasPatrullas,
+    salidasPesadasEnPeriodo,
+  };
+};
+
+const CONTEXTO = {
+  fecha: MIERCOLES,
+  horaInicio: '08:00',
+  horaFin: '16:00',
+  esPatrulla: false,
+};
+
+describe('ElegibilidadService · veredicto', () => {
+  it('devuelve elegible cuando no hay antecedentes', async () => {
+    const { servicio } = armar();
+
+    expect(await servicio.verificar(1, CONTEXTO)).toEqual({ elegible: true });
+  });
+
+  it('un identificador que no está en el maestro produce 404, no «no elegible»', async () => {
+    // Confundir un dato equivocado con una regla incumplida ocultaría el error real.
+    const { servicio } = armar({ personas: [] });
+
+    await expect(servicio.verificar(99, CONTEXTO)).rejects.toBeInstanceOf(
+      RecursoNoEncontradoError,
+    );
+  });
+
+  it('DERIVA `esNocturno` de la franja configurada, no lo recibe de quien pregunta', async () => {
+    const { servicio } = armar({
+      personas: [funcionario(1, { tipoContrato: TipoContrato.NOMBRAMIENTO })],
+    });
+
+    // 21H00 a 23H00 cae dentro de 20H00–05H00: nocturno.
+    const nocturno = await servicio.verificar(1, {
+      ...CONTEXTO,
+      horaInicio: '21:00',
+      horaFin: '23:00',
+    });
+    expect(nocturno.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+
+    // El mismo nombramiento en horario diurno sí puede.
+    expect((await servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
+  });
+
+  it('si la franja se mueve, el mismo horario deja de ser nocturno', async () => {
+    const { servicio } = armar({
+      personas: [funcionario(1, { tipoContrato: TipoContrato.NOMBRAMIENTO })],
+      parametros: { FRANJA_NOCTURNA_INICIO: '23:00' },
+    });
+
+    const veredicto = await servicio.verificar(1, {
+      ...CONTEXTO,
+      horaInicio: '21:00',
+      horaFin: '22:30',
+    });
+
+    expect(veredicto.elegible).toBe(true);
+  });
+
+  it('DERIVA el fin de semana de la fecha', async () => {
+    const { servicio } = armar({
+      personas: [funcionario(1, { tipoContrato: TipoContrato.NOMBRAMIENTO })],
+    });
+
+    const veredicto = await servicio.verificar(1, {
+      ...CONTEXTO,
+      fecha: dia('2026-08-08'),
+    });
+
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.motivo).toContain('fin de semana');
+  });
+
+  it('caso 10 del plan · el umbral sale del parámetro en cada verificación', async () => {
+    // Cuatro horas ya asignadas más las ocho del nuevo operativo son doce: justo el
+    // umbral vigente, y por encima del de ocho.
+    const asignaciones: AsignacionDelDia[] = [
+      {
+        funcionarioId: 1,
+        operativoId: 10,
+        identificador: 'OCF-001',
+        horaInicio: '00:00',
+        horaFin: '04:00',
+        horas: 4,
+      },
+    ];
+
+    const conDoce = armar({ asignaciones });
+    expect((await conDoce.servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
+
+    const conOcho = armar({
+      asignaciones,
+      parametros: { JORNADA_MAXIMA_HORAS: '8' },
+    });
+    expect((await conOcho.servicio.verificar(1, CONTEXTO)).codigo).toBe(
+      CODIGOS_ERROR.JORNADA_MAXIMA_SUPERADA,
+    );
+  });
+
+  it('rechaza un horario que no cumple la granularidad antes de consultar nada', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.verificar(1, { ...CONTEXTO, horaInicio: '08:15' }),
+    ).rejects.toThrow();
+  });
+});
+
+describe('ElegibilidadService · trabajo por lote', () => {
+  it('consulta los antecedentes UNA vez para todo el grupo', async () => {
+    const {
+      servicio,
+      buscarFuncionarios,
+      ausenciasEnFecha,
+      asignacionesDelDia,
+      ultimasPatrullas,
+    } = armar({
+      personas: [funcionario(1), funcionario(2), funcionario(3)],
+    });
+
+    await servicio.verificarVarios([1, 2, 3], CONTEXTO);
+
+    expect(buscarFuncionarios).toHaveBeenCalledTimes(1);
+    expect(ausenciasEnFecha).toHaveBeenCalledTimes(1);
+    expect(asignacionesDelDia).toHaveBeenCalledTimes(1);
+    expect(ultimasPatrullas).toHaveBeenCalledTimes(1);
+  });
+
+  it('devuelve un veredicto por persona, en el mismo orden', async () => {
+    const { servicio } = armar({
+      personas: [
+        funcionario(1),
+        funcionario(2, { tipoContrato: TipoContrato.NOMBRAMIENTO }),
+      ],
+      ausencias: new Map([
+        [1, { estado: 'VACACIONES', hasta: dia('2026-08-15') }],
+      ]),
+    });
+
+    const veredictos = await servicio.verificarVarios([1, 2], CONTEXTO);
+
+    expect(veredictos.map((v) => v.funcionarioId)).toEqual([1, 2]);
+    expect(veredictos[0].veredicto.codigo).toBe(
+      CODIGOS_ERROR.PERSONA_NO_DISPONIBLE,
+    );
+    expect(veredictos[1].veredicto.elegible).toBe(true);
+  });
+
+  it('`filtrarElegibles` devuelve solo a quienes pueden', async () => {
+    const { servicio } = armar({
+      personas: [funcionario(1), funcionario(2)],
+      ausencias: new Map([
+        [2, { estado: 'PERMISO', hasta: dia('2026-08-06') }],
+      ]),
+    });
+
+    const elegibles = await servicio.filtrarElegibles([1, 2], CONTEXTO);
+
+    expect([...elegibles]).toEqual([1]);
+  });
+
+  it('con la lista vacía no consulta nada', async () => {
+    const { servicio, buscarFuncionarios } = armar();
+
+    expect(await servicio.verificarVarios([], CONTEXTO)).toEqual([]);
+    expect(buscarFuncionarios).not.toHaveBeenCalled();
+  });
+});
+
+describe('ElegibilidadService · período de cómputo (RN-37)', () => {
+  /** Las dos fechas con las que se consultó el período, en `AAAA-MM-DD`. */
+  const periodoUsado = (mock: jest.Mock): string[] => {
+    const [, desde, hasta] = mock.mock.calls[0] as [number[], Date, Date];
+    return [desde, hasta].map((fecha) => fecha.toISOString().slice(0, 10));
+  };
+
+  it('MENSUAL toma el mes de calendario', async () => {
+    const { servicio, salidasPesadasEnPeriodo } = armar();
+
+    await servicio.verificar(1, CONTEXTO);
+
+    expect(periodoUsado(salidasPesadasEnPeriodo)).toEqual([
+      '2026-08-01',
+      '2026-08-31',
+    ]);
+  });
+
+  it('SEMANAL toma de lunes a domingo', async () => {
+    const { servicio, salidasPesadasEnPeriodo } = armar({
+      parametros: { PERIODO_COMPUTO_SALIDAS: 'SEMANAL' },
+    });
+
+    // El 5 de agosto de 2026 es miércoles.
+    await servicio.verificar(1, CONTEXTO);
+
+    expect(periodoUsado(salidasPesadasEnPeriodo)).toEqual([
+      '2026-08-03',
+      '2026-08-09',
+    ]);
+  });
+
+  it('QUINCENAL parte el mes en dos', async () => {
+    const primera = armar({
+      parametros: { PERIODO_COMPUTO_SALIDAS: 'QUINCENAL' },
+    });
+    await primera.servicio.verificar(1, CONTEXTO);
+    expect(periodoUsado(primera.salidasPesadasEnPeriodo)).toEqual([
+      '2026-08-01',
+      '2026-08-15',
+    ]);
+
+    const segunda = armar({
+      parametros: { PERIODO_COMPUTO_SALIDAS: 'QUINCENAL' },
+    });
+    await segunda.servicio.verificar(1, {
+      ...CONTEXTO,
+      fecha: dia('2026-08-20'),
+    });
+    expect(periodoUsado(segunda.salidasPesadasEnPeriodo)).toEqual([
+      '2026-08-16',
+      '2026-08-31',
+    ]);
+  });
+});
+
+describe('ElegibilidadService · conductor (POL-02)', () => {
+  it('un conductor sin antecedentes es elegible', async () => {
+    const { servicio } = armar();
+
+    expect(
+      await servicio.verificarConductor(1, { ...CONTEXTO, esPatrulla: true }),
+    ).toEqual({ elegible: true });
+  });
+
+  it('RN-44 · quien condujo en patrulla el día anterior no repite', async () => {
+    const { servicio } = armar({
+      ultimaPatrullaConductor: dia('2026-08-04'),
+    });
+
+    const veredicto = await servicio.verificarConductor(1, {
+      ...CONTEXTO,
+      esPatrulla: true,
+    });
+
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONDUCTOR_PATRULLA_CONSECUTIVA);
+  });
+
+  it('un conductor inexistente produce 404', async () => {
+    const { servicio } = armar({ conductor: null });
+
+    await expect(
+      servicio.verificarConductor(99, CONTEXTO),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+});

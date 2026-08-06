@@ -44,6 +44,8 @@ export class PersonalController {
     @Query('formulario') formulario: string,
     @Query('inicio') inicio: string,
     @Query('fin') fin?: string,
+    @Query('horaInicio') horaInicio?: string,
+    @Query('horaFin') horaFin?: string,
   ): Promise<PersonaElegibleResponseDto[]> {
     if (!formulario) {
       throw new ValidacionError(
@@ -62,10 +64,21 @@ export class PersonalController {
       );
     }
 
+    // Las dos horas van juntas o no van: con una sola no se puede formar el rango, y
+    // aplicar media regla sería peor que no aplicarla.
+    if (Boolean(horaInicio) !== Boolean(horaFin)) {
+      throw new ValidacionError(
+        'Indique la hora de inicio y la de fin, o ninguna de las dos.',
+        { horaInicio: horaInicio ?? null, horaFin: horaFin ?? null },
+      );
+    }
+
     const personas = await this.elegibles.consultar({
       formularioCodigo: formulario,
       desde,
       hasta,
+      horaInicio,
+      horaFin,
     });
 
     return personas.map(aPersonaElegibleResponse);
