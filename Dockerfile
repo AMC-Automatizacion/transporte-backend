@@ -51,9 +51,18 @@ COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/node_modules/@prisma/client ./node_modules/@prisma/client
 COPY --from=builder /app/prisma ./prisma
 
-# Motor pdfmake para la matriz consolidada y las ordenes de servicio: las fuentes Roboto
-# en /app/fonts y el membrete institucional en /app/src/assets.
-COPY fonts ./fonts
+# Membrete institucional para la matriz consolidada y las ordenes de servicio.
+#
+# YA NO SE COPIA /app/fonts, y el comentario anterior estaba desactualizado: hablaba de
+# "motor pdfmake" cuando M-19 eligio **pdfkit**, precisamente porque trae sus propias
+# fuentes incrustadas. Las cuatro Roboto de /app/fonts eran de pdfmake y no las lee nadie:
+# comprobado con `grep -rn "Roboto\|registerFont\|fonts/" src/`, sin una sola coincidencia.
+#
+# ADVERTENCIA SOBRE ESTE ARCHIVO. `src/assets/LogoAmc.jpeg` **existe pero no es el
+# logotipo**: son 70 bytes, un PNG transparente de 1x1 con extension .jpeg, heredado de la
+# linea base. El logotipo real vive en el frontend y pesa 98 kB. Se copia igualmente para
+# no cambiar la ruta que el exportador usara, pero mientras siga asi, imprimirlo produciria
+# un pixel invisible donde va la identificacion institucional. Ver PV-30.
 COPY src/assets ./src/assets
 
 # Usuario no privilegiado.

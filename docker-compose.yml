@@ -19,6 +19,16 @@ services:
       POSTGRES_PASSWORD: "${DB_PASSWORD:?defina DB_PASSWORD en el archivo .env}"
       POSTGRES_DB: transportedb
       TZ: America/Guayaquil
+    # pg_stat_statements se precarga al arrancar el proceso: shared_preload_libraries NO
+    # se puede activar en caliente. La extension en si la crea el script de init-db.
+    # Se mide desde el primer dia porque esta vista acumula desde el arranque: habilitarla
+    # cuando alguien ya se queja de lentitud deja sin nada con que comparar.
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_preload_libraries=pg_stat_statements"
+      - "-c"
+      - "pg_stat_statements.track=all"
     ports:
       - "5434:5432"                  # externo 5434 (evita chocar con Instruccion en 5433)
     volumes:
@@ -27,6 +37,9 @@ services:
       # entra en bucle de reinicio si se monta la ruta antigua. El montaje va un
       # nivel arriba. Ver docker-library/postgres#1259.
       - transporte_pgdata:/var/lib/postgresql
+      # Solo se ejecuta con el volumen vacio. Sobre un despliegue existente, la extension
+      # se crea a mano; el manual de despliegue lo indica.
+      - ./docker/init-db:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d transportedb"]
       interval: 10s
@@ -81,11 +94,21 @@ services:
 
   transporte-front:
     image: transporte-frontend:latest
+    # Le faltaba `build:`, y era el MISMO fallo que se corrigio en transporte-app: sin el,
+    # `docker compose up --build` reconstruia el backend y dejaba el frontend en la imagen
+    # anterior, sin avisar. Una pantalla recien construida no aparecia y no habia nada en
+    # el registro que lo explicara. Detectado al cerrar M-30.
+    build:
+      context: ../transporte-frontend
     container_name: transporte-front
     restart: unless-stopped
     depends_on:
       transporte-app:
         condition: service_healthy
+    environment:
+      # Las marcas de tiempo del registro de nginx: sin esto salen en UTC y no cuadran
+      # con las del backend al seguir una peticion de punta a punta.
+      TZ: America/Guayaquil
     ports:
       - "5176:5176"
 

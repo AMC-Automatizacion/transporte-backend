@@ -447,6 +447,16 @@ async function sembrar(): Promise<void> {
     '\nEstos catálogos NO se completaron con valores supuestos, a propósito.',
   );
   console.log('Ver docs/PENDIENTES-VALIDACION.md.\n');
+
+  // `ANALYZE` tras poblar los catálogos. Lo pide M-30, y el motivo es concreto: el
+  // planificador de PostgreSQL decide con estadísticas, y sobre tablas recién pobladas
+  // no tiene ninguna. Sin esto, las primeras consultas de la jornada —la matriz
+  // consolidada recorre nueve formularios con su personal— se planifican como si cada
+  // catálogo estuviera vacío, y eligen recorridos secuenciales sobre índices que sí
+  // existen. Es barato, ocurre una vez y evita un «va lento el primer día» que después
+  // nadie sabe explicar.
+  await prisma.$executeRaw`ANALYZE`;
+  console.log('Estadísticas del planificador actualizadas (ANALYZE).\n');
   /* eslint-enable no-console */
 }
 

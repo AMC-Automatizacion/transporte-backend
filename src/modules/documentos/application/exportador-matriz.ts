@@ -24,12 +24,17 @@
  * registrar archivos `.ttf` que habría que empaquetar en la imagen del contenedor, y un
  * documento que falla en producción por una fuente ausente es peor que uno más sobrio.
  *
- * SIN LOGOTIPO. El plan pide «logotipo institucional» y el archivo existe en el
- * frontend —`transporte-frontend/src/assets/LogoAmc.jpeg`—, pero **no en este
- * repositorio**: copiarlo aquí duplicaría un activo de marca sin que nadie lo haya
- * aprobado, y referenciar la ruta del otro proyecto rompería el contenedor. Se imprime la
- * identificación institucional en texto y se registra como pendiente. Ver §9 de la
- * documentación del módulo.
+ * SIN LOGOTIPO. El plan pide «logotipo institucional» y aquí solo hay uno de mentira.
+ *
+ * **Corrección del 2026-08-06 (M-30).** Este comentario decía que el archivo «no existe
+ * en este repositorio». Existe: `src/assets/LogoAmc.jpeg`, desde la línea base. Lo que no
+ * existe es el logotipo: son **70 bytes, un PNG transparente de 1×1 con extensión
+ * `.jpeg`**. El logotipo real vive en el frontend y pesa 98 kB.
+ *
+ * El efecto práctico no cambia —se imprime la identificación institucional en texto—,
+ * pero la razón sí, y es peor de lo que parecía: hay un archivo con el nombre correcto y
+ * la ruta correcta que **no es lo que aparenta**. Usarlo sin mirarlo produciría un píxel
+ * invisible donde va el membrete de un documento oficial. Ver PV-30.
  */
 
 import PDFDocument from 'pdfkit';
