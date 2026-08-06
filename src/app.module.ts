@@ -15,13 +15,14 @@ import { AuthModule } from './common/auth/auth.module';
 import { CommonModule } from './common/common.module';
 import { ConfiguracionModule } from './modules/configuracion/configuracion.module';
 import { CuadroDiarioModule } from './modules/cuadro-diario/cuadro-diario.module';
+import { DocumentosModule } from './modules/documentos/documentos.module';
 import { OperativosModule } from './modules/operativos/operativos.module';
 import { TalentoOperativoModule } from './modules/talento-operativo/talento-operativo.module';
 import { TransporteModule } from './modules/transporte/transporte.module';
 import { PrismaModule } from './prisma/prisma.module';
 
-// Submódulo pendiente de la etapa E8 de docs/IMPLEMENTATION_GUIDE.md §6:
-//   DocumentosModule
+// Los seis submódulos de docs/IMPLEMENTATION_GUIDE.md §6 están registrados. Las órdenes
+// de servicio (M-20) se incorporan dentro de `DocumentosModule`.
 @Module({
   imports: [
     PrismaModule,
@@ -32,6 +33,7 @@ import { PrismaModule } from './prisma/prisma.module';
     CuadroDiarioModule,
     OperativosModule,
     TransporteModule,
+    DocumentosModule,
   ],
   controllers: [AppController],
   providers: [AppService],

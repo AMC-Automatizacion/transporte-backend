@@ -967,9 +967,11 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 
 ### E8 · `documentos`
 
-- [ ] Matriz agrupada por los nueve formularios con sus colores
-- [ ] Evidencia de formulario sin carga cuando la ventana venció
-- [ ] Matriz restringida al rol Director
+- [x] Matriz agrupada por los nueve formularios con sus colores
+- [x] Evidencia de formulario sin carga cuando la ventana venció, **y no antes**
+- [x] Matriz restringida al rol Director, consulta y exportación
+- [x] La matriz se compone en tres lecturas, sin consulta por fila
+- [x] El documento exportado es horizontal, con banners y firmas, y sin controles
 - [ ] Una orden por funcionario
 - [ ] `DatoAisladoBuilder` produce objeto cerrado de cuatro campos
 - [ ] Orden emitida es inmutable; la corrección genera reemisión
