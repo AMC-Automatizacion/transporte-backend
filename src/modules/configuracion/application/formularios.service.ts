@@ -16,7 +16,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { RolDepartamental } from '@prisma/client';
+import type { FormularioPrefijo, RolDepartamental } from '@prisma/client';
 
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
 import {
@@ -73,6 +73,18 @@ export class FormulariosService {
       );
     }
     return formulario;
+  }
+
+  /**
+   * Prefijos de identificador del formulario. Publicado en M-14.
+   *
+   * `operativos` no puede leer `t_formulario_prefijo` por su cuenta: la delimitación de
+   * los formularios pertenece a este submódulo y la comunicación es por servicio
+   * publicado. Quién elige entre varios prefijos es de `operativos`; **qué prefijos
+   * existen** es de aquí.
+   */
+  async obtenerPrefijos(formularioId: number): Promise<FormularioPrefijo[]> {
+    return this.repositorio.prefijosDe(formularioId);
   }
 
   /** Valida que los formularios a los que se quiere vincular un valor existan. */

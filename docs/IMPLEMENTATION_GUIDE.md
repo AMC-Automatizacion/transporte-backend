@@ -921,12 +921,14 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 
 ### E6 · `operativos`
 
-- [ ] Identificador generado, secuencial reiniciado por día y formulario
-- [ ] Colisión concurrente resuelta con reintento
-- [ ] Conductor y vehículo nulos al registrar, estado `PENDIENTE`
-- [ ] Alertas calculadas y recalculadas por completo
-- [ ] Cupo compartido del formulario 6 respetado
-- [ ] Un rol no puede escribir en formulario ajeno ni manipulando la petición
+- [x] Identificador generado, secuencial reiniciado por día y formulario
+- [x] Colisión concurrente resuelta con reintento
+- [x] Conductor y vehículo nulos al registrar, estado `PENDIENTE`
+- [ ] Alertas calculadas y recalculadas por completo · **M-15**
+- [ ] Cupo compartido del formulario 6 respetado · **M-15**, con la asignación de personal
+- [x] Un rol no puede escribir en formulario ajeno ni manipulando la petición
+- [x] La propiedad de un operativo ya registrado la comprueba el servicio, con el mismo 403
+- [x] Baja lógica con `oper_activo`: el secuencial retirado no se reutiliza
 
 ### E7 · `transporte`
 

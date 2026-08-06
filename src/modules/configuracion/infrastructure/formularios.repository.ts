@@ -20,7 +20,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { FormularioPrefijo, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../../prisma/prisma.service';
 
@@ -52,6 +52,19 @@ export class FormulariosRepository {
     return this.prisma.formulario.findFirst({
       where: { codigo, activo: true },
       include: { areas: true },
+    });
+  }
+
+  /**
+   * Prefijos de identificador del formulario. Agregado en M-14.
+   *
+   * `uq_formulario_prefijo_area` admite un prefijo por área, más uno sin área. El
+   * predeterminado va primero para que quien elige no tenga que ordenarlos.
+   */
+  async prefijosDe(formularioId: number): Promise<FormularioPrefijo[]> {
+    return this.prisma.formularioPrefijo.findMany({
+      where: { formularioId },
+      orderBy: [{ esPredeterminado: 'desc' }, { id: 'asc' }],
     });
   }
 

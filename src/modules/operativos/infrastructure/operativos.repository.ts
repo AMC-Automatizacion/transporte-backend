@@ -1,0 +1,317 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Operativos
+ * Archivo: operativos.repository.ts
+ * Responsabilidad: Leer y escribir el operativo con sus zonales e instituciones.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-06
+ *
+ * ÚNICO PUNTO DE ESTE SUBMÓDULO QUE TOCA PRISMA.
+ *
+ * DOS GARANTÍAS VIVEN AQUÍ Y NO EN EL SERVICIO, porque solo la base puede darlas:
+ *
+ * 1. **El secuencial diario (RN-12, VAL-32).** `contarDelFormulario` y `crear` se
+ *    ejecutan con el MISMO cliente de transacción. Contar fuera y crear dentro dejaría
+ *    una ventana entre las dos operaciones, que es exactamente el momento en el que dos
+ *    departamentos registran a la vez a las 14H50. La garantía real es
+ *    `uq_operativo_cuad_form_sec`; el reintento del servicio resuelve la colisión.
+ *
+ * 2. **El bloqueo optimista.** `actualizar` filtra por `id` **y** por `version`, e
+ *    incrementa la versión en el mismo `UPDATE`. Si no afecta ninguna fila, alguien
+ *    guardó antes: no se sobrescribe en silencio. Comprobar la versión leyendo primero
+ *    y escribiendo después dejaría el mismo hueco que en el punto anterior.
+ */
+
+import { Injectable } from '@nestjs/common';
+import { Prisma, type Operativo, type RolDepartamental } from '@prisma/client';
+
+import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
+import { PrismaService } from '../../../prisma/prisma.service';
+
+/** Operativo con todo lo que la respuesta necesita, cargado por anticipado. */
+export type OperativoCompleto = Prisma.OperativoGetPayload<{
+  include: {
+    formulario: true;
+    cuadro: true;
+    puntoEncuentro: { include: { zonal: true } };
+    tipoControl: true;
+    zonales: { include: { zonal: true } };
+    instituciones: { include: { institucion: true } };
+  };
+}>;
+
+/** Carga anticipada común a todas las lecturas. Evita la consulta por fila. */
+const RELACIONES = {
+  formulario: true,
+  cuadro: true,
+  puntoEncuentro: { include: { zonal: true } },
+  tipoControl: true,
+  zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
+  instituciones: { include: { institucion: true } },
+} as const;
+
+/** Lo que el servicio ya resolvió y el repositorio se limita a escribir. */
+export interface DatosOperativo {
+  cuadroId: number;
+  formularioId: number;
+  identificador: string;
+  secuencial: number;
+  horaInicio: string;
+  horaFin: string;
+  esNocturno: boolean;
+  cruzaMedianoche: boolean;
+  duracionHoras: number;
+  puntoEncuentroId: number | null;
+  puntoLibre: string | null;
+  tipoControlId: number | null;
+  tipoLibre: string | null;
+  observaciones: string | null;
+  zonalIds: number[];
+  institucionIds: number[];
+  rol: RolDepartamental;
+  usuarioId: number;
+}
+
+/** Campos modificables de un operativo ya registrado. */
+export interface CambiosOperativo {
+  horaInicio?: string;
+  horaFin?: string;
+  esNocturno?: boolean;
+  cruzaMedianoche?: boolean;
+  duracionHoras?: number;
+  puntoEncuentroId?: number | null;
+  puntoLibre?: string | null;
+  tipoControlId?: number | null;
+  tipoLibre?: string | null;
+  observaciones?: string | null;
+}
+
+/** Criterios de la consulta. El filtro por rol NO es opcional: lo impone PER-02. */
+export interface FiltroOperativos {
+  fecha?: Date;
+  formularioCodigo?: string;
+  /** `null` para los roles que ven la jornada completa. */
+  visiblesPara: RolDepartamental | null;
+  pagina: number;
+  tamanio: number;
+}
+
+@Injectable()
+export class OperativosRepository extends RepositorioPrisma {
+  constructor(prisma: PrismaService) {
+    super(prisma);
+  }
+
+  // ─────────────────────────── Lectura ───────────────────────────
+
+  async buscarPorId(id: number): Promise<OperativoCompleto | null> {
+    return this.prisma.operativo.findFirst({
+      where: { id, activo: true },
+      include: RELACIONES,
+    });
+  }
+
+  async listar(
+    filtro: FiltroOperativos,
+  ): Promise<{ datos: OperativoCompleto[]; total: number }> {
+    const where = condiciones(filtro);
+
+    const [datos, total] = await Promise.all([
+      this.prisma.operativo.findMany({
+        where,
+        include: RELACIONES,
+        orderBy: [
+          { cuadroId: 'desc' },
+          { formularioId: 'asc' },
+          { secuencial: 'asc' },
+        ],
+        skip: (filtro.pagina - 1) * filtro.tamanio,
+        take: filtro.tamanio,
+      }),
+      this.prisma.operativo.count({ where }),
+    ]);
+
+    return { datos, total };
+  }
+
+  /**
+   * RN-12. Cuántos operativos lleva el formulario en esa jornada.
+   *
+   * Cuenta también los dados de baja: el secuencial de un operativo retirado NO se
+   * reutiliza. `uq_operativo_cuad_form_sec` sigue ocupándolo, y volver a emitirlo
+   * produciría dos códigos iguales en dos órdenes de servicio distintas.
+   */
+  async contarDelFormulario(
+    cuadroId: number,
+    formularioId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    return cliente.operativo.count({ where: { cuadroId, formularioId } });
+  }
+
+  // ─────────────────────────── Escritura ───────────────────────────
+
+  async crear(
+    datos: DatosOperativo,
+    cliente: Prisma.TransactionClient,
+  ): Promise<OperativoCompleto> {
+    return cliente.operativo.create({
+      data: {
+        cuadroId: datos.cuadroId,
+        formularioId: datos.formularioId,
+        identificador: datos.identificador,
+        secuencial: datos.secuencial,
+        horaInicio: datos.horaInicio,
+        horaFin: datos.horaFin,
+        esNocturno: datos.esNocturno,
+        cruzaMedianoche: datos.cruzaMedianoche,
+        duracionHoras: datos.duracionHoras,
+        puntoEncuentroId: datos.puntoEncuentroId,
+        puntoLibre: datos.puntoLibre,
+        tipoControlId: datos.tipoControlId,
+        tipoLibre: datos.tipoLibre,
+        observaciones: datos.observaciones,
+        creadoPorRol: datos.rol,
+        creadoPor: datos.usuarioId,
+        modificadoPorRol: datos.rol,
+        modificadoPor: datos.usuarioId,
+        // RN-19. El orden refleja cómo se reparte la jornada entre zonales.
+        zonales: {
+          create: datos.zonalIds.map((zonalId, indice) => ({
+            zonalId,
+            orden: indice + 1,
+          })),
+        },
+        instituciones: {
+          create: datos.institucionIds.map((institucionId) => ({
+            institucionId,
+          })),
+        },
+      },
+      include: RELACIONES,
+    });
+  }
+
+  /**
+   * Bloqueo optimista. Devuelve `null` si la versión ya no es la esperada.
+   *
+   * El servicio traduce ese `null` a `409 CONFLICTO_CONCURRENCIA`; el repositorio no
+   * lanza errores de negocio.
+   */
+  async actualizar(
+    id: number,
+    version: number,
+    cambios: CambiosOperativo,
+    autor: { rol: RolDepartamental; usuarioId: number },
+    cliente: Prisma.TransactionClient,
+  ): Promise<OperativoCompleto | null> {
+    const afectadas = await cliente.operativo.updateMany({
+      where: { id, version, activo: true },
+      data: {
+        ...cambios,
+        modificadoPorRol: autor.rol,
+        modificadoPor: autor.usuarioId,
+        version: { increment: 1 },
+      },
+    });
+
+    if (afectadas.count === 0) return null;
+
+    return cliente.operativo.findUniqueOrThrow({
+      where: { id },
+      include: RELACIONES,
+    });
+  }
+
+  /** Reemplaza las zonales del operativo. Se llama solo si cambiaron. */
+  async reemplazarZonales(
+    operativoId: number,
+    zonalIds: number[],
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativoZonal.deleteMany({ where: { operativoId } });
+    await cliente.operativoZonal.createMany({
+      data: zonalIds.map((zonalId, indice) => ({
+        operativoId,
+        zonalId,
+        orden: indice + 1,
+      })),
+    });
+  }
+
+  /** Reemplaza las instituciones participantes. Se llama solo si cambiaron. */
+  async reemplazarInstituciones(
+    operativoId: number,
+    institucionIds: number[],
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativoInstitucion.deleteMany({ where: { operativoId } });
+    await cliente.operativoInstitucion.createMany({
+      data: institucionIds.map((institucionId) => ({
+        operativoId,
+        institucionId,
+      })),
+    });
+  }
+
+  /** PV-10. La baja es lógica: el operativo sale del cuadro y conserva su traza. */
+  async desactivar(
+    id: number,
+    version: number,
+    autor: { rol: RolDepartamental; usuarioId: number },
+    cliente: Prisma.TransactionClient,
+  ): Promise<Operativo | null> {
+    const afectadas = await cliente.operativo.updateMany({
+      where: { id, version, activo: true },
+      data: {
+        activo: false,
+        modificadoPorRol: autor.rol,
+        modificadoPor: autor.usuarioId,
+        version: { increment: 1 },
+      },
+    });
+
+    if (afectadas.count === 0) return null;
+
+    return cliente.operativo.findUniqueOrThrow({ where: { id } });
+  }
+}
+
+/**
+ * PER-02. El filtrado por propiedad ocurre en la consulta, nunca en el cliente.
+ *
+ * Un rol departamental ve **lo que registró**, **lo de los formularios que le pertenecen**
+ * y **lo de los formularios que comparte**. Las tres condiciones hacen falta:
+ *
+ *   · sin la primera, no vería lo suyo si el formulario cambiara de dueño;
+ *   · sin la segunda, el dueño no vería lo que otro cargó dentro de su formulario y no
+ *     podría revisar su propio cuadro;
+ *   · sin la tercera, el DMIT no encontraría los operativos del formulario 6 —donde
+ *     tiene cupo de una persona— y en M-15 no sabría dónde asignarla.
+ *
+ * Es la misma condición que `OperativosService.obtener` aplica a una fila suelta: el
+ * listado y la consulta directa no pueden discrepar, o la pantalla mostraría una fila
+ * que al abrirse responde 403.
+ */
+function condiciones(filtro: FiltroOperativos): Prisma.OperativoWhereInput {
+  const where: Prisma.OperativoWhereInput = { activo: true };
+
+  if (filtro.fecha) {
+    where.cuadro = { fecha: filtro.fecha };
+  }
+
+  if (filtro.formularioCodigo) {
+    where.formulario = { codigo: filtro.formularioCodigo };
+  }
+
+  if (filtro.visiblesPara) {
+    where.OR = [
+      { creadoPorRol: filtro.visiblesPara },
+      { formulario: { rolDueno: filtro.visiblesPara } },
+      { formulario: { rolCompartido: filtro.visiblesPara } },
+    ];
+  }
+
+  return where;
+}

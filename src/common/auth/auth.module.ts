@@ -39,12 +39,26 @@ import { VentanaCargaRepository } from './infrastructure/ventana-carga.repositor
     FormularioAutorizacionRepository,
     VentanaCargaRepository,
   ],
+  /**
+   * Los DOS REPOSITORIOS se exportan además de las guardas, y hace falta.
+   *
+   * `@UseGuards(Clase)` construye la guarda en el inyector del módulo que declara el
+   * controlador, no en este: sin exportar sus dependencias, `FormularioRolGuard` y
+   * `VentanaCargaGuard` no se pueden instanciar fuera de `common/auth`. Se descubrió en
+   * M-14, que es el primer submódulo que declara la cadena completa.
+   *
+   * Exportarlos no abre acceso a la base a nadie: son de solo lectura, leen las cinco
+   * columnas que deciden la propiedad departamental y la ventana del rol, y ningún
+   * servicio de negocio los inyecta.
+   */
   exports: [
     IdentidadGuard,
     RolesGuard,
     FormularioRolGuard,
     VentanaCargaGuard,
     VentanaCargaEvaluador,
+    FormularioAutorizacionRepository,
+    VentanaCargaRepository,
   ],
 })
 export class AuthModule {}

@@ -493,6 +493,11 @@ model Operativo {
   /// Derivado: permite filtrar sin abrir el documento JSON.
   alertaActiva  Boolean @default(true) @map("oper_alerta_activa")
   alertas       Json?   @map("oper_alertas") @db.JsonB
+  /// PV-10. La baja es LOGICA. Agregada en M-14: el plan la exige y el esquema
+  /// aprobado no traia la columna. Un operativo retirado deja de figurar en el cuadro
+  /// pero conserva su identificador, su secuencial y su traza de auditoria; borrarlo
+  /// dejaria un hueco en la numeracion del dia y una orden de servicio sin origen.
+  activo        Boolean @default(true) @map("oper_activo")
 
   creadoPorRol     RolDepartamental @map("oper_creado_por_rol")
   creadoPor        Int              @map("oper_creado_por")
