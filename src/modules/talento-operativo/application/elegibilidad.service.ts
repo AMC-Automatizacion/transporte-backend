@@ -145,23 +145,38 @@ export class ElegibilidadService {
       );
     }
 
-    const [ausencia, ultimaPatrulla] = await Promise.all([
-      this.repositorio.ausenciaDeConductor(conductorId, contexto.fecha),
-      this.repositorio.ultimaPatrullaDeConductor(conductorId, contexto.fecha),
-    ]);
+    const rango = RangoHorario.de(contexto.horaInicio, contexto.horaFin);
+
+    const [ausencia, ultimaPatrulla, conducciones, umbrales] =
+      await Promise.all([
+        this.repositorio.ausenciaDeConductor(conductorId, contexto.fecha),
+        this.repositorio.ultimaPatrullaDeConductor(conductorId, contexto.fecha),
+        this.repositorio.conduccionesDelDia(
+          conductorId,
+          contexto.fecha,
+          contexto.operativoId,
+        ),
+        this.umbrales(),
+      ]);
 
     const antecedentes: AntecedentesConductor = {
       nombre: conductor.nombreCompleto,
       ausencia: ausencia ?? undefined,
       ultimaPatrulla,
+      // VAL-21 y VAL-22, incorporadas en M-17.
+      conduccionesDelDia: conducciones.map((conduccion) => ({
+        identificador: conduccion.identificador,
+        rango: RangoHorario.de(conduccion.horaInicio, conduccion.horaFin),
+        horas: conduccion.horas,
+      })),
     };
 
     return verificarDescansoConductor(antecedentes, {
       fecha: contexto.fecha,
       esPatrulla: contexto.esPatrulla,
-      diasDescansoPatrulla: await this.parametros.obtenerEntero(
-        'DIAS_DESCANSO_PATRULLA',
-      ),
+      diasDescansoPatrulla: umbrales.diasDescansoPatrulla,
+      rango,
+      jornadaMaximaHoras: umbrales.jornadaMaximaHoras,
     });
   }
 

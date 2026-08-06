@@ -61,6 +61,7 @@ const armar = (
     salidas?: Map<number, number>;
     conductor?: { id: number; nombreCompleto: string } | null;
     ultimaPatrullaConductor?: Date | null;
+    conduccionesDelDia?: AsignacionDelDia[];
   } = {},
 ) => {
   const valores = { ...PARAMETROS, ...(opciones.parametros ?? {}) };
@@ -101,6 +102,11 @@ const armar = (
     ultimaPatrullaDeConductor: jest
       .fn()
       .mockResolvedValue(opciones.ultimaPatrullaConductor ?? null),
+    // VAL-21 y VAL-22, incorporadas en M-17: sin conducciones previas, el veredicto no
+    // cambia respecto de lo que estas pruebas ya verificaban.
+    conduccionesDelDia: jest
+      .fn()
+      .mockResolvedValue(opciones.conduccionesDelDia ?? []),
   } as unknown as ElegibilidadRepository;
 
   const parametros = {

@@ -463,10 +463,17 @@ Base: `/api/v1`. Todos devuelven JSON. Todos aceptan y propagan `x-correlation-i
 | Método | Ruta | Roles | Guardas |
 |---|---|---|---|
 | `GET` | `/transporte/pendientes/:fecha` | `DAF`, `DIRECTOR` | Identidad, Roles |
+| `GET` | `/transporte/conductores?fecha=` | `DAF`, `DIRECTOR` | Identidad, Roles |
 | `PATCH` | `/transporte/operativos/:id` | **`DAF`** | Identidad, Roles, VentanaCarga |
 | `PATCH` | `/transporte/operativos/:id/propios-medios` | **`DAF`** | Identidad, Roles, VentanaCarga |
+| `GET · POST · PATCH · DELETE` | `/administracion/conductores` | `ADMINISTRADOR` | Identidad, Roles |
+| `GET · POST · PATCH · DELETE` | `/administracion/vehiculos` | `ADMINISTRADOR` | Identidad, Roles |
 | `GET` | `/transporte/capacidad/:fecha` | `DAF`, `DIRECTOR` | Identidad, Roles |
 | `PUT` | `/transporte/capacidad/:fecha` | `DAF`, `ADMINISTRADOR` | Identidad, Roles |
+
+> `/transporte/conductores` se agregó en **M-17**: RN-45 exige que el desplegable excluya a los
+> conductores ausentes, y esa exclusión tiene que hacerla el servidor. Cada conductor viaja con su
+> vehículo habitual, que es de donde la pantalla propone la placa.
 
 ### 8.4 Documentos
 
@@ -949,11 +956,13 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 
 ### E7 · `transporte`
 
-- [ ] `ActualizarTransporteDto` con dos propiedades
-- [ ] Campo adicional produce `400` con lista de rechazados
-- [ ] Reglas de descanso del conductor aplicadas
-- [ ] Propios medios retira la alerta sin asignar vehículo
-- [ ] Capacidad excedida advierte sin bloquear
+- [x] `ActualizarTransporteDto` con dos propiedades
+- [x] Campo adicional produce `400` con lista de rechazados
+- [x] Reglas de descanso del conductor aplicadas: **cuatro de las seis**, las que el modelo permite
+- [x] Propios medios retira la alerta sin asignar vehículo
+- [x] El submódulo **no escribe `t_operativo`**: pasa por `OperativosService.asignarTransporte()`
+- [x] El desplegable de conductores llega filtrado desde el servidor (RN-45)
+- [ ] Capacidad excedida advierte sin bloquear · **M-18**
 
 ### E8 · `documentos`
 

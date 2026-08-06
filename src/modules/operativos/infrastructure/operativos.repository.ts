@@ -24,7 +24,13 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { Prisma, type Operativo, type RolDepartamental } from '@prisma/client';
+import {
+  EstadoTransporte,
+  PoliticaVehiculo,
+  Prisma,
+  type Operativo,
+  type RolDepartamental,
+} from '@prisma/client';
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -251,6 +257,66 @@ export class OperativosRepository extends RepositorioPrisma {
 
     return cliente.operativo.findUniqueOrThrow({
       where: { id },
+      include: RELACIONES,
+    });
+  }
+
+  /**
+   * Operativos de la jornada que la DAF todavía no ha resuelto. M-17.
+   *
+   * Solo los que **habilitan vehículo**: un formulario `NO_APLICA` opera por propios
+   * medios por definición (RN-41, RN-42) y ofrecerlo en la pantalla de transporte sería
+   * pedirle a la DAF que resuelva algo que no existe.
+   */
+  async listarPendientesDeTransporte(
+    fecha: Date,
+  ): Promise<OperativoCompleto[]> {
+    return this.prisma.operativo.findMany({
+      where: {
+        activo: true,
+        cuadro: { fecha },
+        estadoTransporte: EstadoTransporte.PENDIENTE,
+        formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
+      },
+      include: RELACIONES,
+      // Los nocturnos primero: son los que impiden cerrar la jornada (INV-11).
+      orderBy: [
+        { esNocturno: 'desc' },
+        { formularioId: 'asc' },
+        { secuencial: 'asc' },
+      ],
+    });
+  }
+
+  /**
+   * ESCRITURA ACOTADA DE LA DAF. Cuarto nivel de la restricción de M-17.
+   *
+   * El método recibe **exactamente** conductor, vehículo y estado, y no acepta un objeto
+   * de cambios genérico: no hay forma de colar otra columna ni por descuido ni a
+   * propósito. `oper_asignado_en` se pone aquí y no llega de fuera, porque es el momento
+   * del servidor y no un dato del cliente.
+   *
+   * No toca `oper_version`: la DAF y los departamentos escriben columnas disjuntas —dos
+   * campos frente a todo lo demás—, así que el conflicto que el bloqueo optimista resuelve
+   * no se produce entre ellos.
+   */
+  async actualizarTransporte(
+    id: number,
+    datos: {
+      conductorId: number | null;
+      vehiculoId: number | null;
+      estadoTransporte: EstadoTransporte;
+    },
+    cliente: Prisma.TransactionClient,
+  ): Promise<OperativoCompleto> {
+    return cliente.operativo.update({
+      where: { id },
+      data: {
+        conductorId: datos.conductorId,
+        vehiculoId: datos.vehiculoId,
+        estadoTransporte: datos.estadoTransporte,
+        asignadoEn: datos.conductorId === null ? null : new Date(),
+      },
       include: RELACIONES,
     });
   }

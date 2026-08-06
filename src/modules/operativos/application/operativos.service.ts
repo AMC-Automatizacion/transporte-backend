@@ -36,6 +36,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
+  EstadoTransporte,
   Prisma,
   RolDepartamental,
   type Operativo,
@@ -675,6 +676,93 @@ export class OperativosService {
       identificador: operativo.identificador,
       funcionarioId,
     });
+
+    return actualizado;
+  }
+
+  // ─────────────────────────── Transporte (M-17) ───────────────────────────
+
+  /**
+   * Operativos de la jornada que la DAF todavía no ha resuelto.
+   *
+   * Publicado para `transporte`, que es quien construye su pantalla. La consulta vive
+   * aquí porque `t_operativo` es de este submódulo: la comunicación entre submódulos es
+   * por servicio publicado y nunca por repositorio ajeno.
+   */
+  async consultarPendientesDeTransporte(
+    fecha: Date,
+  ): Promise<OperativoCompleto[]> {
+    return this.repositorio.listarPendientesDeTransporte(fecha);
+  }
+
+  /**
+   * RN-40. Escribe la asignación logística. **Solo tres columnas y el momento.**
+   *
+   * Es el contrato que CLAUDE.md §4 declara entre `transporte` y `operativos`, y el
+   * cuarto nivel de la restricción de la DAF: la firma **no puede expresar** otro campo,
+   * así que no hay forma de que una escritura de transporte toque el horario, el punto o
+   * el personal aunque el llamador se equivoque.
+   *
+   * Las reglas de descanso del conductor y la política de vehículo del formulario las
+   * verifica `TransporteService` antes de llegar aquí. Este método hace lo que su nombre
+   * dice y deja la traza y las alertas coherentes.
+   *
+   * @param conductorId `null` junto con `vehiculoId` para declarar propios medios
+   */
+  async asignarTransporte(
+    operativoId: number,
+    datos: { conductorId: number; vehiculoId: number } | null,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const actual = await this.exigirOperativo(operativoId);
+
+    const estadoTransporte = datos
+      ? EstadoTransporte.ASIGNADO
+      : EstadoTransporte.PROPIOS_MEDIOS;
+
+    const traza = this.auditoria.compararCambios(
+      {
+        cond_id: actual.conductorId,
+        vehi_id: actual.vehiculoId,
+        oper_estado_transporte: actual.estadoTransporte,
+      },
+      {
+        cond_id: datos?.conductorId ?? null,
+        vehi_id: datos?.vehiculoId ?? null,
+        oper_estado_transporte: estadoTransporte,
+      },
+    );
+
+    const actualizado = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        await this.repositorio.actualizarTransporte(
+          operativoId,
+          {
+            conductorId: datos?.conductorId ?? null,
+            vehiculoId: datos?.vehiculoId ?? null,
+            estadoTransporte,
+          },
+          cliente,
+        );
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_operativo',
+            entidadId: operativoId,
+            operativoId,
+            accion: AccionAuditoria.ACTUALIZAR,
+            cambios: traza,
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          },
+          cliente,
+        );
+
+        // POL-06. Con el conductor asignado, ALV-02, ALV-03 y ALV-04 desaparecen solas:
+        // es el caso 1 del plan de M-17 y la razón de que el cálculo sea completo.
+        return this.recalcularEn(operativoId, cliente);
+      },
+    );
 
     return actualizado;
   }

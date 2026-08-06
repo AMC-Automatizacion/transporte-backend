@@ -17,10 +17,11 @@ import { ConfiguracionModule } from './modules/configuracion/configuracion.modul
 import { CuadroDiarioModule } from './modules/cuadro-diario/cuadro-diario.module';
 import { OperativosModule } from './modules/operativos/operativos.module';
 import { TalentoOperativoModule } from './modules/talento-operativo/talento-operativo.module';
+import { TransporteModule } from './modules/transporte/transporte.module';
 import { PrismaModule } from './prisma/prisma.module';
 
-// Submódulos pendientes de las etapas E7 y E8 de docs/IMPLEMENTATION_GUIDE.md §6:
-//   TransporteModule · DocumentosModule
+// Submódulo pendiente de la etapa E8 de docs/IMPLEMENTATION_GUIDE.md §6:
+//   DocumentosModule
 @Module({
   imports: [
     PrismaModule,
@@ -30,6 +31,7 @@ import { PrismaModule } from './prisma/prisma.module';
     TalentoOperativoModule,
     CuadroDiarioModule,
     OperativosModule,
+    TransporteModule,
   ],
   controllers: [AppController],
   providers: [AppService],

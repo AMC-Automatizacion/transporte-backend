@@ -220,6 +220,46 @@ export class ElegibilidadRepository extends RepositorioPrisma {
   }
 
   /**
+   * VAL-21 y VAL-22. Operativos que el conductor ya conduce ese día.
+   *
+   * `excluirOperativoId` sirve al reasignar: un operativo no se solapa consigo mismo, y
+   * sin excluirlo cambiar de vehículo se rechazaría a sí mismo. Mismo criterio que
+   * `asignacionesDelDia` para el personal.
+   *
+   * Los retirados no cuentan: `oper_activo` en falso significa que salió del cuadro.
+   */
+  async conduccionesDelDia(
+    conductorId: number,
+    fecha: Date,
+    excluirOperativoId?: number,
+  ): Promise<AsignacionDelDia[]> {
+    const filas = await this.prisma.operativo.findMany({
+      where: {
+        conductorId,
+        activo: true,
+        cuadro: { fecha },
+        id: excluirOperativoId ? { not: excluirOperativoId } : undefined,
+      },
+      select: {
+        id: true,
+        identificador: true,
+        horaInicio: true,
+        horaFin: true,
+        duracionHoras: true,
+      },
+    });
+
+    return filas.map((fila) => ({
+      funcionarioId: conductorId,
+      operativoId: fila.id,
+      identificador: fila.identificador,
+      horaInicio: fila.horaInicio,
+      horaFin: fila.horaFin,
+      horas: Number(fila.duracionHoras),
+    }));
+  }
+
+  /**
    * RN-44. Última fecha en la que el conductor condujo en una patrulla.
    *
    * No hay proyección de conductores equivalente a `t_historial_jornada`, así que se
