@@ -1,0 +1,440 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Cuadro diario
+ * Archivo: cuadro-diario.service.spec.ts
+ * Responsabilidad: Verificar la apertura, el avance por ventanas, el cierre y la reapertura.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-06
+ */
+
+import {
+  AccionAuditoria,
+  EstadoCuadro,
+  RolDepartamental,
+  type CuadroDiario,
+} from '@prisma/client';
+
+import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import {
+  RecursoNoEncontradoError,
+  ReglaNegocioError,
+  ValidacionError,
+} from '../../../common/errors/errores-dominio';
+import type { LoggerService } from '../../../common/logger/logger.service';
+import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import type { HistorialJornadaService } from '../../talento-operativo/application/historial-jornada.service';
+import type {
+  CuadroDiarioRepository,
+  OperativoSinTransporte,
+} from '../infrastructure/cuadro-diario.repository';
+import { CuadroDiarioService } from './cuadro-diario.service';
+
+const CLIENTE = { marca: 'transaccion' };
+const dia = (texto: string): Date => new Date(`${texto}T00:00:00.000Z`);
+const MIERCOLES = dia('2026-08-05');
+
+const cuadro = (parcial: Partial<CuadroDiario> = {}): CuadroDiario =>
+  ({
+    id: 1,
+    fecha: MIERCOLES,
+    ordenTrabajo: 'OT-PRUEBA-001',
+    nroSemana: 32,
+    anioSemana: 2026,
+    estado: EstadoCuadro.BORRADOR,
+    cerradoPor: null,
+    cerradoEn: null,
+    reaperturas: 0,
+    creadoEn: new Date(),
+    ...parcial,
+  }) as CuadroDiario;
+
+const armar = (
+  opciones: {
+    existente?: CuadroDiario | null;
+    porOrden?: CuadroDiario | null;
+    departamentalAbierta?: boolean;
+    transporteAbierta?: boolean;
+    ventanasActivas?: boolean;
+    pendientes?: OperativoSinTransporte[];
+  } = {},
+) => {
+  const {
+    existente = null,
+    porOrden = null,
+    departamentalAbierta = false,
+    transporteAbierta = false,
+    ventanasActivas = true,
+    pendientes = [],
+  } = opciones;
+
+  let guardado = existente;
+
+  const crear = jest.fn().mockImplementation((datos: Partial<CuadroDiario>) => {
+    guardado = cuadro(datos);
+    return Promise.resolve(guardado);
+  });
+
+  const actualizarEstado = jest
+    .fn()
+    .mockImplementation((_fecha: Date, datos: Partial<CuadroDiario>) => {
+      guardado = { ...(guardado as CuadroDiario), ...datos };
+      return Promise.resolve(guardado);
+    });
+
+  const registrar = jest.fn().mockResolvedValue(undefined);
+  const consolidarJornada = jest.fn().mockResolvedValue({ personas: 0 });
+  const log = jest.fn();
+  const warn = jest.fn();
+
+  // Se devuelven ventanas ACTIVAS: lo que se está probando aquí es el horario, no la
+  // desactivación. El caso de la ventana desactivada tiene su propia prueba.
+  const obtenerEstado = jest.fn().mockImplementation((rol: RolDepartamental) =>
+    Promise.resolve({
+      rol,
+      activo: ventanasActivas,
+      abierta:
+        rol === RolDepartamental.DAF ? transporteAbierta : departamentalAbierta,
+    }),
+  );
+
+  const servicio = new CuadroDiarioService(
+    {
+      buscarPorFecha: jest
+        .fn()
+        .mockImplementation(() => Promise.resolve(guardado)),
+      buscarPorOrdenTrabajo: jest.fn().mockResolvedValue(porOrden),
+      crear,
+      actualizarEstado,
+      operativosConCondicionantePendiente: jest
+        .fn()
+        .mockResolvedValue(pendientes),
+      contarOperativos: jest.fn().mockResolvedValue(3),
+      ejecutarEnTransaccion: jest
+        .fn()
+        .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
+          operacion(CLIENTE),
+        ),
+    } as unknown as CuadroDiarioRepository,
+    { obtenerEstado } as unknown as VentanaCargaService,
+    { consolidarJornada } as unknown as HistorialJornadaService,
+    { registrar } as unknown as AuditoriaService,
+    { log, warn } as unknown as LoggerService,
+  );
+
+  return { servicio, crear, actualizarEstado, registrar, consolidarJornada };
+};
+
+describe('CuadroDiarioService · apertura', () => {
+  it('abre la jornada con su semana ISO derivada', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.abrir(MIERCOLES, 'OT-2026-217', 6);
+
+    expect(crear).toHaveBeenCalledWith(
+      {
+        fecha: MIERCOLES,
+        ordenTrabajo: 'OT-2026-217',
+        nroSemana: 32,
+        anioSemana: 2026,
+      },
+      CLIENTE,
+    );
+  });
+
+  it('caso 1 del plan · dos cuadros para la misma fecha se rechazan', async () => {
+    const { servicio, crear } = armar({ existente: cuadro() });
+
+    const fallo: unknown = await servicio
+      .abrir(MIERCOLES, 'OT-OTRA', 6)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('OT-PRUEBA-001');
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una orden de trabajo ya usada en otra fecha', async () => {
+    const { servicio } = armar({
+      porOrden: cuadro({ fecha: dia('2026-08-04') }),
+    });
+
+    await expect(
+      servicio.abrir(MIERCOLES, 'OT-PRUEBA-001', 6),
+    ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  it('recorta los espacios de la orden de trabajo', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.abrir(MIERCOLES, '  OT-2026-217  ', 6);
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ ordenTrabajo: 'OT-2026-217' }),
+      CLIENTE,
+    );
+  });
+
+  it('audita la apertura dentro de la transacción', async () => {
+    const { servicio, registrar } = armar();
+
+    await servicio.abrir(MIERCOLES, 'OT-2026-217', 6);
+
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_cuadro_diario',
+        accion: AccionAuditoria.CREAR,
+        usuario: 6,
+      }),
+      CLIENTE,
+    );
+  });
+});
+
+describe('CuadroDiarioService · el estado sigue a las ventanas', () => {
+  it('con la ventana departamental abierta se queda en borrador', async () => {
+    const { servicio, actualizarEstado } = armar({
+      existente: cuadro(),
+      departamentalAbierta: true,
+    });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.BORRADOR);
+    expect(actualizarEstado).not.toHaveBeenCalled();
+  });
+
+  it('cerrada la departamental y abierta la de transporte, pasa a EN_TRANSPORTE', async () => {
+    const { servicio } = armar({
+      existente: cuadro(),
+      transporteAbierta: true,
+    });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.EN_TRANSPORTE);
+  });
+
+  it('con las dos ventanas vencidas llega hasta APROBADO, sin saltarse EN_TRANSPORTE', async () => {
+    const { servicio, actualizarEstado } = armar({ existente: cuadro() });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
+    // Dos escalones, uno por llamada: INV-03 se respeta también aquí.
+    expect(actualizarEstado).toHaveBeenCalledTimes(2);
+  });
+
+  it('una ventana DESACTIVADA no retiene el cuadro, aunque deje escribir', async () => {
+    // M-08: la ventana desactivada significa «sin restricción horaria», y su evaluador
+    // devuelve que se puede escribir siempre. Si eso retuviera la jornada, desactivar
+    // la ventana de la DAF dejaría el cuadro sin poder llegar nunca a APROBADO y la
+    // Dirección no podría cerrarlo.
+    const { servicio } = armar({
+      existente: cuadro(),
+      departamentalAbierta: true,
+      transporteAbierta: true,
+      ventanasActivas: false,
+    });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
+  });
+
+  it('nunca retrocede: un cuadro aprobado no vuelve a borrador', async () => {
+    const { servicio, actualizarEstado } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      departamentalAbierta: true,
+    });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
+    expect(actualizarEstado).not.toHaveBeenCalled();
+  });
+
+  it('un cuadro cerrado no se toca', async () => {
+    const { servicio, actualizarEstado } = armar({
+      existente: cuadro({ estado: EstadoCuadro.CERRADO }),
+    });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.CERRADO);
+    expect(actualizarEstado).not.toHaveBeenCalled();
+  });
+
+  it('la sincronización nunca cierra por su cuenta', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
+  });
+
+  it('caso 4 del plan · avanzar salteándose un estado se rechaza', async () => {
+    const { servicio } = armar({ existente: cuadro() });
+
+    await expect(
+      servicio.avanzar(MIERCOLES, EstadoCuadro.CERRADO),
+    ).rejects.toBeInstanceOf(ReglaNegocioError);
+  });
+});
+
+describe('CuadroDiarioService · cierre', () => {
+  it('caso 7 del plan · el cierre consolida el historial DESPUÉS de confirmar', async () => {
+    const { servicio, registrar, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+
+    const cerrado = await servicio.cerrar(MIERCOLES, 5);
+
+    expect(cerrado.estado).toBe(EstadoCuadro.CERRADO);
+    expect(cerrado.cerradoPor).toBe(5);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ accion: AccionAuditoria.CERRAR }),
+      CLIENTE,
+    );
+    expect(consolidarJornada).toHaveBeenCalledWith(MIERCOLES);
+  });
+
+  it('caso 6 del plan · no cierra si queda un nocturno sin conductor', async () => {
+    const { servicio, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      pendientes: [
+        { identificador: 'ICNECU-001', horaInicio: '20:00', horaFin: '02:00' },
+      ],
+    });
+
+    const fallo: unknown = await servicio
+      .cerrar(MIERCOLES, 5)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).message).toContain('ICNECU-001');
+    expect((fallo as ReglaNegocioError).message).toContain('sin conductor');
+    expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  it('el mensaje enumera todos los operativos que faltan', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      pendientes: [
+        { identificador: 'ICNECU-001', horaInicio: '20:00', horaFin: '02:00' },
+        { identificador: 'ICNECU-002', horaInicio: '21:00', horaFin: '03:00' },
+      ],
+    });
+
+    const fallo: unknown = await servicio
+      .cerrar(MIERCOLES, 5)
+      .catch((error: unknown) => error);
+
+    const mensaje = (fallo as ReglaNegocioError).message;
+    expect(mensaje).toContain('2 operativos');
+    expect(mensaje).toContain('ICNECU-001');
+    expect(mensaje).toContain('ICNECU-002');
+  });
+
+  it('no cierra mientras la ventana departamental siga abierta', async () => {
+    const { servicio } = armar({
+      existente: cuadro(),
+      departamentalAbierta: true,
+    });
+
+    const fallo: unknown = await servicio
+      .cerrar(MIERCOLES, 5)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).message).toContain(
+      'carga departamental',
+    );
+  });
+
+  it('no cierra dos veces', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.CERRADO }),
+    });
+
+    await expect(servicio.cerrar(MIERCOLES, 5)).rejects.toBeInstanceOf(
+      ReglaNegocioError,
+    );
+  });
+
+  it('una fecha sin cuadro produce 404', async () => {
+    const { servicio } = armar();
+
+    await expect(servicio.cerrar(MIERCOLES, 5)).rejects.toBeInstanceOf(
+      RecursoNoEncontradoError,
+    );
+  });
+});
+
+describe('CuadroDiarioService · reapertura', () => {
+  it('caso 9 del plan · vuelve a APROBADO y sube el contador', async () => {
+    const { servicio, registrar } = armar({
+      existente: cuadro({
+        estado: EstadoCuadro.CERRADO,
+        cerradoPor: 5,
+        cerradoEn: new Date(),
+        reaperturas: 0,
+      }),
+    });
+
+    const reabierto = await servicio.reabrir(MIERCOLES, 5);
+
+    expect(reabierto.estado).toBe(EstadoCuadro.APROBADO);
+    expect(reabierto.reaperturas).toBe(1);
+    expect(reabierto.cerradoPor).toBeNull();
+    expect(reabierto.cerradoEn).toBeNull();
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ accion: AccionAuditoria.REABRIR }),
+      CLIENTE,
+    );
+  });
+
+  it('no se reabre lo que no está cerrado', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+
+    await expect(servicio.reabrir(MIERCOLES, 5)).rejects.toBeInstanceOf(
+      ReglaNegocioError,
+    );
+  });
+});
+
+describe('CuadroDiarioService · puedeEscribir (RN-58)', () => {
+  it('caso 5 del plan · un cuadro cerrado no admite escritura', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.CERRADO }),
+    });
+
+    expect(await servicio.puedeEscribir(MIERCOLES)).toBe(false);
+
+    const fallo: unknown = await servicio
+      .exigirEscritura(MIERCOLES)
+      .catch((error: unknown) => error);
+
+    expect((fallo as ReglaNegocioError).code).toBe('CUADRO_CERRADO');
+  });
+
+  it('los tres estados anteriores sí admiten escritura', async () => {
+    for (const estado of [
+      EstadoCuadro.BORRADOR,
+      EstadoCuadro.EN_TRANSPORTE,
+      EstadoCuadro.APROBADO,
+    ]) {
+      const { servicio } = armar({ existente: cuadro({ estado }) });
+      expect(await servicio.puedeEscribir(MIERCOLES)).toBe(true);
+    }
+  });
+
+  it('una jornada que nadie abrió NO admite escritura', async () => {
+    const { servicio } = armar();
+    expect(await servicio.puedeEscribir(MIERCOLES)).toBe(false);
+  });
+});

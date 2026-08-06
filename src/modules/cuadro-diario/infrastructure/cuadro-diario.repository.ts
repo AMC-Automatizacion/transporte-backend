@@ -1,0 +1,108 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Cuadro diario
+ * Archivo: cuadro-diario.repository.ts
+ * Responsabilidad: Leer y escribir la jornada, y comprobar lo que impide cerrarla.
+ * Desarrollador: Steven Matute
+ * Fecha: 2026-08-06
+ *
+ * EL CUADRO NO CONTIENE A LOS OPERATIVOS (hallazgo HAL-02). Si los contuviera, cada
+ * registro competiría con los otros dos departamentos que escriben en paralelo: tres
+ * asistentes cargando a la vez sobre el mismo agregado se bloquearían entre sí a las
+ * 14H50, que es justo cuando más prisa tienen. El cuadro gobierna el ciclo de vida; los
+ * operativos son suyos por referencia.
+ *
+ * LEE `t_operativo` PARA UNA SOLA PREGUNTA: si queda algún operativo con condicionante
+ * nocturno y transporte pendiente (INV-11). Es la misma licencia declarada en M-11 y
+ * M-12 —una lectura de solo lectura, sin importar repositorios ajenos— y sin ella el
+ * cierre no podría verificar lo único que el negocio exige verificar al cerrar.
+ */
+
+import { Injectable } from '@nestjs/common';
+import {
+  EstadoCuadro,
+  EstadoTransporte,
+  type CuadroDiario,
+  type Prisma,
+} from '@prisma/client';
+
+import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
+import { PrismaService } from '../../../prisma/prisma.service';
+
+/** Operativo que impide cerrar la jornada. INV-11. */
+export interface OperativoSinTransporte {
+  identificador: string;
+  horaInicio: string;
+  horaFin: string;
+}
+
+@Injectable()
+export class CuadroDiarioRepository extends RepositorioPrisma {
+  constructor(prisma: PrismaService) {
+    super(prisma);
+  }
+
+  async buscarPorFecha(fecha: Date): Promise<CuadroDiario | null> {
+    return this.prisma.cuadroDiario.findUnique({ where: { fecha } });
+  }
+
+  async buscarPorOrdenTrabajo(
+    ordenTrabajo: string,
+  ): Promise<CuadroDiario | null> {
+    return this.prisma.cuadroDiario.findUnique({ where: { ordenTrabajo } });
+  }
+
+  async crear(
+    datos: {
+      fecha: Date;
+      ordenTrabajo: string;
+      nroSemana: number;
+      anioSemana: number;
+    },
+    cliente: Prisma.TransactionClient,
+  ): Promise<CuadroDiario> {
+    return cliente.cuadroDiario.create({ data: datos });
+  }
+
+  async actualizarEstado(
+    fecha: Date,
+    datos: {
+      estado: EstadoCuadro;
+      cerradoPor?: number | null;
+      cerradoEn?: Date | null;
+      reaperturas?: number;
+    },
+    cliente: Prisma.TransactionClient,
+  ): Promise<CuadroDiario> {
+    return cliente.cuadroDiario.update({ where: { fecha }, data: datos });
+  }
+
+  /**
+   * INV-11. Operativos con condicionante nocturno que siguen sin transporte.
+   *
+   * Tres condiciones a la vez: el formulario tiene el condicionante, el horario
+   * intersecta la franja —`oper_es_nocturno`, derivado al registrar— y la asignación
+   * sigue pendiente. Los tres se consultan en la base y no en memoria: al cerrar puede
+   * haber cincuenta operativos y solo interesan los que fallan.
+   */
+  async operativosConCondicionantePendiente(
+    fecha: Date,
+  ): Promise<OperativoSinTransporte[]> {
+    return this.prisma.operativo.findMany({
+      where: {
+        cuadro: { fecha },
+        esNocturno: true,
+        estadoTransporte: EstadoTransporte.PENDIENTE,
+        formulario: { condicionanteNoct: true },
+      },
+      select: { identificador: true, horaInicio: true, horaFin: true },
+      orderBy: { identificador: 'asc' },
+    });
+  }
+
+  /** Cuántos operativos tiene la jornada. Para el registro del cierre. */
+  async contarOperativos(fecha: Date): Promise<number> {
+    return this.prisma.operativo.count({ where: { cuadro: { fecha } } });
+  }
+}

@@ -911,11 +911,13 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 
 ### E5 · `cuadro-diario`
 
-- [ ] Un solo cuadro por fecha
-- [ ] Número de semana ISO 8601 calculado
-- [ ] Transiciones de estado válidas
-- [ ] Cierre emite `CuadroCerrado`
-- [ ] Cuadro cerrado rechaza escrituras con `CUADRO_CERRADO`
+- [x] Un solo cuadro por fecha
+- [x] Número de semana ISO 8601 calculado, **con su año**, verificado en el cambio de año
+- [x] Transiciones de estado válidas, **una a la vez**, siguiendo las ventanas de M-08
+- [x] Cierre emite `CuadroCerrado`, después de confirmar la transacción
+- [x] Cuadro cerrado rechaza escrituras con `CUADRO_CERRADO`
+- [x] INV-11 verificado al cerrar, con la lista de operativos que faltan
+- [x] Una ventana desactivada no retiene la jornada: solo `activo && abierta` la retiene
 
 ### E6 · `operativos`
 
