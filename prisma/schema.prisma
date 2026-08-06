@@ -351,6 +351,8 @@ model Funcionario {
   disponibilidades Disponibilidad[]
   historial        HistorialJornada[]
   ordenes          OrdenServicio[]
+  /// M-20. Cuenta de acceso de esta persona, si la tiene.
+  usuario          Usuario?
 
   @@index([tipoContrato], map: "idx_funcionario_contrato")
   @@map("t_funcionario")
@@ -670,8 +672,14 @@ model Usuario {
   nombre          String           @map("usua_nombre") @db.VarChar(160)
   rol             RolDepartamental @map("usua_rol")
   identificadorAd String?          @map("usua_identificador_ad") @db.VarChar(120)
+  /// Enlace con la ficha de personal. Agregado en M-20: sin el, un usuario no puede
+  /// consultar SUS ordenes de servicio, porque nada dice a que funcionario corresponde.
+  /// Nulo para los perfiles que no salen a operativos: Direccion y administracion.
+  funcionarioId   Int?             @unique(map: "uq_usuario_funcionario") @map("func_id")
   activo          Boolean          @default(true) @map("usua_activo")
   creadoEn        DateTime         @default(now()) @map("usua_creado_en") @db.Timestamptz(3)
+
+  funcionario Funcionario? @relation(fields: [funcionarioId], references: [id], onDelete: SetNull, map: "fk_usuario_funcionario")
 
   @@index([rol, activo], map: "idx_usuario_rol")
   @@map("t_usuario")

@@ -972,9 +972,10 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 - [x] Matriz restringida al rol Director, consulta y exportación
 - [x] La matriz se compone en tres lecturas, sin consulta por fila
 - [x] El documento exportado es horizontal, con banners y firmas, y sin controles
-- [ ] Una orden por funcionario
-- [ ] `DatoAisladoBuilder` produce objeto cerrado de cuatro campos
-- [ ] Orden emitida es inmutable; la corrección genera reemisión
+- [x] Una orden por funcionario, y ninguna menciona a las demás
+- [x] `DatoAisladoBuilder` produce objeto cerrado de cuatro campos: **no recibe el operativo**
+- [x] Orden emitida es inmutable; la corrección genera reemisión y la anulada se conserva
+- [x] `/ordenes-servicio/mias` filtra por la identidad del servidor, sin parámetro que lo altere
 
 ### E9 y E10 · Frontend
 

@@ -29,14 +29,22 @@ import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { TransporteModule } from '../transporte/transporte.module';
 import { MatrizConsolidadaService } from './application/matriz-consolidada.service';
+import { OrdenServicioService } from './application/orden-servicio.service';
 import { MatrizRepository } from './infrastructure/matriz.repository';
+import { OrdenServicioRepository } from './infrastructure/orden-servicio.repository';
 import { MatrizController } from './presentation/matriz.controller';
+import { OrdenesServicioController } from './presentation/ordenes-servicio.controller';
 
 @Module({
   imports: [CuadroDiarioModule, ConfiguracionModule, TransporteModule],
-  controllers: [MatrizController],
-  providers: [MatrizConsolidadaService, MatrizRepository],
-  /** Lo consumirá M-20: la orden de servicio parte de un operativo de la matriz. */
-  exports: [MatrizConsolidadaService],
+  controllers: [MatrizController, OrdenesServicioController],
+  providers: [
+    MatrizConsolidadaService,
+    OrdenServicioService,
+    MatrizRepository,
+    OrdenServicioRepository,
+  ],
+  /** Lo consumirán las pantallas de M-25 y M-26. */
+  exports: [MatrizConsolidadaService, OrdenServicioService],
 })
 export class DocumentosModule {}
