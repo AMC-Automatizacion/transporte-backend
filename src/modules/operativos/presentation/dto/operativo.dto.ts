@@ -17,11 +17,11 @@
  * nocturno, alertas—: los deriva el servidor. Enviarlos produce el mismo 400.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
- * `personal[]` LLEGA EN M-15, no aquí. La guía lo dibuja dentro de este DTO, pero
- * asignar personal exige el veredicto de elegibilidad, el cupo compartido del formulario
- * 6 y el cálculo de alertas, que son el contenido de M-15. Adelantarlo sería implementar
- * ese módulo dentro de este. Mientras tanto el operativo se registra sin personal y se
- * completa por `POST /operativos/:id/personal`.
+ * `personal[]` NO VIAJA EN EL REGISTRO, tampoco en M-15. La guía lo dibuja dentro de
+ * este DTO, pero cada asignación tiene su propio veredicto —elegibilidad, área, cupo— y
+ * su propio código de rechazo: enviarlas en bloque obligaría a decidir qué se hace con
+ * las tres que sí pasan cuando la cuarta no. El operativo se registra y el personal se
+ * asigna una a una por `POST /operativos/:id/personal`, que responde por cada una.
  *
  * `cuadroFecha` y `formularioCodigo` NO SE PUEDEN EDITAR. Los dos componen el
  * identificador ya emitido —prefijo del formulario y día de la jornada—: cambiarlos
@@ -33,6 +33,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -43,6 +44,8 @@ import {
 } from 'class-validator';
 
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
+import type { Alerta } from '../../application/politicas/alertas-operativo';
+import { estadoDeComposicion } from '../../application/politicas/composicion-personal';
 import type { OperativoCompleto } from '../../infrastructure/operativos.repository';
 
 /** RN-07. Horas en punto o y media. Mismo patrón que `ck_operativo_hora_inicio`. */
@@ -205,6 +208,26 @@ export class RetirarOperativoDto {
   version: number;
 }
 
+/**
+ * Asignación de una persona. RN-34: **el teléfono no viaja en la petición**.
+ *
+ * Se resuelve desde el maestro al componer la respuesta. Si se pudiera enviar, el cuadro
+ * acabaría con tres números distintos para la misma persona, que es exactamente lo que
+ * hoy ocurre en el Excel.
+ */
+export class AsignacionPersonalDto {
+  @IsPositive({ message: 'La persona seleccionada no es válida.' })
+  @IsInt({ message: 'La persona seleccionada no es válida.' })
+  @IsNotEmpty({ message: 'Indique la persona que desea asignar.' })
+  funcionarioId: number;
+
+  @IsBoolean({
+    message: 'Indique con verdadero o falso si la persona es responsable.',
+  })
+  @IsOptional()
+  esResponsable?: boolean;
+}
+
 export class FiltroOperativosDto extends PaginacionDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: 'La fecha se escribe como AAAA-MM-DD.',
@@ -234,6 +257,23 @@ export interface FormularioDelOperativoDto {
   condicionanteNoct: boolean;
 }
 
+/**
+ * Persona asignada, tal como la muestra la fila del cuadro.
+ *
+ * **Sin cédula.** El cuadro necesita nombre, área y teléfono; la cédula es un dato
+ * personal que ninguna pantalla de este módulo usa, y M-10 ya estableció que no se
+ * expone donde no hace falta. El teléfono sí, y sale del maestro (RN-34).
+ */
+export interface PersonaAsignadaDto {
+  funcionarioId: number;
+  nombre: string;
+  area: string;
+  telefono: string | null;
+  esResponsable: boolean;
+  /** RF-063. Qué departamento la asignó, para el cupo compartido. */
+  asignadoPorRol: string;
+}
+
 export interface OperativoResponseDto {
   id: number;
   identificador: string;
@@ -252,10 +292,17 @@ export interface OperativoResponseDto {
   tipoControl: { id: number; nombre: string } | null;
   tipoLibre: string | null;
   instituciones: { id: number; sigla: string; nombre: string }[];
+  personal: PersonaAsignadaDto[];
+  /** RN-31 y RN-32. Se informa, no bloquea. Ver PV-29. */
+  composicion: {
+    esPatrulla: boolean;
+    completa: boolean;
+    areasPendientes: string[];
+  };
   estadoTransporte: string;
-  /** Se completan en M-15. Hoy nacen sin contenido. */
   alertaActiva: boolean;
-  alertas: unknown;
+  /** POL-06. Derivadas por el servidor: el frontend no las calcula, las pinta. */
+  alertas: Alerta[];
   observaciones: string | null;
   creadoPorRol: string;
   creadoPor: number;
@@ -311,9 +358,19 @@ export function aOperativoResponse(
       sigla: fila.institucion.sigla,
       nombre: fila.institucion.nombre,
     })),
+    personal: operativo.personal.map((fila) => ({
+      funcionarioId: fila.funcionarioId,
+      nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
+      area: fila.funcionario.area,
+      // RN-34. Del maestro, siempre. Nunca de la petición.
+      telefono: fila.funcionario.telefono,
+      esResponsable: fila.esResponsable,
+      asignadoPorRol: fila.asignadoPorRol,
+    })),
+    composicion: composicionDe(operativo),
     estadoTransporte: operativo.estadoTransporte,
     alertaActiva: operativo.alertaActiva,
-    alertas: operativo.alertas ?? null,
+    alertas: (operativo.alertas as Alerta[] | null) ?? [],
     observaciones: operativo.observaciones,
     creadoPorRol: operativo.creadoPorRol,
     creadoPor: operativo.creadoPor,
@@ -321,5 +378,35 @@ export function aOperativoResponse(
     modificadoPor: operativo.modificadoPor,
     version: operativo.version,
     creadoEn: operativo.creadoEn.toISOString(),
+  };
+}
+
+/** RN-31 y RN-32. Qué áreas le faltan al operativo, sin impedir nada. */
+function composicionDe(
+  operativo: OperativoCompleto,
+): OperativoResponseDto['composicion'] {
+  const estado = estadoDeComposicion(
+    {
+      nombre: operativo.formulario.nombre,
+      rolDueno: operativo.formulario.rolDueno,
+      rolCompartido: operativo.formulario.rolCompartido,
+      cupoCompartido: operativo.formulario.cupoCompartido,
+      esPatrulla: operativo.formulario.esPatrulla,
+      areas: operativo.formulario.areas.map((fila) => ({
+        area: fila.area,
+        esCompartida: fila.esCompartida,
+      })),
+    },
+    operativo.personal.map((fila) => ({
+      funcionarioId: fila.funcionarioId,
+      area: fila.funcionario.area,
+      asignadoPorRol: fila.asignadoPorRol,
+    })),
+  );
+
+  return {
+    esPatrulla: estado.esPatrulla,
+    completa: estado.completa,
+    areasPendientes: estado.areasPendientes,
   };
 }

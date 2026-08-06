@@ -29,27 +29,41 @@ import { Prisma, type Operativo, type RolDepartamental } from '@prisma/client';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
-/** Operativo con todo lo que la respuesta necesita, cargado por anticipado. */
+/**
+ * Operativo con todo lo que la respuesta necesita, cargado por anticipado.
+ *
+ * `formulario.areas` y `personal` se incorporaron en M-15: las áreas admitidas deciden
+ * quién puede componer el operativo (VAL-10) y el personal es lo que la fila del cuadro
+ * muestra. Traerlos aquí evita una consulta por fila al listar la jornada entera.
+ */
 export type OperativoCompleto = Prisma.OperativoGetPayload<{
   include: {
-    formulario: true;
+    formulario: { include: { areas: true } };
     cuadro: true;
     puntoEncuentro: { include: { zonal: true } };
     tipoControl: true;
     zonales: { include: { zonal: true } };
     instituciones: { include: { institucion: true } };
+    personal: { include: { funcionario: true } };
   };
 }>;
 
 /** Carga anticipada común a todas las lecturas. Evita la consulta por fila. */
 const RELACIONES = {
-  formulario: true,
+  formulario: { include: { areas: true } },
   cuadro: true,
   puntoEncuentro: { include: { zonal: true } },
   tipoControl: true,
   zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
   instituciones: { include: { institucion: true } },
-} as const;
+  personal: {
+    include: { funcionario: true },
+    // El responsable primero: es el nombre que encabeza la fila del cuadro.
+    orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
+  },
+  // `satisfies` y no `as const`: este último congela los `orderBy` en tuplas de solo
+  // lectura, que Prisma rechaza porque espera un arreglo mutable.
+} satisfies Prisma.OperativoInclude;
 
 /** Lo que el servicio ya resolvió y el repositorio se limita a escribir. */
 export interface DatosOperativo {
@@ -107,6 +121,23 @@ export class OperativosRepository extends RepositorioPrisma {
 
   async buscarPorId(id: number): Promise<OperativoCompleto | null> {
     return this.prisma.operativo.findFirst({
+      where: { id, activo: true },
+      include: RELACIONES,
+    });
+  }
+
+  /**
+   * El mismo operativo, leído DENTRO de una transacción en curso.
+   *
+   * Hace falta para recalcular las alertas después de asignar o retirar personal: la
+   * lectura tiene que ver la escritura que acaba de ocurrir, y una consulta con el
+   * cliente de fuera todavía no la ve.
+   */
+  async buscarPorIdEn(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<OperativoCompleto | null> {
+    return cliente.operativo.findFirst({
       where: { id, activo: true },
       include: RELACIONES,
     });
@@ -221,6 +252,26 @@ export class OperativosRepository extends RepositorioPrisma {
     return cliente.operativo.findUniqueOrThrow({
       where: { id },
       include: RELACIONES,
+    });
+  }
+
+  /**
+   * Guarda el conjunto de alertas derivado. POL-06.
+   *
+   * **No toca `oper_version`, y es deliberado.** La versión sostiene el bloqueo optimista
+   * entre personas que editan el operativo; las alertas son una proyección que el propio
+   * sistema recalcula. Incrementarla aquí haría que asignar personal invalidara la
+   * pantalla que otro tiene abierta, y ese conflicto no existe.
+   */
+  async guardarAlertas(
+    id: number,
+    alertas: Prisma.InputJsonValue,
+    hayAlertas: boolean,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativo.update({
+      where: { id },
+      data: { alertas, alertaActiva: hayAlertas },
     });
   }
 

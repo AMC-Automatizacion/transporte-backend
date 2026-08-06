@@ -69,7 +69,11 @@ describe('Jerarquía de errores', () => {
     });
   });
 
-  it('declara los quince códigos de la guía §11.3', () => {
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(15);
+  it('declara los quince códigos de la guía §11.3, más el que agregó M-15', () => {
+    // La guía §11.3 enumera quince. `AREA_NO_ADMITIDA` es el decimosexto: el plan exige
+    // responder 409 cuando la persona es de un área que el formulario no admite, y
+    // ninguno de los quince describe ese rechazo. Ver M15_ASIGNACION_PERSONAL.md §4.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(16);
+    expect(CODIGOS_ERROR.AREA_NO_ADMITIDA).toBe('AREA_NO_ADMITIDA');
   });
 });

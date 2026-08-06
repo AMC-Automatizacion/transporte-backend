@@ -27,8 +27,10 @@
  * restricción única rechaza a una y **se reintenta hasta tres veces**. El funcionario no
  * ve nada: es el caso 5 del plan.
  *
- * NO CONTIENE REGLAS DE DESCANSO. Viven en `talento-operativo` y llegan en M-15, con la
- * asignación de personal. Si alguna aparece aquí, es un defecto (regla 1 de CLAUDE.md).
+ * NO CONTIENE REGLAS DE DESCANSO. Desde M-15 este servicio asigna personal, y para ello
+ * **pregunta** a `ElegibilidadService`: recibe un veredicto —elegible o no, y por qué— y
+ * lo traslada. Los antecedentes con los que se decidió no cruzan la frontera. Si alguna
+ * de esas reglas apareciera escrita aquí, es un defecto (regla 1 de CLAUDE.md).
  */
 
 import { Injectable } from '@nestjs/common';
@@ -45,6 +47,7 @@ import {
   AutorizacionError,
   ConflictoConcurrenciaError,
   RecursoNoEncontradoError,
+  ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
@@ -55,16 +58,25 @@ import {
 import { FormulariosService } from '../../configuracion/application/formularios.service';
 import { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
+import { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
+import { FuncionariosService } from '../../talento-operativo/application/funcionarios.service';
 import { ClasificacionControl } from '../domain/clasificacion-control';
 import { RangoHorario } from '../domain/rango-horario';
 import { UbicacionOperativa } from '../domain/ubicacion-operativa';
+import { AsignacionPersonalRepository } from '../infrastructure/asignacion-personal.repository';
 import {
   OperativosRepository,
   type CambiosOperativo,
   type FiltroOperativos,
   type OperativoCompleto,
 } from '../infrastructure/operativos.repository';
+import { CalculadorAlertasService } from './calculador-alertas.service';
 import { GeneradorIdentificadorService } from './generador-identificador.service';
+import {
+  verificarComposicion,
+  type AsignacionExistente,
+  type FormularioParaComposicion,
+} from './politicas/composicion-personal';
 
 /** Quién realiza la operación. Lo resuelve `IdentidadGuard`, nunca el cuerpo. */
 export interface Autor {
@@ -120,11 +132,15 @@ const INTENTOS_SECUENCIAL = 3;
 export class OperativosService {
   constructor(
     private readonly repositorio: OperativosRepository,
+    private readonly personal: AsignacionPersonalRepository,
     private readonly cuadros: CuadroDiarioService,
     private readonly formularios: FormulariosService,
     private readonly catalogos: CatalogosService,
     private readonly parametros: ParametroPoliticaService,
     private readonly generador: GeneradorIdentificadorService,
+    private readonly alertas: CalculadorAlertasService,
+    private readonly funcionarios: FuncionariosService,
+    private readonly elegibilidad: ElegibilidadService,
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
   ) {}
@@ -237,8 +253,9 @@ export class OperativosService {
       autor,
     );
 
-    // Evento `OperativoRegistrado`, después de confirmar (regla 6 de CLAUDE.md). Su
-    // consumidor natural es el cálculo de alertas, que llega en M-15.
+    // Evento `OperativoRegistrado`, después de confirmar (regla 6 de CLAUDE.md). Las
+    // alertas NO se derivan de este evento: se calculan dentro de la misma transacción
+    // del registro, porque un operativo sin alertas guardadas ya sería un dato falso.
     this.logger.log('Operativo registrado', {
       identificador: operativo.identificador,
       formulario: formulario.codigo,
@@ -360,6 +377,11 @@ export class OperativosService {
           );
         }
 
+        // Caso 8 del plan. POL-06 sobre el estado YA modificado: cambiar el horario de
+        // un operativo con transporte asignado puede volverlo nocturno, y con ello
+        // aparece ALV-04. Se recalcula el conjunto entero, nunca la alerta que cambió.
+        await this.alertas.recalcular(guardado, cliente);
+
         await this.auditoria.registrar(
           {
             entidad: 't_operativo',
@@ -448,7 +470,256 @@ export class OperativosService {
     return retirado;
   }
 
+  // ─────────────────────────── Personal ───────────────────────────
+
+  /**
+   * Asigna una persona al operativo. VAL-10, VAL-12 a VAL-18, INV-09, INV-10, PER-06.
+   *
+   * ORDEN DE LAS COMPROBACIONES, y cada una tiene su razón de ir donde va:
+   *
+   *   1. **Participación.** El dueño y el rol compartido pueden asignar; nadie más.
+   *   2. **Jornada abierta.** RN-58: en un cuadro cerrado no se toca nada.
+   *   3. **Composición** (`composicion-personal.ts`): baja, repetición, área y cupo. Es
+   *      lo que decide este submódulo.
+   *   4. **Descanso** (`ElegibilidadService`): lo decide `talento-operativo` y aquí solo
+   *      se traslada el veredicto. Si esta lógica apareciera en este archivo, sería un
+   *      defecto (regla 1 de CLAUDE.md).
+   *
+   * La composición va antes que el descanso a propósito: «ya figura en este operativo»
+   * es más accionable que «superó su jornada máxima» cuando las dos son ciertas.
+   */
+  async asignarPersonal(
+    operativoId: number,
+    datos: { funcionarioId: number; esResponsable?: boolean },
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.exigirOperativo(operativoId);
+    this.exigirParticipacion(operativo, autor.rol);
+    await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+
+    const funcionario = await this.funcionarios.obtener(datos.funcionarioId);
+
+    const veredictoComposicion = verificarComposicion(
+      {
+        funcionarioId: funcionario.id,
+        nombre: `${funcionario.apellidos} ${funcionario.nombres}`,
+        area: funcionario.area,
+        activo: funcionario.activo,
+      },
+      comoFormularioParaComposicion(operativo),
+      comoAsignacionesExistentes(operativo),
+      autor.rol,
+    );
+
+    if (!veredictoComposicion.admitida) {
+      throw new ReglaNegocioError(
+        veredictoComposicion.codigo ?? CODIGOS_ERROR.AREA_NO_ADMITIDA,
+        veredictoComposicion.motivo ??
+          'Esta persona no puede asignarse a este operativo.',
+        { operativoId, funcionarioId: datos.funcionarioId },
+      );
+    }
+
+    // VAL-12 a VAL-17. El veredicto llega hecho: ni los antecedentes ni los umbrales
+    // pasan por aquí.
+    const veredictoDescanso = await this.elegibilidad.verificar(
+      funcionario.id,
+      {
+        fecha: operativo.cuadro.fecha,
+        horaInicio: operativo.horaInicio,
+        horaFin: operativo.horaFin,
+        esPatrulla: operativo.formulario.esPatrulla,
+        operativoId,
+      },
+    );
+
+    if (!veredictoDescanso.elegible) {
+      throw new ReglaNegocioError(
+        veredictoDescanso.codigo ?? CODIGOS_ERROR.PERSONA_NO_DISPONIBLE,
+        veredictoDescanso.motivo ??
+          'Esta persona no puede recibir la asignación.',
+        { operativoId, funcionarioId: datos.funcionarioId },
+      );
+    }
+
+    const esResponsable = datos.esResponsable ?? false;
+
+    const actualizado = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        const asignacion = await this.personal.crear(
+          {
+            operativoId,
+            funcionarioId: funcionario.id,
+            asignadoPorRol: autor.rol,
+            esResponsable,
+          },
+          cliente,
+        );
+
+        if (esResponsable) {
+          await this.personal.retirarResponsabilidad(
+            operativoId,
+            funcionario.id,
+            cliente,
+          );
+        }
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_asignacion_personal',
+            entidadId: asignacion.id,
+            operativoId,
+            accion: AccionAuditoria.CREAR,
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          },
+          cliente,
+        );
+
+        return this.recalcularEn(operativoId, cliente);
+      },
+    );
+
+    // Evento `PersonalAsignado`, después de confirmar. **Sin el nombre de la persona**:
+    // el registro de actividad no es el sitio donde deba quedar quién sale a qué.
+    this.logger.log('Personal asignado al operativo', {
+      identificador: operativo.identificador,
+      funcionarioId: funcionario.id,
+      esResponsable,
+    });
+
+    return actualizado;
+  }
+
+  /**
+   * Retira una persona del operativo y vuelve a derivar las alertas.
+   *
+   * Es el caso 7 del plan: al retirar al último, **ALV-01 vuelve a activarse sola**.
+   * No hay ningún código que la reactive; simplemente se recalcula todo y la condición
+   * «no hay personal» vuelve a ser cierta.
+   */
+  async retirarPersonal(
+    operativoId: number,
+    funcionarioId: number,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.exigirOperativo(operativoId);
+    this.exigirParticipacion(operativo, autor.rol);
+    await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+
+    const asignacion = operativo.personal.find(
+      (fila) => fila.funcionarioId === funcionarioId,
+    );
+
+    if (!asignacion) {
+      throw new RecursoNoEncontradoError(
+        `Esa persona no figura en el operativo ${operativo.identificador}.`,
+        { operativoId, funcionarioId },
+      );
+    }
+
+    // El rol COMPARTIDO solo retira lo que él mismo asignó. El plan reserva el retiro al
+    // rol dueño; dejarlo así al pie de la letra ataría el cupo del DMIT a que otro
+    // departamento lo liberase por él, y `aper_asignado_por_rol` existe justamente para
+    // distinguirlo (RF-063). El dueño sigue pudiendo retirar a cualquiera.
+    if (
+      autor.rol !== operativo.formulario.rolDueno &&
+      asignacion.asignadoPorRol !== autor.rol
+    ) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+        `Esa persona fue asignada por otro departamento: solicite el retiro a quien la asignó.`,
+        { operativoId, funcionarioId, rol: autor.rol },
+      );
+    }
+
+    const actualizado = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        await this.personal.eliminar(operativoId, funcionarioId, cliente);
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_asignacion_personal',
+            entidadId: asignacion.id,
+            operativoId,
+            accion: AccionAuditoria.ELIMINAR,
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          },
+          cliente,
+        );
+
+        return this.recalcularEn(operativoId, cliente);
+      },
+    );
+
+    // Evento `PersonalRetirado`, después de confirmar.
+    this.logger.log('Personal retirado del operativo', {
+      identificador: operativo.identificador,
+      funcionarioId,
+    });
+
+    return actualizado;
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
+
+  /**
+   * Vuelve a leer el operativo dentro de la transacción y deriva sus alertas.
+   *
+   * La lectura tiene que ser con el cliente de la transacción: la asignación que se
+   * acaba de escribir todavía no es visible desde fuera, y sin ella el recálculo
+   * seguiría viendo el operativo sin personal.
+   */
+  private async recalcularEn(
+    operativoId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.repositorio.buscarPorIdEn(
+      operativoId,
+      cliente,
+    );
+
+    if (!operativo) {
+      throw new RecursoNoEncontradoError(
+        'El operativo dejó de existir mientras se guardaba el cambio.',
+        { operativoId },
+      );
+    }
+
+    const alertas = await this.alertas.recalcular(operativo, cliente);
+
+    // Se devuelve el operativo con las alertas ya puestas, en lugar de volver a leerlo:
+    // acaban de escribirse en esta misma transacción y el valor es el mismo. El paso por
+    // `unknown` es porque Prisma tipa la columna como `JsonValue` y TypeScript no
+    // reconoce un arreglo de objetos declarados como tal.
+    return {
+      ...operativo,
+      alertas: alertas as unknown as Prisma.JsonValue,
+      alertaActiva: alertas.length > 0,
+    };
+  }
+
+  /**
+   * PER-06. Quién puede tocar el personal de un operativo.
+   *
+   * A diferencia de `exigirPropiedad` —que gobierna el operativo en sí—, aquí el rol
+   * COMPARTIDO sí participa: para eso tiene cupo. Cuánto puede asignar y de qué área lo
+   * decide después `composicion-personal.ts`, que es donde esa cuenta tiene sentido.
+   */
+  private exigirParticipacion(
+    operativo: OperativoCompleto,
+    rol: RolDepartamental,
+  ): void {
+    if (operativo.formulario.rolDueno === rol) return;
+    if (operativo.formulario.rolCompartido === rol) return;
+
+    throw new AutorizacionError(
+      CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+      `El operativo ${operativo.identificador} pertenece al formulario ${operativo.formulario.nombre}, que no corresponde a su departamento.`,
+      { operativoId: operativo.id, rol },
+    );
+  }
 
   /**
    * RN-12 y VAL-32. Cuenta e inserta dentro de la misma transacción, y reintenta.
@@ -503,6 +774,11 @@ export class OperativosService {
             },
             cliente,
           );
+
+          // POL-06. El operativo nace con sus alertas ya derivadas: sin personal, sin
+          // conductor y —casi siempre— sin observaciones, son justamente las celdas que
+          // el cuadro tiene que mostrar en amarillo desde el primer momento.
+          await this.alertas.recalcular(creado, cliente);
 
           await this.auditoria.registrar(
             {
@@ -674,6 +950,38 @@ interface ContextoRegistro {
   clasificacion: ClasificacionControl;
   institucionIds: number[];
   observaciones: string | null;
+}
+
+/**
+ * Traduce el formulario cargado a lo que la política pura necesita.
+ *
+ * La política no conoce Prisma: recibe la definición y decide. Este adaptador es el
+ * único punto donde las dos formas se tocan.
+ */
+function comoFormularioParaComposicion(
+  operativo: OperativoCompleto,
+): FormularioParaComposicion {
+  return {
+    nombre: operativo.formulario.nombre,
+    rolDueno: operativo.formulario.rolDueno,
+    rolCompartido: operativo.formulario.rolCompartido,
+    cupoCompartido: operativo.formulario.cupoCompartido,
+    esPatrulla: operativo.formulario.esPatrulla,
+    areas: operativo.formulario.areas.map((fila) => ({
+      area: fila.area,
+      esCompartida: fila.esCompartida,
+    })),
+  };
+}
+
+function comoAsignacionesExistentes(
+  operativo: OperativoCompleto,
+): AsignacionExistente[] {
+  return operativo.personal.map((fila) => ({
+    funcionarioId: fila.funcionarioId,
+    area: fila.funcionario.area,
+    asignadoPorRol: fila.asignadoPorRol,
+  }));
 }
 
 /** PER-02 sobre una fila concreta: la registró o el formulario es suyo. */

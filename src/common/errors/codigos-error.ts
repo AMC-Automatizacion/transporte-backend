@@ -12,7 +12,7 @@
  * funcionario. Ver docs/IMPLEMENTATION_GUIDE.md §11.3.
  */
 
-/** Los quince códigos de error del módulo, con la regla que los origina. */
+/** Los códigos de error del módulo, con la regla que los origina. */
 export const CODIGOS_ERROR = {
   /** RN-56 · El rol intenta escribir fuera de su ventana de carga. */
   VENTANA_CARGA_CERRADA: 'VENTANA_CARGA_CERRADA',
@@ -36,6 +36,15 @@ export const CODIGOS_ERROR = {
   JORNADA_MAXIMA_SUPERADA: 'JORNADA_MAXIMA_SUPERADA',
   /** PER-06 · El rol compartido excede su cupo en el formulario. */
   CUPO_COMPARTIDO_SUPERADO: 'CUPO_COMPARTIDO_SUPERADO',
+  /**
+   * RN-15 y VAL-10 · La persona pertenece a un área que el formulario no admite.
+   *
+   * Decimosexto código, agregado en M-15. El plan exige responder `409` con la lista de
+   * áreas admitidas, y ninguno de los quince anteriores describe ese rechazo:
+   * `CUPO_COMPARTIDO_SUPERADO` habla del cupo del rol compartido, que es otra cosa, y
+   * reutilizarlo obligaría al frontend a distinguir dos situaciones por el texto.
+   */
+  AREA_NO_ADMITIDA: 'AREA_NO_ADMITIDA',
   /** RN-44 · El conductor condujo en patrulla el día anterior. */
   CONDUCTOR_PATRULLA_CONSECUTIVA: 'CONDUCTOR_PATRULLA_CONSECUTIVA',
   /** RN-43 · Horario en franja nocturna sin conductor asignado. */

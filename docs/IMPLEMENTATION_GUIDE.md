@@ -648,6 +648,12 @@ Identidad → Rol → Formulario → Ventana → DTO → Elegibilidad → Exclus
 | `CONDICIONANTE_NOCTURNO` | 409 | RN-43 |
 | `CUADRO_CERRADO` | 409 | RN-58 |
 | `CONFLICTO_CONCURRENCIA` | 409 | Bloqueo optimista |
+| `AREA_NO_ADMITIDA` | 409 | RN-15, VAL-10 |
+
+> `AREA_NO_ADMITIDA` es el decimosexto, agregado en **M-15**. El plan exige responder `409` cuando
+> la persona es de un área que el formulario no admite, «con las áreas que sí admite», y ninguno de
+> los quince anteriores describe ese rechazo: `CUPO_COMPARTIDO_SUPERADO` habla del cupo del rol
+> compartido, y reutilizarlo obligaría al frontend a distinguir dos situaciones por el texto.
 
 ---
 
@@ -924,8 +930,11 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 - [x] Identificador generado, secuencial reiniciado por día y formulario
 - [x] Colisión concurrente resuelta con reintento
 - [x] Conductor y vehículo nulos al registrar, estado `PENDIENTE`
-- [ ] Alertas calculadas y recalculadas por completo · **M-15**
-- [ ] Cupo compartido del formulario 6 respetado · **M-15**, con la asignación de personal
+- [x] Alertas calculadas y recalculadas por completo, nunca de forma incremental
+- [x] Cupo compartido del formulario 6 respetado, contando solo lo que asignó el rol compartido
+- [x] El área de la persona pertenece a las admitidas por el formulario
+- [x] Las reglas de descanso llegan como veredicto: ninguna está escrita en `operativos`
+- [x] El teléfono se resuelve del maestro y se rechaza si viaja en la petición
 - [x] Un rol no puede escribir en formulario ajeno ni manipulando la petición
 - [x] La propiedad de un operativo ya registrado la comprueba el servicio, con el mismo 403
 - [x] Baja lógica con `oper_activo`: el secuencial retirado no se reutiliza

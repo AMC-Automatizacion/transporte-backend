@@ -17,28 +17,35 @@
  * |---|---|
  * | `configuracion` | `FormulariosService`, `CatalogosService` y `ParametroPoliticaService` |
  * | `cuadro-diario` | `CuadroDiarioService.exigirEscritura()`, que dice si la jornada admite cambios |
+ * | `talento-operativo` | `FuncionariosService` y `ElegibilidadService`, desde M-15 |
  *
- * NO IMPORTA `talento-operativo`. Las reglas de descanso entran con la asignación de
- * personal, en M-15. Traerlas antes las pondría a mano de un módulo que no debe
- * conocerlas (regla 1 de CLAUDE.md).
+ * DE `talento-operativo` LLEGA UN VEREDICTO, NO UNA REGLA. `ElegibilidadService` dice si
+ * la persona puede salir y por qué; los antecedentes con los que lo decidió no cruzan la
+ * frontera. Sin acceso a ellos, este submódulo no puede reimplementar el descanso aunque
+ * quisiera, que es justamente el propósito de la regla 1 de CLAUDE.md.
  */
 
 import { Module } from '@nestjs/common';
 
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
+import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
+import { CalculadorAlertasService } from './application/calculador-alertas.service';
 import { GeneradorIdentificadorService } from './application/generador-identificador.service';
 import { OperativosService } from './application/operativos.service';
+import { AsignacionPersonalRepository } from './infrastructure/asignacion-personal.repository';
 import { OperativosRepository } from './infrastructure/operativos.repository';
 import { OperativosController } from './presentation/operativos.controller';
 
 @Module({
-  imports: [ConfiguracionModule, CuadroDiarioModule],
+  imports: [ConfiguracionModule, CuadroDiarioModule, TalentoOperativoModule],
   controllers: [OperativosController],
   providers: [
     OperativosService,
     GeneradorIdentificadorService,
+    CalculadorAlertasService,
     OperativosRepository,
+    AsignacionPersonalRepository,
   ],
   /** Lo consumirán M-15, M-17 y M-19 para asignar personal, transporte y apoyo. */
   exports: [OperativosService],

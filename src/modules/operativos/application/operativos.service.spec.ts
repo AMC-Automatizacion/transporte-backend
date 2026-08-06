@@ -8,13 +8,20 @@
  * Fecha: 2026-08-06
  */
 
-import { AccionAuditoria, Prisma, RolDepartamental } from '@prisma/client';
+import {
+  AccionAuditoria,
+  AreaPersonal,
+  PoliticaVehiculo,
+  Prisma,
+  RolDepartamental,
+} from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
   AutorizacionError,
   ConflictoConcurrenciaError,
   RecursoNoEncontradoError,
+  ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
@@ -22,11 +29,15 @@ import type { CatalogosService } from '../../configuracion/application/catalogos
 import type { FormulariosService } from '../../configuracion/application/formularios.service';
 import type { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
 import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
+import type { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
+import type { FuncionariosService } from '../../talento-operativo/application/funcionarios.service';
+import type { AsignacionPersonalRepository } from '../infrastructure/asignacion-personal.repository';
 import type {
   DatosOperativo,
   OperativoCompleto,
   OperativosRepository,
 } from '../infrastructure/operativos.repository';
+import type { CalculadorAlertasService } from './calculador-alertas.service';
 import type { GeneradorIdentificadorService } from './generador-identificador.service';
 import { OperativosService, type DatosRegistro } from './operativos.service';
 
@@ -35,14 +46,32 @@ const JORNADA = new Date(Date.UTC(2026, 7, 5));
 
 const AUTOR = { usuarioId: 2, rol: RolDepartamental.DMIP_INSPECCIONES };
 
+/** Formulario con rol compartido, para poder probar el cupo de PER-06. */
 const FORMULARIO = {
   id: 8,
   codigo: 'INSP',
   nombre: 'INSPECCIONES',
   numero: 8,
   rolDueno: RolDepartamental.DMIP_INSPECCIONES,
-  rolCompartido: null,
+  rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
+  cupoCompartido: 1,
+  esPatrulla: false,
+  condicionanteNoct: false,
+  politicaVehiculo: PoliticaVehiculo.REQUERIDO,
   permiteCapturaLibre: true,
+  areas: [
+    { area: AreaPersonal.GENERAL, esCompartida: false },
+    { area: AreaPersonal.INSTRUCCION, esCompartida: true },
+  ],
+};
+
+const FUNCIONARIO = {
+  id: 100,
+  apellidos: 'BENAVIDES',
+  nombres: 'FERNANDO',
+  area: AreaPersonal.GENERAL,
+  telefono: '0999999999',
+  activo: true,
 };
 
 const CATALOGOS = {
@@ -133,8 +162,22 @@ const operativoGuardado = (
         },
       },
     ],
+    personal: [],
     ...parcial,
   }) as unknown as OperativoCompleto;
+
+/** Una asignación ya existente en el operativo. */
+const conPersonal = (
+  funcionarioId: number,
+  area: AreaPersonal = AreaPersonal.GENERAL,
+  asignadoPorRol: RolDepartamental = RolDepartamental.DMIP_INSPECCIONES,
+) => ({
+  id: funcionarioId,
+  funcionarioId,
+  asignadoPorRol,
+  esResponsable: false,
+  funcionario: { ...FUNCIONARIO, id: funcionarioId, area },
+});
 
 const colision = (): Prisma.PrismaClientKnownRequestError =>
   new Prisma.PrismaClientKnownRequestError('unicidad', {
@@ -149,6 +192,9 @@ const armar = (
     fallosDeUnicidad?: number;
     versionDesactualizada?: boolean;
     escrituraBloqueada?: Error;
+    funcionario?: Partial<typeof FUNCIONARIO>;
+    /** Veredicto de `talento-operativo`. Elegible salvo que se indique otra cosa. */
+    veredictoDescanso?: { elegible: boolean; codigo?: string; motivo?: string };
   } = {},
 ) => {
   const {
@@ -157,6 +203,8 @@ const armar = (
     fallosDeUnicidad = 0,
     versionDesactualizada = false,
     escrituraBloqueada,
+    funcionario = {},
+    veredictoDescanso = { elegible: true },
   } = opciones;
 
   let restantes = fallosDeUnicidad;
@@ -203,9 +251,24 @@ const armar = (
   const log = jest.fn();
   const warn = jest.fn();
 
+  // ── M-15 ──
+  const crearAsignacion = jest
+    .fn()
+    .mockImplementation((datos: { funcionarioId: number }) =>
+      Promise.resolve({ id: 700, ...datos }),
+    );
+  const retirarResponsabilidad = jest.fn().mockResolvedValue(undefined);
+  const eliminarAsignacion = jest.fn().mockResolvedValue(true);
+  const recalcular = jest.fn().mockResolvedValue([]);
+  const obtenerFuncionario = jest
+    .fn()
+    .mockResolvedValue({ ...FUNCIONARIO, ...funcionario });
+  const verificar = jest.fn().mockResolvedValue(veredictoDescanso);
+
   const servicio = new OperativosService(
     {
       buscarPorId: jest.fn().mockResolvedValue(existente),
+      buscarPorIdEn: jest.fn().mockResolvedValue(existente),
       listar,
       contarDelFormulario,
       crear,
@@ -219,6 +282,11 @@ const armar = (
           operacion(CLIENTE),
         ),
     } as unknown as OperativosRepository,
+    {
+      crear: crearAsignacion,
+      retirarResponsabilidad,
+      eliminar: eliminarAsignacion,
+    } as unknown as AsignacionPersonalRepository,
     { exigirEscritura } as unknown as CuadroDiarioService,
     {
       obtenerDefinicion: jest.fn().mockResolvedValue(FORMULARIO),
@@ -236,6 +304,9 @@ const armar = (
         ),
     } as unknown as ParametroPoliticaService,
     { generar } as unknown as GeneradorIdentificadorService,
+    { recalcular } as unknown as CalculadorAlertasService,
+    { obtener: obtenerFuncionario } as unknown as FuncionariosService,
+    { verificar } as unknown as ElegibilidadService,
     {
       registrar,
       compararCambios: jest
@@ -247,6 +318,11 @@ const armar = (
 
   return {
     servicio,
+    crearAsignacion,
+    retirarResponsabilidad,
+    eliminarAsignacion,
+    recalcular,
+    verificar,
     crear,
     enviados,
     contarDelFormulario,
@@ -675,6 +751,355 @@ describe('OperativosService · baja lógica (PV-10)', () => {
       }),
     ).rejects.toBeInstanceOf(AutorizacionError);
     expect(desactivar).not.toHaveBeenCalled();
+  });
+});
+
+describe('OperativosService · asignación de personal (M-15)', () => {
+  it('caso 1 del plan · asigna a una persona elegible y recalcula las alertas', async () => {
+    const { servicio, crearAsignacion, recalcular } = armar({
+      existente: operativoGuardado(),
+    });
+
+    await servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR);
+
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      {
+        operativoId: 500,
+        funcionarioId: 100,
+        asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+        esResponsable: false,
+      },
+      CLIENTE,
+    );
+    expect(recalcular).toHaveBeenCalledTimes(1);
+  });
+
+  it('consulta el descanso a `talento-operativo`, excluyendo este operativo', async () => {
+    const { servicio, verificar } = armar({ existente: operativoGuardado() });
+
+    await servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR);
+
+    expect(verificar).toHaveBeenCalledWith(100, {
+      fecha: JORNADA,
+      horaInicio: '08:00',
+      horaFin: '12:00',
+      esPatrulla: false,
+      operativoId: 500,
+    });
+  });
+
+  it('el veredicto de descanso se traslada tal cual, con su código y su motivo', async () => {
+    const { servicio, crearAsignacion } = armar({
+      existente: operativoGuardado(),
+      veredictoDescanso: {
+        elegible: false,
+        codigo: 'PATRULLA_CONSECUTIVA',
+        motivo: 'BENAVIDES FERNANDO salió en patrulla ayer.',
+      },
+    });
+
+    const fallo = await capturar(
+      servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR),
+    );
+
+    expect((fallo as ReglaNegocioError).code).toBe('PATRULLA_CONSECUTIVA');
+    expect((fallo as ReglaNegocioError).message).toContain('patrulla ayer');
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('caso 2 del plan · la misma persona dos veces se rechaza antes de preguntar el descanso', async () => {
+    const { servicio, verificar, crearAsignacion } = armar({
+      existente: operativoGuardado({
+        personal: [conPersonal(100)],
+      } as Partial<OperativoCompleto>),
+    });
+
+    const fallo = await capturar(
+      servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR),
+    );
+
+    expect((fallo as ReglaNegocioError).message).toContain('ya figura');
+    expect(verificar).not.toHaveBeenCalled();
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('caso 3 del plan · un área no admitida se rechaza enumerando las que sí', async () => {
+    const { servicio } = armar({
+      existente: operativoGuardado(),
+      funcionario: { area: AreaPersonal.CCF },
+    });
+
+    const fallo = await capturar(
+      servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR),
+    );
+
+    expect((fallo as ReglaNegocioError).code).toBe('AREA_NO_ADMITIDA');
+    expect((fallo as ReglaNegocioError).message).toContain('GENERAL');
+  });
+
+  it('caso 4 del plan · el rol compartido asigna dentro de su cupo', async () => {
+    const { servicio, crearAsignacion } = armar({
+      existente: operativoGuardado(),
+      funcionario: { area: AreaPersonal.INSTRUCCION },
+    });
+
+    await servicio.asignarPersonal(
+      500,
+      { funcionarioId: 100 },
+      {
+        usuarioId: 3,
+        rol: RolDepartamental.DMIT_INSTRUCTOR,
+      },
+    );
+
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asignadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('caso 5 del plan · excedido el cupo, responde CUPO_COMPARTIDO_SUPERADO', async () => {
+    const { servicio } = armar({
+      existente: operativoGuardado({
+        personal: [
+          conPersonal(
+            99,
+            AreaPersonal.INSTRUCCION,
+            RolDepartamental.DMIT_INSTRUCTOR,
+          ),
+        ],
+      } as Partial<OperativoCompleto>),
+      funcionario: { area: AreaPersonal.INSTRUCCION },
+    });
+
+    const fallo = await capturar(
+      servicio.asignarPersonal(
+        500,
+        { funcionarioId: 100 },
+        {
+          usuarioId: 3,
+          rol: RolDepartamental.DMIT_INSTRUCTOR,
+        },
+      ),
+    );
+
+    expect((fallo as ReglaNegocioError).code).toBe('CUPO_COMPARTIDO_SUPERADO');
+  });
+
+  it('caso 6 del plan · el rol compartido no asigna fuera de su área', async () => {
+    const { servicio } = armar({
+      existente: operativoGuardado(),
+      funcionario: { area: AreaPersonal.GENERAL },
+    });
+
+    const fallo = await capturar(
+      servicio.asignarPersonal(
+        500,
+        { funcionarioId: 100 },
+        {
+          usuarioId: 3,
+          rol: RolDepartamental.DMIT_INSTRUCTOR,
+        },
+      ),
+    );
+
+    expect((fallo as ReglaNegocioError).code).toBe('CUPO_COMPARTIDO_SUPERADO');
+    expect((fallo as ReglaNegocioError).message).toContain('INSTRUCCION');
+  });
+
+  it('un rol que no participa en el formulario no asigna', async () => {
+    const { servicio, crearAsignacion } = armar({
+      existente: operativoGuardado(),
+    });
+
+    const fallo = await capturar(
+      servicio.asignarPersonal(
+        500,
+        { funcionarioId: 100 },
+        {
+          usuarioId: 1,
+          rol: RolDepartamental.DMIP_OPERATIVOS,
+        },
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('marcar responsable retira la responsabilidad de las demás', async () => {
+    const { servicio, retirarResponsabilidad } = armar({
+      existente: operativoGuardado(),
+    });
+
+    await servicio.asignarPersonal(
+      500,
+      { funcionarioId: 100, esResponsable: true },
+      AUTOR,
+    );
+
+    expect(retirarResponsabilidad).toHaveBeenCalledWith(500, 100, CLIENTE);
+  });
+
+  it('sin marcar responsable, no toca a las demás', async () => {
+    const { servicio, retirarResponsabilidad } = armar({
+      existente: operativoGuardado(),
+    });
+
+    await servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR);
+
+    expect(retirarResponsabilidad).not.toHaveBeenCalled();
+  });
+
+  it('no se asigna personal en un cuadro cerrado', async () => {
+    const cerrado = new Error('cuadro cerrado');
+    const { servicio, crearAsignacion } = armar({
+      existente: operativoGuardado(),
+      escrituraBloqueada: cerrado,
+    });
+
+    await expect(
+      servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR),
+    ).rejects.toBe(cerrado);
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('audita la asignación dentro de la transacción', async () => {
+    const { servicio, registrar } = armar({ existente: operativoGuardado() });
+
+    await servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR);
+
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_asignacion_personal',
+        accion: AccionAuditoria.CREAR,
+        operativoId: 500,
+      }),
+      CLIENTE,
+    );
+  });
+});
+
+describe('OperativosService · retiro de personal (M-15)', () => {
+  const conUnaPersona = () =>
+    operativoGuardado({
+      personal: [conPersonal(100)],
+    } as Partial<OperativoCompleto>);
+
+  it('caso 7 del plan · retira y vuelve a derivar las alertas', async () => {
+    const { servicio, eliminarAsignacion, recalcular } = armar({
+      existente: conUnaPersona(),
+    });
+
+    await servicio.retirarPersonal(500, 100, AUTOR);
+
+    expect(eliminarAsignacion).toHaveBeenCalledWith(500, 100, CLIENTE);
+    expect(recalcular).toHaveBeenCalledTimes(1);
+  });
+
+  it('quien no figura en el operativo produce 404', async () => {
+    const { servicio } = armar({ existente: conUnaPersona() });
+
+    await expect(
+      servicio.retirarPersonal(500, 999, AUTOR),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+
+  it('el rol compartido retira lo que él mismo asignó', async () => {
+    const { servicio, eliminarAsignacion } = armar({
+      existente: operativoGuardado({
+        personal: [
+          conPersonal(
+            100,
+            AreaPersonal.INSTRUCCION,
+            RolDepartamental.DMIT_INSTRUCTOR,
+          ),
+        ],
+      } as Partial<OperativoCompleto>),
+    });
+
+    await servicio.retirarPersonal(500, 100, {
+      usuarioId: 3,
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+    });
+
+    expect(eliminarAsignacion).toHaveBeenCalled();
+  });
+
+  it('el rol compartido NO retira lo que asignó el dueño', async () => {
+    const { servicio, eliminarAsignacion } = armar({
+      existente: conUnaPersona(),
+    });
+
+    const fallo = await capturar(
+      servicio.retirarPersonal(500, 100, {
+        usuarioId: 3,
+        rol: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(eliminarAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('el dueño retira a cualquiera, incluida la persona del rol compartido', async () => {
+    const { servicio, eliminarAsignacion } = armar({
+      existente: operativoGuardado({
+        personal: [
+          conPersonal(
+            100,
+            AreaPersonal.INSTRUCCION,
+            RolDepartamental.DMIT_INSTRUCTOR,
+          ),
+        ],
+      } as Partial<OperativoCompleto>),
+    });
+
+    await servicio.retirarPersonal(500, 100, AUTOR);
+
+    expect(eliminarAsignacion).toHaveBeenCalled();
+  });
+
+  it('deja traza de la baja de la asignación', async () => {
+    const { servicio, registrar } = armar({ existente: conUnaPersona() });
+
+    await servicio.retirarPersonal(500, 100, AUTOR);
+
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_asignacion_personal',
+        accion: AccionAuditoria.ELIMINAR,
+      }),
+      CLIENTE,
+    );
+  });
+});
+
+describe('OperativosService · las alertas se recalculan en cada cambio', () => {
+  it('al registrar', async () => {
+    const { servicio, recalcular } = armar();
+
+    await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+
+    expect(recalcular).toHaveBeenCalledTimes(1);
+  });
+
+  it('caso 8 del plan · al editar el horario', async () => {
+    const { servicio, recalcular } = armar({ existente: operativoGuardado() });
+
+    await servicio.editar(500, { version: 1, horaFin: '22:00' }, AUTOR);
+
+    expect(recalcular).toHaveBeenCalledTimes(1);
+  });
+
+  it('se recalculan DENTRO de la transacción, con su cliente', async () => {
+    const { servicio, recalcular } = armar({ existente: operativoGuardado() });
+
+    await servicio.asignarPersonal(500, { funcionarioId: 100 }, AUTOR);
+
+    expect(recalcular).toHaveBeenCalledWith(expect.anything(), CLIENTE);
   });
 });
 

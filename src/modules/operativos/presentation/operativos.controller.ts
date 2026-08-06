@@ -62,6 +62,7 @@ import {
 import {
   ActualizarOperativoDto,
   aOperativoResponse,
+  AsignacionPersonalDto,
   CrearOperativoDto,
   FiltroOperativosDto,
   RetirarOperativoDto,
@@ -148,6 +149,43 @@ export class OperativosController {
   ): Promise<OperativoResponseDto> {
     return aOperativoResponse(
       await this.operativos.editar(id, dto, comoAutor(usuario)),
+    );
+  }
+
+  /**
+   * PER-06. Asigna una persona. El rol COMPARTIDO también, dentro de su cupo.
+   *
+   * La verificación del cupo **no puede ir en una guarda**: depende del área de la
+   * persona y de cuántas lleva asignadas el rol en ese operativo, dos datos que la
+   * petición no trae. Va en la capa de aplicación, como dice el plan.
+   */
+  @Post(':id/personal')
+  @Roles(...ROLES_DE_CARGA)
+  async asignarPersonal(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: AsignacionPersonalDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto> {
+    return aOperativoResponse(
+      await this.operativos.asignarPersonal(id, dto, comoAutor(usuario)),
+    );
+  }
+
+  /** Caso 7 del plan: al retirar al último, la alerta de personal vuelve sola. */
+  @Delete(':id/personal/:funcionarioId')
+  @Roles(...ROLES_DE_CARGA)
+  @HttpCode(HttpStatus.OK)
+  async retirarPersonal(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('funcionarioId', ParseIntPipe) funcionarioId: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto> {
+    return aOperativoResponse(
+      await this.operativos.retirarPersonal(
+        id,
+        funcionarioId,
+        comoAutor(usuario),
+      ),
     );
   }
 
