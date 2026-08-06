@@ -451,6 +451,12 @@ Base: `/api/v1`. Todos devuelven JSON. Todos aceptan y propagan `x-correlation-i
 | `POST` | `/operativos/:id/personal` | Rol dueño o compartido | Identidad, Roles, FormularioRol, VentanaCarga |
 | `DELETE` | `/operativos/:id/personal/:funcionarioId` | Rol dueño | Identidad, Roles, FormularioRol, VentanaCarga |
 | `POST` | `/operativos/:id/apoyo` | Departamentales | Identidad, Roles, VentanaCarga |
+| `GET` | `/operativos/:id/apoyo` | Quien puede ver el operativo | Identidad, Roles |
+| `GET` | `/solicitudes-apoyo?fecha=&estado=` | Departamentales, `DIRECTOR`, `ADMINISTRADOR` | Identidad, Roles |
+
+> Las dos consultas se agregaron en **M-16**. La bandeja `/solicitudes-apoyo` hace falta porque la
+> dirección requerida **no puede abrir el operativo ajeno**: PER-02 se lo impide, y sin ella no se
+> enteraría de que le pidieron personal.
 
 ### 8.3 Transporte
 
@@ -938,6 +944,8 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 - [x] Un rol no puede escribir en formulario ajeno ni manipulando la petición
 - [x] La propiedad de un operativo ya registrado la comprueba el servicio, con el mismo 403
 - [x] Baja lógica con `oper_activo`: el secuencial retirado no se reutiliza
+- [x] La solicitud de apoyo nace en `SOLICITADA` y **no admite transiciones** (PV-12)
+- [x] La dirección requerida ve la solicitud en su bandeja, sin acceso al operativo ajeno
 
 ### E7 · `transporte`
 

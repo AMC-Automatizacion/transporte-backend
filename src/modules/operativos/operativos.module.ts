@@ -33,19 +33,24 @@ import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.m
 import { CalculadorAlertasService } from './application/calculador-alertas.service';
 import { GeneradorIdentificadorService } from './application/generador-identificador.service';
 import { OperativosService } from './application/operativos.service';
+import { SolicitudApoyoService } from './application/solicitud-apoyo.service';
 import { AsignacionPersonalRepository } from './infrastructure/asignacion-personal.repository';
 import { OperativosRepository } from './infrastructure/operativos.repository';
+import { SolicitudApoyoRepository } from './infrastructure/solicitud-apoyo.repository';
 import { OperativosController } from './presentation/operativos.controller';
+import { SolicitudesApoyoController } from './presentation/solicitudes-apoyo.controller';
 
 @Module({
   imports: [ConfiguracionModule, CuadroDiarioModule, TalentoOperativoModule],
-  controllers: [OperativosController],
+  controllers: [OperativosController, SolicitudesApoyoController],
   providers: [
     OperativosService,
     GeneradorIdentificadorService,
     CalculadorAlertasService,
+    SolicitudApoyoService,
     OperativosRepository,
     AsignacionPersonalRepository,
+    SolicitudApoyoRepository,
   ],
   /** Lo consumirán M-15, M-17 y M-19 para asignar personal, transporte y apoyo. */
   exports: [OperativosService],

@@ -183,6 +183,23 @@ export class OperativosService {
     return operativo;
   }
 
+  /**
+   * El operativo, exigiendo que el formulario sea del rol. Publicado en M-16.
+   *
+   * `SolicitudApoyoService` necesita exactamente la comprobación que `editar` y
+   * `retirar` ya hacían en privado: solicitar apoyo es parte de construir el operativo,
+   * y construirlo es del dueño. Publicarla evita que ese servicio repita la regla —y con
+   * ella el riesgo de que las dos versiones se separen— o que lea el repositorio ajeno.
+   */
+  async exigirOperativoPropio(
+    id: number,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.exigirOperativo(id);
+    this.exigirPropiedad(operativo, autor.rol);
+    return operativo;
+  }
+
   // ─────────────────────────── Registro ───────────────────────────
 
   /**
