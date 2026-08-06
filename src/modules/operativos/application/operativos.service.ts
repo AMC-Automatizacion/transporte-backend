@@ -696,6 +696,16 @@ export class OperativosService {
   }
 
   /**
+   * RN-46. Cuántos operativos de la jornada necesitan vehículo. Publicado para M-18.
+   *
+   * `transporte` no lee `t_operativo` por su cuenta —es la misma frontera que sostiene el
+   * cuarto nivel de la restricción de la DAF—, así que la cuenta la da su dueño.
+   */
+  async contarDemandaDeTransporte(fecha: Date): Promise<number> {
+    return this.repositorio.contarQueRequierenTransporte(fecha);
+  }
+
+  /**
    * RN-40. Escribe la asignación logística. **Solo tres columnas y el momento.**
    *
    * Es el contrato que CLAUDE.md §4 declara entre `transporte` y `operativos`, y el

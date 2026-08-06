@@ -962,7 +962,8 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 - [x] Propios medios retira la alerta sin asignar vehículo
 - [x] El submódulo **no escribe `t_operativo`**: pasa por `OperativosService.asignarTransporte()`
 - [x] El desplegable de conductores llega filtrado desde el servidor (RN-45)
-- [ ] Capacidad excedida advierte sin bloquear · **M-18**
+- [x] Capacidad excedida advierte sin bloquear: la política **no puede lanzar**
+- [x] La declaración de capacidad es idempotente por fecha, con `upsert`
 
 ### E8 · `documentos`
 

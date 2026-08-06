@@ -289,6 +289,24 @@ export class OperativosRepository extends RepositorioPrisma {
   }
 
   /**
+   * RN-46. Cuántos operativos de la jornada necesitan vehículo. M-18.
+   *
+   * Cuenta los que **habilitan vehículo** y no se cubren por propios medios, estén ya
+   * asignados o no: la demanda del día es la misma antes y después de que la DAF
+   * resuelva, y una demanda que baja al asignar no serviría para declarar capacidad.
+   */
+  async contarQueRequierenTransporte(fecha: Date): Promise<number> {
+    return this.prisma.operativo.count({
+      where: {
+        activo: true,
+        cuadro: { fecha },
+        estadoTransporte: { not: EstadoTransporte.PROPIOS_MEDIOS },
+        formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
+      },
+    });
+  }
+
+  /**
    * ESCRITURA ACOTADA DE LA DAF. Cuarto nivel de la restricción de M-17.
    *
    * El método recibe **exactamente** conductor, vehículo y estado, y no acepta un objeto
