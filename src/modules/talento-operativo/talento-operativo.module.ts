@@ -20,6 +20,7 @@
  * | `FuncionariosService` | `documentos` (M-24) para las órdenes de servicio |
  * | `DisponibilidadService` | `operativos` (M-14) al validar una asignación |
  * | `PersonalElegibleService` | `operativos` (M-14). En M-12 pasa a devolver el veredicto completo de las políticas de descanso |
+ * | `HistorialJornadaService` | `cuadro-diario` (M-13) al cerrar la jornada, y las políticas de descanso (M-12) |
  */
 
 import { Module } from '@nestjs/common';
@@ -27,12 +28,19 @@ import { Module } from '@nestjs/common';
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { DisponibilidadService } from './application/disponibilidad.service';
 import { FuncionariosService } from './application/funcionarios.service';
+import { HistorialJornadaService } from './application/historial-jornada.service';
 import { PersonalElegibleService } from './application/personal-elegible.service';
 import { DisponibilidadRepository } from './infrastructure/disponibilidad.repository';
 import { FuncionariosRepository } from './infrastructure/funcionarios.repository';
+import { HistorialJornadaRepository } from './infrastructure/historial-jornada.repository';
 import { AdministracionPersonalController } from './presentation/administracion-personal.controller';
 import { PersonalController } from './presentation/personal.controller';
 
+/**
+ * `HistorialJornadaService` se registra SIN CONTROLADOR, a propósito. RN-35: el
+ * acumulado de salidas no se muestra nunca en la interfaz. Que no exista una ruta que
+ * lo exponga no es un descuido, es la decisión.
+ */
 @Module({
   imports: [ConfiguracionModule],
   controllers: [AdministracionPersonalController, PersonalController],
@@ -42,11 +50,14 @@ import { PersonalController } from './presentation/personal.controller';
     DisponibilidadService,
     DisponibilidadRepository,
     PersonalElegibleService,
+    HistorialJornadaService,
+    HistorialJornadaRepository,
   ],
   exports: [
     FuncionariosService,
     DisponibilidadService,
     PersonalElegibleService,
+    HistorialJornadaService,
   ],
 })
 export class TalentoOperativoModule {}
