@@ -46,7 +46,7 @@ se genera **dentro** de la imagen del backend; nunca se copia de la máquina de 
 docker compose up -d transportedb
 ```
 
-Con el volumen vacío, `docker/init-db/01-extensiones.sql` crea `pg_stat_statements` sola.
+Con el volumen vacío, `prisma/init-db/01-extensiones.sql` crea `pg_stat_statements` sola.
 
 **Sobre un despliegue que ya tiene datos, el script no corre** —así funciona
 `/docker-entrypoint-initdb.d`— y hay que crear la extensión a mano, una vez:

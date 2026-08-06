@@ -39,7 +39,12 @@ services:
       - transporte_pgdata:/var/lib/postgresql
       # Solo se ejecuta con el volumen vacio. Sobre un despliegue existente, la extension
       # se crea a mano; el manual de despliegue lo indica.
-      - ./docker/init-db:/docker-entrypoint-initdb.d:ro
+      #
+      # VIVE EN prisma/ Y NO EN docker/ A PROPOSITO: `.gitignore` ignora docker/ entero
+      # -es el kit de despliegue, que trae credenciales- y el script se habria quedado
+      # fuera del control de versiones. Un clon limpio habria desplegado sin la extension
+      # y nadie lo habria notado hasta buscar por que no hay estadisticas de consultas.
+      - ./prisma/init-db:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d transportedb"]
       interval: 10s
