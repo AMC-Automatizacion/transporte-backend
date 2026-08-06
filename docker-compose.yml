@@ -52,7 +52,18 @@ services:
       DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
       CORS_ORIGINS: "http://localhost:5176"
       TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
-      MODO_IDENTIDAD_PROVISIONAL: "false"
+      # MODO_IDENTIDAD_PROVISIONAL se toma de .env y NO se fija aqui.
+      #
+      # Estaba forzado a "false", y eso dejaba al contenedor respondiendo 401 a TODA
+      # peticion: la cabecera x-usuario-prueba se ignora con el modo desactivado, y el
+      # microservicio de identidad real todavia no existe. El frontend apunta a este
+      # contenedor (puerto 3003), de modo que ninguna pantalla podia consumir la API.
+      # Detectado al integrar M-21.
+      #
+      # Las otras variables de este bloque si se fijan a proposito: describen la red
+      # interna de Docker, no una decision del desarrollador. Esta si lo es, y por eso
+      # vuelve a .env: en desarrollo vale true, y .env.example -la plantilla de
+      # despliegue- la deja en false, que es lo correcto en produccion.
     ports:
       - "3003:3003"
     volumes:
