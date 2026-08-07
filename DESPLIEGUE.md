@@ -100,6 +100,26 @@ docker exec transportedb psql -U postgres -d transportedb -c "ANALYZE;"
 > La semilla **no completa** los catálogos que dependen de decisiones del negocio. Imprime al final
 > qué quedó sin cargar y por qué. Ver `PENDIENTES-VALIDACION.md`.
 
+### 4.1. Base de las pruebas de integración
+
+`npm run test:integracion` **no usa la base de desarrollo**: usa `transportedb_pruebas`, en el mismo
+servidor. El motivo está en `test/entorno-integracion.ts`, y en resumen es que
+`ck_formulario_numero` solo admite del 1 al 9: si el catálogo institucional ocupa los nueve
+casilleros, las suites no tienen dónde crear los suyos.
+
+Se prepara una vez:
+
+```bash
+docker exec transportedb psql -U postgres -c "CREATE DATABASE transportedb_pruebas;"
+
+# Migraciones y catálogos base sobre ella. La semilla detecta el nombre y NO siembra
+# los nueve formularios, a propósito.
+DATABASE_URL="postgresql://postgres:CLAVE@localhost:5434/transportedb_pruebas?schema=public" npx prisma migrate deploy
+DATABASE_URL="postgresql://postgres:CLAVE@localhost:5434/transportedb_pruebas?schema=public" npx prisma db seed
+```
+
+Tras cada migración nueva hay que repetir el `migrate deploy` sobre esa base.
+
 ---
 
 ## 5. Levantar todo

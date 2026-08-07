@@ -64,6 +64,11 @@ Las pruebas de integración viven en `test/` con su propia configuración, a pro
 dependieran de la base dentro de `npm test`, esa suite fallaría por el entorno y dejaría de ser
 una señal útil.
 
+**Y corren contra su propia base, `transportedb_pruebas`**, no contra la de desarrollo.
+`ck_formulario_numero` solo admite del 1 al 9: si el catálogo institucional ocupa los nueve
+casilleros, las suites no tienen dónde crear los suyos. La preparación está en `DESPLIEGUE.md` §4.1;
+la semilla detecta esa base por su nombre y **no** le siembra los formularios.
+
 Docker: `docker compose up -d --build`. Las migraciones **no** se aplican al arrancar el
 contenedor; son un paso explícito del despliegue con `npx prisma migrate deploy`.
 

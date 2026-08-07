@@ -58,6 +58,33 @@ const insumo: Insumo = JSON.parse(
   readFileSync(join(__dirname, 'insumos', 'catalogos-hoja2.json'), 'utf-8'),
 ) as Insumo;
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA BASE DE PRUEBAS NO RECIBE LOS NUEVE FORMULARIOS, Y NO ES UN CAPRICHO.
+ *
+ * `ck_formulario_numero` acota el número **entre 1 y 9**: hay exactamente nueve
+ * casilleros, y son los del negocio. Las suites de integración crean los suyos dentro de
+ * ese mismo rango, así que sembrar el catálogo institucional en su base las dejaría sin
+ * ninguno libre.
+ *
+ * Se decide por el NOMBRE de la base y no por una variable de entorno a propósito: una
+ * bandera que hay que acordarse de pasar se olvida, y olvidarla aquí significa dejar la
+ * suite de integración en rojo sin entender por qué.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+const BASE_DE_PRUEBAS = 'transportedb_pruebas';
+
+function esBaseDePruebas(): boolean {
+  const url = process.env.DATABASE_URL;
+  if (!url) return false;
+
+  try {
+    return new URL(url).pathname === `/${BASE_DE_PRUEBAS}`;
+  } catch {
+    return false;
+  }
+}
+
 /** Une los valores de un catálogo a lo largo de los nueve formularios, sin repetir. */
 function unirCatalogo(campo: keyof FormularioInsumo): string[] {
   const valores = insumo.formularios.flatMap(
@@ -275,33 +302,22 @@ const VENTANAS: {
 /** Catálogos que no se pueden cargar, con el pendiente que los bloquea. */
 const BLOQUEADOS: { catalogo: string; pendiente: string; motivo: string }[] = [
   {
-    catalogo: 'Los nueve formularios',
-    pendiente: 'PV-25 y PV-26',
-    motivo:
-      'form_color_acento y form_es_patrulla son columnas obligatorias y el insumo no trae sus valores. De form_es_patrulla depende RN-24.',
-  },
-  {
-    catalogo: 'Prefijos de identificador',
+    catalogo: 'Prefijos de identificador de los formularios 2, 5, 6, 7 y 8',
     pendiente: 'PV-27',
     motivo:
-      'Falta el criterio de selección de prefijo por área en los formularios 5, 6, 7 y 8. Depende además de que existan los formularios.',
-  },
-  {
-    catalogo: 'Áreas de personal admitidas por formulario',
-    pendiente: 'PV-25 y PV-26',
-    motivo: 'Depende de que existan los formularios.',
+      'Se sembraron los prefijos del insumo, pero ninguno queda marcado como predeterminado: falta el criterio de selección por área. Registrar un operativo en esos cinco se detiene con un mensaje que nombra el formulario. Los formularios 1, 3, 4 y 9 tienen un solo prefijo y funcionan.',
   },
   {
     catalogo: 'Puntos de encuentro (67 en el insumo)',
     pendiente: 'PV-01',
     motivo:
-      'Cada punto pertenece a una zonal y zona_id es obligatoria, pero la Hoja2 lista zonales y puntos en columnas paralelas, sin relación entre ellas.',
+      'Cada punto pertenece a una zonal y zona_id es obligatoria, pero la Hoja2 lista zonales y puntos en columnas paralelas, sin relación entre ellas. Se cargan desde la pantalla P-08.',
   },
   {
-    catalogo: 'Delimitación de catálogos por formulario',
-    pendiente: 'PV-01, PV-25 y PV-26',
+    catalogo: 'Delimitación de puntos por formulario',
+    pendiente: 'PV-01',
     motivo:
-      'Las tres tablas puente dependen de que existan los formularios y los puntos.',
+      't_formulario_punto depende de que existan los puntos. Los tipos de control y las instituciones SÍ quedaron delimitados.',
   },
   {
     catalogo: 'Personal',
@@ -315,6 +331,256 @@ const BLOQUEADOS: { catalogo: string; pendiente: string; motivo: string }[] = [
     motivo: 'El catálogo debe solicitarse a la DAF.',
   },
 ];
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * PV-26 · QUÉ FORMULARIOS SON PATRULLA. **Decidido por el Product Owner el 2026-08-07.**
+ *
+ * NO es una deducción del nombre. El análisis advertía expresamente que deducirlo del
+ * nombre «es exactamente la inferencia que el proyecto prohíbe», y tenía razón: el
+ * formulario 9 no se llama patrulla y sí lo es, mientras que el 2, el 7 y el 8 tampoco se
+ * llaman así y tampoco lo son.
+ *
+ * El caso que estuvo en duda fue el **4**: lleva «Patrulla» en el nombre pero su personal
+ * —Instrucción y Unidad de Operativos— no es la composición que RN-31 atribuye a las
+ * patrullas. Se preguntó de forma explícita y la respuesta fue que **sí cuenta**.
+ *
+ * De esta columna depende RN-24: quien salió en cualquiera de estos formularios no puede
+ * salir en ninguno de ellos durante los días que fije `DIAS_DESCANSO_PATRULLA`. El bloqueo
+ * es **cruzado entre formularios**, no «no repetir el mismo».
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+const ES_PATRULLA: Record<number, boolean> = {
+  1: false, // Operativos de control fijos
+  2: false, // Control de punto de mando operativo (PMO)
+  3: false, // Operativos de control limpiaparabrisas
+  4: true, //  Patrulla ECU diurna
+  5: true, //  Patrulla reacción diurna (UIG-UIT)
+  6: true, //  Patrulla reacción nocturna
+  7: false, // Operativo DMIT
+  8: false, // Inspecciones técnicas y generales
+  9: true, //  Operativo de control AMC-CBQ
+};
+
+/**
+ * RN-20. Formularios que ofrecen la opción ADICIONALES con captura de texto libre.
+ * Según el insumo aprobado son el 2 (PMO) y el 8 (INSP). Ver `form_permite_captura_libre`.
+ */
+const PERMITE_CAPTURA_LIBRE = new Set([2, 8]);
+
+/**
+ * PER-06 y PV-09. El único formulario compartido es el 6: el DMIT participa con cupo de
+ * personal pero no registra operativos. El cupo de una persona es provisional (PV-09) y
+ * se ajusta sin desplegar, porque es una columna.
+ */
+const COMPARTIDOS: Record<
+  number,
+  { rol: RolDepartamental; cupo: number; areaCompartida: string }
+> = {
+  6: {
+    rol: RolDepartamental.DMIT_INSTRUCTOR,
+    cupo: 1,
+    areaCompartida: 'INSTRUCCION',
+  },
+};
+
+/**
+ * Traducción de las listas de personal del insumo al enumerado `e_area_personal`.
+ *
+ * Es una traducción, no una inferencia de negocio: el enumerado contiene GENERAL,
+ * TECNICO, INSTRUCCION y OPERATIVOS, y las listas se llaman «Inspectores Generales»,
+ * «Inspectores Técnicos», «Instrucción» y «operativos». Se compara sin acentos ni
+ * mayúsculas porque el insumo escribe la misma lista de tres formas distintas
+ * —«Personal de Instrucción», «Personal de instrucción», «Personal de INSTRUCCIÓN»—.
+ *
+ * Si alguna correspondencia estuviera mal, el efecto es que el formulario admitiría o
+ * rechazaría el área equivocada al asignar personal (M-15). Se corrige aquí, en un
+ * solo sitio.
+ */
+const AREA_POR_LISTA: { patron: string; area: string }[] = [
+  { patron: 'inspectores generales', area: 'GENERAL' },
+  { patron: 'inspectores tecnicos', area: 'TECNICO' },
+  { patron: 'instruccion', area: 'INSTRUCCION' },
+  { patron: 'operativos', area: 'OPERATIVOS' },
+];
+
+function areaDeLista(lista: string): string | null {
+  // Se reutiliza `sinAcentos`, que ya existe en este archivo para normalizar cat\u00e1logos.
+  const limpio = sinAcentos(lista).toLowerCase();
+  // El orden importa: «Inspectores Generales» contiene «generales», no «operativos»,
+  // pero «Personal de la Unidad de Operativos» sí contiene «operativos». Las dos
+  // entradas más específicas van primero.
+  return AREA_POR_LISTA.find((fila) => limpio.includes(fila.patron))?.area ?? null;
+}
+
+/**
+ * PV-25 · Color del texto sobre el banner, calculado por luminancia relativa WCAG.
+ *
+ * El insumo no trae `form_color_acento` y la columna es obligatoria. La pantalla P-04 ya
+ * resolvió el problema de fondo —elige blanco o negro por luminancia, en
+ * `utils/banner.util.ts`— y M-25 documentó que ese cálculo es exactamente lo que un
+ * «color complementario del banner» significaría. Aquí se guarda el mismo resultado, de
+ * modo que la columna deja de ser un relleno arbitrario y pasa a tener el valor correcto.
+ *
+ * **Sigue abierto** si la Dirección quiere apartarse del cálculo en algún formulario.
+ */
+function acentoLegibleSobre(colorFondo: string): string {
+  const hex = colorFondo.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return '#FFFFFF';
+
+  const canales = [0, 2, 4].map((inicio) => {
+    const proporcion = parseInt(hex.slice(inicio, inicio + 2), 16) / 255;
+    return proporcion <= 0.03928
+      ? proporcion / 12.92
+      : Math.pow((proporcion + 0.055) / 1.055, 2.4);
+  });
+
+  const luminancia =
+    0.2126 * canales[0] + 0.7152 * canales[1] + 0.0722 * canales[2];
+
+  return luminancia > 0.179 ? '#000000' : '#FFFFFF';
+}
+
+/**
+ * Los nueve formularios. RN-15 y RN-16.
+ *
+ * Se siembran junto con sus prefijos, sus áreas de personal y la delimitación de tipos de
+ * control e instituciones. **No** se siembran los puntos de encuentro ni su delimitación:
+ * dependen de PV-01, que sigue abierto, y se cargan desde la pantalla P-08.
+ */
+async function sembrarFormularios(): Promise<{
+  formularios: number;
+  prefijos: number;
+  areas: number;
+  vinculos: number;
+}> {
+  let prefijos = 0;
+  let areas = 0;
+  let vinculos = 0;
+
+  for (const fuente of insumo.formularios) {
+    const compartido = COMPARTIDOS[fuente.numero];
+
+    const formulario = await prisma.formulario.upsert({
+      where: { numero: fuente.numero },
+      update: {
+        codigo: fuente.codigo,
+        nombre: fuente.nombre,
+        colorFondo: fuente.colorFondo,
+        colorAcento: acentoLegibleSobre(fuente.colorFondo),
+        colorNombre: fuente.colorNombre,
+        rolDueno: fuente.rolDueno as RolDepartamental,
+        rolCompartido: compartido?.rol ?? null,
+        cupoCompartido: compartido?.cupo ?? null,
+        politicaVehiculo:
+          fuente.politicaVehiculo as 'NO_APLICA' | 'CONDICIONAL' | 'REQUERIDO' | 'OBLIGATORIO',
+        condicionanteNoct: fuente.condicionanteNocturno,
+        esPatrulla: ES_PATRULLA[fuente.numero],
+        permiteCapturaLibre: PERMITE_CAPTURA_LIBRE.has(fuente.numero),
+        orden: fuente.numero,
+      },
+      create: {
+        numero: fuente.numero,
+        codigo: fuente.codigo,
+        nombre: fuente.nombre,
+        colorFondo: fuente.colorFondo,
+        colorAcento: acentoLegibleSobre(fuente.colorFondo),
+        colorNombre: fuente.colorNombre,
+        rolDueno: fuente.rolDueno as RolDepartamental,
+        rolCompartido: compartido?.rol ?? null,
+        cupoCompartido: compartido?.cupo ?? null,
+        politicaVehiculo:
+          fuente.politicaVehiculo as 'NO_APLICA' | 'CONDICIONAL' | 'REQUERIDO' | 'OBLIGATORIO',
+        condicionanteNoct: fuente.condicionanteNocturno,
+        esPatrulla: ES_PATRULLA[fuente.numero],
+        permiteCapturaLibre: PERMITE_CAPTURA_LIBRE.has(fuente.numero),
+        orden: fuente.numero,
+      },
+    });
+
+    // ── Prefijos. PV-27: se siembran todos y NINGUNO queda predeterminado.
+    //
+    // Con un solo prefijo el generador lo usa igual; con varios se detiene nombrando el
+    // formulario, que es el comportamiento correcto mientras falte el criterio por área.
+    // Marcar uno «por si acaso» produciría un código institucional que no significa lo
+    // que aparenta.
+    for (const prefijo of fuente.prefijos) {
+      const existente = await prisma.formularioPrefijo.findFirst({
+        where: { formularioId: formulario.id, prefijo },
+      });
+      if (!existente) {
+        await prisma.formularioPrefijo.create({
+          data: { formularioId: formulario.id, prefijo, areaAplica: null },
+        });
+      }
+      prefijos += 1;
+    }
+
+    // ── Áreas de personal admitidas.
+    for (const lista of fuente.listasPersonal) {
+      const area = areaDeLista(lista);
+      if (!area) continue;
+
+      const esCompartida = compartido?.areaCompartida === area;
+
+      await prisma.formularioArea.upsert({
+        where: {
+          formularioId_area: {
+            formularioId: formulario.id,
+            area: area as 'GENERAL' | 'TECNICO' | 'INSTRUCCION' | 'OPERATIVOS' | 'CCF',
+          },
+        },
+        update: { esCompartida },
+        create: {
+          formularioId: formulario.id,
+          area: area as 'GENERAL' | 'TECNICO' | 'INSTRUCCION' | 'OPERATIVOS' | 'CCF',
+          esCompartida,
+        },
+      });
+      areas += 1;
+    }
+
+    // ── Delimitación de tipos de control e instituciones. RN-16.
+    for (const nombre of fuente.tiposControl) {
+      if (nombre === OPCION_CAPTURA_LIBRE) continue;
+      const tipo = await prisma.tipoControl.findUnique({ where: { nombre } });
+      if (!tipo) continue;
+
+      await prisma.formularioTipoControl.upsert({
+        where: {
+          formularioId_tipoId: { formularioId: formulario.id, tipoId: tipo.id },
+        },
+        update: {},
+        create: { formularioId: formulario.id, tipoId: tipo.id },
+      });
+      vinculos += 1;
+    }
+
+    for (const sigla of fuente.instituciones) {
+      const institucion = await prisma.institucion.findUnique({
+        where: { sigla },
+      });
+      if (!institucion) continue;
+
+      await prisma.formularioInstitucion.upsert({
+        where: {
+          formularioId_institucionId: {
+            formularioId: formulario.id,
+            institucionId: institucion.id,
+          },
+        },
+        update: {},
+        create: {
+          formularioId: formulario.id,
+          institucionId: institucion.id,
+        },
+      });
+      vinculos += 1;
+    }
+  }
+
+  return { formularios: insumo.formularios.length, prefijos, areas, vinculos };
+}
 
 async function sembrarParametros(): Promise<number> {
   for (const parametro of PARAMETROS) {
@@ -405,6 +671,9 @@ async function sembrar(): Promise<void> {
   const zonales = await sembrarZonales();
   const tipos = await sembrarTiposControl();
   const instituciones = await sembrarInstituciones();
+  // Va después de tipos e instituciones: la delimitación por formulario los busca por
+  // su nombre y necesita que ya existan.
+  const formularios = esBaseDePruebas() ? null : await sembrarFormularios();
 
   console.log('CARGADO');
   console.log(`  ${parametros} parámetros de política`);
@@ -412,6 +681,21 @@ async function sembrar(): Promise<void> {
   console.log(`  ${zonales} zonales, incluido el ámbito distrital`);
   console.log(`  ${tipos} tipos de control`);
   console.log(`  ${instituciones} instituciones`);
+
+  if (formularios) {
+    console.log(`  ${formularios.formularios} formularios del cuadro`);
+    console.log(`    ${formularios.prefijos} prefijos de identificador`);
+    console.log(`    ${formularios.areas} áreas de personal admitidas`);
+    console.log(`    ${formularios.vinculos} delimitaciones de catálogo`);
+  } else {
+    console.log(
+      `\n  Base de pruebas (${BASE_DE_PRUEBAS}): NO se siembran los nueve formularios.`,
+    );
+    console.log(
+      '  ck_formulario_numero solo admite del 1 al 9, y las suites de integración crean',
+    );
+    console.log('  los suyos en ese rango. Ver test/entorno-integracion.ts.');
+  }
 
   // Se revisa lo que hay EN LA BASE, no solo el insumo: la unicidad de
   // t_tipo_control y t_institucion distingue mayúsculas y acentos, de modo que dos
