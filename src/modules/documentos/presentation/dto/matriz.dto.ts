@@ -1,0 +1,141 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Matriz consolidada
+ * Archivo: matriz.dto.ts
+ * Responsabilidad: Componer la respuesta de la matriz consolidada.
+ * Desarrollador: Jose Sosa
+ * Fecha: 2026-08-06
+ *
+ * LOS COLORES VIAJAN EN EL JSON. Es el caso 6 del plan y una regla del proyecto: el
+ * frontend **no los define ni los interpreta**, los pinta. Son dato institucional del
+ * Excel aprobado (FASE5 §10.2), y tenerlos en el cliente significaría que cambiar el
+ * color de un formulario exige desplegar la interfaz.
+ *
+ * LAS ALERTAS TAMBIÉN. Vienen calculadas por POL-06 y guardadas en `oper_alertas`; la
+ * matriz las transporta tal cual. Un segundo cálculo en el navegador podría discrepar del
+ * que ve el departamento en su propia pantalla.
+ */
+
+import type { EstadoCuadro, EstadoTransporte } from '@prisma/client';
+
+import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
+import type { MatrizCompuesta } from '../../application/matriz-consolidada.service';
+import type { OperativoDeMatriz } from '../../infrastructure/matriz.repository';
+import { comoHoraInstitucional } from '../../application/reglas-matriz';
+
+/** Una fila de la matriz: las nueve columnas más observaciones. */
+export interface FilaMatrizDto {
+  id: number;
+  identificador: string;
+  horario: string;
+  personal: { funcionarioId: number; nombre: string; esResponsable: boolean }[];
+  zonales: string[];
+  puntoEncuentro: string;
+  tipoControl: string;
+  instituciones: string[];
+  conductor: string | null;
+  placa: string | null;
+  observaciones: string | null;
+  estadoTransporte: EstadoTransporte;
+  esNocturno: boolean;
+  /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
+  alertas: Alerta[];
+}
+
+export interface SeccionMatrizDto {
+  numero: number;
+  codigo: string;
+  nombre: string;
+  /** Caso 6 del plan: el color viene del servidor. */
+  colorFondo: string;
+  colorAcento: string;
+  colorNombre: string;
+  responsable: string;
+  esPatrulla: boolean;
+  totalOperativos: number;
+  filas: FilaMatrizDto[];
+  /** RN-53 y RN-54. Presente solo si el formulario quedó vacío y su ventana venció. */
+  evidencia: {
+    leyenda: string;
+    responsable: string;
+    horaCierre: string | null;
+  } | null;
+}
+
+export interface MatrizResponseDto {
+  cabecera: {
+    ordenTrabajo: string;
+    fecha: string;
+    fechaNatural: string;
+    nroSemana: number;
+    anioSemana: number;
+    estado: EstadoCuadro;
+    totalOperativos: number;
+    totalAlertas: number;
+    formulariosSinCarga: number;
+    /** Indicador de flota de M-18. `null` mientras la DAF no declare. */
+    flota: {
+      declarados: number;
+      requeridos: number;
+      hayAdvertencia: boolean;
+    } | null;
+  };
+  secciones: SeccionMatrizDto[];
+}
+
+export function aMatrizResponse(matriz: MatrizCompuesta): MatrizResponseDto {
+  return {
+    cabecera: {
+      ordenTrabajo: matriz.cuadro.ordenTrabajo,
+      fecha: matriz.cuadro.fecha.toISOString().slice(0, 10),
+      fechaNatural: matriz.fechaNatural,
+      nroSemana: matriz.cuadro.nroSemana,
+      anioSemana: matriz.cuadro.anioSemana,
+      estado: matriz.cuadro.estado,
+      totalOperativos: matriz.totales.operativos,
+      totalAlertas: matriz.totales.alertas,
+      formulariosSinCarga: matriz.totales.formulariosSinCarga,
+      flota: matriz.flota,
+    },
+    secciones: matriz.secciones.map((seccion) => ({
+      numero: seccion.formulario.numero,
+      codigo: seccion.formulario.codigo,
+      nombre: seccion.formulario.nombre,
+      colorFondo: seccion.formulario.colorFondo,
+      colorAcento: seccion.formulario.colorAcento,
+      colorNombre: seccion.formulario.colorNombre,
+      responsable: seccion.responsable,
+      esPatrulla: seccion.formulario.esPatrulla,
+      totalOperativos: seccion.operativos.length,
+      filas: seccion.operativos.map(aFilaMatriz),
+      evidencia: seccion.evidencia,
+    })),
+  };
+}
+
+function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
+  return {
+    id: operativo.id,
+    identificador: operativo.identificador,
+    horario: `${comoHoraInstitucional(operativo.horaInicio)} A ${comoHoraInstitucional(operativo.horaFin)}`,
+    personal: operativo.personal.map((fila) => ({
+      funcionarioId: fila.funcionarioId,
+      nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
+      esResponsable: fila.esResponsable,
+    })),
+    zonales: operativo.zonales.map((fila) => fila.zonal.nombre),
+    puntoEncuentro:
+      operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '',
+    tipoControl: operativo.tipoControl?.nombre ?? operativo.tipoLibre ?? '',
+    instituciones: operativo.instituciones.map(
+      (fila) => fila.institucion.sigla,
+    ),
+    conductor: operativo.conductor?.nombreCompleto ?? null,
+    placa: operativo.vehiculo?.placa ?? null,
+    observaciones: operativo.observaciones,
+    estadoTransporte: operativo.estadoTransporte,
+    esNocturno: operativo.esNocturno,
+    alertas: (operativo.alertas as unknown as Alerta[] | null) ?? [],
+  };
+}

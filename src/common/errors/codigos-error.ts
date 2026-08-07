@@ -1,0 +1,70 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Manejo de errores
+ * Archivo: codigos-error.ts
+ * Responsabilidad: Declarar los códigos de error del módulo y su estado HTTP.
+ * Desarrollador: Jose Sosa
+ * Fecha: 2026-08-05
+ *
+ * El código va dirigido al desarrollador y permite al frontend reaccionar de forma
+ * diferenciada sin interpretar cadenas de texto. El mensaje va dirigido al
+ * funcionario. Ver docs/IMPLEMENTATION_GUIDE.md §11.3.
+ */
+
+/** Los códigos de error del módulo, con la regla que los origina. */
+export const CODIGOS_ERROR = {
+  /** RN-56 · El rol intenta escribir fuera de su ventana de carga. */
+  VENTANA_CARGA_CERRADA: 'VENTANA_CARGA_CERRADA',
+  /** PER-01 · El formulario no pertenece al rol que escribe. */
+  FORMULARIO_NO_AUTORIZADO: 'FORMULARIO_NO_AUTORIZADO',
+  /** PER-05 · El rol no figura entre los autorizados para el endpoint. */
+  ROL_NO_AUTORIZADO: 'ROL_NO_AUTORIZADO',
+  /** RN-38 · La DAF envió campos distintos de conductor y vehículo. */
+  CAMPOS_NO_PERMITIDOS: 'CAMPOS_NO_PERMITIDOS',
+  /** RN-30 · La persona registra una ausencia vigente. */
+  PERSONA_NO_DISPONIBLE: 'PERSONA_NO_DISPONIBLE',
+  /** RN-26 y RN-33 · Personal de nombramiento en turno nocturno o de fin de semana. */
+  CONTRATO_NO_ADMITE_TURNO: 'CONTRATO_NO_ADMITE_TURNO',
+  /** RN-24 · Salió en patrulla el día anterior. */
+  PATRULLA_CONSECUTIVA: 'PATRULLA_CONSECUTIVA',
+  /** RN-25 · Alcanzó el tope de salidas nocturnas o de fin de semana. */
+  TOPE_SALIDAS_PESADAS: 'TOPE_SALIDAS_PESADAS',
+  /** RN-28 · La persona ya figura en otro operativo con horario cruzado. */
+  SOLAPAMIENTO_HORARIO: 'SOLAPAMIENTO_HORARIO',
+  /** RN-36 · La suma de asignaciones supera la jornada máxima del día. */
+  JORNADA_MAXIMA_SUPERADA: 'JORNADA_MAXIMA_SUPERADA',
+  /** PER-06 · El rol compartido excede su cupo en el formulario. */
+  CUPO_COMPARTIDO_SUPERADO: 'CUPO_COMPARTIDO_SUPERADO',
+  /**
+   * RN-15 y VAL-10 · La persona pertenece a un área que el formulario no admite.
+   *
+   * Decimosexto código, agregado en M-15. El plan exige responder `409` con la lista de
+   * áreas admitidas, y ninguno de los quince anteriores describe ese rechazo:
+   * `CUPO_COMPARTIDO_SUPERADO` habla del cupo del rol compartido, que es otra cosa, y
+   * reutilizarlo obligaría al frontend a distinguir dos situaciones por el texto.
+   */
+  AREA_NO_ADMITIDA: 'AREA_NO_ADMITIDA',
+  /** RN-44 · El conductor condujo en patrulla el día anterior. */
+  CONDUCTOR_PATRULLA_CONSECUTIVA: 'CONDUCTOR_PATRULLA_CONSECUTIVA',
+  /** RN-43 · Horario en franja nocturna sin conductor asignado. */
+  CONDICIONANTE_NOCTURNO: 'CONDICIONANTE_NOCTURNO',
+  /** RN-58 · El cuadro fue cerrado por la Dirección. */
+  CUADRO_CERRADO: 'CUADRO_CERRADO',
+  /** Bloqueo optimista · la versión del operativo está desactualizada. */
+  CONFLICTO_CONCURRENCIA: 'CONFLICTO_CONCURRENCIA',
+} as const;
+
+export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];
+
+/** Código genérico de los fallos no controlados. */
+export const CODIGO_ERROR_INTERNO = 'ERROR_INTERNO';
+
+/** Código de la petición sin identidad resuelta. Es el 401 de la cadena. */
+export const CODIGO_NO_AUTENTICADO = 'NO_AUTENTICADO';
+
+/** Código de los datos con forma incorrecta que no encajan en ningún otro. */
+export const CODIGO_VALIDACION = 'VALIDACION';
+
+/** Código del recurso inexistente. */
+export const CODIGO_NO_ENCONTRADO = 'RECURSO_NO_ENCONTRADO';

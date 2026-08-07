@@ -1,0 +1,121 @@
+# Microservicio: transporte
+# Modulo: Cuadro de Colores
+# Archivo: docker-compose.yml
+# Responsabilidad: Orquestar base de datos, backend y frontend del Modulo Transportes.
+#   Los puertos evitan colision con el modulo de Instruccion (5433, 3002, 5175).
+#   El bloque `environment:` SOBREESCRIBE lo que venga de `env_file: .env`, por eso
+#   la conexion apunta a la red interna de Docker (transportedb:5432).
+#
+# Las migraciones NO se aplican al arrancar: son un paso explicito del despliegue
+# con `npx prisma migrate deploy`. Ver docs/IMPLEMENTATION_GUIDE.md seccion 14.4.
+
+services:
+  transportedb:
+    image: postgres:18
+    container_name: transportedb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?defina DB_PASSWORD en el archivo .env}"
+      POSTGRES_DB: transportedb
+      TZ: America/Guayaquil
+    # pg_stat_statements se precarga al arrancar el proceso: shared_preload_libraries NO
+    # se puede activar en caliente. La extension en si la crea el script de init-db.
+    # Se mide desde el primer dia porque esta vista acumula desde el arranque: habilitarla
+    # cuando alguien ya se queja de lentitud deja sin nada con que comparar.
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_preload_libraries=pg_stat_statements"
+      - "-c"
+      - "pg_stat_statements.track=all"
+    ports:
+      - "5434:5432"                  # externo 5434 (evita chocar con Instruccion en 5433)
+    volumes:
+      # PostgreSQL 18+ NO admite el montaje en /var/lib/postgresql/data: la imagen
+      # guarda los datos en un subdirectorio con la version mayor y el contenedor
+      # entra en bucle de reinicio si se monta la ruta antigua. El montaje va un
+      # nivel arriba. Ver docker-library/postgres#1259.
+      - transporte_pgdata:/var/lib/postgresql
+      # Solo se ejecuta con el volumen vacio. Sobre un despliegue existente, la extension
+      # se crea a mano; el manual de despliegue lo indica.
+      #
+      # VIVE EN prisma/ Y NO EN docker/ A PROPOSITO: `.gitignore` ignora docker/ entero
+      # -es el kit de despliegue, que trae credenciales- y el script se habria quedado
+      # fuera del control de versiones. Un clon limpio habria desplegado sin la extension
+      # y nadie lo habria notado hasta buscar por que no hay estadisticas de consultas.
+      - ./prisma/init-db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d transportedb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  transporte-app:                    # NOMBRE EXACTO que espera el nginx del frontend
+    image: transporte-backend:latest
+    # Sin `build:`, `docker compose up --build` levantaba la imagen ANTERIOR sin avisar:
+    # el contenedor arrancaba sin el codigo recien compilado y aparentaba que el modulo
+    # no se habia integrado. Con `build:` la imagen conserva el mismo nombre y `up -d`
+    # sigue reutilizandola si ya existe; lo que cambia es que `--build` ahora funciona.
+    build: .
+    container_name: transporte-app
+    restart: unless-stopped
+    depends_on:
+      transportedb:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:                     # estos ganan sobre .env (red interna de Docker)
+      PORT: "3003"
+      DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
+      CORS_ORIGINS: "http://localhost:5176"
+      TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
+      # MODO_IDENTIDAD_PROVISIONAL se toma de .env y NO se fija aqui.
+      #
+      # Estaba forzado a "false", y eso dejaba al contenedor respondiendo 401 a TODA
+      # peticion: la cabecera x-usuario-prueba se ignora con el modo desactivado, y el
+      # microservicio de identidad real todavia no existe. El frontend apunta a este
+      # contenedor (puerto 3003), de modo que ninguna pantalla podia consumir la API.
+      # Detectado al integrar M-21.
+      #
+      # Las otras variables de este bloque si se fijan a proposito: describen la red
+      # interna de Docker, no una decision del desarrollador. Esta si lo es, y por eso
+      # vuelve a .env: en desarrollo vale true, y .env.example -la plantilla de
+      # despliegue- la deja en false, que es lo correcto en produccion.
+    ports:
+      - "3003:3003"
+    volumes:
+      - ./uploads:/app/uploads       # persistencia de documentos emitidos
+    # El punto de comprobacion es el mismo que consulta el frontend. Sin el, el
+    # contenedor figuraba como "Up" desde el primer instante aunque Nest todavia no
+    # estuviera escuchando, y `depends_on` no podia esperar a que lo estuviera.
+    healthcheck:
+      test:
+        ["CMD-SHELL", "node -e \"require('node:http').get('http://127.0.0.1:3003/api/v1/estado', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  transporte-front:
+    image: transporte-frontend:latest
+    # Le faltaba `build:`, y era el MISMO fallo que se corrigio en transporte-app: sin el,
+    # `docker compose up --build` reconstruia el backend y dejaba el frontend en la imagen
+    # anterior, sin avisar. Una pantalla recien construida no aparecia y no habia nada en
+    # el registro que lo explicara. Detectado al cerrar M-30.
+    build:
+      context: ../transporte-frontend
+    container_name: transporte-front
+    restart: unless-stopped
+    depends_on:
+      transporte-app:
+        condition: service_healthy
+    environment:
+      # Las marcas de tiempo del registro de nginx: sin esto salen en UTC y no cuadran
+      # con las del backend al seguir una peticion de punta a punta.
+      TZ: America/Guayaquil
+    ports:
+      - "5176:5176"
+
+volumes:
+  transporte_pgdata:
