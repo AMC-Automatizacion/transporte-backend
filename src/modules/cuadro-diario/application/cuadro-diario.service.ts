@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: cuadro-diario.service.ts
  * Responsabilidad: Gobernar el ciclo de vida de la jornada.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ES EL RELOJ DEL SISTEMA. Todo lo demás pregunta aquí si todavía se puede escribir.

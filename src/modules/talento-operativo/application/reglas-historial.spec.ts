@@ -4,7 +4,7 @@
  * Feature: Historial de jornada
  * Archivo: reglas-historial.spec.ts
  * Responsabilidad: Verificar la consolidación de una jornada en una fila por persona.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

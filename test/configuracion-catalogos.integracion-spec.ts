@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: configuracion-catalogos.integracion-spec.ts
  * Responsabilidad: Verificar los ocho casos del plan contra la base real.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * EXIGE LA BASE LEVANTADA. Se ejecuta con `npm run test:integracion`, aparte de las

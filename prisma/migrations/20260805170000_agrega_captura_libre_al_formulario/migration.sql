@@ -2,7 +2,7 @@
 -- Migracion: agrega_captura_libre_al_formulario
 -- Responsabilidad: Registrar en que formularios se ofrece la opcion ADICIONALES.
 -- Fuente: RN-20 de docs/FASE2-documentacion-funcional.md seccion 8.
--- Desarrollador: Steven Matute
+-- Desarrollador: Jose Sosa
 -- Fecha: 2026-08-05
 --
 -- POR QUE SE AGREGA UNA COLUMNA AL MODELO APROBADO.

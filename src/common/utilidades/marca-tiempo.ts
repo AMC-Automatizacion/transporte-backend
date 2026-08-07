@@ -5,7 +5,7 @@
  * Archivo: marca-tiempo.ts
  * Responsabilidad: Componer marcas de tiempo ISO 8601 con el desfase de la zona
  *                  horaria institucional.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * `toISOString()` devuelve siempre UTC, y el formato de error del apartado §11.2

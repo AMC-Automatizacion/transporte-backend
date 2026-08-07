@@ -4,7 +4,7 @@
  * Feature: Disponibilidad del personal
  * Archivo: disponibilidad.service.spec.ts
  * Responsabilidad: Verificar RN-30, INV-14 y el rango de las ausencias.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

@@ -4,7 +4,7 @@
  * Feature: Asignación de personal y alertas
  * Archivo: calculador-alertas.service.ts
  * Responsabilidad: Recalcular y persistir las alertas del operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * POL-06. El reparto es el mismo de M-12: este servicio **reúne y guarda**, y

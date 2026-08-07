@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: ventana-carga.service.ts
  * Responsabilidad: Publicar el estado de la ventana de cada rol y gobernar su cambio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * RN-56 y RN-59. Reutiliza `VentanaCargaEvaluador` —la política POL-05 de M-05— en

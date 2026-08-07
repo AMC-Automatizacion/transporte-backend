@@ -4,7 +4,7 @@
  * Feature: Capacidad de flota
  * Archivo: capacidad-flota.repository.ts
  * Responsabilidad: Leer y escribir la capacidad declarada por fecha.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * UNA FILA POR FECHA, y el modelo lo impone dos veces: `uq_capacidad_fecha` y

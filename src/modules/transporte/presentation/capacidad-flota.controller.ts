@@ -4,7 +4,7 @@
  * Feature: Capacidad de flota
  * Archivo: capacidad-flota.controller.ts
  * Responsabilidad: Exponer la declaración y la consulta de capacidad.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * DOS ROLES DISTINTOS PARA CADA COSA, y así lo pide el plan:

@@ -4,7 +4,7 @@
  * Feature: Maestro de personal
  * Archivo: administracion-personal.controller.ts
  * Responsabilidad: Exponer la administración del personal y sus ausencias.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * EXCLUSIVO DEL ADMINISTRADOR, y aquí eso pesa más que en los catálogos: es el único

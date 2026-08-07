@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: ventana.dto.ts
  * Responsabilidad: Declarar los contratos de consulta y administración de ventanas.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ORDEN DE LOS DECORADORES. class-validator informa las restricciones en orden inverso

@@ -4,7 +4,7 @@
  * Feature: Manejo de errores
  * Archivo: codigos-error.ts
  * Responsabilidad: Declarar los códigos de error del módulo y su estado HTTP.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * El código va dirigido al desarrollador y permite al frontend reaccionar de forma

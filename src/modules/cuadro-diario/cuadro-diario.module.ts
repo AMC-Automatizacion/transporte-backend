@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: cuadro-diario.module.ts
  * Responsabilidad: Componer el submódulo de la jornada y publicar su servicio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * CTX-01 · Planificación Operativa, primera mitad. Gobierna el ciclo de vida de la

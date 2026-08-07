@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: zonales.controller.ts
  * Responsabilidad: Exponer el catálogo de zonales administrativas.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * RN-18. Las zonales se ofrecen SIEMPRE completas: las diez del Distrito más el

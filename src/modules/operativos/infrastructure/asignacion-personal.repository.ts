@@ -4,7 +4,7 @@
  * Feature: Asignación de personal y alertas
  * Archivo: asignacion-personal.repository.ts
  * Responsabilidad: Leer y escribir el personal asignado a un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * LEE `t_funcionario` A TRAVÉS DE LA RELACIÓN, no como maestro. La ficha del personal

@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: ventana-carga.service.spec.ts
  * Responsabilidad: Verificar los seis casos del plan sobre el estado y el cambio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * EL MOMENTO SE PASA COMO DATO. Ninguna prueba manipula el reloj del sistema: las

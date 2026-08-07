@@ -4,7 +4,7 @@
  * Feature: Asignación de personal y alertas
  * Archivo: composicion-personal.ts
  * Responsabilidad: Decidir si un rol puede asignar a una persona a un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * VAL-10, VAL-18, INV-09, INV-10 y PER-06. Es la parte de la asignación que **no**

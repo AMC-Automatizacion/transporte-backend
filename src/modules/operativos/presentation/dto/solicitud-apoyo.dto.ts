@@ -4,7 +4,7 @@
  * Feature: Solicitud de apoyo interdirección
  * Archivo: solicitud-apoyo.dto.ts
  * Responsabilidad: Declarar el contrato de la solicitud y su respuesta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * EL DTO NO INCLUYE `rolSolicitante` NI `estado`, y las dos ausencias son la misma idea:

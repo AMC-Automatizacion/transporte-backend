@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: administracion-ventanas.controller.ts
  * Responsabilidad: Exponer la administración de las seis ventanas de carga.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * NO HAY `POST` NI `DELETE`, y no es un olvido. Hay exactamente una ventana por rol

@@ -5,7 +5,7 @@
  * Archivo: http-exception.filter.spec.ts
  * Responsabilidad: Verificar el formato §11.2 y que ningún texto interno o en inglés
  *                  llegue al funcionario.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

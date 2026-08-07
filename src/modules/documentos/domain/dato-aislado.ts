@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: dato-aislado.ts
  * Responsabilidad: Construir el contenido de la orden, cerrado por construcción.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

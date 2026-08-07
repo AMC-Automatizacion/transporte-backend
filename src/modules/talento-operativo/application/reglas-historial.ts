@@ -4,7 +4,7 @@
  * Feature: Historial de jornada
  * Archivo: reglas-historial.ts
  * Responsabilidad: Consolidar los operativos de una jornada en una fila por persona.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Funciones puras: no tocan la base ni el contenedor. Reciben lo que ocurrió ese día y

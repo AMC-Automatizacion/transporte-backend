@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: administrar-catalogos.dto.ts
  * Responsabilidad: Declarar los contratos de administración de los tres catálogos.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ORDEN DE LOS DECORADORES. class-validator informa las restricciones en orden inverso

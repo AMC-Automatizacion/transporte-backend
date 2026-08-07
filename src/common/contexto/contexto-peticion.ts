@@ -5,7 +5,7 @@
  * Archivo: contexto-peticion.ts
  * Responsabilidad: Transportar el identificador de correlación y la identidad a lo
  *                  largo de la petición, sin pasarlos por parámetro en cada llamada.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Usa AsyncLocalStorage, que es de la biblioteca estándar de Node: no incorpora

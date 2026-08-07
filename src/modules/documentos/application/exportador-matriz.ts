@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: exportador-matriz.ts
  * Responsabilidad: Imprimir la matriz como documento institucional.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

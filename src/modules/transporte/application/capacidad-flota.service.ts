@@ -4,7 +4,7 @@
  * Feature: Capacidad de flota
  * Archivo: capacidad-flota.service.ts
  * Responsabilidad: Declarar la capacidad del día y compararla con la demanda.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * RF-057 y RN-46. La DAF declara cuántos vehículos y conductores tiene hábiles ese día,

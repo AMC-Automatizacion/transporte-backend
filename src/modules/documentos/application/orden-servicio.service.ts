@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: orden-servicio.service.ts
  * Responsabilidad: Emitir las órdenes de un operativo y servir las propias.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * CU-09. **Una orden por funcionario, y ninguna menciona a los demás** (RN-49).

@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: catalogos.service.spec.ts
  * Responsabilidad: Verificar RN-16, RN-17, RN-18, RF-058 y la traza de administración.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

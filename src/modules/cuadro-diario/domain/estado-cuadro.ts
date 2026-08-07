@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: estado-cuadro.ts
  * Responsabilidad: Gobernar por qué estados pasa una jornada y en qué orden.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * INV-03. La transición sigue el orden **Borrador → En transporte → Aprobado →

@@ -4,7 +4,7 @@
  * Feature: Solicitud de apoyo interdirección
  * Archivo: solicitud-apoyo.service.ts
  * Responsabilidad: Registrar y consultar las solicitudes de apoyo entre direcciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * CU-13. Un operativo conjunto necesita personal de otra dirección. Hoy eso se pide por

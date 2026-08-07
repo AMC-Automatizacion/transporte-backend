@@ -4,7 +4,7 @@
  * Feature: Asignación de personal y alertas
  * Archivo: alertas-operativo.ts
  * Responsabilidad: Derivar el conjunto de alertas del estado actual del operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: orden-servicio.repository.ts
  * Responsabilidad: Leer el operativo a emitir y escribir las órdenes.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * INV-23 e INV-25 SE SOSTIENEN EN LA BASE, no en una comprobación previa. El índice

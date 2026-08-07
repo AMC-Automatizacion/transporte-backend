@@ -4,7 +4,7 @@
  * Feature: Arranque
  * Archivo: main.ts
  * Responsabilidad: Arrancar la aplicación con su prefijo, CORS, validación y filtro de excepciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

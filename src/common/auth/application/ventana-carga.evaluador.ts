@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: ventana-carga.evaluador.ts
  * Responsabilidad: Decidir si un rol puede escribir en un momento dado.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * RN-56 y RN-59. Es la política POL-05 del análisis de dominio.

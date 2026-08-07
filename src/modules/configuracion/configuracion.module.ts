@@ -4,7 +4,7 @@
  * Feature: Configuración institucional
  * Archivo: configuracion.module.ts
  * Responsabilidad: Componer el submódulo de configuración y publicar sus servicios.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * CTX-05 · Configuración Institucional. Define el marco normativo del cuadro para

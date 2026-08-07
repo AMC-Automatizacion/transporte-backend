@@ -4,7 +4,7 @@
  * Feature: Trazabilidad
  * Archivo: logger.service.spec.ts
  * Responsabilidad: Verificar que los datos personales nunca salen en un registro.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Es la prueba que respalda la prohibición de FASE4 §12.4. No comprueba que el

@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: transporte.service.ts
  * Responsabilidad: Asignar conductor y vehículo, o declarar propios medios.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

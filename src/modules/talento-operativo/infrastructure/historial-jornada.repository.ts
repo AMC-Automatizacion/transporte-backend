@@ -4,7 +4,7 @@
  * Feature: Historial de jornada
  * Archivo: historial-jornada.repository.ts
  * Responsabilidad: Leer los operativos de una jornada y escribir su proyección.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -51,10 +51,15 @@ export class HistorialJornadaRepository extends RepositorioPrisma {
    * Una sola consulta con las dos uniones que hacen falta. La alternativa —traer los
    * operativos y luego sus asignaciones— serían dos viajes y un `N+1` cuando el cuadro
    * tiene cincuenta filas, que es lo normal.
+   *
+   * `activo: true` porque la baja del operativo es lógica y la asignación sobrevive a
+   * ella. Sin el filtro, esta proyección consolidaba horas, patrullas y nocturnas de
+   * operativos **retirados del cuadro**, y como es la fuente de las reglas de descanso
+   * de los días siguientes, el error no se quedaba en la jornada: la arrastraba.
    */
   async aportesDeLaJornada(fecha: Date): Promise<AporteOperativo[]> {
     const asignaciones = await this.prisma.asignacionPersonal.findMany({
-      where: { operativo: { cuadro: { fecha } } },
+      where: { operativo: { activo: true, cuadro: { fecha } } },
       select: {
         funcionarioId: true,
         operativo: {

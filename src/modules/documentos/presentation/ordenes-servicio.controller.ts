@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: ordenes-servicio.controller.ts
  * Responsabilidad: Exponer la emisión y la consulta de las órdenes propias.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

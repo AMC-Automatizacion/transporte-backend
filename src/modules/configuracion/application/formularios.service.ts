@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: formularios.service.ts
  * Responsabilidad: Publicar la definición de los nueve formularios y su acceso por rol.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ES EL SERVICIO QUE `operativos` CONSUMIRÁ POR CONTRATO. La comunicación entre

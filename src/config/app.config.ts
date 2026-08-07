@@ -4,7 +4,7 @@
  * Feature: Configuración
  * Archivo: app.config.ts
  * Responsabilidad: Exponer de forma tipada la configuración tomada del entorno.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

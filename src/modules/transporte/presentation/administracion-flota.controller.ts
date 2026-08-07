@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: administracion-flota.controller.ts
  * Responsabilidad: Exponer la administración de conductores y vehículos.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * RF-056. **Solo el `ADMINISTRADOR`.** La DAF asigna la flota; quién la compone es

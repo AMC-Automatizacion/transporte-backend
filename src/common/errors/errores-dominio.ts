@@ -4,7 +4,7 @@
  * Feature: Manejo de errores
  * Archivo: errores-dominio.ts
  * Responsabilidad: Declarar la jerarquía de errores del módulo sobre ApplicationError.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Jerarquía de docs/FASE4-arquitectura-tecnica.md §13.1.

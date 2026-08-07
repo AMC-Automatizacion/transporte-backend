@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: ubicacion-operativa.spec.ts
  * Responsabilidad: Verificar las zonales y la dualidad catálogo/captura libre.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

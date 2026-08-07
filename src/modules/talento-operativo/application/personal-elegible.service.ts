@@ -4,7 +4,7 @@
  * Feature: Personal elegible
  * Archivo: personal-elegible.service.ts
  * Responsabilidad: Responder a quién se le puede asignar un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * POR QUÉ ES UN TERCER SERVICIO Y NO UN MÉTODO DE LOS OTROS DOS. La pregunta cruza

@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: transporte.controller.ts
  * Responsabilidad: Exponer la asignación logística de la DAF.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * PRIMER NIVEL DE LA RESTRICCIÓN DE LA DAF: **endpoints propios**.

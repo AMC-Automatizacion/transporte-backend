@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: formulario-response.dto.ts
  * Responsabilidad: Componer la definición de un formulario para la interfaz.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * LOS COLORES VIAJAN EN LA RESPUESTA. Son dato institucional del Excel aprobado y el

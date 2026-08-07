@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: reglas-formulario.ts
  * Responsabilidad: Decidir con qué acceso ve cada rol un formulario.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * DEBE COINCIDIR CON `FormularioRolGuard`, Y NO POR CASUALIDAD.

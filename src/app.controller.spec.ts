@@ -4,7 +4,7 @@
  * Feature: Estado del servicio
  * Archivo: app.controller.spec.ts
  * Responsabilidad: Verificar que el punto de comprobación responde el estado del servicio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

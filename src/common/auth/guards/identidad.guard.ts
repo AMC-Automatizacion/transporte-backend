@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: identidad.guard.ts
  * Responsabilidad: Resolver quién realiza la petición y dejarlo en `request.user`.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ES EL ÚNICO PUNTO PROVISIONAL DEL SISTEMA. El microservicio de identidad contra

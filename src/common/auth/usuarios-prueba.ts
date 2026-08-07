@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: usuarios-prueba.ts
  * Responsabilidad: Catálogo de perfiles simulados mientras no exista identidad real.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * TEMPORAL. Este archivo se ELIMINA en la etapa E12, junto con el modo provisional

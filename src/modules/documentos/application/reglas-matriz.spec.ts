@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: reglas-matriz.spec.ts
  * Responsabilidad: Verificar RN-53, RN-54 y la cabecera de FASE5 §4.3.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

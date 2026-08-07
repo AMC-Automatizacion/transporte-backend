@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: orden-servicio.dto.ts
  * Responsabilidad: Componer la respuesta de la orden de servicio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

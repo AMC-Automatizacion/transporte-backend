@@ -4,7 +4,7 @@
 -- Fuente: docs/FASE4-diseno-base-datos.md seccion 7.1 (22 restricciones) mas la
 --         verificacion de t_parametro_politica, que ese documento no contempla porque
 --         la tabla se incorporo por decision posterior del PO (IMPLEMENTATION_GUIDE.md 5.1).
--- Desarrollador: Steven Matute
+-- Desarrollador: Jose Sosa
 -- Fecha: 2026-08-05
 --
 -- Estas verificaciones se limitan a invariantes estructurales. Las reglas de negocio

@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: operativos.repository.ts
  * Responsabilidad: Leer y escribir el operativo con sus zonales e instituciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ÚNICO PUNTO DE ESTE SUBMÓDULO QUE TOCA PRISMA.

@@ -2,7 +2,7 @@
 -- Migracion: enlaza_usuario_con_funcionario
 -- Responsabilidad: Permitir que un usuario consulte SUS ordenes de servicio.
 -- Fuente: RN-49 y el endpoint /ordenes-servicio/mias de M-20.
--- Desarrollador: Steven Matute
+-- Desarrollador: Jose Sosa
 -- Fecha: 2026-08-06
 --
 -- POR QUE SE AGREGA UNA COLUMNA AL MODELO APROBADO.

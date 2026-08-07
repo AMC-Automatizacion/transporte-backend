@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: ventanas.repository.ts
  * Responsabilidad: Leer y administrar las ventanas de carga de los seis roles.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * NO DUPLICA a `common/auth/infrastructure/ventana-carga.repository.ts`, igual que

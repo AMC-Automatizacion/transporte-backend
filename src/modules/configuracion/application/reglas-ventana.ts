@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: reglas-ventana.ts
  * Responsabilidad: Validar una ventana y advertir de sus consecuencias.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * DOS NIVELES, Y LA DIFERENCIA ENTRE ELLOS ES DELIBERADA.

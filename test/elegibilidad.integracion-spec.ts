@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: elegibilidad.integracion-spec.ts
  * Responsabilidad: Verificar las políticas contra la base y los parámetros reales.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * EXIGE LA BASE LEVANTADA. Se ejecuta con `npm run test:integracion`.
@@ -378,6 +378,49 @@ describe('Políticas de descanso · integración', () => {
       });
 
       expect(veredicto.elegible).toBe(true);
+    });
+
+    /**
+     * La regresión que estuvo suelta hasta el 2026-08-07.
+     *
+     * La baja del operativo es lógica y `t_asignacion_personal` no se borra ni tiene
+     * estado propio, así que sin `activo: true` en la consulta un operativo retirado
+     * seguía ocupando a su personal. La persona quedaba **atrapada**: la retenía un
+     * operativo que ya no aparecía en ninguna pantalla.
+     *
+     * Se afirman las dos reglas que leen la misma consulta —solapamiento y jornada
+     * máxima—, y se restituye el operativo para no alterar lo que sigue.
+     */
+    it('un operativo RETIRADO deja de ocupar a su personal', async () => {
+      const retirado = await prisma.operativo.findFirstOrThrow({
+        where: { identificador: `${PREFIJO}-001` },
+      });
+      await prisma.operativo.update({
+        where: { id: retirado.id },
+        data: { activo: false },
+      });
+
+      try {
+        const solapado = await elegibilidad.verificar(ocasional, {
+          ...diurno,
+          horaInicio: '01:00',
+          horaFin: '05:00',
+        });
+        expect(solapado.elegible).toBe(true);
+
+        // Sus cuatro horas tampoco suman ya a la jornada del día.
+        const jornada = await elegibilidad.verificar(ocasional, {
+          ...diurno,
+          horaInicio: '08:00',
+          horaFin: '17:30',
+        });
+        expect(jornada.elegible).toBe(true);
+      } finally {
+        await prisma.operativo.update({
+          where: { id: retirado.id },
+          data: { activo: true },
+        });
+      }
     });
 
     it('9 · la suma que supera la jornada se rechaza', async () => {

@@ -4,7 +4,7 @@
  * Feature: Maestro de personal
  * Archivo: reglas-personal.ts
  * Responsabilidad: Validar la identidad del funcionario y sus períodos de ausencia.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Funciones puras: no tocan la base ni el contenedor. Se prueban solas.

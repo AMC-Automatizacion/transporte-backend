@@ -4,7 +4,7 @@
  * Feature: Capacidad de flota
  * Archivo: capacidad-flota.spec.ts
  * Responsabilidad: Verificar POL-07, RN-46 y VAL-24.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

@@ -4,7 +4,7 @@
  * Feature: Asignación de personal y alertas
  * Archivo: alertas-operativo.spec.ts
  * Responsabilidad: Verificar POL-06 y las seis alertas de FASE2 §18.1.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

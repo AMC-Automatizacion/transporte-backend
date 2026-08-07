@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: identificador-operativo.ts
  * Responsabilidad: Componer y leer el código institucional de un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * RN-09 a RN-12. El identificador se genera, nunca se digita: nació de un problema

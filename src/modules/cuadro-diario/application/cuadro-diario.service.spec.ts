@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: cuadro-diario.service.spec.ts
  * Responsabilidad: Verificar la apertura, el avance por ventanas, el cierre y la reapertura.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

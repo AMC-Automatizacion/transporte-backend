@@ -4,7 +4,7 @@
  * Feature: Parámetros de política
  * Archivo: parametro-politica.repository.ts
  * Responsabilidad: Leer y escribir los umbrales de política institucional.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Único punto del submódulo que toca PrismaService. Ver docs/IMPLEMENTATION_GUIDE.md §13.3.

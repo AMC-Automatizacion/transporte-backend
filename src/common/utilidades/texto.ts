@@ -4,7 +4,7 @@
  * Feature: Utilidades transversales
  * Archivo: texto.ts
  * Responsabilidad: Normalizar denominaciones para compararlas entre sí.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * POR QUÉ EXISTE. `uq_tipo_control_nombre` y `uq_institucion_sigla` distinguen

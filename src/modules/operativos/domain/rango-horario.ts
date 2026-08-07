@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: rango-horario.ts
  * Responsabilidad: Representar el horario de un operativo y responder sobre él.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ═══════════════════════════════════════════════════════════════════════════════

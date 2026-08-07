@@ -4,7 +4,7 @@
  * Feature: Transversal
  * Archivo: common.module.ts
  * Responsabilidad: Publicar el registro y la auditoría a toda la aplicación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

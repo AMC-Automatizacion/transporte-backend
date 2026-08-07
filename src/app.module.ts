@@ -4,7 +4,7 @@
  * Feature: Módulo raíz
  * Archivo: app.module.ts
  * Responsabilidad: Componer los módulos del Cuadro de Colores Operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

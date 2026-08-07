@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: transporte.service.spec.ts
  * Responsabilidad: Verificar la asignación, los propios medios y el desplegable.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

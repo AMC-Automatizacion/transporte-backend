@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: formulario-rol.guard.spec.ts
  * Responsabilidad: Verificar PER-01, incluida la petición manipulada.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

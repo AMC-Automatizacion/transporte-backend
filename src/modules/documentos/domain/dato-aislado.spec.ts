@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: dato-aislado.spec.ts
  * Responsabilidad: Verificar INV-24: la orden expone solo los cuatro datos.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

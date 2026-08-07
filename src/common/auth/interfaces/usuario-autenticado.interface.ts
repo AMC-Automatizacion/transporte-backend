@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: usuario-autenticado.interface.ts
  * Responsabilidad: Declarar la identidad resuelta que viaja en la petición.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Extiende `AuthUser`, el contrato que ya consume el `RolesGuard` existente. Por eso

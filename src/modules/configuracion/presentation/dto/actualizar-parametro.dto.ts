@@ -4,7 +4,7 @@
  * Feature: Parámetros de política
  * Archivo: actualizar-parametro.dto.ts
  * Responsabilidad: Declarar el contrato de modificación de un parámetro.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * UNA SOLA PROPIEDAD. Con `forbidNonWhitelisted`, cualquier intento de cambiar el

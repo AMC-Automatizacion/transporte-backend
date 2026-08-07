@@ -4,7 +4,7 @@
  * Feature: Parámetros de política
  * Archivo: reglas-parametro.ts
  * Responsabilidad: Validar que el valor de un parámetro es admisible.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Dos capas de validación, y ninguna inventa nada:

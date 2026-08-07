@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: descanso-conductor.policy.spec.ts
  * Responsabilidad: Verificar las cuatro reglas que protegen a quien conduce.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

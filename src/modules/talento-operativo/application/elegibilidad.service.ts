@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: elegibilidad.service.ts
  * Responsabilidad: Reunir antecedentes, resolver umbrales y emitir el veredicto.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ES EL ÚNICO PUNTO POR EL QUE OTROS SUBMÓDULOS PREGUNTAN si una persona puede salir.

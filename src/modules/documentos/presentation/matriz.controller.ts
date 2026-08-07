@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: matriz.controller.ts
  * Responsabilidad: Exponer la matriz del día y su exportación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

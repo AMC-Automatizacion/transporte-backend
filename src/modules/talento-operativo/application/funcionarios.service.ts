@@ -4,7 +4,7 @@
  * Feature: Maestro de personal
  * Archivo: funcionarios.service.ts
  * Responsabilidad: Gobernar el alta, la modificación y la baja del personal.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ═══════════════════════════════════════════════════════════════════════════════

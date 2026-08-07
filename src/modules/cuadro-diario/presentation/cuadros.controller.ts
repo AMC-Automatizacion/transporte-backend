@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: cuadros.controller.ts
  * Responsabilidad: Exponer la apertura, la consulta, el cierre y la reapertura.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * TRES ROLES, TRES ALCANCES:

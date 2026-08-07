@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: formularios.controller.ts
  * Responsabilidad: Exponer la definición de los formularios y sus catálogos.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * SIN `FormularioRolGuard`, Y ES DELIBERADO. Esa guarda protege la ESCRITURA sobre un

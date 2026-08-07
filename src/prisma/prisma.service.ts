@@ -4,7 +4,7 @@
  * Feature: Acceso a datos
  * Archivo: prisma.service.ts
  * Responsabilidad: Gobernar el ciclo de vida de la conexión de Prisma con PostgreSQL.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

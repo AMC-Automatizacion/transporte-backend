@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: reglas-ventana.spec.ts
  * Responsabilidad: Verificar qué se rechaza, qué se advierte y qué se deja pasar.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

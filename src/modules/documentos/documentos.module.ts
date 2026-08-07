@@ -4,7 +4,7 @@
  * Feature: Documentos
  * Archivo: documentos.module.ts
  * Responsabilidad: Componer el submódulo de entregables y publicar su servicio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * CTX-04 · Documentación Operativa. Produce lo que sale del sistema: la matriz para la

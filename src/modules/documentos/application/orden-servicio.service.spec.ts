@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: orden-servicio.service.spec.ts
  * Responsabilidad: Verificar la emisión, la reemisión y la consulta propia.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

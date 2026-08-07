@@ -4,7 +4,7 @@
  * Feature: Talento operativo
  * Archivo: talento-operativo.module.ts
  * Responsabilidad: Componer el submódulo de personal y publicar sus servicios.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * CTX-03 · Talento Operativo. Aquí viven el maestro de personal, su disponibilidad y

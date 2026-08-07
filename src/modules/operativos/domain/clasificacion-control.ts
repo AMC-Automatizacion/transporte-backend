@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: clasificacion-control.ts
  * Responsabilidad: Representar qué se controla en un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * RN-16 y RN-20 · INV-08. Es la SEGUNDA MITAD del patrón que `UbicacionOperativa`

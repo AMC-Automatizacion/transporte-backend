@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: usuario-actual.decorator.ts
  * Responsabilidad: Entregar al controlador la identidad ya resuelta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Evita que cada controlador lea `request.user` a mano y lo convierta al tipo.

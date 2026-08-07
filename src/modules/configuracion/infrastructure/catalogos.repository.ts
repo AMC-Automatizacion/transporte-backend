@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: catalogos.repository.ts
  * Responsabilidad: Leer y administrar zonales, puntos, tipos de control e instituciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Único punto del submódulo que toca PrismaService para los catálogos.

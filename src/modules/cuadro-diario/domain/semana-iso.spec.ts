@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: semana-iso.spec.ts
  * Responsabilidad: Verificar el número de semana, sobre todo en el cambio de año.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

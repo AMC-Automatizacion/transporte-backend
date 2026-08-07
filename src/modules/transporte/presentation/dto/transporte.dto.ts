@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: transporte.dto.ts
  * Responsabilidad: Declarar el contrato de la asignación logística.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

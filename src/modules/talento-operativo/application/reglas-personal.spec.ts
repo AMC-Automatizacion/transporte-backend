@@ -4,7 +4,7 @@
  * Feature: Maestro de personal
  * Archivo: reglas-personal.spec.ts
  * Responsabilidad: Verificar la cédula, el teléfono, los estados y los períodos.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

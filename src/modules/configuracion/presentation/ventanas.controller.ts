@@ -4,7 +4,7 @@
  * Feature: Ventanas de carga
  * Archivo: ventanas.controller.ts
  * Responsabilidad: Exponer el estado de la ventana del rol que consulta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * DEVUELVE LA VENTANA PROPIA, NO LA QUE SE PIDA. El rol sale de la identidad resuelta

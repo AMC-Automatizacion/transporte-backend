@@ -4,7 +4,7 @@
  * Feature: Parámetros de política
  * Archivo: parametro-response.dto.ts
  * Responsabilidad: Componer la respuesta de un parámetro para la pantalla P-09.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * La pantalla muestra el rango admisible junto al valor, para que el administrador

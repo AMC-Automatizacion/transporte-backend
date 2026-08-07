@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: formularios.service.spec.ts
  * Responsabilidad: Verificar el filtrado por rol y su equivalencia con la guarda.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

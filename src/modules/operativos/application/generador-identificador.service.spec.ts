@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: generador-identificador.service.spec.ts
  * Responsabilidad: Verificar la elección de prefijo (PV-27) y la fecha del código.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

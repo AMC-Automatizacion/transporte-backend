@@ -4,7 +4,7 @@
  * Feature: Estado del servicio
  * Archivo: app.controller.ts
  * Responsabilidad: Exponer el punto de comprobación de que el servicio responde.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

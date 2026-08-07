@@ -4,7 +4,7 @@
  * Feature: Maestro de personal
  * Archivo: funcionarios.service.spec.ts
  * Responsabilidad: Verificar el alta, la modificación, la baja lógica y la traza.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Las cédulas de las pruebas se compusieron con el algoritmo de módulo 10. No

@@ -4,7 +4,7 @@
  * Feature: Personal elegible
  * Archivo: personal-elegible.service.spec.ts
  * Responsabilidad: Verificar el caso 4 del plan y lo que la respuesta NO contiene.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

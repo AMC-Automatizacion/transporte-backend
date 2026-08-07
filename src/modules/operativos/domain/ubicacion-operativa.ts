@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: ubicacion-operativa.ts
  * Responsabilidad: Representar dónde ocurre un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * RN-17 a RN-20. Reúne las zonales del operativo y su punto de encuentro.

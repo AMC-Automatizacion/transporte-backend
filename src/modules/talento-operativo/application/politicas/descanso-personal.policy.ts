@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: descanso-personal.policy.ts
  * Responsabilidad: Decidir si una persona puede recibir una asignación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

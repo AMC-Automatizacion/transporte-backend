@@ -5,7 +5,7 @@
  * Archivo: auditoria.service.spec.ts
  * Responsabilidad: Verificar la composición de la traza y el uso del cliente de
  *                  transacción, que es la garantía de DA-09.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

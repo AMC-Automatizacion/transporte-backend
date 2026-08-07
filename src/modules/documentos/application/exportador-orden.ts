@@ -4,7 +4,7 @@
  * Feature: Órdenes de servicio
  * Archivo: exportador-orden.ts
  * Responsabilidad: Imprimir la orden de servicio de una persona.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

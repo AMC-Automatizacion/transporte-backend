@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: administracion-catalogos.controller.ts
  * Responsabilidad: Exponer la administración de puntos, tipos de control e instituciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * PER · Exclusivo del ADMINISTRADOR. El catálogo es el marco dentro del cual los

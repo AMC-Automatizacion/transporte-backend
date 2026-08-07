@@ -4,7 +4,7 @@
  * Feature: Maestro de personal
  * Archivo: funcionarios.repository.ts
  * Responsabilidad: Leer y escribir el maestro de funcionarios.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Único punto del submódulo que toca PrismaService para el personal.

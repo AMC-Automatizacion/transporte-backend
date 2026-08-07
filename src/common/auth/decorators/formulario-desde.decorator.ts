@@ -5,7 +5,7 @@
  * Archivo: formulario-desde.decorator.ts
  * Responsabilidad: Indicar a FormularioRolGuard dónde encontrar el código del
  *                  formulario dentro de la petición.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * El decorador solo dice DÓNDE viene el código del formulario. Quién es su dueño lo

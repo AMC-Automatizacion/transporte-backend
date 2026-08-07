@@ -4,7 +4,7 @@
  * Feature: Parámetros de política
  * Archivo: parametro-politica.service.ts
  * Responsabilidad: Publicar los umbrales de política y gobernar su modificación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ES EL SERVICIO DEL QUE DEPENDEN LAS REGLAS QUE PROTEGEN A LAS PERSONAS.

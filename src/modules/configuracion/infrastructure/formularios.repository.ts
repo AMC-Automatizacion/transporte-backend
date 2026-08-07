@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: formularios.repository.ts
  * Responsabilidad: Leer la definición completa de los nueve formularios.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * NO DUPLICA a `common/auth/infrastructure/formulario-autorizacion.repository.ts`.

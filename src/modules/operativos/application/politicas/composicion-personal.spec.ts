@@ -4,7 +4,7 @@
  * Feature: Asignación de personal y alertas
  * Archivo: composicion-personal.spec.ts
  * Responsabilidad: Verificar VAL-10, VAL-18, INV-09, INV-10 y PER-06.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

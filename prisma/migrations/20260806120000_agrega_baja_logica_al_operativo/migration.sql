@@ -2,7 +2,7 @@
 -- Migracion: agrega_baja_logica_al_operativo
 -- Responsabilidad: Permitir retirar un operativo del cuadro sin borrarlo.
 -- Fuente: PV-10 de PENDIENTES-VALIDACION.md y M-14 de PLAN_DE_IMPLEMENTACION.md.
--- Desarrollador: Steven Matute
+-- Desarrollador: Jose Sosa
 -- Fecha: 2026-08-06
 --
 -- POR QUE SE AGREGA UNA COLUMNA AL MODELO APROBADO.

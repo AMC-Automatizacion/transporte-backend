@@ -4,7 +4,7 @@
  * Feature: Capacidad de flota
  * Archivo: capacidad.dto.ts
  * Responsabilidad: Declarar el contrato de la capacidad y su comparación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * EL DTO NO INCLUYE `fecha` NI `declaradoPor`. La fecha va en la ruta —es el recurso— y

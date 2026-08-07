@@ -4,7 +4,7 @@
  * Feature: Contratos compartidos
  * Archivo: paginacion.dto.ts
  * Responsabilidad: Declarar los parámetros de paginación comunes a los listados.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Convención de docs/FASE4-arquitectura-tecnica.md §8.1: parámetros `pagina` y

@@ -5,7 +5,7 @@
  * Archivo: identidad.guard.spec.ts
  * Responsabilidad: Verificar la resolución de identidad y el aislamiento del modo
  *                  provisional.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

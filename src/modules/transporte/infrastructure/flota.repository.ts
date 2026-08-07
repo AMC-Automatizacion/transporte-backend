@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: flota.repository.ts
  * Responsabilidad: Leer y administrar el catálogo de conductores y vehículos.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * UN SOLO REPOSITORIO PARA LAS DOS TABLAS, y no dos como sugiere el plan. `t_conductor`

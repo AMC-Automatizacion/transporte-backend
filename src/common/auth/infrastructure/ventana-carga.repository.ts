@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: ventana-carga.repository.ts
  * Responsabilidad: Consultar la ventana de carga configurada para un rol.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

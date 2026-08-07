@@ -5,7 +5,7 @@
  * Archivo: marca-tiempo.spec.ts
  * Responsabilidad: Verificar que la marca de tiempo lleva el desfase de la zona
  *                  institucional y no la del proceso.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

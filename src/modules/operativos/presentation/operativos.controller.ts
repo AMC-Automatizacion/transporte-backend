@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: operativos.controller.ts
  * Responsabilidad: Exponer el registro, la consulta, la edición y la baja.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * LA CADENA COMPLETA, POR PRIMERA VEZ EN EL SISTEMA:

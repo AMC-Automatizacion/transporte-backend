@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: cuadro-diario.repository.ts
  * Responsabilidad: Leer y escribir la jornada, y comprobar lo que impide cerrarla.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * EL CUADRO NO CONTIENE A LOS OPERATIVOS (hallazgo HAL-02). Si los contuviera, cada
@@ -85,12 +85,18 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
    * intersecta la franja —`oper_es_nocturno`, derivado al registrar— y la asignación
    * sigue pendiente. Los tres se consultan en la base y no en memoria: al cerrar puede
    * haber cincuenta operativos y solo interesan los que fallan.
+   *
+   * `activo: true` y era una omisión grave: un operativo nocturno **retirado** del cuadro
+   * seguía impidiendo cerrar la jornada, y no había manera de resolverlo. La bandeja de
+   * la DAF sí filtra los retirados, así que el operativo que bloqueaba el cierre no
+   * aparecía en la única pantalla donde se le podía asignar transporte.
    */
   async operativosConCondicionantePendiente(
     fecha: Date,
   ): Promise<OperativoSinTransporte[]> {
     return this.prisma.operativo.findMany({
       where: {
+        activo: true,
         cuadro: { fecha },
         esNocturno: true,
         estadoTransporte: EstadoTransporte.PENDIENTE,
@@ -101,8 +107,15 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
     });
   }
 
-  /** Cuántos operativos tiene la jornada. Para el registro del cierre. */
+  /**
+   * Cuántos operativos tiene la jornada. Para el registro del cierre.
+   *
+   * Los retirados no cuentan: el acta del cierre dice cuántos operativos **quedaron** en
+   * el cuadro, y uno dado de baja no quedó.
+   */
   async contarOperativos(fecha: Date): Promise<number> {
-    return this.prisma.operativo.count({ where: { cuadro: { fecha } } });
+    return this.prisma.operativo.count({
+      where: { activo: true, cuadro: { fecha } },
+    });
   }
 }

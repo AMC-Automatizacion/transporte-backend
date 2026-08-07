@@ -4,7 +4,7 @@
  * Feature: Acceso a datos
  * Archivo: prisma.module.ts
  * Responsabilidad: Publicar PrismaService de forma global a toda la aplicación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

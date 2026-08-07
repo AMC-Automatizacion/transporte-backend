@@ -3,7 +3,7 @@
 -- Responsabilidad: Convertir en parciales los indices que solo deben contener las filas
 --                  relevantes, y crear el unico parcial de ordenes vigentes.
 -- Fuente: docs/FASE4-diseno-base-datos.md secciones 8.2 y 3.3.
--- Desarrollador: Steven Matute
+-- Desarrollador: Jose Sosa
 -- Fecha: 2026-08-05
 --
 -- Prisma no expresa predicados de indice. Los indices llegan aqui creados por la

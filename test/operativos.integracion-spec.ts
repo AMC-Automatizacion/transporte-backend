@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: operativos.integracion-spec.ts
  * Responsabilidad: Verificar los trece casos del plan contra la base real.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * EXIGE LA BASE LEVANTADA. Se ejecuta con `npm run test:integracion`.

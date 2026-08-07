@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: clasificacion-control.spec.ts
  * Responsabilidad: Verificar RN-16, RN-20 e INV-08.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

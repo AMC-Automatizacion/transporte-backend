@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: transporte.module.ts
  * Responsabilidad: Componer el submódulo logístico y publicar su servicio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * CTX-02 · Logística de Transporte. **Su responsabilidad son dos campos** de los nueve

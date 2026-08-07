@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: ventana-carga.guard.ts
  * Responsabilidad: Impedir la escritura fuera de la ventana horaria del rol.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * VAL-26 y RN-56. Responde con 423 y NO con 403 a propósito: el rol sí tiene

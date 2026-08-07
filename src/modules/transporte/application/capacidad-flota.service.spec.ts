@@ -4,7 +4,7 @@
  * Feature: Capacidad de flota
  * Archivo: capacidad-flota.service.spec.ts
  * Responsabilidad: Verificar la declaración y la comparación con la demanda.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

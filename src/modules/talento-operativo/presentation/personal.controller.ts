@@ -4,7 +4,7 @@
  * Feature: Personal elegible
  * Archivo: personal.controller.ts
  * Responsabilidad: Exponer el personal al que se le puede asignar un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * LO CONSULTAN LOS DEPARTAMENTALES, y por eso la respuesta es pobre a propósito: id,

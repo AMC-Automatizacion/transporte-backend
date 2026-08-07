@@ -4,7 +4,7 @@
  * Feature: Manejo de errores
  * Archivo: errores-dominio.spec.ts
  * Responsabilidad: Verificar que cada error lleva su estado HTTP y su código.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

@@ -4,7 +4,7 @@
  * Feature: Contratos compartidos
  * Archivo: respuesta.dto.ts
  * Responsabilidad: Declarar la forma de las respuestas paginadas.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: auth.module.ts
  * Responsabilidad: Publicar la cadena de autorización a los submódulos de negocio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Las guardas NO se registran de forma global a propósito. Cada endpoint declara las

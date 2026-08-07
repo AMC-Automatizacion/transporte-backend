@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: matriz-consolidada.service.ts
  * Responsabilidad: Componer la matriz del día y entregarla exportada.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

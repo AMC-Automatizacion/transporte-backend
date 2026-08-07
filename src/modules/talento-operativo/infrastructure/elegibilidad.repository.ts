@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: elegibilidad.repository.ts
  * Responsabilidad: Reunir los antecedentes que las políticas necesitan.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * TODAS LAS CONSULTAS SON POR LOTE. La pantalla de registro pide los elegibles de un
@@ -108,6 +108,20 @@ export class ElegibilidadRepository extends RepositorioPrisma {
    *
    * `excluirOperativoId` sirve al editar: un operativo no se solapa consigo mismo, y
    * sin excluirlo cualquier modificación de horario se rechazaría a sí misma.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * `activo: true` ES IMPRESCINDIBLE, Y FALTÓ HASTA EL 2026-08-07.
+   *
+   * La baja del operativo es LÓGICA (PV-10): `t_asignacion_personal` **no se borra** y no
+   * tiene columna propia de estado, así que la única señal de que la asignación ya no
+   * cuenta es `oper_activo`. Sin este filtro, un operativo retirado seguía ocupando a su
+   * personal: RN-28 rechazaba a la persona por solaparse con un operativo que ya no está
+   * en el cuadro, y **no había forma de liberarla**, porque el operativo que la retenía
+   * ya no aparecía en ninguna pantalla.
+   *
+   * `conduccionesDelDia`, el equivalente para conductores, sí lo filtraba desde M-17.
+   * Misma regla, dos implementaciones, una correcta.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
   async asignacionesDelDia(
     funcionarioIds: number[],
@@ -120,6 +134,7 @@ export class ElegibilidadRepository extends RepositorioPrisma {
       where: {
         funcionarioId: { in: funcionarioIds },
         operativo: {
+          activo: true,
           cuadro: { fecha },
           id: excluirOperativoId ? { not: excluirOperativoId } : undefined,
         },
@@ -264,6 +279,10 @@ export class ElegibilidadRepository extends RepositorioPrisma {
    *
    * No hay proyección de conductores equivalente a `t_historial_jornada`, así que se
    * reconstruye desde los operativos que condujo. Son pocas filas por conductor.
+   *
+   * `activo: true` por lo mismo que en `asignacionesDelDia`: un operativo retirado no se
+   * condujo, y contarlo como patrulla dejaba al conductor en descanso por un servicio que
+   * nunca ocurrió.
    */
   async ultimaPatrullaDeConductor(
     conductorId: number,
@@ -272,6 +291,7 @@ export class ElegibilidadRepository extends RepositorioPrisma {
     const operativo = await this.prisma.operativo.findFirst({
       where: {
         conductorId,
+        activo: true,
         formulario: { esPatrulla: true },
         cuadro: { fecha: { lte: hasta } },
       },

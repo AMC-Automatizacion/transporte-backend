@@ -5,7 +5,7 @@
  * Archivo: ventana-carga.evaluador.spec.ts
  * Responsabilidad: Verificar la evaluación horaria, incluido el cruce de medianoche
  *                  y la independencia de la zona del servidor.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

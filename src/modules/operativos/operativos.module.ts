@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: operativos.module.ts
  * Responsabilidad: Componer el núcleo del cuadro y publicar su servicio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * CTX-01 · Planificación Operativa, segunda mitad. El cuadro gobierna el ciclo de vida

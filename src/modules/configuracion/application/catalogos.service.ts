@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: catalogos.service.ts
  * Responsabilidad: Publicar los catálogos delimitados y gobernar su administración.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * TRES REGLAS GOBIERNAN ESTE ARCHIVO.

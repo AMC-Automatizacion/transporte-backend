@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: operativo.dto.ts
  * Responsabilidad: Declarar el contrato de registro, edición, consulta y respuesta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

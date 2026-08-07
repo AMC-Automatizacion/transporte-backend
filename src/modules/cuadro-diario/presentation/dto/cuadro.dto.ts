@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: cuadro.dto.ts
  * Responsabilidad: Declarar el contrato de apertura y la respuesta del cuadro.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

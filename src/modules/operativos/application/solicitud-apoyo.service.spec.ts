@@ -4,7 +4,7 @@
  * Feature: Solicitud de apoyo interdirección
  * Archivo: solicitud-apoyo.service.spec.ts
  * Responsabilidad: Verificar el registro y la bandeja de CU-13.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

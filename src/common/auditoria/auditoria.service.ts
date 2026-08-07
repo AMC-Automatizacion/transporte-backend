@@ -4,7 +4,7 @@
  * Feature: Auditoría
  * Archivo: auditoria.service.ts
  * Responsabilidad: Componer y registrar la traza de toda operación de escritura.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * DECISIÓN DA-09. La auditoría se escribe DENTRO de la misma transacción que la

@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: matriz-consolidada.service.spec.ts
  * Responsabilidad: Verificar la composición, la evidencia y el conteo de consultas.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

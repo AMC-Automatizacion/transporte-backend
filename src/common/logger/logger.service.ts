@@ -4,7 +4,7 @@
  * Feature: Trazabilidad
  * Archivo: logger.service.ts
  * Responsabilidad: Emitir registros estructurados sin datos personales.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * LO QUE NUNCA SE REGISTRA, de docs/FASE4-arquitectura-tecnica.md §12.4:

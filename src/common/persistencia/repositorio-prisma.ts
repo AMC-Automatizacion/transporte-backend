@@ -4,7 +4,7 @@
  * Feature: Acceso a datos
  * Archivo: repositorio-prisma.ts
  * Responsabilidad: Dar a los repositorios el cliente y la apertura de transacciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * POR QUÉ EXISTE. `ejecutarEnTransaccion` estaba escrito CINCO veces, palabra por

@@ -5,7 +5,7 @@
  * Archivo: verificar-objetos.ts
  * Responsabilidad: Comprobar que las restricciones e índices que Prisma no expresa
  *                  siguen presentes en la base tras cada migración estructural.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Motivo: Prisma no conoce las restricciones CHECK ni los predicados de índice. Al

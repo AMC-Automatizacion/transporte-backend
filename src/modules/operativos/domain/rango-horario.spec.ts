@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: rango-horario.spec.ts
  * Responsabilidad: Los ocho casos obligatorios del plan, y todo lo que los rodea.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * La guía §17 declara esta prueba OBLIGATORIA y el plan añade que el módulo «no se da

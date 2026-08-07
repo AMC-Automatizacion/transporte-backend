@@ -4,7 +4,7 @@
  * Feature: Trazabilidad
  * Archivo: logging.interceptor.ts
  * Responsabilidad: Registrar el inicio y el fin de cada petición con su duración.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * NO se registra el cuerpo de la petición. La guía §12.4 prohíbe los cuerpos

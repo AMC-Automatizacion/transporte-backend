@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: descanso-conductor.policy.ts
  * Responsabilidad: Decidir si un conductor puede recibir una asignación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * POL-02. Es **la base** que M-17 aplica al asignar transporte, y por eso vive aquí:

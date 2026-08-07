@@ -4,7 +4,7 @@
  * Feature: Solicitud de apoyo interdirección
  * Archivo: solicitudes-apoyo.controller.ts
  * Responsabilidad: Exponer el registro y la consulta de solicitudes de apoyo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * SIN PREFIJO DE CONTROLADOR, a propósito. Las rutas viven en dos sitios porque

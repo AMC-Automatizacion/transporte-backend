@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: matriz.repository.ts
  * Responsabilidad: Leer la jornada completa en una sola consulta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

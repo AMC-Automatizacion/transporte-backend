@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: formulario-autorizacion.repository.ts
  * Responsabilidad: Consultar en la base quién es dueño de cada formulario.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Único punto de la cadena de autorización que toca la persistencia.

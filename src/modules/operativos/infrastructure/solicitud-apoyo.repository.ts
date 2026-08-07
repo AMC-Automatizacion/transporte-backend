@@ -4,7 +4,7 @@
  * Feature: Solicitud de apoyo interdirección
  * Archivo: solicitud-apoyo.repository.ts
  * Responsabilidad: Leer y escribir las solicitudes de apoyo entre direcciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * LA CONSULTA TRAE EL OPERATIVO Y SU FORMULARIO. La bandeja de la dirección requerida

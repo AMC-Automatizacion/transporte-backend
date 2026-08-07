@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: estado-transporte.spec.ts
  * Responsabilidad: Verificar los tres estados, sus transiciones y la alerta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

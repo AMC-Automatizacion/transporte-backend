@@ -4,7 +4,7 @@
  * Feature: Disponibilidad del personal
  * Archivo: disponibilidad.service.ts
  * Responsabilidad: Registrar las ausencias y decidir a quién excluyen.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * RN-30. Vacaciones, permiso, calamidad y reposo médico excluyen a la persona del

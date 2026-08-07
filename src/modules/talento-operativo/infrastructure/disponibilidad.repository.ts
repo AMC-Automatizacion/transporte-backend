@@ -4,7 +4,7 @@
  * Feature: Disponibilidad del personal
  * Archivo: disponibilidad.repository.ts
  * Responsabilidad: Leer y escribir los períodos de ausencia.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * `t_disponibilidad` sirve a tres sujetos excluyentes —funcionario, conductor y

@@ -4,7 +4,7 @@
  * Feature: Estado del servicio
  * Archivo: app.service.ts
  * Responsabilidad: Resolver la respuesta del punto de comprobación del servicio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-04
  */
 

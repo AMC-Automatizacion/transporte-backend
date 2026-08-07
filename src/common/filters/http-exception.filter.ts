@@ -4,7 +4,7 @@
  * Feature: Manejo de errores
  * Archivo: http-exception.filter.ts
  * Responsabilidad: Devolver el formato uniforme de error sin filtrar detalle interno.
- * Desarrollador: Doris Villavicencio · adaptado por Steven Matute
+ * Desarrollador: Doris Villavicencio · adaptado por Jose Sosa
  * Fecha: 2026-08-05
  *
  * Formato obligatorio de docs/IMPLEMENTATION_GUIDE.md §11.2:

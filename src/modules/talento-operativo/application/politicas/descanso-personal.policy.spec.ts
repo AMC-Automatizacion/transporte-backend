@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: descanso-personal.policy.spec.ts
  * Responsabilidad: Verificar las seis reglas que protegen el descanso del personal.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * Es la prueba más importante del sistema. Cada caso que falla aquí es un funcionario

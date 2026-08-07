@@ -4,7 +4,7 @@
  * Feature: Trazabilidad
  * Archivo: correlacion.middleware.spec.ts
  * Responsabilidad: Verificar que el identificador de correlación llega saneado.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

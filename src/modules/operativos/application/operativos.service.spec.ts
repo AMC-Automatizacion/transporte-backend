@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: operativos.service.spec.ts
  * Responsabilidad: Verificar el registro, la edición, la baja y la consulta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

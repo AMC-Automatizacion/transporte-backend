@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: reglas-matriz.ts
  * Responsabilidad: Decidir qué muestra la matriz cuando un formulario no tiene carga.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════

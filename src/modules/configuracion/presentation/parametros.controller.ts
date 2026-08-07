@@ -4,7 +4,7 @@
  * Feature: Parámetros de política
  * Archivo: parametros.controller.ts
  * Responsabilidad: Exponer la consulta y la modificación de los umbrales de política.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Sin reglas de negocio y sin acceso a datos: recibe, delega y devuelve.

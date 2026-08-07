@@ -4,7 +4,7 @@
  * Feature: Historial de jornada
  * Archivo: historial-jornada.service.spec.ts
  * Responsabilidad: Verificar la consolidación idempotente y las consultas de M-12.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

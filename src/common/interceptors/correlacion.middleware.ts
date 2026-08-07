@@ -5,7 +5,7 @@
  * Archivo: correlacion.middleware.ts
  * Responsabilidad: Establecer el identificador de correlación de la petición y
  *                  devolverlo en la respuesta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * El identificador se genera en el frontend y viaja en la cabecera x-correlation-id.

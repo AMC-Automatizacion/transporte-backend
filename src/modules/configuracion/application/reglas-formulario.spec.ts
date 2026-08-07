@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: reglas-formulario.spec.ts
  * Responsabilidad: Verificar qué acceso tiene cada rol sobre cada formulario.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

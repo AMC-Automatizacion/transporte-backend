@@ -98,8 +98,8 @@ de restricciones de M-02, que se ejecutan con `psql`.
 
 | Fecha | Migración aplicada | Tablas | Enumerados | `CHECK` | Parciales | Verificó |
 |---|---|---|---|---|---|---|
-| 2026-08-05 | `esquema_inicial` … `agrega_indices_parciales` | 27 | 11 | 24 | 7 | Steven Matute |
-| 2026-08-05 | `agrega_valor_por_defecto_a_marcas_de_actualizacion` | 27 | 11 | 24 | 7 | Steven Matute |
+| 2026-08-05 | `esquema_inicial` … `agrega_indices_parciales` | 27 | 11 | 24 | 7 | Jose Sosa |
+| 2026-08-05 | `agrega_valor_por_defecto_a_marcas_de_actualizacion` | 27 | 11 | 24 | 7 | Jose Sosa |
 
 ## Datos iniciales
 

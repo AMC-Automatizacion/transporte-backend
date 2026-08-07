@@ -4,7 +4,7 @@
  * Feature: Utilidades transversales
  * Archivo: enumerado.ts
  * Responsabilidad: Interpretar valores de enumerado que llegan por la ruta o la consulta.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * POR QUÉ EXISTE. Los parámetros de ruta y de consulta llegan como texto y no pasan por

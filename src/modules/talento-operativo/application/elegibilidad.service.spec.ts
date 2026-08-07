@@ -4,7 +4,7 @@
  * Feature: Políticas de descanso
  * Archivo: elegibilidad.service.spec.ts
  * Responsabilidad: Verificar la resolución de umbrales, el contexto y el trabajo por lote.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

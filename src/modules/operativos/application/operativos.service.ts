@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: operativos.service.ts
  * Responsabilidad: Registrar, editar, retirar y consultar operativos del cuadro.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * ES EL NÚCLEO DEL SISTEMA. Todo lo anterior existe para que esta operación sea posible

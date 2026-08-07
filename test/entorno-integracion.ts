@@ -4,7 +4,7 @@
  * Feature: Pruebas de integración
  * Archivo: entorno-integracion.ts
  * Responsabilidad: Preparar el entorno antes de que se cargue la aplicación.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * `appConfig` lee `process.env` AL IMPORTARSE. Si la variable se fijara dentro del

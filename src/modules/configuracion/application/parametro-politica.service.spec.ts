@@ -5,7 +5,7 @@
  * Archivo: parametro-politica.service.spec.ts
  * Responsabilidad: Verificar la caché, la validación al guardar y la auditoría
  *                  dentro de la transacción.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

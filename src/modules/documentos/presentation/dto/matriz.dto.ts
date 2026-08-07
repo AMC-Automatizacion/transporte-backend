@@ -4,7 +4,7 @@
  * Feature: Matriz consolidada
  * Archivo: matriz.dto.ts
  * Responsabilidad: Componer la respuesta de la matriz consolidada.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * LOS COLORES VIAJAN EN EL JSON. Es el caso 6 del plan y una regla del proyecto: el

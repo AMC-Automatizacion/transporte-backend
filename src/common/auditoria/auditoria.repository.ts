@@ -4,7 +4,7 @@
  * Feature: Auditoría
  * Archivo: auditoria.repository.ts
  * Responsabilidad: Escribir la traza de auditoría en la base.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * Único punto de este ámbito que toca la persistencia.

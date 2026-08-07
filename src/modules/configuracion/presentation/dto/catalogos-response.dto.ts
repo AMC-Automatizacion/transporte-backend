@@ -4,7 +4,7 @@
  * Feature: Formularios y catálogos
  * Archivo: catalogos-response.dto.ts
  * Responsabilidad: Componer las respuestas de zonales, puntos, tipos e instituciones.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * `permiteCapturaLibre` es RN-20: indica si el formulario ofrece la opción

@@ -4,7 +4,7 @@
  * Feature: Maestro de personal
  * Archivo: personal.dto.ts
  * Responsabilidad: Declarar los contratos de personal, ausencias y elegibles.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ═══════════════════════════════════════════════════════════════════════════════

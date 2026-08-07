@@ -4,7 +4,7 @@
  * Feature: Asignación de transporte
  * Archivo: flota.service.ts
  * Responsabilidad: Administrar el catálogo de conductores y vehículos.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * RF-056. Es la administración que hoy no existe: PV-03 dice que el catálogo de

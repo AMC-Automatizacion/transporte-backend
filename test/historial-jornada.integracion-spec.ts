@@ -4,7 +4,7 @@
  * Feature: Historial de jornada
  * Archivo: historial-jornada.integracion-spec.ts
  * Responsabilidad: Verificar los seis casos del plan contra la base real.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * EXIGE LA BASE LEVANTADA. Se ejecuta con `npm run test:integracion`.

@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: semana-iso.ts
  * Responsabilidad: Calcular el número y el año de la semana según ISO 8601.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * RN-06. El número de semana **se calcula y es de solo lectura**. Nunca llega del

@@ -4,7 +4,7 @@
  * Feature: Cuadro diario
  * Archivo: estado-cuadro.spec.ts
  * Responsabilidad: Verificar INV-03 y RN-58.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  */
 

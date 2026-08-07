@@ -4,7 +4,7 @@
  * Feature: Datos iniciales
  * Archivo: seed.ts
  * Responsabilidad: Cargar los catálogos institucionales de forma idempotente.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * IDEMPOTENTE: se ejecuta varias veces sin duplicar, mediante `upsert` con la clave

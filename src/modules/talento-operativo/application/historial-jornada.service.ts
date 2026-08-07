@@ -4,7 +4,7 @@
  * Feature: Historial de jornada
  * Archivo: historial-jornada.service.ts
  * Responsabilidad: Consolidar la jornada cerrada y responder a las políticas de descanso.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * ═══════════════════════════════════════════════════════════════════════════════

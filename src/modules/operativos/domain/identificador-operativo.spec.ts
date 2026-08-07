@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: identificador-operativo.spec.ts
  * Responsabilidad: Verificar la composición y la lectura del código del operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 

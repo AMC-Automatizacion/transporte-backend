@@ -4,7 +4,7 @@
  * Feature: Objetos de valor del dominio
  * Archivo: estado-transporte.ts
  * Responsabilidad: Gobernar en qué situación logística está un operativo.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * CORRIGE UN DEFECTO DEL DISEÑO PRELIMINAR (HAL-01). La Fase 2 expresaba la situación

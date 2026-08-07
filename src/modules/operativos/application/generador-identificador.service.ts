@@ -4,7 +4,7 @@
  * Feature: Operativos
  * Archivo: generador-identificador.service.ts
  * Responsabilidad: Elegir el prefijo del formulario y componer el identificador.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
  * POL-04. RN-09 a RN-12. El identificador se genera, nunca se digita: nació de que el

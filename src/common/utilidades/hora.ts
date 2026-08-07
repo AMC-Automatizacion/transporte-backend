@@ -4,7 +4,7 @@
  * Feature: Utilidades transversales
  * Archivo: hora.ts
  * Responsabilidad: Interpretar y comparar horas del día escritas como `HH:MM`.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * El módulo guarda las horas como texto `HH:MM` en `t_ventana_carga` y en los

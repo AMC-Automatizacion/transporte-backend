@@ -4,7 +4,7 @@
  * Feature: Identidad y acceso
  * Archivo: formulario-rol.guard.ts
  * Responsabilidad: Verificar que el formulario de la petición pertenece al rol.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * PER-01. Un departamento no puede escribir en formularios que no le pertenecen,

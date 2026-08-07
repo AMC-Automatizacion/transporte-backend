@@ -4,7 +4,7 @@
  * Feature: Parámetros de política
  * Archivo: reglas-parametro.spec.ts
  * Responsabilidad: Verificar la validación de rango, tipo y dominio.
- * Desarrollador: Steven Matute
+ * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  */
 
