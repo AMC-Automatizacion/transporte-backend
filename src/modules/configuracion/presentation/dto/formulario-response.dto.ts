@@ -31,6 +31,14 @@ export interface AreaFormularioDto {
 }
 
 export interface FormularioResponseDto {
+  /**
+   * EL IDENTIFICADOR VIAJA PORQUE LA ADMINISTRACIÓN DE CATÁLOGOS LO EXIGE. Las tres
+   * altas de `AdministracionCatalogosController` delimitan el valor con
+   * `formularioIds: number[]`, y esta es la única respuesta que enumera los
+   * formularios: sin él, P-08 no puede vincular un punto de encuentro a su formulario.
+   * Es una clave sustituta, no información operativa.
+   */
+  id: number;
   numero: number;
   codigo: string;
   nombre: string;
@@ -54,6 +62,7 @@ export function aFormularioResponse({
   acceso,
 }: FormularioConAcceso): FormularioResponseDto {
   return {
+    id: formulario.id,
     numero: formulario.numero,
     codigo: formulario.codigo,
     nombre: formulario.nombre,
