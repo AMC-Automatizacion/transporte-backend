@@ -126,9 +126,27 @@ describe('Cuadro diario · integración', () => {
     await app.close();
   });
 
+  /**
+   * Se limpia por FECHA y no por prefijo de orden de trabajo.
+   *
+   * Hasta el 2026-08-07 la orden llegaba como dato y esta suite la prefijaba con
+   * `PRUEBA_M13`, lo que bastaba para aislar sus filas. Al resolverse PV-28, la orden la
+   * genera el sistema como `AMC-AAAA-MM-DD` y **ya no hay prefijo por el que filtrar**:
+   * el criterio de aislamiento pasa a ser la fecha, que es lo que esta suite controla.
+   */
+  const FECHAS_DE_LA_SUITE = [
+    FECHA,
+    FIN_DE_ANIO,
+    '2026-08-20',
+    '2026-08-21',
+    '2026-08-22',
+  ];
+
   const limpiar = async (): Promise<void> => {
     await prisma.cuadroDiario.deleteMany({
-      where: { ordenTrabajo: { startsWith: PREFIJO } },
+      where: {
+        fecha: { in: FECHAS_DE_LA_SUITE.map((f) => new Date(`${f}T00:00:00Z`)) },
+      },
     });
     await prisma.formulario.deleteMany({
       where: { codigo: { startsWith: PREFIJO } },
@@ -143,7 +161,7 @@ describe('Cuadro diario · integración', () => {
       const respuesta = await request(servidor())
         .post(`${API}/cuadros`)
         .set(como(ADMINISTRADOR))
-        .send({ fecha: FECHA, ordenTrabajo: `${PREFIJO}-001` })
+        .send({ fecha: FECHA })
         .expect(201);
 
       const cuadro = respuesta.body as CuadroRespuesta;
@@ -153,15 +171,28 @@ describe('Cuadro diario · integración', () => {
       expect(cuadro.admiteEscritura).toBe(true);
     });
 
+    /** PV-28, resuelto el 2026-08-07. */
+    it('la orden de trabajo la genera el sistema como AMC-AAAA-MM-DD', async () => {
+      const respuesta = await request(servidor())
+        .get(`${API}/cuadros/${FECHA}`)
+        .set(como(ADMINISTRADOR))
+        .expect(200);
+
+      expect((respuesta.body as CuadroRespuesta).ordenTrabajo).toBe(
+        `AMC-${FECHA}`,
+      );
+    });
+
     it('caso 1 · dos cuadros para la misma fecha se rechazan', async () => {
       const respuesta = await request(servidor())
         .post(`${API}/cuadros`)
         .set(como(ADMINISTRADOR))
-        .send({ fecha: FECHA, ordenTrabajo: `${PREFIJO}-002` })
+        .send({ fecha: FECHA })
         .expect(400);
 
+      // El mensaje nombra la orden que ya existe, que ahora es la generada.
       expect((respuesta.body as { mensaje: string }).mensaje).toContain(
-        `${PREFIJO}-001`,
+        `AMC-${FECHA}`,
       );
     });
 
@@ -169,23 +200,21 @@ describe('Cuadro diario · integración', () => {
       const respuesta = await request(servidor())
         .post(`${API}/cuadros`)
         .set(como(ADMINISTRADOR))
-        .send({ fecha: FIN_DE_ANIO, ordenTrabajo: `${PREFIJO}-FIN` })
+        .send({ fecha: FIN_DE_ANIO })
         .expect(201);
 
       const cuadro = respuesta.body as CuadroRespuesta;
       expect(cuadro.nroSemana).toBe(53);
       expect(cuadro.anioSemana).toBe(2026);
+      // Cambio de año: el código sigue el día de la jornada, no el de la semana ISO.
+      expect(cuadro.ordenTrabajo).toBe(`AMC-${FIN_DE_ANIO}`);
     });
 
     it('caso 3 · el número de semana enviado por el cliente se rechaza', async () => {
       const respuesta = await request(servidor())
         .post(`${API}/cuadros`)
         .set(como(ADMINISTRADOR))
-        .send({
-          fecha: '2026-08-20',
-          ordenTrabajo: `${PREFIJO}-003`,
-          nroSemana: 1,
-        })
+        .send({ fecha: '2026-08-20', nroSemana: 1 })
         .expect(400);
 
       const cuerpo = respuesta.body as { codigo: string; mensaje: string };
@@ -193,23 +222,28 @@ describe('Cuadro diario · integración', () => {
       expect(cuerpo.mensaje).toContain('nroSemana');
     });
 
-    it('exige la orden de trabajo', async () => {
+    /**
+     * PV-28. Se retiró del contrato en lugar de dejarla opcional: quien la envíe recibe
+     * un rechazo que le dice que el sistema la genera, en lugar de que convivan dos
+     * códigos distintos para el mismo día.
+     */
+    it('enviar la orden de trabajo se rechaza: la genera el sistema', async () => {
       const respuesta = await request(servidor())
         .post(`${API}/cuadros`)
         .set(como(ADMINISTRADOR))
-        .send({ fecha: '2026-08-21' })
+        .send({ fecha: '2026-08-21', ordenTrabajo: 'AMC-INVENTADA' })
         .expect(400);
 
-      expect((respuesta.body as { mensaje: string }).mensaje).toContain(
-        'orden de trabajo',
-      );
+      const cuerpo = respuesta.body as { codigo: string; mensaje: string };
+      expect(cuerpo.codigo).toBe('CAMPOS_NO_PERMITIDOS');
+      expect(cuerpo.mensaje).toContain('ordenTrabajo');
     });
 
     it('un rol departamental no puede abrir la jornada', async () => {
       await request(servidor())
         .post(`${API}/cuadros`)
         .set(como(OPERATIVOS))
-        .send({ fecha: '2026-08-22', ordenTrabajo: `${PREFIJO}-004` })
+        .send({ fecha: '2026-08-22' })
         .expect(403);
     });
   });

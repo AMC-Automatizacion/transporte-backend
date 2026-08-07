@@ -126,15 +126,24 @@ export class CuadroDiarioService {
   /**
    * RN-05. Un solo cuadro por fecha.
    *
-   * `ordenTrabajo` LLEGA COMO DATO y no se genera. Ninguna fuente define su formato:
-   * `FASE4` solo dice «código institucional, único». Componerlo por nuestra cuenta
-   * pondría un código inventado en la matriz y en cada orden de servicio. Ver PV-28.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * PV-28 RESUELTO EL 2026-08-07 · LA ORDEN DE TRABAJO LA GENERA EL SISTEMA.
+   *
+   * Hasta esa fecha llegaba como dato de entrada, porque ninguna fuente definía su
+   * formato y componerlo por nuestra cuenta habría puesto un código inventado en la
+   * matriz. El Product Owner lo resolvió: **`AMC-AAAA-MM-DD`**, y su único uso es
+   * exponer el día en la matriz consolidada.
+   *
+   * Al ser un dato de presentación derivado de la fecha, generarlo es lo correcto por el
+   * mismo motivo que el identificador del operativo: **escribir a mano un código que ya
+   * está determinado solo agrega la posibilidad de equivocarse**.
+   *
+   * Ya no se comprueba que la orden esté repetida, y no es un descuido: se deriva de la
+   * fecha, y la fecha es única. Dos jornadas distintas no pueden producir el mismo
+   * código, y la misma jornada la detiene la comprobación de arriba.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
-  async abrir(
-    fecha: Date,
-    ordenTrabajo: string,
-    usuarioId: number,
-  ): Promise<CuadroDiario> {
+  async abrir(fecha: Date, usuarioId: number): Promise<CuadroDiario> {
     const existente = await this.repositorio.buscarPorFecha(fecha);
     if (existente) {
       throw new ValidacionError(
@@ -143,14 +152,7 @@ export class CuadroDiarioService {
       );
     }
 
-    const orden = ordenTrabajo.trim();
-    const repetida = await this.repositorio.buscarPorOrdenTrabajo(orden);
-    if (repetida) {
-      throw new ValidacionError(
-        `La orden de trabajo ${orden} ya se usó en el cuadro del ${comoFecha(repetida.fecha)}.`,
-        { ordenTrabajo: orden },
-      );
-    }
+    const orden = componerOrdenTrabajo(fecha);
 
     // RN-06. La semana se deriva de la fecha; lo que venga del cliente se descarta
     // porque el contrato de entrada no lo contempla.
@@ -446,4 +448,17 @@ export class CuadroDiarioService {
 
 function comoFecha(fecha: Date): string {
   return fecha.toISOString().slice(0, 10);
+}
+
+/**
+ * PV-28. La orden de trabajo de la jornada: `AMC-AAAA-MM-DD`.
+ *
+ * Se compone sobre `comoFecha`, que lee la fecha **en UTC**, igual que el resto del
+ * sistema. `cuad_fecha` es `@db.Date` —una fecha de calendario— y leerla con los
+ * captadores locales imprimiría el día anterior en Quito, que está en UTC−5. El código
+ * encabeza la matriz consolidada, así que un desfase de un día se vería en el documento
+ * que firma la Dirección.
+ */
+function componerOrdenTrabajo(fecha: Date): string {
+  return `AMC-${comoFecha(fecha)}`;
 }

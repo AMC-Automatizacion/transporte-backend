@@ -25,24 +25,25 @@
  */
 
 import { EstadoCuadro, type CuadroDiario } from '@prisma/client';
-import { IsNotEmpty, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsNotEmpty, Matches } from 'class-validator';
 
+/**
+ * UNA SOLA PROPIEDAD: LA FECHA.
+ *
+ * `ordenTrabajo` **se generó como dato de entrada hasta el 2026-08-07**, cuando el
+ * Product Owner resolvió PV-28: el sistema lo compone con el formato `AMC-AAAA-MM-DD` y
+ * su único uso es identificar el día en la matriz consolidada.
+ *
+ * Se retiró del contrato en lugar de dejarlo opcional. Con `forbidNonWhitelisted`, quien
+ * lo envíe recibe `400 CAMPOS_NO_PERMITIDOS` y sabrá que el sistema lo genera; dejarlo
+ * opcional habría permitido que conviviesen dos códigos distintos para el mismo día.
+ */
 export class CrearCuadroDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: 'La fecha del cuadro se escribe como AAAA-MM-DD.',
   })
   @IsNotEmpty({ message: 'Indique la fecha de la jornada.' })
   fecha: string;
-
-  @MaxLength(40, {
-    message: 'La orden de trabajo no puede superar los 40 caracteres.',
-  })
-  @MinLength(3, { message: 'La orden de trabajo es demasiado corta.' })
-  @IsNotEmpty({
-    message:
-      'Indique el número de orden de trabajo institucional de la jornada.',
-  })
-  ordenTrabajo: string;
 }
 
 export interface CuadroResponseDto {

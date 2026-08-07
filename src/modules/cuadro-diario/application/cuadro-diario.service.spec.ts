@@ -52,7 +52,6 @@ const cuadro = (parcial: Partial<CuadroDiario> = {}): CuadroDiario =>
 const armar = (
   opciones: {
     existente?: CuadroDiario | null;
-    porOrden?: CuadroDiario | null;
     departamentalAbierta?: boolean;
     transporteAbierta?: boolean;
     ventanasActivas?: boolean;
@@ -61,7 +60,6 @@ const armar = (
 ) => {
   const {
     existente = null,
-    porOrden = null,
     departamentalAbierta = false,
     transporteAbierta = false,
     ventanasActivas = true,
@@ -103,7 +101,6 @@ const armar = (
       buscarPorFecha: jest
         .fn()
         .mockImplementation(() => Promise.resolve(guardado)),
-      buscarPorOrdenTrabajo: jest.fn().mockResolvedValue(porOrden),
       crear,
       actualizarEstado,
       operativosConCondicionantePendiente: jest
@@ -129,12 +126,12 @@ describe('CuadroDiarioService · apertura', () => {
   it('abre la jornada con su semana ISO derivada', async () => {
     const { servicio, crear } = armar();
 
-    await servicio.abrir(MIERCOLES, 'OT-2026-217', 6);
+    await servicio.abrir(MIERCOLES, 6);
 
     expect(crear).toHaveBeenCalledWith(
       {
         fecha: MIERCOLES,
-        ordenTrabajo: 'OT-2026-217',
+        ordenTrabajo: 'AMC-2026-08-05',
         nroSemana: 32,
         anioSemana: 2026,
       },
@@ -146,7 +143,7 @@ describe('CuadroDiarioService · apertura', () => {
     const { servicio, crear } = armar({ existente: cuadro() });
 
     const fallo: unknown = await servicio
-      .abrir(MIERCOLES, 'OT-OTRA', 6)
+      .abrir(MIERCOLES, 6)
       .catch((error: unknown) => error);
 
     expect(fallo).toBeInstanceOf(ValidacionError);
@@ -154,23 +151,31 @@ describe('CuadroDiarioService · apertura', () => {
     expect(crear).not.toHaveBeenCalled();
   });
 
-  it('rechaza una orden de trabajo ya usada en otra fecha', async () => {
-    const { servicio } = armar({
-      porOrden: cuadro({ fecha: dia('2026-08-04') }),
-    });
-
-    await expect(
-      servicio.abrir(MIERCOLES, 'OT-PRUEBA-001', 6),
-    ).rejects.toBeInstanceOf(ValidacionError);
-  });
-
-  it('recorta los espacios de la orden de trabajo', async () => {
+  /**
+   * PV-28, resuelto el 2026-08-07. Antes llegaba como dato de entrada; ahora lo compone
+   * el sistema y **quien abre la jornada no puede equivocarse al escribirlo**.
+   */
+  it('la orden de trabajo se genera con el formato AMC-AAAA-MM-DD', async () => {
     const { servicio, crear } = armar();
 
-    await servicio.abrir(MIERCOLES, '  OT-2026-217  ', 6);
+    await servicio.abrir(dia('2026-12-31'), 6);
 
     expect(crear).toHaveBeenCalledWith(
-      expect.objectContaining({ ordenTrabajo: 'OT-2026-217' }),
+      expect.objectContaining({ ordenTrabajo: 'AMC-2026-12-31' }),
+      CLIENTE,
+    );
+  });
+
+  it('se lee en UTC: no imprime el día anterior', async () => {
+    // `cuad_fecha` es una fecha de calendario. Leerla con los captadores locales daría
+    // el día anterior en Quito, que está en UTC−5, y el código encabeza la matriz que
+    // firma la Dirección.
+    const { servicio, crear } = armar();
+
+    await servicio.abrir(dia('2026-01-01'), 6);
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ ordenTrabajo: 'AMC-2026-01-01' }),
       CLIENTE,
     );
   });
@@ -178,7 +183,7 @@ describe('CuadroDiarioService · apertura', () => {
   it('audita la apertura dentro de la transacción', async () => {
     const { servicio, registrar } = armar();
 
-    await servicio.abrir(MIERCOLES, 'OT-2026-217', 6);
+    await servicio.abrir(MIERCOLES, 6);
 
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({

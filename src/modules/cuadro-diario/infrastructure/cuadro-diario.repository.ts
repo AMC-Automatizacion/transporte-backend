@@ -47,11 +47,11 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
     return this.prisma.cuadroDiario.findUnique({ where: { fecha } });
   }
 
-  async buscarPorOrdenTrabajo(
-    ordenTrabajo: string,
-  ): Promise<CuadroDiario | null> {
-    return this.prisma.cuadroDiario.findUnique({ where: { ordenTrabajo } });
-  }
+  // `buscarPorOrdenTrabajo` se retiró al resolverse PV-28 (2026-08-07): la orden de
+  // trabajo pasó a derivarse de la fecha, que ya es única, así que la comprobación de
+  // duplicados no podía ejecutarse nunca. El índice `uq_cuadro_orden` se conserva: sigue
+  // siendo cierto que no puede haber dos, y ahora lo garantiza la base sin que nadie
+  // tenga que acordarse.
 
   async crear(
     datos: {

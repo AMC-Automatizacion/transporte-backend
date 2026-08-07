@@ -59,11 +59,7 @@ export class CuadrosController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<CuadroResponseDto> {
     return aCuadroResponse(
-      await this.cuadros.abrir(
-        exigirFecha(dto.fecha),
-        dto.ordenTrabajo,
-        usuario.usuarioId,
-      ),
+      await this.cuadros.abrir(exigirFecha(dto.fecha), usuario.usuarioId),
     );
   }
 
