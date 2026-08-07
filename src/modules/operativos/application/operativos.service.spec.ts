@@ -205,6 +205,7 @@ const armar = (
     escrituraBloqueada,
     funcionario = {},
     veredictoDescanso = { elegible: true },
+    ordenesEmitidas = 0,
   } = opciones;
 
   let restantes = fallosDeUnicidad;
@@ -236,6 +237,8 @@ const armar = (
     .mockResolvedValue(
       versionDesactualizada ? null : operativoGuardado({ activo: false }),
     );
+  const contarOrdenesEmitidas = jest.fn().mockResolvedValue(ordenesEmitidas);
+  const eliminar = jest.fn().mockResolvedValue(!versionDesactualizada);
   const reemplazarZonales = jest.fn().mockResolvedValue(undefined);
   const reemplazarInstituciones = jest.fn().mockResolvedValue(undefined);
   const listar = jest.fn().mockResolvedValue({ datos: [], total: 0 });
@@ -276,6 +279,8 @@ const armar = (
       reemplazarZonales,
       reemplazarInstituciones,
       desactivar,
+      contarOrdenesEmitidas,
+      eliminar,
       ejecutarEnTransaccion: jest
         .fn()
         .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
@@ -334,6 +339,8 @@ const armar = (
     registrar,
     generar,
     exigirEscritura,
+    contarOrdenesEmitidas,
+    eliminar,
   };
 };
 
@@ -706,17 +713,49 @@ describe('OperativosService · edición', () => {
   });
 });
 
-describe('OperativosService · baja lógica (PV-10)', () => {
-  it('retira el operativo sin borrarlo', async () => {
-    const { servicio, desactivar } = armar({ existente: operativoGuardado() });
+/**
+ * PV-10, decidido por el Product Owner el 2026-08-07: la baja BORRA la fila mientras no
+ * haya nada emitido, y solo se conserva desactivada cuando ya existen órdenes.
+ *
+ * Las tres primeras pruebas de este bloque afirmaban lo contrario —que nunca se borraba—
+ * y se reescribieron con la decisión nueva, no se ampliaron: una prueba que sobreviva a
+ * un cambio de regla es una prueba que ya no dice qué regla rige.
+ */
+describe('OperativosService · baja (PV-10)', () => {
+  it('sin órdenes emitidas, la fila SE BORRA', async () => {
+    const { servicio, eliminar, desactivar } = armar({
+      existente: operativoGuardado(),
+      ordenesEmitidas: 0,
+    });
 
-    const retirado = await servicio.retirar(500, 1, AUTOR);
+    const baja = await servicio.retirar(500, 1, AUTOR);
 
-    expect(desactivar).toHaveBeenCalledWith(500, 1, AUTOR, CLIENTE);
-    expect(retirado.identificador).toBe('INSP-001-05-AGO-2026');
+    expect(eliminar).toHaveBeenCalledWith(500, 1, CLIENTE);
+    expect(desactivar).not.toHaveBeenCalled();
+    expect(baja.eliminado).toBe(true);
+    expect(baja.identificador).toBe('INSP-001-05-AGO-2026');
   });
 
-  it('deja traza de la baja', async () => {
+  it('con órdenes emitidas, la fila se conserva desactivada', async () => {
+    const { servicio, eliminar, desactivar } = armar({
+      existente: operativoGuardado(),
+      ordenesEmitidas: 2,
+    });
+
+    const baja = await servicio.retirar(500, 1, AUTOR);
+
+    expect(desactivar).toHaveBeenCalledWith(500, 1, AUTOR, CLIENTE);
+    expect(eliminar).not.toHaveBeenCalled();
+    expect(baja.eliminado).toBe(false);
+    expect(baja.ordenesEmitidas).toBe(2);
+  });
+
+  /**
+   * `fk_auditoria_operativo` es `SET NULL`: tras el borrado la fila de auditoría queda
+   * sin enlace, y el identificador es lo único que la deja legible. Por eso viaja en
+   * `valorAnterior` y no se confía en `operativoId`.
+   */
+  it('la traza nombra el identificador, porque el enlace no sobrevive al borrado', async () => {
     const { servicio, registrar } = armar({ existente: operativoGuardado() });
 
     await servicio.retirar(500, 1, AUTOR);
@@ -725,12 +764,15 @@ describe('OperativosService · baja lógica (PV-10)', () => {
       expect.objectContaining({
         accion: AccionAuditoria.ELIMINAR,
         entidad: 't_operativo',
+        cambios: [
+          expect.objectContaining({ valorAnterior: 'INSP-001-05-AGO-2026' }),
+        ],
       }),
       CLIENTE,
     );
   });
 
-  it('una versión desactualizada impide el retiro', async () => {
+  it('una versión desactualizada impide el borrado', async () => {
     const { servicio } = armar({
       existente: operativoGuardado(),
       versionDesactualizada: true,
@@ -741,8 +783,22 @@ describe('OperativosService · baja lógica (PV-10)', () => {
     );
   });
 
+  it('una versión desactualizada impide también la baja lógica', async () => {
+    const { servicio } = armar({
+      existente: operativoGuardado(),
+      versionDesactualizada: true,
+      ordenesEmitidas: 1,
+    });
+
+    await expect(servicio.retirar(500, 1, AUTOR)).rejects.toBeInstanceOf(
+      ConflictoConcurrenciaError,
+    );
+  });
+
   it('un rol ajeno no puede retirar', async () => {
-    const { servicio, desactivar } = armar({ existente: operativoGuardado() });
+    const { servicio, eliminar, desactivar } = armar({
+      existente: operativoGuardado(),
+    });
 
     await expect(
       servicio.retirar(500, 1, {
@@ -750,6 +806,7 @@ describe('OperativosService · baja lógica (PV-10)', () => {
         rol: RolDepartamental.DMIT_INSTRUCTOR,
       }),
     ).rejects.toBeInstanceOf(AutorizacionError);
+    expect(eliminar).not.toHaveBeenCalled();
     expect(desactivar).not.toHaveBeenCalled();
   });
 });

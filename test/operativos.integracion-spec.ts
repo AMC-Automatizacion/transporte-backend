@@ -26,9 +26,11 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
+  AreaPersonal,
   EstadoTransporte,
   PoliticaVehiculo,
   RolDepartamental,
+  TipoContrato,
   type VentanaCarga,
 } from '@prisma/client';
 import type { Server } from 'node:http';
@@ -197,19 +199,38 @@ describe('Operativos · integración', () => {
     });
   });
 
+  /**
+   * LA RESTAURACIÓN VA EN `finally`, Y NO ES UN DETALLE DE ESTILO.
+   *
+   * Estaba después de `limpiar()` sin protección: el día que `limpiar()` falló —por una
+   * orden de servicio con `RESTRICT`— las ventanas quedaron desactivadas en
+   * `transportedb_pruebas`, y **la suite de ventanas empezó a fallar sin haber cambiado**.
+   * Una suite que puede dejar la base peor de como la encontró contamina a las demás.
+   */
   afterAll(async () => {
-    await limpiar();
-
-    for (const original of ventanasIniciales) {
-      await prisma.ventanaCarga.update({
-        where: { rol: original.rol },
-        data: { activo: original.activo },
-      });
+    try {
+      await limpiar();
+    } finally {
+      for (const original of ventanasIniciales) {
+        await prisma.ventanaCarga.update({
+          where: { rol: original.rol },
+          data: { activo: original.activo },
+        });
+      }
+      await app.close();
     }
-    await app.close();
   });
 
   const limpiar = async (): Promise<void> => {
+    // Antes que nada las órdenes: `fk_orden_operativo` es `RESTRICT`, y sin esto el
+    // borrado en cascada del cuadro se detiene y la suite queda inservible para la
+    // siguiente ejecución. Lo descubrió la prueba de la baja con orden emitida.
+    await prisma.ordenServicio.deleteMany({
+      where: { codigo: { startsWith: 'ORD-BAJA-' } },
+    });
+    await prisma.funcionario.deleteMany({
+      where: { apellidos: 'PRUEBA BAJA' },
+    });
     await prisma.cuadroDiario.deleteMany({
       where: { ordenTrabajo: { startsWith: PREFIJO } },
     });
@@ -716,8 +737,12 @@ describe('Operativos · integración', () => {
     });
   });
 
-  describe('baja lógica (PV-10)', () => {
-    it('retira el operativo del cuadro sin borrarlo', async () => {
+  /**
+   * PV-10 cambió el 2026-08-07: la baja BORRA la fila mientras no haya órdenes emitidas.
+   * Estas dos pruebas afirmaban lo contrario y se reescribieron con la regla nueva.
+   */
+  describe('baja (PV-10)', () => {
+    it('sin órdenes emitidas, el operativo desaparece de la base', async () => {
       const creado = await registrar(
         INSPECCIONES,
         registroValido({ horaInicio: '01:00', horaFin: '02:00' }),
@@ -725,35 +750,66 @@ describe('Operativos · integración', () => {
 
       const original = creado.body as OperativoRespuesta;
 
-      await request(servidor())
+      const baja = await request(servidor())
         .delete(`${API}/operativos/${original.id}?version=${original.version}`)
         .set(como(INSPECCIONES))
         .expect(200);
 
-      // Sigue en la base, con su identificador y su secuencial.
+      expect((baja.body as { eliminado: boolean }).eliminado).toBe(true);
+
+      // No queda fila.
       const guardado = await prisma.operativo.findUnique({
         where: { id: original.id },
       });
-      expect(guardado?.activo).toBe(false);
-      expect(guardado?.identificador).toBe(original.identificador);
+      expect(guardado).toBeNull();
 
-      // Y ya no se consulta.
       await request(servidor())
         .get(`${API}/operativos/${original.id}`)
         .set(como(INSPECCIONES))
         .expect(404);
     });
 
-    it('el secuencial del operativo retirado NO se reutiliza', async () => {
+    /** Lo que cayó con él: sin `CASCADE` quedarían filas apuntando a un operativo ausente. */
+    it('arrastra sus zonales, instituciones y personal', async () => {
+      const creado = await registrar(
+        INSPECCIONES,
+        registroValido({ horaInicio: '03:00', horaFin: '04:00' }),
+      ).expect(201);
+
+      const operativo = creado.body as OperativoRespuesta;
+
+      await request(servidor())
+        .delete(`${API}/operativos/${operativo.id}?version=${operativo.version}`)
+        .set(como(INSPECCIONES))
+        .expect(200);
+
+      expect(
+        await prisma.operativoZonal.count({
+          where: { operativoId: operativo.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.operativoInstitucion.count({
+          where: { operativoId: operativo.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.asignacionPersonal.count({
+          where: { operativoId: operativo.id },
+        }),
+      ).toBe(0);
+    });
+
+    it('el secuencial del operativo eliminado SÍ se reutiliza', async () => {
       const creado = await registrar(
         INSPECCIONES,
         registroValido({ horaInicio: '00:00', horaFin: '01:00' }),
       ).expect(201);
 
-      const retirado = creado.body as OperativoRespuesta;
+      const eliminado = creado.body as OperativoRespuesta;
 
       await request(servidor())
-        .delete(`${API}/operativos/${retirado.id}?version=${retirado.version}`)
+        .delete(`${API}/operativos/${eliminado.id}?version=${eliminado.version}`)
         .set(como(INSPECCIONES))
         .expect(200);
 
@@ -762,9 +818,68 @@ describe('Operativos · integración', () => {
         registroValido({ horaInicio: '23:00', horaFin: '23:30' }),
       ).expect(201);
 
+      // Mismo número y mismo identificador: la numeración del día no deja huecos.
       expect((siguiente.body as OperativoRespuesta).secuencial).toBe(
-        retirado.secuencial + 1,
+        eliminado.secuencial,
       );
+      expect((siguiente.body as OperativoRespuesta).identificador).toBe(
+        eliminado.identificador,
+      );
+    });
+
+    /**
+     * La otra mitad de la decisión: con una orden emitida la fila **se conserva**.
+     *
+     * No es una preferencia sino la base: `fk_orden_operativo` es `RESTRICT`. Si el
+     * servicio intentara borrar, la transacción entera fallaría y la baja no ocurriría
+     * en absoluto; se comprueba que responde `200` y que la fila queda desactivada.
+     */
+    it('con una orden emitida, el operativo se conserva desactivado', async () => {
+      const creado = await registrar(
+        INSPECCIONES,
+        registroValido({ horaInicio: '05:00', horaFin: '06:00' }),
+      ).expect(201);
+
+      const operativo = creado.body as OperativoRespuesta;
+
+      const funcionario = await prisma.funcionario.create({
+        data: {
+          cedula: `${Date.now()}`.slice(-10),
+          apellidos: 'PRUEBA BAJA',
+          nombres: 'ORDEN EMITIDA',
+          area: AreaPersonal.OPERATIVOS,
+          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          direccion: RolDepartamental.DMIP_INSPECCIONES,
+        },
+      });
+
+      await prisma.ordenServicio.create({
+        data: {
+          operativoId: operativo.id,
+          funcionarioId: funcionario.id,
+          codigo: `ORD-BAJA-${operativo.id}`,
+          datoAislado: {},
+          emitidaPor: 2,
+        },
+      });
+
+      const baja = await request(servidor())
+        .delete(`${API}/operativos/${operativo.id}?version=${operativo.version}`)
+        .set(como(INSPECCIONES))
+        .expect(200);
+
+      const cuerpo = baja.body as {
+        eliminado: boolean;
+        ordenesEmitidas: number;
+      };
+      expect(cuerpo.eliminado).toBe(false);
+      expect(cuerpo.ordenesEmitidas).toBe(1);
+
+      const guardado = await prisma.operativo.findUnique({
+        where: { id: operativo.id },
+      });
+      expect(guardado?.activo).toBe(false);
+      expect(guardado?.identificador).toBe(operativo.identificador);
     });
 
     it('la baja queda auditada como ELIMINAR', async () => {

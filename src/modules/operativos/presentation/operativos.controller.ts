@@ -189,7 +189,11 @@ export class OperativosController {
     );
   }
 
-  /** PV-10. Baja lógica: sale del cuadro y conserva su traza. */
+  /**
+   * PV-10. Baja. **Borra la fila si el operativo no tiene órdenes emitidas**; si las
+   * tiene, la conserva desactivada, porque la base lo impide y una orden sin origen no
+   * se podría explicar. `eliminado` dice cuál de las dos ocurrió.
+   */
   @Delete(':id')
   @Roles(...ROLES_DE_CARGA)
   @HttpCode(HttpStatus.OK)
@@ -197,7 +201,13 @@ export class OperativosController {
     @Param('id', ParseIntPipe) id: number,
     @Query() dto: RetirarOperativoDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<{ id: number; identificador: string; retirado: boolean }> {
+  ): Promise<{
+    id: number;
+    identificador: string;
+    retirado: boolean;
+    eliminado: boolean;
+    ordenesEmitidas: number;
+  }> {
     const retirado = await this.operativos.retirar(
       id,
       dto.version,
@@ -208,6 +218,8 @@ export class OperativosController {
       id: retirado.id,
       identificador: retirado.identificador,
       retirado: true,
+      eliminado: retirado.eliminado,
+      ordenesEmitidas: retirado.ordenesEmitidas,
     };
   }
 }

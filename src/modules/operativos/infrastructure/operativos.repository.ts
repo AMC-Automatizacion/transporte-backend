@@ -390,6 +390,46 @@ export class OperativosRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Cuántas órdenes de servicio se emitieron desde este operativo.
+   *
+   * Se cuentan **todas, incluidas las sustituidas**: una orden anulada por reemisión ya
+   * se comunicó a un funcionario, y además `fk_orden_operativo` es `RESTRICT`, así que la
+   * base rechazaría el borrado igual. Contar solo las vigentes daría permiso para algo
+   * que después fallaría.
+   *
+   * Se consulta por la relación del propio operativo, no por el repositorio de
+   * `documentos`: el operativo sabe qué documentos nacieron de él, y preguntárselo a otro
+   * submódulo crearía la dependencia inversa a la que ya existe.
+   */
+  async contarOrdenesEmitidas(id: number): Promise<number> {
+    return this.prisma.ordenServicio.count({ where: { operativoId: id } });
+  }
+
+  /**
+   * PV-10. Borrado FÍSICO, decidido por el Product Owner el 2026-08-07.
+   *
+   * Se usa **solo cuando el operativo no tiene órdenes emitidas**; el servicio lo
+   * comprueba antes. Las asignaciones de personal, las zonales, las instituciones y las
+   * solicitudes de apoyo caen con él por `CASCADE`. Las filas de auditoría **sobreviven**
+   * con `oper_id` en nulo (`SET NULL`), y por eso el asiento de la baja nombra el
+   * identificador: es lo único que queda para reconstruir qué se borró.
+   *
+   * `version` en el `where` conserva el bloqueo optimista: si otra persona modificó el
+   * operativo mientras tanto, no se borra nada y el servicio informa el conflicto.
+   */
+  async eliminar(
+    id: number,
+    version: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const borradas = await cliente.operativo.deleteMany({
+      where: { id, version, activo: true },
+    });
+
+    return borradas.count > 0;
+  }
+
   /** PV-10. La baja es lógica: el operativo sale del cuadro y conserva su traza. */
   async desactivar(
     id: number,

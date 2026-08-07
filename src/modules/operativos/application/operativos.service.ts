@@ -39,7 +39,6 @@ import {
   EstadoTransporte,
   Prisma,
   RolDepartamental,
-  type Operativo,
 } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
@@ -119,6 +118,21 @@ export interface CriteriosConsulta {
   formularioCodigo?: string;
   pagina: number;
   tamanio: number;
+}
+
+/**
+ * Resultado de la baja. `eliminado` distingue las dos que existen (PV-10).
+ *
+ * La pantalla necesita saber cuál ocurrió: «se eliminó» y «se retiró del cuadro, pero se
+ * conserva porque ya tiene órdenes emitidas» no son la misma noticia para quien la lee.
+ */
+export interface ResultadoBaja {
+  id: number;
+  identificador: string;
+  /** `true` si la fila se borró; `false` si quedó con baja lógica. */
+  eliminado: boolean;
+  /** Por qué no se pudo borrar, cuando `eliminado` es falso. */
+  ordenesEmitidas: number;
 }
 
 /** Roles que ven la jornada completa. Los demás ven lo suyo (PER-02). */
@@ -429,63 +443,94 @@ export class OperativosService {
   // ─────────────────────────── Baja ───────────────────────────
 
   /**
-   * PV-10. La baja es LÓGICA.
+   * PV-10. La baja BORRA la fila cuando todavía no hay nada emitido.
    *
-   * El operativo sale del cuadro y conserva identificador, secuencial y traza. Borrarlo
-   * dejaría un hueco permanente en la numeración del día —`uq_operativo_cuad_form_sec`
-   * impide reutilizar el secuencial— y una auditoría sin el registro que explica.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DOS BAJAS DISTINTAS, Y LAS SEPARA UN SOLO HECHO: SI YA SE EMITIÓ UNA ORDEN.
+   *
+   *   · **Sin órdenes** → borrado FÍSICO. Es la corrección de un error de captura:
+   *     nadie fuera del sistema supo nunca que ese operativo existió, así que no hay
+   *     nada que preservar. El secuencial vuelve a quedar libre y se reutiliza.
+   *   · **Con órdenes** → baja LÓGICA, y no es una preferencia: `fk_orden_operativo` es
+   *     `RESTRICT` y la base rechazaría el borrado. Una orden ya se comunicó a un
+   *     funcionario, y dejarla sin origen la volvería imposible de explicar.
+   *
+   * El cuadro cerrado no llega hasta aquí: `exigirEscritura` corta antes.
+   *
+   * **El asiento de auditoría se escribe siempre, y nombra el identificador**, porque en
+   * el borrado físico `fk_auditoria_operativo` es `SET NULL`: la fila de auditoría
+   * sobrevive sin enlace, y el identificador es lo único que la deja legible.
+   *
+   * Decidido por el Product Owner el 2026-08-07, sustituyendo la baja lógica única de
+   * M-14. Ver PV-10.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
-  async retirar(id: number, version: number, autor: Autor): Promise<Operativo> {
+  async retirar(
+    id: number,
+    version: number,
+    autor: Autor,
+  ): Promise<ResultadoBaja> {
     const actual = await this.exigirOperativo(id);
     this.exigirPropiedad(actual, autor.rol);
     await this.cuadros.exigirEscritura(actual.cuadro.fecha);
 
-    const retirado = await this.repositorio.ejecutarEnTransaccion(
-      async (cliente) => {
-        const guardado = await this.repositorio.desactivar(
-          id,
-          version,
-          autor,
-          cliente,
+    const ordenes = await this.repositorio.contarOrdenesEmitidas(id);
+    const sePuedeBorrar = ordenes === 0;
+
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      // Antes de borrar: después de un `DELETE` la auditoría perdería el enlace y aquí
+      // todavía puede escribirlo.
+      await this.auditoria.registrar(
+        {
+          entidad: 't_operativo',
+          entidadId: id,
+          operativoId: id,
+          accion: AccionAuditoria.ELIMINAR,
+          cambios: [
+            {
+              campo: sePuedeBorrar ? 'oper_id' : 'oper_activo',
+              valorAnterior: actual.identificador,
+              // Sin valor nuevo en el borrado físico: no queda fila que describir.
+              valorNuevo: sePuedeBorrar ? undefined : 'false',
+            },
+          ],
+          usuario: autor.usuarioId,
+          rol: autor.rol,
+        },
+        cliente,
+      );
+
+      const hecho = sePuedeBorrar
+        ? await this.repositorio.eliminar(id, version, cliente)
+        : (await this.repositorio.desactivar(id, version, autor, cliente)) !==
+          null;
+
+      if (!hecho) {
+        throw new ConflictoConcurrenciaError(
+          `El operativo ${actual.identificador} fue modificado por otra persona. Vuelva a abrirlo antes de retirarlo.`,
+          { operativoId: id, versionEnviada: version },
         );
+      }
+    });
 
-        if (!guardado) {
-          throw new ConflictoConcurrenciaError(
-            `El operativo ${actual.identificador} fue modificado por otra persona. Vuelva a abrirlo antes de retirarlo.`,
-            { operativoId: id, versionEnviada: version },
-          );
-        }
-
-        await this.auditoria.registrar(
-          {
-            entidad: 't_operativo',
-            entidadId: id,
-            operativoId: id,
-            accion: AccionAuditoria.ELIMINAR,
-            cambios: [
-              {
-                campo: 'oper_activo',
-                valorAnterior: 'true',
-                valorNuevo: 'false',
-              },
-            ],
-            usuario: autor.usuarioId,
-            rol: autor.rol,
-          },
-          cliente,
-        );
-
-        return guardado;
+    // Evento `OperativoRetirado`, después de confirmar.
+    this.logger.warn(
+      sePuedeBorrar
+        ? 'Operativo eliminado del cuadro'
+        : 'Operativo retirado del cuadro, con órdenes emitidas',
+      {
+        identificador: actual.identificador,
+        fecha: comoFecha(actual.cuadro.fecha),
+        ordenesEmitidas: ordenes,
       },
     );
 
-    // Evento `OperativoRetirado`, después de confirmar.
-    this.logger.warn('Operativo retirado del cuadro', {
+    return {
+      id,
       identificador: actual.identificador,
-      fecha: comoFecha(actual.cuadro.fecha),
-    });
-
-    return retirado;
+      eliminado: sePuedeBorrar,
+      ordenesEmitidas: ordenes,
+    };
   }
 
   // ─────────────────────────── Personal ───────────────────────────
