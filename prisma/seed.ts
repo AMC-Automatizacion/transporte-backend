@@ -363,10 +363,19 @@ const ES_PATRULLA: Record<number, boolean> = {
 };
 
 /**
- * RN-20. Formularios que ofrecen la opción ADICIONALES con captura de texto libre.
- * Según el insumo aprobado son el 2 (PMO) y el 8 (INSP). Ver `form_permite_captura_libre`.
+ * RN-20. Si un catálogo del formulario ofrece la opción ADICIONALES.
+ *
+ * SE LEE DEL INSUMO, NO DE UNA LISTA ESCRITA A MANO. Hasta el 2026-08-11 había un
+ * `Set([2, 8])` mantenido a mano y una sola columna para los dos catálogos, y de ahí
+ * salió el defecto: la interfaz ofrecía captura libre del punto de encuentro, que el
+ * insumo no contempla en ninguno de los nueve formularios.
+ *
+ * Preguntárselo al insumo elimina la posibilidad de que las dos versiones se separen:
+ * si mañana el libro aprobado añade ADICIONALES a otro catálogo, la semilla lo recoge
+ * sin que nadie tenga que acordarse de actualizar una lista.
  */
-const PERMITE_CAPTURA_LIBRE = new Set([2, 8]);
+const ofreceCapturaLibre = (valores: string[]): boolean =>
+  valores.includes(OPCION_CAPTURA_LIBRE);
 
 /**
  * PER-06 y PV-09. El único formulario compartido es el 6: el DMIT participa con cupo de
@@ -476,7 +485,8 @@ async function sembrarFormularios(): Promise<{
           fuente.politicaVehiculo as 'NO_APLICA' | 'CONDICIONAL' | 'REQUERIDO' | 'OBLIGATORIO',
         condicionanteNoct: fuente.condicionanteNocturno,
         esPatrulla: ES_PATRULLA[fuente.numero],
-        permiteCapturaLibre: PERMITE_CAPTURA_LIBRE.has(fuente.numero),
+        capturaLibrePunto: ofreceCapturaLibre(fuente.puntosEncuentro),
+        capturaLibreTipo: ofreceCapturaLibre(fuente.tiposControl),
         orden: fuente.numero,
       },
       create: {
@@ -493,7 +503,8 @@ async function sembrarFormularios(): Promise<{
           fuente.politicaVehiculo as 'NO_APLICA' | 'CONDICIONAL' | 'REQUERIDO' | 'OBLIGATORIO',
         condicionanteNoct: fuente.condicionanteNocturno,
         esPatrulla: ES_PATRULLA[fuente.numero],
-        permiteCapturaLibre: PERMITE_CAPTURA_LIBRE.has(fuente.numero),
+        capturaLibrePunto: ofreceCapturaLibre(fuente.puntosEncuentro),
+        capturaLibreTipo: ofreceCapturaLibre(fuente.tiposControl),
         orden: fuente.numero,
       },
     });

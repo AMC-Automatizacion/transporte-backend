@@ -100,12 +100,51 @@ describe('PersonalElegibleService', () => {
     expect(elegibles).toHaveLength(3);
   });
 
-  it('caso 4 del plan · quien está de vacaciones NO aparece en la lista', async () => {
+  /**
+   * PV-37, RESUELTO EL 2026-08-11. Esta prueba afirmaba lo contrario —«quien está de
+   * vacaciones NO aparece en la lista»— y esa era precisamente la pérdida registrada: la
+   * persona desaparecía sin explicación y había que llamar por teléfono para saber por
+   * qué. Se conserva invertida para que conste que el cambio fue deliberado.
+   */
+  it('caso 4 del plan · quien está ausente aparece, marcado y con motivo', async () => {
     const { servicio } = armar({ ausentes: [2] });
 
-    const elegibles = await servicio.consultar(CONSULTA);
+    const candidatos = await servicio.consultar(CONSULTA);
 
-    expect(elegibles.map((persona) => persona.id)).toEqual([1, 3]);
+    expect(candidatos.map((persona) => persona.id)).toEqual([1, 2, 3]);
+
+    const ausente = candidatos.find((persona) => persona.id === 2);
+    expect(ausente?.elegible).toBe(false);
+    expect(ausente?.motivo).toContain('no está disponible');
+  });
+
+  it('el motivo de una ausencia NO dice cuál es: eso no se publica', async () => {
+    // `ausentesEntre` entrega solo identificadores a propósito, para no exponer que
+    // alguien está de reposo médico o de calamidad doméstica. El motivo aquí dice que
+    // hay una ausencia, nunca su causa.
+    const { servicio } = armar({ ausentes: [2] });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const ausente = candidatos.find((persona) => persona.id === 2);
+
+    for (const estado of [
+      'VACACIONES',
+      'PERMISO',
+      'CALAMIDAD',
+      'REPOSO',
+      'MEDICO',
+    ]) {
+      expect(ausente?.motivo).not.toContain(estado);
+    }
+  });
+
+  it('quien sí puede llega sin motivo, no con uno vacío', async () => {
+    const { servicio } = armar();
+
+    const [primero] = await servicio.consultar(CONSULTA);
+
+    expect(primero.elegible).toBe(true);
+    expect(primero.motivo).toBeNull();
   });
 
   it('LA RESPUESTA NO LLEVA CÉDULA NI TELÉFONO', async () => {
@@ -117,7 +156,9 @@ describe('PersonalElegibleService', () => {
       'apellidos',
       'area',
       'cargo',
+      'elegible',
       'id',
+      'motivo',
       'nombres',
     ]);
     expect(JSON.stringify(primero)).not.toContain('98 514');
@@ -138,9 +179,16 @@ describe('PersonalElegibleService', () => {
     expect(await servicio.consultar(CONSULTA)).toEqual([]);
   });
 
-  it('si todos están ausentes, la lista queda vacía', async () => {
+  it('si todos están ausentes, se devuelven todos con su motivo', async () => {
+    // Antes la lista quedaba vacía y parecía que el formulario no tuviera personal. La
+    // diferencia entre «no hay nadie» y «hoy no puede nadie» importa a quien arma el
+    // cuadro: la primera es un error de configuración y la segunda, del calendario.
     const { servicio } = armar({ ausentes: [1, 2, 3] });
 
-    expect(await servicio.consultar(CONSULTA)).toEqual([]);
+    const candidatos = await servicio.consultar(CONSULTA);
+
+    expect(candidatos).toHaveLength(3);
+    expect(candidatos.every((persona) => !persona.elegible)).toBe(true);
+    expect(candidatos.every((persona) => persona.motivo !== null)).toBe(true);
   });
 });

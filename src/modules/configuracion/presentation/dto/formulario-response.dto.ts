@@ -51,7 +51,9 @@ export interface FormularioResponseDto {
   politicaVehiculo: PoliticaVehiculo;
   condicionanteNocturno: boolean;
   esPatrulla: boolean;
-  permiteCapturaLibre: boolean;
+  /** RN-20, por catálogo. Separadas el 2026-08-11: ver `catalogos-response.dto.ts`. */
+  capturaLibrePunto: boolean;
+  capturaLibreTipo: boolean;
   orden: number;
   areas: AreaFormularioDto[];
   acceso: AccesoFormulario;
@@ -75,7 +77,8 @@ export function aFormularioResponse({
     politicaVehiculo: formulario.politicaVehiculo,
     condicionanteNocturno: formulario.condicionanteNoct,
     esPatrulla: formulario.esPatrulla,
-    permiteCapturaLibre: formulario.permiteCapturaLibre,
+    capturaLibrePunto: formulario.capturaLibrePunto,
+    capturaLibreTipo: formulario.capturaLibreTipo,
     orden: formulario.orden,
     areas: areasDe(formulario),
     acceso,

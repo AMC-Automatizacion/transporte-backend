@@ -196,6 +196,77 @@ describe('CuadroDiarioService · apertura', () => {
   });
 });
 
+/**
+ * REGLA DEL 2026-08-11 · LA JORNADA SE ABRE SOLA AL REGISTRAR EL PRIMER OPERATIVO.
+ *
+ * Las fechas de estas pruebas son deliberadamente lejanas y no `MIERCOLES`: la regla
+ * compara contra el día de HOY, así que una fecha cercana convertiría el resultado en
+ * algo que depende de cuándo se ejecute la suite.
+ */
+describe('CuadroDiarioService · apertura automática al registrar', () => {
+  const FUTURO = dia('2099-12-31');
+  const PASADO = dia('2020-01-01');
+
+  it('abre la jornada cuando todavía no existe', async () => {
+    const { servicio, crear, registrar } = armar();
+
+    const jornada = await servicio.asegurarParaRegistro(FUTURO, 3);
+
+    expect(jornada.ordenTrabajo).toBe('AMC-2099-12-31');
+    expect(crear).toHaveBeenCalledTimes(1);
+    // Queda como autor quien registró, no el administrador: es lo único que permite
+    // saber después quién abrió la jornada.
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_cuadro_diario',
+        accion: AccionAuditoria.CREAR,
+        usuario: 3,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('devuelve la existente sin volver a abrirla', async () => {
+    const { servicio, crear } = armar({ existente: cuadro() });
+
+    const jornada = await servicio.asegurarParaRegistro(MIERCOLES, 3);
+
+    expect(jornada.ordenTrabajo).toBe('OT-PRUEBA-001');
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('una jornada cerrada sigue rechazando la escritura', async () => {
+    // La apertura automática no debilita RN-58: solo cubre el caso de que no exista.
+    const { servicio, crear } = armar({
+      existente: cuadro({ estado: EstadoCuadro.CERRADO }),
+    });
+
+    await expect(
+      servicio.asegurarParaRegistro(MIERCOLES, 3),
+    ).rejects.toBeInstanceOf(ReglaNegocioError);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('no abre una jornada del pasado', async () => {
+    const { servicio, crear } = armar();
+
+    await expect(
+      servicio.asegurarParaRegistro(PASADO, 3),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('el mensaje del pasado nombra el día, para que se vea el error de fecha', async () => {
+    const { servicio } = armar();
+
+    const fallo = await servicio
+      .asegurarParaRegistro(PASADO, 3)
+      .catch((error: unknown) => error);
+
+    expect((fallo as ValidacionError).message).toContain('2020-01-01');
+  });
+});
+
 describe('CuadroDiarioService · el estado sigue a las ventanas', () => {
   it('con la ventana departamental abierta se queda en borrador', async () => {
     const { servicio, actualizarEstado } = armar({

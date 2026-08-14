@@ -182,13 +182,22 @@ export interface FuncionarioResponseDto {
   activo: boolean;
 }
 
-/** Lo que ve quien arma el cuadro. Sin cédula y sin teléfono, a propósito. */
+/**
+ * Lo que ve quien arma el cuadro. Sin cédula y sin teléfono, a propósito.
+ *
+ * PV-37, RESUELTO EL 2026-08-11: llegan **todos** los candidatos del formulario, con
+ * `elegible` y, si no lo es, el motivo redactado. Antes solo llegaban los aptos y quien
+ * faltaba desaparecía sin explicación. El motivo de una ausencia se dice sin su causa:
+ * ver `PersonalElegibleService`.
+ */
 export interface PersonaElegibleResponseDto {
   id: number;
   apellidos: string;
   nombres: string;
   area: AreaPersonal;
   cargo: string | null;
+  elegible: boolean;
+  motivo: string | null;
 }
 
 export interface DisponibilidadResponseDto {
@@ -226,6 +235,8 @@ export function aPersonaElegibleResponse(
     nombres: persona.nombres,
     area: persona.area,
     cargo: persona.cargo,
+    elegible: persona.elegible,
+    motivo: persona.motivo,
   };
 }
 

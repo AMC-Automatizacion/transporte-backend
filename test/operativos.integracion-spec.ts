@@ -27,6 +27,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
   AreaPersonal,
+  EstadoCuadro,
   EstadoTransporte,
   PoliticaVehiculo,
   RolDepartamental,
@@ -253,7 +254,7 @@ describe('Operativos · integración', () => {
     sufijo: string,
     rolDueno: RolDepartamental,
     rolCompartido: RolDepartamental | null,
-    permiteCapturaLibre: boolean,
+    capturaLibreTipo: boolean,
   ): Promise<number> => {
     const formulario = await prisma.formulario.create({
       data: {
@@ -267,7 +268,10 @@ describe('Operativos · integración', () => {
         rolCompartido,
         cupoCompartido: rolCompartido ? 1 : null,
         politicaVehiculo: PoliticaVehiculo.CONDICIONAL,
-        permiteCapturaLibre,
+        // RN-20, separada por catálogo el 2026-08-11. Solo el tipo de control ofrece
+        // ADICIONALES; el punto no lo hace en ninguno de los nueve del insumo.
+        capturaLibrePunto: false,
+        capturaLibreTipo,
         orden: numero,
         // Un solo prefijo: la elección entre varios es PV-27 y se prueba aparte.
         prefijos: {
@@ -548,11 +552,56 @@ describe('Operativos · integración', () => {
       );
     });
 
-    it('una jornada que nadie abrió no admite registro', async () => {
-      await registrar(
+    /**
+     * REGLA DEL 2026-08-11 · LA JORNADA SE ABRE SOLA AL REGISTRAR.
+     *
+     * Hasta esa fecha esta prueba afirmaba lo contrario —«una jornada que nadie abrió no
+     * admite registro», con `404`—, porque la apertura era un acto previo del
+     * `ADMINISTRADOR`. Se conserva el caso, invertido, para que quede constancia de que
+     * el cambio fue deliberado y no una regresión.
+     */
+    it('registrar abre la jornada que todavía no existe', async () => {
+      const fecha = '2030-01-01';
+      const orden = `AMC-${fecha}`;
+
+      try {
+        const respuesta = await registrar(
+          INSPECCIONES,
+          registroValido({ cuadroFecha: fecha }),
+        ).expect(201);
+
+        expect((respuesta.body as { cuadroFecha: string }).cuadroFecha).toBe(
+          fecha,
+        );
+
+        const abierta = await prisma.cuadroDiario.findFirst({
+          where: { ordenTrabajo: orden },
+        });
+        expect(abierta?.estado).toBe(EstadoCuadro.BORRADOR);
+      } finally {
+        // `limpiar()` no la alcanza: la orden de trabajo la compone el servidor a partir
+        // de la fecha y no lleva el prefijo de las pruebas. Los operativos van primero
+        // porque `fk_operativo_cuadro` no es en cascada.
+        await prisma.operativo.deleteMany({
+          where: { cuadro: { ordenTrabajo: orden } },
+        });
+        await prisma.cuadroDiario.deleteMany({
+          where: { ordenTrabajo: orden },
+        });
+      }
+    });
+
+    it('no abre una jornada que ya pasó', async () => {
+      // El único límite de la apertura automática. Sin él, un error en el selector de
+      // fecha dejaría jornadas de días ya ocurridos, con su matriz y todo.
+      const respuesta = await registrar(
         INSPECCIONES,
-        registroValido({ cuadroFecha: '2030-01-01' }),
-      ).expect(404);
+        registroValido({ cuadroFecha: '2020-01-01' }),
+      ).expect(400);
+
+      expect((respuesta.body as { mensaje: string }).mensaje).toContain(
+        '2020-01-01',
+      );
     });
   });
 

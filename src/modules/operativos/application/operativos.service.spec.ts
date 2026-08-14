@@ -58,7 +58,8 @@ const FORMULARIO = {
   esPatrulla: false,
   condicionanteNoct: false,
   politicaVehiculo: PoliticaVehiculo.REQUERIDO,
-  permiteCapturaLibre: true,
+  capturaLibrePunto: false,
+  capturaLibreTipo: true,
   areas: [
     { area: AreaPersonal.GENERAL, esCompartida: false },
     { area: AreaPersonal.INSTRUCCION, esCompartida: true },
@@ -98,7 +99,8 @@ const CATALOGOS = {
     { id: 40, sigla: 'AMT', nombre: 'Agencia Metropolitana de Tránsito' },
     { id: 41, sigla: 'CBQ', nombre: 'Cuerpo de Bomberos' },
   ],
-  permiteCapturaLibre: true,
+  capturaLibrePunto: false,
+  capturaLibreTipo: true,
 };
 
 const REGISTRO_VALIDO: DatosRegistro = {
@@ -195,6 +197,12 @@ const armar = (
     funcionario?: Partial<typeof FUNCIONARIO>;
     /** Veredicto de `talento-operativo`. Elegible salvo que se indique otra cosa. */
     veredictoDescanso?: { elegible: boolean; codigo?: string; motivo?: string };
+    /**
+     * Banderas de captura libre del formulario. RN-20, por catálogo desde el
+     * 2026-08-11: el valor por defecto es el de INSP —tipo sí, punto no—, que es la
+     * configuración real del insumo aprobado.
+     */
+    catalogos?: { capturaLibrePunto?: boolean; capturaLibreTipo?: boolean };
   } = {},
 ) => {
   const {
@@ -206,6 +214,7 @@ const armar = (
     funcionario = {},
     veredictoDescanso = { elegible: true },
     ordenesEmitidas = 0,
+    catalogos = {},
   } = opciones;
 
   let restantes = fallosDeUnicidad;
@@ -251,6 +260,16 @@ const armar = (
         ? Promise.reject(escrituraBloqueada)
         : Promise.resolve({ id: 9, fecha: JORNADA }),
     );
+  // Regla del 2026-08-11: registrar abre la jornada si todavía no existe. El doble se
+  // comporta igual que `exigirEscritura` porque desde el registro son indistinguibles:
+  // los dos devuelven la jornada en la que se va a escribir, o rechazan con el motivo.
+  const asegurarParaRegistro = jest
+    .fn()
+    .mockImplementation(() =>
+      escrituraBloqueada
+        ? Promise.reject(escrituraBloqueada)
+        : Promise.resolve({ id: 9, fecha: JORNADA }),
+    );
   const log = jest.fn();
   const warn = jest.fn();
 
@@ -271,7 +290,14 @@ const armar = (
   const servicio = new OperativosService(
     {
       buscarPorId: jest.fn().mockResolvedValue(existente),
-      buscarPorIdEn: jest.fn().mockResolvedValue(existente),
+      // Al registrar con personal, el servicio relee el operativo DENTRO de la
+      // transacción para derivar las alertas ya con su gente dentro: en ese momento
+      // existe, aunque la prueba no haya preparado ninguno previo.
+      buscarPorIdEn: jest
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve(existente ?? operativoGuardado()),
+        ),
       listar,
       contarDelFormulario,
       crear,
@@ -292,12 +318,17 @@ const armar = (
       retirarResponsabilidad,
       eliminar: eliminarAsignacion,
     } as unknown as AsignacionPersonalRepository,
-    { exigirEscritura } as unknown as CuadroDiarioService,
+    {
+      exigirEscritura,
+      asegurarParaRegistro,
+    } as unknown as CuadroDiarioService,
     {
       obtenerDefinicion: jest.fn().mockResolvedValue(FORMULARIO),
     } as unknown as FormulariosService,
     {
-      obtenerCatalogos: jest.fn().mockResolvedValue(CATALOGOS),
+      obtenerCatalogos: jest
+        .fn()
+        .mockResolvedValue({ ...CATALOGOS, ...catalogos }),
     } as unknown as CatalogosService,
     {
       obtenerTexto: jest
@@ -339,6 +370,7 @@ const armar = (
     registrar,
     generar,
     exigirEscritura,
+    asegurarParaRegistro,
     contarOrdenesEmitidas,
     eliminar,
   };
@@ -355,6 +387,120 @@ describe('OperativosService · registro', () => {
       expect.objectContaining({ secuencial: 1, cuadroId: 9, formularioId: 8 }),
       CLIENTE,
     );
+  });
+
+  /**
+   * RN-20, agregada el 2026-08-11. `ClasificacionControl` comprobaba la bandera desde
+   * M-14 y `UbicacionOperativa` no: el servidor aceptaba un punto capturado libremente
+   * en cualquiera de los nueve formularios.
+   */
+  it('rechaza el punto libre si el catálogo del formulario no lo prevé', async () => {
+    const { servicio, crear } = armar();
+
+    await expect(
+      servicio.registrar(
+        {
+          ...REGISTRO_VALIDO,
+          puntoEncuentroId: undefined,
+          puntoLibre: 'Frente al mercado',
+        },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  /**
+   * REGLA DEL 2026-08-11 · EL OPERATIVO Y SU PERSONAL ENTRAN JUNTOS O NO ENTRAN.
+   *
+   * Antes el personal se asignaba después de crear el operativo, una persona por
+   * petición: al rechazarse una, el operativo ya existía y quedaba vacío en el cuadro.
+   */
+  describe('personal en el registro', () => {
+    it('asigna a quien viaja con el registro, en la misma transacción', async () => {
+      const { servicio, crearAsignacion } = armar();
+
+      await servicio.registrar(
+        { ...REGISTRO_VALIDO, personalIds: [100] },
+        AUTOR,
+      );
+
+      expect(crearAsignacion).toHaveBeenCalledWith(
+        expect.objectContaining({ funcionarioId: 100, esResponsable: false }),
+        CLIENTE,
+      );
+    });
+
+    it('si una persona es rechazada, NO se crea el operativo', async () => {
+      const { servicio, crear, crearAsignacion } = armar({
+        veredictoDescanso: {
+          elegible: false,
+          codigo: 'SOLAPAMIENTO_HORARIO',
+          motivo:
+            'BENAVIDES FERNANDO ya está asignada al operativo INSP-001 de 08H00 A 12H00, que se cruza con este horario',
+        },
+      });
+
+      await expect(
+        servicio.registrar({ ...REGISTRO_VALIDO, personalIds: [100] }, AUTOR),
+      ).rejects.toBeInstanceOf(ReglaNegocioError);
+
+      // Ni el operativo ni la asignación: la verificación ocurre ANTES de escribir.
+      expect(crear).not.toHaveBeenCalled();
+      expect(crearAsignacion).not.toHaveBeenCalled();
+    });
+
+    it('el rechazo conserva el motivo del servidor, que es lo que se muestra', async () => {
+      const { servicio } = armar({
+        veredictoDescanso: {
+          elegible: false,
+          codigo: 'SOLAPAMIENTO_HORARIO',
+          motivo: 'se cruza con este horario',
+        },
+      });
+
+      const fallo = await servicio
+        .registrar({ ...REGISTRO_VALIDO, personalIds: [100] }, AUTOR)
+        .catch((error: unknown) => error);
+
+      expect((fallo as ReglaNegocioError).message).toContain(
+        'se cruza con este horario',
+      );
+    });
+
+    it('sin personal el registro sigue funcionando igual', async () => {
+      const { servicio, crear, crearAsignacion } = armar();
+
+      await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+
+      expect(crear).toHaveBeenCalled();
+      expect(crearAsignacion).not.toHaveBeenCalled();
+    });
+
+    it('la misma persona repetida se asigna una sola vez', async () => {
+      const { servicio, crearAsignacion } = armar();
+
+      await servicio.registrar(
+        { ...REGISTRO_VALIDO, personalIds: [100, 100] },
+        AUTOR,
+      );
+
+      expect(crearAsignacion).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('regla del 2026-08-11 · abre la jornada en lugar de exigir que ya exista', async () => {
+    const { servicio, asegurarParaRegistro, exigirEscritura } = armar();
+
+    await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+
+    // Quien registra queda como autor de la apertura: es el único dato con el que la
+    // auditoría puede decir después quién abrió la jornada.
+    expect(asegurarParaRegistro).toHaveBeenCalledWith(JORNADA, AUTOR.usuarioId);
+    // Y ya NO se exige una jornada preexistente: si se llamara a las dos, la primera
+    // rechazaría el registro antes de que la segunda pudiera abrir nada.
+    expect(exigirEscritura).not.toHaveBeenCalled();
   });
 
   it('caso 6 del plan · nace PENDIENTE, sin conductor ni vehículo', async () => {
@@ -650,7 +796,14 @@ describe('OperativosService · edición', () => {
   });
 
   it('cambiar a punto libre borra el punto del catálogo', async () => {
-    const { servicio, actualizar } = armar({ existente: operativoGuardado() });
+    // El formulario debe admitirlo: desde el 2026-08-11 `UbicacionOperativa` comprueba
+    // RN-20 también en el punto, y el fixture usa la configuración de INSP, que no lo
+    // ofrece. Lo que esta prueba verifica es el borrado del punto de catálogo, no la
+    // bandera, así que se habilita explícitamente.
+    const { servicio, actualizar } = armar({
+      existente: operativoGuardado(),
+      catalogos: { capturaLibrePunto: true },
+    });
 
     await servicio.editar(
       500,

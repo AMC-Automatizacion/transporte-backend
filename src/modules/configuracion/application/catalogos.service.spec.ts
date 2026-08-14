@@ -37,7 +37,8 @@ const FORMULARIO = {
   id: 8,
   codigo: 'INSP',
   nombre: 'INSPECCIONES',
-  permiteCapturaLibre: true,
+  capturaLibrePunto: false,
+  capturaLibreTipo: true,
 };
 
 interface Opciones {
@@ -203,11 +204,14 @@ describe('CatalogosService · consulta', () => {
     expect(catalogos.zonales).toHaveLength(2);
   });
 
-  it('RN-20 · informa si el formulario ofrece la captura libre', async () => {
+  /** RN-20 es propiedad de cada catálogo: separada en dos banderas el 2026-08-11. */
+  it('RN-20 · informa qué catálogo ofrece la captura libre', async () => {
     const { servicio } = armar();
-    expect((await servicio.obtenerCatalogos('INSP')).permiteCapturaLibre).toBe(
-      true,
-    );
+    const catalogos = await servicio.obtenerCatalogos('INSP');
+
+    expect(catalogos.capturaLibreTipo).toBe(true);
+    // El insumo aprobado no ofrece ADICIONALES en el punto de ningún formulario.
+    expect(catalogos.capturaLibrePunto).toBe(false);
   });
 
   it('RN-17 · los puntos se piden por formulario y zonal', async () => {

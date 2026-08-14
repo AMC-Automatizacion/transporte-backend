@@ -81,6 +81,20 @@ export class UbicacionOperativa {
     zonalIds: number[];
     puntoId?: number | null;
     puntoLibre?: string | null;
+    /**
+     * RN-20. Si el catálogo de puntos de este formulario ofrece ADICIONALES.
+     *
+     * AGREGADO EL 2026-08-11, y cierra un hueco real. `ClasificacionControl` recibía la
+     * bandera desde M-14 y rechazaba un tipo de control libre donde no correspondía;
+     * este objeto no la recibía, así que **el servidor aceptaba un punto de encuentro
+     * capturado libremente en cualquiera de los nueve formularios**, incluidos los que
+     * no ofrecen la opción. La interfaz lo tapaba ofreciéndola solo donde tocaba, pero
+     * una petición directa entraba sin obstáculo.
+     *
+     * La cabecera de este archivo ya anunciaba la simetría: «este objeto es la primera
+     * mitad, y `ClasificacionControl` seguirá la misma forma». Faltaba la mitad.
+     */
+    capturaLibrePermitida: boolean;
   }): UbicacionOperativa {
     const tienePunto = datos.puntoId !== null && datos.puntoId !== undefined;
     const tieneLibre =
@@ -92,6 +106,13 @@ export class UbicacionOperativa {
       throw new ValidacionError(
         'Elija un punto del catálogo o escriba uno como adicional, pero no las dos cosas.',
         { puntoId: datos.puntoId, puntoLibre: datos.puntoLibre },
+      );
+    }
+
+    if (tieneLibre && !datos.capturaLibrePermitida) {
+      throw new ValidacionError(
+        'Este formulario no admite puntos de encuentro adicionales: elija uno del catálogo.',
+        { puntoLibre: datos.puntoLibre },
       );
     }
 

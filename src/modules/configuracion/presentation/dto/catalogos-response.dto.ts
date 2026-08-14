@@ -7,9 +7,13 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
- * `permiteCapturaLibre` es RN-20: indica si el formulario ofrece la opción
- * ADICIONALES con captura de texto libre. Va aquí y no en el catálogo de tipos porque
- * ADICIONALES no es una fila del catálogo, sino una opción del formulario.
+ * `capturaLibrePunto` y `capturaLibreTipo` son RN-20: indican qué CATÁLOGO del
+ * formulario ofrece la opción ADICIONALES con captura de texto libre. Van aquí y no
+ * dentro de cada catálogo porque ADICIONALES no es una fila, sino una opción.
+ *
+ * Eran una sola bandera hasta el 2026-08-11, y la interfaz la aplicaba a los dos
+ * desplegables: ofrecía captura libre del punto de encuentro, que el insumo aprobado no
+ * contempla en ninguno de los nueve formularios.
  */
 
 import type {
@@ -52,7 +56,8 @@ export interface CatalogosFormularioResponseDto {
   puntos: PuntoResponseDto[];
   tiposControl: TipoControlResponseDto[];
   instituciones: InstitucionResponseDto[];
-  permiteCapturaLibre: boolean;
+  capturaLibrePunto: boolean;
+  capturaLibreTipo: boolean;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -96,6 +101,7 @@ export function aCatalogosResponse(
     puntos: catalogos.puntos.map(aPuntoConZonalResponse),
     tiposControl: catalogos.tiposControl.map(aTipoControlResponse),
     instituciones: catalogos.instituciones.map(aInstitucionResponse),
-    permiteCapturaLibre: catalogos.permiteCapturaLibre,
+    capturaLibrePunto: catalogos.capturaLibrePunto,
+    capturaLibreTipo: catalogos.capturaLibreTipo,
   };
 }
