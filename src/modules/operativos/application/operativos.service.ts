@@ -36,6 +36,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
+  type AreaPersonal,
   EstadoTransporte,
   Prisma,
   RolDepartamental,
@@ -96,6 +97,8 @@ export interface DatosRegistro {
   tipoControlId?: number;
   tipoLibre?: string;
   institucionesIds: number[];
+  /** Personal que se asigna con el registro. Todo o nada: ver `CrearOperativoDto`. */
+  personalIds?: number[];
   observaciones?: string;
 }
 
@@ -228,7 +231,15 @@ export class OperativosService {
     datos: DatosRegistro,
     autor: Autor,
   ): Promise<OperativoCompleto> {
-    const cuadro = await this.cuadros.exigirEscritura(datos.cuadroFecha);
+    // Regla del 2026-08-11: registrar ABRE la jornada si todavía no existe, en lugar de
+    // exigir que el administrador la haya abierto antes. El motivo y su alcance están en
+    // `CuadroDiarioService.asegurarParaRegistro`. Las demás escrituras siguen usando
+    // `exigirEscritura`: operan sobre un operativo que ya existe, así que su jornada
+    // también.
+    const cuadro = await this.cuadros.asegurarParaRegistro(
+      datos.cuadroFecha,
+      autor.usuarioId,
+    );
     const formulario = await this.formularios.obtenerDefinicion(
       datos.formularioCodigo,
     );
@@ -246,17 +257,22 @@ export class OperativosService {
     }
 
     const rango = RangoHorario.de(datos.horaInicio, datos.horaFin);
+    // Los catálogos se piden ANTES de componer la ubicación: desde el 2026-08-11 el
+    // punto de encuentro también consulta si su catálogo admite ADICIONALES, igual que
+    // el tipo de control. RN-20 es propiedad de cada catálogo.
+    const catalogos = await this.catalogos.obtenerCatalogos(formulario.codigo);
+
     const ubicacion = UbicacionOperativa.de({
       zonalIds: datos.zonalesIds,
       puntoId: datos.puntoEncuentroId,
       puntoLibre: datos.puntoLibre,
+      capturaLibrePermitida: catalogos.capturaLibrePunto,
     });
 
-    const catalogos = await this.catalogos.obtenerCatalogos(formulario.codigo);
     const clasificacion = ClasificacionControl.de({
       tipoId: datos.tipoControlId,
       tipoLibre: datos.tipoLibre,
-      permiteCapturaLibre: catalogos.permiteCapturaLibre,
+      permiteCapturaLibre: catalogos.capturaLibreTipo,
     });
 
     this.exigirCatalogosDelFormulario(
@@ -270,6 +286,15 @@ export class OperativosService {
     const esNocturno = rango.esNocturno(await this.franjaNocturna());
     const institucionIds = [...new Set(datos.institucionesIds)];
 
+    // TODO O NADA. El personal se verifica ANTES de abrir la transacción: si alguien es
+    // rechazado, esto lanza y no se ha escrito una sola fila. Ver `CrearOperativoDto`.
+    const personal = await this.verificarPersonalDelRegistro(
+      [...new Set(datos.personalIds ?? [])],
+      formulario,
+      { fecha: cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
+      autor,
+    );
+
     const operativo = await this.registrarConSecuencial(
       {
         cuadroId: cuadro.id,
@@ -281,6 +306,7 @@ export class OperativosService {
         clasificacion,
         institucionIds,
         observaciones: datos.observaciones?.trim() || null,
+        personal,
       },
       autor,
     );
@@ -322,16 +348,21 @@ export class OperativosService {
     );
 
     const zonalIds = datos.zonalesIds ?? actual.zonales.map((f) => f.zonal.id);
-    const ubicacion = UbicacionOperativa.de(
-      componerPunto(actual, datos, zonalIds),
-    );
 
+    // Mismo orden que en el registro, y por el mismo motivo: la ubicación necesita saber
+    // si el catálogo de puntos de este formulario admite ADICIONALES.
     const catalogos = await this.catalogos.obtenerCatalogos(
       actual.formulario.codigo,
     );
+
+    const ubicacion = UbicacionOperativa.de({
+      ...componerPunto(actual, datos, zonalIds),
+      capturaLibrePermitida: catalogos.capturaLibrePunto,
+    });
+
     const clasificacion = ClasificacionControl.de({
       ...componerTipo(actual, datos),
-      permiteCapturaLibre: catalogos.permiteCapturaLibre,
+      permiteCapturaLibre: catalogos.capturaLibreTipo,
     });
 
     const institucionIds = [
@@ -889,6 +920,92 @@ export class OperativosService {
    * intentos, el error sale tal cual: tres colisiones seguidas ya no son concurrencia
    * normal y ocultarlas sería peor.
    */
+  /**
+   * Comprueba a todo el personal del registro **antes** de escribir nada.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LAS MISMAS DOS POLÍTICAS QUE `asignarPersonal`, NO UNA COPIA. `verificarComposicion`
+   * decide área, cupo y duplicados; `ElegibilidadService` decide las reglas de descanso.
+   * Si estas comprobaciones se escribieran aparte, el día que una regla cambiara habría
+   * dos sitios que actualizar y el segundo se olvidaría.
+   *
+   * SE ACUMULAN LAS YA ADMITIDAS. La composición depende de quién va dentro: sin
+   * acumular, dos veces la misma persona pasarían las dos, y el cupo compartido del
+   * formulario 6 se contaría siempre sobre cero.
+   *
+   * NO SE PASA `operativoId` A LA ELEGIBILIDAD porque todavía no existe. Ese parámetro
+   * sirve para excluir al propio operativo del solapamiento al editarlo; aquí no hay
+   * nada que excluir.
+   *
+   * EL PRIMER RECHAZO DETIENE TODO, con su código y su mensaje: es lo que la pantalla
+   * muestra para que se corrija esa persona y se reintente.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  private async verificarPersonalDelRegistro(
+    funcionarioIds: number[],
+    formulario: FormularioParaComposicion,
+    jornada: { fecha: Date; rango: RangoHorario; esPatrulla: boolean },
+    autor: Autor,
+  ): Promise<PersonaVerificada[]> {
+    const admitidas: PersonaVerificada[] = [];
+
+    for (const funcionarioId of funcionarioIds) {
+      const funcionario = await this.funcionarios.obtener(funcionarioId);
+
+      const veredictoComposicion = verificarComposicion(
+        {
+          funcionarioId: funcionario.id,
+          nombre: `${funcionario.apellidos} ${funcionario.nombres}`,
+          area: funcionario.area,
+          activo: funcionario.activo,
+        },
+        formulario,
+        admitidas.map((persona) => ({
+          funcionarioId: persona.id,
+          area: persona.area,
+          asignadoPorRol: persona.asignadoPorRol,
+        })),
+        autor.rol,
+      );
+
+      if (!veredictoComposicion.admitida) {
+        throw new ReglaNegocioError(
+          veredictoComposicion.codigo ?? CODIGOS_ERROR.AREA_NO_ADMITIDA,
+          veredictoComposicion.motivo ??
+            'Esta persona no puede asignarse a este operativo.',
+          { funcionarioId },
+        );
+      }
+
+      const veredictoDescanso = await this.elegibilidad.verificar(
+        funcionario.id,
+        {
+          fecha: jornada.fecha,
+          horaInicio: jornada.rango.horaInicio,
+          horaFin: jornada.rango.horaFin,
+          esPatrulla: jornada.esPatrulla,
+        },
+      );
+
+      if (!veredictoDescanso.elegible) {
+        throw new ReglaNegocioError(
+          veredictoDescanso.codigo ?? CODIGOS_ERROR.PERSONA_NO_DISPONIBLE,
+          veredictoDescanso.motivo ??
+            'Esta persona no puede recibir la asignación.',
+          { funcionarioId },
+        );
+      }
+
+      admitidas.push({
+        id: funcionario.id,
+        area: funcionario.area,
+        asignadoPorRol: autor.rol,
+      });
+    }
+
+    return admitidas;
+  }
+
   private async registrarConSecuencial(
     contexto: ContextoRegistro,
     autor: Autor,
@@ -935,11 +1052,6 @@ export class OperativosService {
             cliente,
           );
 
-          // POL-06. El operativo nace con sus alertas ya derivadas: sin personal, sin
-          // conductor y —casi siempre— sin observaciones, son justamente las celdas que
-          // el cuadro tiene que mostrar en amarillo desde el primer momento.
-          await this.alertas.recalcular(creado, cliente);
-
           await this.auditoria.registrar(
             {
               entidad: 't_operativo',
@@ -952,7 +1064,43 @@ export class OperativosService {
             cliente,
           );
 
-          return creado;
+          // EL PERSONAL ENTRA EN LA MISMA TRANSACCIÓN, con su asiento por asignación.
+          // Ya viene verificado: aquí solo se escribe. Si algo fallara, el operativo se
+          // deshace con él y no queda un registro vacío, que es el defecto que esto
+          // vino a corregir.
+          for (const persona of contexto.personal) {
+            const asignacion = await this.personal.crear(
+              {
+                operativoId: creado.id,
+                funcionarioId: persona.id,
+                asignadoPorRol: persona.asignadoPorRol,
+                esResponsable: false,
+              },
+              cliente,
+            );
+
+            await this.auditoria.registrar(
+              {
+                entidad: 't_asignacion_personal',
+                entidadId: asignacion.id,
+                operativoId: creado.id,
+                accion: AccionAuditoria.CREAR,
+                usuario: autor.usuarioId,
+                rol: autor.rol,
+              },
+              cliente,
+            );
+          }
+
+          // POL-06. Las alertas se derivan AL FINAL, ya con el personal dentro: ALV-01
+          // —«sin personal asignado»— no debe quedar activa en un operativo que nació
+          // con su gente. Sin personal el resultado es el mismo de siempre.
+          if (contexto.personal.length === 0) {
+            await this.alertas.recalcular(creado, cliente);
+            return creado;
+          }
+
+          return this.recalcularEn(creado.id, cliente);
         });
       } catch (error: unknown) {
         if (!esColisionDeUnicidad(error)) throw error;
@@ -1110,6 +1258,20 @@ interface ContextoRegistro {
   clasificacion: ClasificacionControl;
   institucionIds: number[];
   observaciones: string | null;
+  /**
+   * Personal ya verificado, en el orden en que se capturó. Vacío si no se envió ninguno.
+   *
+   * Llega **verificado**: la comprobación ocurre antes de abrir la transacción, para que
+   * un rechazo no deje nada escrito. Ver `verificarPersonalDelRegistro`.
+   */
+  personal: PersonaVerificada[];
+}
+
+/** Persona que ya pasó composición y descanso, lista para asignarse al registrar. */
+interface PersonaVerificada {
+  id: number;
+  area: AreaPersonal;
+  asignadoPorRol: RolDepartamental;
 }
 
 /**

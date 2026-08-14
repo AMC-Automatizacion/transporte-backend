@@ -48,6 +48,7 @@ import {
 } from '../../../common/errors/errores-dominio';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { LoggerService } from '../../../common/logger/logger.service';
+import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { HistorialJornadaService } from '../../talento-operativo/application/historial-jornada.service';
 import {
@@ -108,13 +109,69 @@ export class CuadroDiarioService {
    * funcionario lea por qué no puede guardar.
    */
   async exigirEscritura(fecha: Date): Promise<CuadroDiario> {
-    const cuadro = await this.obtenerPorFecha(fecha);
+    return this.exigirQueAdmitaEscritura(await this.obtenerPorFecha(fecha));
+  }
 
+  /**
+   * La jornada de esa fecha, **abriéndola si todavía no existe**.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * REGLA DEL 2026-08-11 · LA JORNADA SE ABRE SOLA AL REGISTRAR EL PRIMER OPERATIVO.
+   *
+   * Hasta esta fecha la apertura era un acto explícito del `ADMINISTRADOR`, y sin ella
+   * los tres departamentos no podían registrar nada. Esa precondición no venía del
+   * negocio: `FASE2` §5.3 declara «Cuadro creado» como precondición de PROC-02 y
+   * «Apertura del cuadro del día siguiente» como su disparador, pero **no define ningún
+   * proceso ni actor que la ejecute**. Era un requisito sin dueño, y en la práctica
+   * dejaba a la jornada entera esperando a que alguien se acordara.
+   *
+   * DECISIÓN DE DESARROLLO, PENDIENTE DE CONFIRMACIÓN DEL PRODUCT OWNER. Se anota como
+   * tal a propósito: este proyecto distingue lo acordado de lo supuesto, y mientras
+   * nadie del negocio la ratifique, esta regla es lo segundo.
+   *
+   * POR QUÉ AQUÍ Y NO EN LA PANTALLA. Este es el único punto por el que pasa todo
+   * registro, venga de P-01 o de una petición directa. Hacerlo en el cliente obligaría
+   * a abrir `POST /cuadros` a los tres roles departamentales, y la jornada nacería por
+   * el mero hecho de abrir la pantalla.
+   *
+   * NO HACE FALTA ACOTAR LA HORA. `VentanaCargaGuard` corta antes de llegar hasta aquí,
+   * así que una jornada solo puede nacer dentro de una ventana de carga abierta. El
+   * estado inicial `BORRADOR` es por tanto el correcto por construcción.
+   *
+   * LO ÚNICO QUE SE PROHÍBE ES EL PASADO. Una jornada de ayer no se arma: los operativos
+   * ya ocurrieron o no ocurrieron, y abrirla solo produciría una matriz que nadie pidió.
+   * La apertura manual del administrador se conserva para todo lo demás.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async asegurarParaRegistro(
+    fecha: Date,
+    usuarioId: number,
+  ): Promise<CuadroDiario> {
+    const existente = await this.repositorio.buscarPorFecha(fecha);
+    if (existente) return this.exigirQueAdmitaEscritura(existente);
+
+    const dia = comoFecha(fecha);
+    // La fecha de calendario de HOY en Quito, no en la zona del proceso. Se comparan
+    // cadenas `AAAA-MM-DD`, donde el orden alfabético es el cronológico.
+    const hoy = marcaDeTiempo().slice(0, 10);
+
+    if (dia < hoy) {
+      throw new ValidacionError(
+        `La jornada del ${dia} ya pasó y no puede abrirse. El cuadro se arma para el día siguiente.`,
+        { fecha: dia, hoy },
+      );
+    }
+
+    return this.abrir(fecha, usuarioId);
+  }
+
+  /** RN-58, sobre un cuadro que ya se tiene: evita volver a consultarlo. */
+  private exigirQueAdmitaEscritura(cuadro: CuadroDiario): CuadroDiario {
     if (!admiteEscritura(cuadro.estado)) {
       throw new ReglaNegocioError(
         CODIGOS_ERROR.CUADRO_CERRADO,
-        `El cuadro del ${comoFecha(fecha)} fue cerrado por la Dirección y no admite modificaciones.`,
-        { fecha: comoFecha(fecha), estado: cuadro.estado },
+        `El cuadro del ${comoFecha(cuadro.fecha)} fue cerrado por la Dirección y no admite modificaciones.`,
+        { fecha: comoFecha(cuadro.fecha), estado: cuadro.estado },
       );
     }
 

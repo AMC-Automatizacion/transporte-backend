@@ -279,7 +279,13 @@ describe('ElegibilidadService · trabajo por lote', () => {
     expect(veredictos[1].veredicto.elegible).toBe(true);
   });
 
-  it('`filtrarElegibles` devuelve solo a quienes pueden', async () => {
+  /**
+   * `filtrarElegibles` se retiró el 2026-08-11 al resolver PV-37. Devolvía un conjunto
+   * de identificadores y **descartaba el motivo**, que es justo lo que la pantalla
+   * necesitaba para explicar por qué falta alguien. Su único consumidor pasó a
+   * `verificarVarios`, y un método sin consumidores es código muerto.
+   */
+  it('el veredicto por lote conserva el motivo de cada rechazo', async () => {
     const { servicio } = armar({
       personas: [funcionario(1), funcionario(2)],
       ausencias: new Map([
@@ -287,9 +293,11 @@ describe('ElegibilidadService · trabajo por lote', () => {
       ]),
     });
 
-    const elegibles = await servicio.filtrarElegibles([1, 2], CONTEXTO);
+    const veredictos = await servicio.verificarVarios([1, 2], CONTEXTO);
 
-    expect([...elegibles]).toEqual([1]);
+    expect(veredictos[0].veredicto.elegible).toBe(true);
+    expect(veredictos[1].veredicto.elegible).toBe(false);
+    expect(veredictos[1].veredicto.motivo).toBeTruthy();
   });
 
   it('con la lista vacía no consulta nada', async () => {

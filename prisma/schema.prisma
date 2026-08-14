@@ -154,11 +154,19 @@ model Formulario {
   politicaVehiculo  PoliticaVehiculo  @default(CONDICIONAL) @map("form_politica_vehiculo")
   condicionanteNoct Boolean           @default(false) @map("form_condicionante_noct")
   esPatrulla        Boolean           @default(false) @map("form_es_patrulla")
-  /// RN-20. Habilita la opcion ADICIONALES con captura de texto libre en el tipo de
-  /// control. Agregada en M-07: el modelo guardaba el texto en oper_tipo_libre pero no
-  /// registraba en que formularios se ofrece la opcion. Segun el insumo aprobado son
-  /// el 2 (PMO) y el 8 (INSP).
-  permiteCapturaLibre Boolean         @default(false) @map("form_permite_captura_libre")
+  /// RN-20. Habilita la opcion ADICIONALES con captura de texto libre, y es propiedad
+  /// de CADA CATALOGO, no del formulario: la regla dice «los catalogos que lo preven».
+  ///
+  /// Hasta el 2026-08-11 habia una sola columna, form_permite_captura_libre, y la
+  /// interfaz la aplicaba a los dos desplegables. En el insumo aprobado ADICIONALES
+  /// figura UNICAMENTE en tiposControl, y solo de los formularios 2 (PMO) y 8 (INSP);
+  /// en puntosEncuentro no aparece en ninguno de los nueve. La columna unica ofrecia
+  /// captura libre de un punto que ningun catalogo preve.
+  ///
+  /// No hay columna para instituciones: ese catalogo no ofrece ADICIONALES en ningun
+  /// formulario del insumo, y la pantalla tampoco lo presenta como opcion.
+  capturaLibrePunto Boolean           @default(false) @map("form_captura_libre_punto")
+  capturaLibreTipo  Boolean           @default(false) @map("form_captura_libre_tipo")
   orden             Int               @map("form_orden")
   vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
   vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date

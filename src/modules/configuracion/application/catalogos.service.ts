@@ -50,7 +50,9 @@ import { FormulariosService } from './formularios.service';
 /** Catálogos de un formulario, con lo que la pantalla necesita para dibujarlos. */
 export interface CatalogosDeFormulario extends CatalogosDelimitados {
   zonales: Zonal[];
-  permiteCapturaLibre: boolean;
+  /** RN-20, por catálogo: ver `form_captura_libre_punto` y `form_captura_libre_tipo`. */
+  capturaLibrePunto: boolean;
+  capturaLibreTipo: boolean;
 }
 
 /** Resultado de una baja lógica, con el motivo que se le muestra al administrador. */
@@ -86,7 +88,8 @@ export class CatalogosService {
     return {
       ...delimitados,
       zonales,
-      permiteCapturaLibre: formulario.permiteCapturaLibre,
+      capturaLibrePunto: formulario.capturaLibrePunto,
+      capturaLibreTipo: formulario.capturaLibreTipo,
     };
   }
 

@@ -115,20 +115,6 @@ export class ElegibilidadService {
     });
   }
 
-  /** Los identificadores del grupo que sí pueden recibir la asignación. */
-  async filtrarElegibles(
-    funcionarioIds: number[],
-    contexto: ContextoOperativo,
-  ): Promise<Set<number>> {
-    const veredictos = await this.verificarVarios(funcionarioIds, contexto);
-
-    return new Set(
-      veredictos
-        .filter((fila) => fila.veredicto.elegible)
-        .map((fila) => fila.funcionarioId),
-    );
-  }
-
   /**
    * POL-02. Veredicto para un conductor. Lo aplicará M-17 al asignar transporte.
    */

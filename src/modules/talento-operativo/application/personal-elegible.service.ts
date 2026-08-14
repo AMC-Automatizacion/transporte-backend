@@ -32,14 +32,47 @@ import { DisponibilidadService } from './disponibilidad.service';
 import { ElegibilidadService } from './elegibilidad.service';
 import { FuncionariosService } from './funcionarios.service';
 
-/** Persona que puede recibir la asignación, con lo mínimo para elegirla. */
+/**
+ * Candidato del formulario, **con su veredicto**.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * PV-37 RESUELTO EL 2026-08-11 · SE DEVUELVEN TODOS, CON EL MOTIVO DE QUIEN NO PUEDE.
+ *
+ * Hasta esta fecha esta consulta **descartaba** a quien no podía salir y devolvía solo a
+ * los aptos. Quien armaba el cuadro veía una lista más corta sin saber por qué faltaba
+ * alguien, y el motivo solo aparecía al intentar asignarlo —cosa imposible, porque no
+ * estaba en la lista—. Es exactamente lo que el análisis quiso evitar: una persona que
+ * desaparece sin explicación obliga a levantar el teléfono, que es el canal que este
+ * sistema existe para reemplazar.
+ *
+ * EL MOTIVO DE UNA AUSENCIA NO SE DETALLA. Las reglas de descanso explican su rechazo
+ * entero —«ya está asignada al operativo X», «acumularía 14,5 horas»— porque son hechos
+ * operativos del cuadro. Una ausencia, no: `DisponibilidadService.ausentesEntre` entrega
+ * solo identificadores a propósito, para no publicar que alguien está de reposo médico o
+ * de calamidad doméstica. Aquí se dice **que no está disponible**, nunca por qué.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 export interface PersonaElegible {
   id: number;
   apellidos: string;
   nombres: string;
   area: AreaPersonal;
   cargo: string | null;
+  /** Si puede recibir la asignación en el horario consultado. */
+  elegible: boolean;
+  /** Por qué no puede, redactado para el funcionario. Nulo si puede. */
+  motivo: string | null;
 }
+
+/**
+ * Lo que se dice de una ausencia: que la hay, no cuál es. Ver la nota de arriba.
+ *
+ * Empieza por el nombre igual que los motivos de las políticas de descanso —«SOSA
+ * BARZOLA JOSE LUIS ya está asignada al operativo…»—: la pantalla los muestra juntos y
+ * dos redacciones distintas se leerían como dos clases de aviso.
+ */
+const motivoDeAusencia = (nombre: string): string =>
+  `${nombre} no está disponible en la fecha del operativo por una ausencia registrada.`;
 
 export interface ConsultaElegibles {
   formularioCodigo: string;
@@ -92,17 +125,25 @@ export class PersonalElegibleService {
       consulta.hasta,
     );
 
+    // SIN HORARIO solo se puede saber de las ausencias: las seis reglas de descanso
+    // necesitan el rango para decidir si el turno es nocturno, si se solapa con otro o
+    // cuántas horas sumaría. Quien esté ausente ya se dice; el resto se ofrece.
+    if (!consulta.horaInicio || !consulta.horaFin) {
+      return candidatos.map((candidato) =>
+        ausentes.has(candidato.id)
+          ? conVeredicto(candidato, motivoDeAusencia(nombreDe(candidato)))
+          : conVeredicto(candidato, null),
+      );
+    }
+
     const disponibles = candidatos.filter(
       (candidato) => !ausentes.has(candidato.id),
     );
 
-    if (!consulta.horaInicio || !consulta.horaFin) {
-      return disponibles.map(aPersonaElegible);
-    }
-
-    // Con el horario ya se pueden aplicar las seis reglas de descanso (M-12). El
-    // filtrado en lote evita una consulta por candidato.
-    const elegibles = await this.elegibilidad.filtrarElegibles(
+    // `verificarVarios` en lugar de `filtrarElegibles`: el primero conserva el motivo de
+    // cada rechazo, que es justo lo que PV-37 echaba en falta. Sigue siendo una consulta
+    // de antecedentes para todo el grupo, no una por persona.
+    const veredictos = await this.elegibilidad.verificarVarios(
       disponibles.map((candidato) => candidato.id),
       {
         fecha: consulta.desde,
@@ -112,9 +153,23 @@ export class PersonalElegibleService {
       },
     );
 
-    return disponibles
-      .filter((candidato) => elegibles.has(candidato.id))
-      .map(aPersonaElegible);
+    const porFuncionario = new Map(
+      veredictos.map((fila) => [fila.funcionarioId, fila.veredicto]),
+    );
+
+    return candidatos.map((candidato) => {
+      if (ausentes.has(candidato.id)) {
+        return conVeredicto(candidato, motivoDeAusencia(nombreDe(candidato)));
+      }
+
+      const veredicto = porFuncionario.get(candidato.id);
+      return conVeredicto(
+        candidato,
+        veredicto && !veredicto.elegible
+          ? (veredicto.motivo ?? 'no puede recibir esta asignación.')
+          : null,
+      );
+    });
   }
 }
 
@@ -122,12 +177,22 @@ export class PersonalElegibleService {
  * La conversión es directa porque el repositorio ya trae solo estos campos: la cédula
  * y el teléfono nunca llegaron hasta aquí.
  */
-function aPersonaElegible(funcionario: DatosParaSeleccion): PersonaElegible {
+/** `APELLIDOS NOMBRES`, como se nombra a las personas en todo el sistema. */
+function nombreDe(funcionario: DatosParaSeleccion): string {
+  return `${funcionario.apellidos} ${funcionario.nombres}`;
+}
+
+function conVeredicto(
+  funcionario: DatosParaSeleccion,
+  motivo: string | null,
+): PersonaElegible {
   return {
     id: funcionario.id,
     apellidos: funcionario.apellidos,
     nombres: funcionario.nombres,
     area: funcionario.area,
     cargo: funcionario.cargo,
+    elegible: motivo === null,
+    motivo,
   };
 }

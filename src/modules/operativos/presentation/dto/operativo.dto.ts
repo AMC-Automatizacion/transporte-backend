@@ -17,11 +17,12 @@
  * nocturno, alertas—: los deriva el servidor. Enviarlos produce el mismo 400.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
- * `personal[]` NO VIAJA EN EL REGISTRO, tampoco en M-15. La guía lo dibuja dentro de
- * este DTO, pero cada asignación tiene su propio veredicto —elegibilidad, área, cupo— y
- * su propio código de rechazo: enviarlas en bloque obligaría a decidir qué se hace con
- * las tres que sí pasan cuando la cuarta no. El operativo se registra y el personal se
- * asigna una a una por `POST /operativos/:id/personal`, que responde por cada una.
+ * `personalIds[]` SÍ VIAJA EN EL REGISTRO **desde el 2026-08-11**, y es opcional. Hasta
+ * entonces no viajaba: cada asignación tiene su veredicto y su código de rechazo, y
+ * enviarlas en bloque obligaba a decidir qué hacer con las tres que pasan cuando la
+ * cuarta no. La decisión está tomada —no entra ninguna, ni el operativo— porque el
+ * criterio anterior dejaba operativos vacíos en cuanto una persona era rechazada. El
+ * detalle, sobre el propio campo.
  *
  * `cuadroFecha` y `formularioCodigo` NO SE PUEDEN EDITAR. Los dos componen el
  * identificador ya emitido —prefijo del formulario y día de la jornada—: cambiarlos
@@ -116,6 +117,35 @@ export class CrearOperativoDto {
   @ArrayNotEmpty({ message: 'Elija al menos una institución participante.' })
   @IsArray({ message: 'Elija al menos una institución participante.' })
   institucionesIds: number[];
+
+  /**
+   * Personal que se asigna junto con el registro. **Opcional.**
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * AGREGADO EL 2026-08-11 · EL OPERATIVO Y SU PERSONAL ENTRAN JUNTOS O NO ENTRAN.
+   *
+   * Hasta esta fecha `personal[]` no viajaba en el registro a propósito: cada asignación
+   * tiene su veredicto y su código de rechazo, y enviarlas en bloque obligaba a decidir
+   * qué se hace con las tres que pasan cuando la cuarta no. Se resolvió creando primero
+   * el operativo y asignando después, una a una.
+   *
+   * En uso real eso dejaba **operativos vacíos**: al rechazarse una persona, el operativo
+   * ya estaba creado y sin nadie dentro. La pregunta que quedaba abierta tiene ahora
+   * respuesta: **no entra ninguna, y tampoco el operativo**. Quien captura corrige la
+   * persona y reintenta, sin perder lo escrito.
+   *
+   * Sigue existiendo `POST /operativos/:id/personal` para agregar sobre un operativo ya
+   * registrado, que es lo que hace la pantalla de edición: ahí sí tiene sentido que una
+   * persona rechazada no afecte a las que ya están dentro.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  @IsInt({
+    each: true,
+    message: 'Alguna de las personas indicadas no es válida.',
+  })
+  @IsArray({ message: 'El personal se indica como una lista.' })
+  @IsOptional()
+  personalIds?: number[];
 
   @MaxLength(2000, {
     message: 'Las observaciones no pueden superar los 2000 caracteres.',

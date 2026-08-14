@@ -76,21 +76,31 @@ describe('UbicacionOperativa · construcción desde datos sueltos', () => {
         zonalIds: [7],
         puntoId: 42,
         puntoLibre: 'Otro sitio',
+        capturaLibrePermitida: true,
       }),
     ).toThrow(ValidacionError);
   });
 
   it('sin ninguno de los dos también se rechaza: lo exige ck_operativo_punto', () => {
-    expect(() => UbicacionOperativa.de({ zonalIds: [7] })).toThrow(
-      ValidacionError,
-    );
     expect(() =>
-      UbicacionOperativa.de({ zonalIds: [7], puntoId: null, puntoLibre: '  ' }),
+      UbicacionOperativa.de({ zonalIds: [7], capturaLibrePermitida: true }),
+    ).toThrow(ValidacionError);
+    expect(() =>
+      UbicacionOperativa.de({
+        zonalIds: [7],
+        puntoId: null,
+        puntoLibre: '  ',
+        capturaLibrePermitida: true,
+      }),
     ).toThrow(ValidacionError);
   });
 
   it('resuelve al catálogo cuando llega el identificador', () => {
-    const ubicacion = UbicacionOperativa.de({ zonalIds: [7], puntoId: 42 });
+    const ubicacion = UbicacionOperativa.de({
+      zonalIds: [7],
+      puntoId: 42,
+      capturaLibrePermitida: true,
+    });
     expect(ubicacion.origenDelPunto).toBe('CATALOGO');
   });
 
@@ -98,13 +108,62 @@ describe('UbicacionOperativa · construcción desde datos sueltos', () => {
     const ubicacion = UbicacionOperativa.de({
       zonalIds: [7],
       puntoLibre: 'Redondel del Ciclista',
+      capturaLibrePermitida: true,
     });
     expect(ubicacion.origenDelPunto).toBe('CAPTURA_LIBRE');
   });
 
+  /**
+   * RN-20, AGREGADA EL 2026-08-11. `ClasificacionControl` comprobaba esto desde M-14 y
+   * este objeto no, así que el servidor aceptaba un punto de encuentro capturado
+   * libremente en cualquiera de los nueve formularios. La interfaz lo tapaba; una
+   * petición directa entraba sin obstáculo.
+   */
+  describe('el punto libre solo donde el catálogo lo prevé', () => {
+    it('se rechaza si el formulario no admite ADICIONALES en el punto', () => {
+      expect(() =>
+        UbicacionOperativa.de({
+          zonalIds: [7],
+          puntoLibre: 'Redondel del Ciclista',
+          capturaLibrePermitida: false,
+        }),
+      ).toThrow(ValidacionError);
+    });
+
+    it('el mensaje remite al catálogo, que es la salida que le queda', () => {
+      try {
+        UbicacionOperativa.de({
+          zonalIds: [7],
+          puntoLibre: 'Redondel del Ciclista',
+          capturaLibrePermitida: false,
+        });
+        fail('debió rechazarlo');
+      } catch (error) {
+        expect((error as ValidacionError).message).toContain(
+          'elija uno del catálogo',
+        );
+      }
+    });
+
+    it('un punto del catálogo no se ve afectado por la bandera', () => {
+      const ubicacion = UbicacionOperativa.de({
+        zonalIds: [7],
+        puntoId: 42,
+        capturaLibrePermitida: false,
+      });
+
+      expect(ubicacion.origenDelPunto).toBe('CATALOGO');
+    });
+  });
+
   it('el mensaje del rechazo dice qué hacer', () => {
     try {
-      UbicacionOperativa.de({ zonalIds: [7], puntoId: 42, puntoLibre: 'X' });
+      UbicacionOperativa.de({
+        zonalIds: [7],
+        puntoId: 42,
+        puntoLibre: 'X',
+        capturaLibrePermitida: true,
+      });
       fail('debió rechazarlo');
     } catch (error) {
       expect((error as ValidacionError).message).toContain('no las dos cosas');
