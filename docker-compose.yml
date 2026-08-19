@@ -68,9 +68,32 @@ services:
     environment:                     # estos ganan sobre .env (red interna de Docker)
       PORT: "3003"
       DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
-      CORS_ORIGINS: "http://localhost:5176"
+      # Los dos origenes: por localhost desde la propia maquina, por IP desde otra.
+      # El navegador los considera distintos y la cookie no viajaria.
+      CORS_ORIGINS: "http://localhost:5180,http://172.20.136.73:5180"
       TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
-      # MODO_IDENTIDAD_PROVISIONAL se toma de .env y NO se fija aqui.
+      #
+      # ---- Sesion con Auth central ----
+      # Se toman de .env y NO se fijan aqui, por dos motivos distintos:
+      #
+      #   · AUTH_JWT_SECRET y SESSION_JWT_SECRET son secretos. Escribirlos en un
+      #     archivo versionado los publicaria, y AUTH_JWT_SECRET vale para TODOS los
+      #     modulos del ecosistema, no solo para este.
+      #   · Las URL y el subsistema cambian por ambiente. Fijarlos aqui obligaria a
+      #     editar el compose en cada despliegue.
+      #
+      # Sin ellas el contenedor arranca, pero NO se puede iniciar sesion: el canje
+      # responde 401 y el registro dice por que. Ver docs/PLAN_INTEGRACION_AUTH.md.
+      AUTH_EXCHANGE_URL: ${AUTH_EXCHANGE_URL}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
+      AUTH_SUBSYSTEM_ID: ${AUTH_SUBSYSTEM_ID}
+      SESSION_JWT_SECRET: ${SESSION_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-transporte-backend}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-TRANSPORTE}
+      SESSION_EXPIRES_IN: ${SESSION_EXPIRES_IN:-28800}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-cuadro_colores_sesion}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_COOKIE_SAME_SITE: ${AUTH_COOKIE_SAME_SITE:-lax}
       #
       # Estaba forzado a "false", y eso dejaba al contenedor respondiendo 401 a TODA
       # peticion: la cabecera x-usuario-prueba se ignora con el modo desactivado, y el
@@ -115,7 +138,7 @@ services:
       # con las del backend al seguir una peticion de punta a punta.
       TZ: America/Guayaquil
     ports:
-      - "5176:5176"
+      - "5180:5180"
 
 volumes:
   transporte_pgdata:

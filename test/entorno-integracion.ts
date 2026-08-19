@@ -7,14 +7,23 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
- * `appConfig` lee `process.env` AL IMPORTARSE. Si la variable se fijara dentro del
- * archivo de prueba, el módulo ya estaría cargado con el valor anterior y la cabecera
- * de identidad provisional quedaría desactivada.
+ * `appConfig` lee `process.env` AL IMPORTARSE. Si estas variables se fijaran dentro de un
+ * archivo de prueba, el módulo ya estaría cargado con los valores anteriores y la cookie
+ * de sesión que firman las suites no se podría verificar.
  */
 
 import 'dotenv/config';
 
-process.env.MODO_IDENTIDAD_PROVISIONAL = 'true';
+/**
+ * Clave con la que las suites firman su cookie de sesión, la misma con la que el guard la
+ * verifica. SUSTITUYE A `MODO_IDENTIDAD_PROVISIONAL`, retirada en la etapa 5 de la
+ * integración con Auth central: ya no hay una segunda forma de autenticarse, así que las
+ * pruebas usan la única que existe. Ver `test/identidad-de-prueba.ts`.
+ *
+ * Valor fijo y no leído del `.env`: una prueba que dependa de un secreto del entorno del
+ * desarrollador falla en la máquina de al lado sin decir por qué.
+ */
+process.env.SESSION_JWT_SECRET = 'clave-de-firma-de-las-pruebas-de-integracion';
 process.env.TZ = process.env.TZ ?? 'America/Guayaquil';
 
 /**

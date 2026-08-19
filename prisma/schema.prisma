@@ -33,6 +33,15 @@ datasource db {
 
 // ─────────────────────────── Enumerados ───────────────────────────
 
+/// Roles del modulo. Los seis primeros son departamentales: poseen formularios, tienen
+/// ventana de carga y escriben en el cuadro.
+///
+/// FUNCIONARIO no es departamental y se agrego en la etapa 3 de la integracion con Auth
+/// central, para cerrar F-01. No posee ningun formulario, no tiene ventana de carga y no
+/// escribe nada: su unico acceso es `GET /ordenes-servicio/mias`, que no lleva `@Roles`
+/// porque ahi el filtro no es el rol sino la identidad. Sin este valor, P-06 «Mis ordenes»
+/// no se puede usar, porque el frontend ofrece el perfil desde M-21 y el servidor lo
+/// rechazaba con 401.
 enum RolDepartamental {
   DMIP_OPERATIVOS
   DMIP_INSPECCIONES
@@ -40,6 +49,7 @@ enum RolDepartamental {
   DAF
   DIRECTOR
   ADMINISTRADOR
+  FUNCIONARIO
 
   @@map("e_rol_departamental")
 }
@@ -679,7 +689,11 @@ model Usuario {
   correo          String           @unique(map: "uq_usuario_correo") @map("usua_correo") @db.VarChar(160)
   nombre          String           @map("usua_nombre") @db.VarChar(160)
   rol             RolDepartamental @map("usua_rol")
-  identificadorAd String?          @map("usua_identificador_ad") @db.VarChar(120)
+  /// Usuario con el que Auth central acredita a esta persona. Es la LLAVE del canje:
+  /// `username` de Auth -> esta columna -> la fila decide el rol. Unica desde la etapa 3
+  /// de la integracion: dos cuentas con el mismo identificador harian que el ingreso
+  /// resolviera a una cualquiera. Admite varios nulos, que son las cuentas sin enlace.
+  identificadorAd String?          @unique(map: "uq_usuario_identificador_ad") @map("usua_identificador_ad") @db.VarChar(120)
   /// Enlace con la ficha de personal. Agregado en M-20: sin el, un usuario no puede
   /// consultar SUS ordenes de servicio, porque nada dice a que funcionario corresponde.
   /// Nulo para los perfiles que no salen a operativos: Direccion y administracion.

@@ -59,6 +59,52 @@ const insumo: Insumo = JSON.parse(
 ) as Insumo;
 
 /**
+ * Cuenta del Cuadro de Colores, tal como la declara el insumo.
+ *
+ * `identificadorAd` es la llave con la que el canje de Auth resuelve la cuenta: debe
+ * coincidir letra por letra con el `username` de Auth central.
+ */
+interface UsuarioInsumo {
+  /**
+   * Usuario de Auth central. NULO en los huecos que el insumo declara sin llenar: hay
+   * una entrada por rol para que se vea qué falta, y se completa cuando el negocio
+   * asigna el rol correspondiente en Auth.
+   */
+  identificadorAd: string | null;
+  nombre: string;
+  correo: string | null;
+  rol: RolDepartamental;
+  /**
+   * Rol de Transporte que respalda esta cuenta en Auth central, para dejar rastro.
+   *
+   * NO LO LEE NINGUNA LÓGICA, y no puede: el canje no transmite el rol elegido, así que
+   * el módulo no tiene forma de comprobarlo. Está aquí como evidencia de dónde salió la
+   * decisión, que es lo que distingue lo acordado de lo supuesto.
+   */
+  rolAuth: string | null;
+  /**
+   * Cédula de la ficha de personal que corresponde a esta cuenta, o nula.
+   *
+   * SE DECLARA POR CÉDULA Y NO POR IDENTIFICADOR porque `func_id` es una clave sustituta
+   * que cambia entre ambientes: el mismo insumo debe servir en desarrollo y en
+   * producción. La cédula es la clave natural de la persona.
+   *
+   * Nula en los perfiles que no salen a operativos —Dirección y administración—, tal
+   * como declara el comentario de `func_id` en el esquema. Sin este enlace,
+   * `GET /ordenes-servicio/mias` responde que la cuenta no tiene ficha asociada, que es
+   * la mitad de F-02.
+   */
+  funcionarioCedula: string | null;
+  confirmado: boolean;
+  confirmadoPor: string | null;
+  nota: string;
+}
+
+const usuariosInsumo: { usuarios: UsuarioInsumo[] } = JSON.parse(
+  readFileSync(join(__dirname, 'insumos', 'usuarios-cuadro.json'), 'utf-8'),
+) as { usuarios: UsuarioInsumo[] };
+
+/**
  * ═══════════════════════════════════════════════════════════════════════════════
  * LA BASE DE PRUEBAS NO RECIBE LOS NUEVE FORMULARIOS, Y NO ES UN CAPRICHO.
  *
@@ -673,6 +719,102 @@ async function sembrarInstituciones(): Promise<number> {
   return nombres.length;
 }
 
+/**
+ * Cuentas del Cuadro de Colores.
+ *
+ * SOLO SE SIEMBRAN LAS CONFIRMADAS. Las demás se reportan al terminar, junto a los
+ * catálogos bloqueados, y no se tocan. El motivo es el mismo que rige todo este
+ * archivo, y aquí pesa más que en ningún catálogo: **`DIRECTOR` es el único rol que ve
+ * la matriz consolidada entera**, y asignarlo a quien no corresponde reproduce la
+ * filtración que originó este sistema. No es una decisión de desarrollo.
+ *
+ * Auth central NO puede aportar esta correspondencia: comprobado el 2026-08-17 contra
+ * el servidor de desarrollo, sus 33 roles pertenecen a Timbre, IVs, Inspección, SIGOC,
+ * Seguridades y Vehículos, y ninguno es del Cuadro de Colores.
+ *
+ * IDEMPOTENTE por `correo`, que es la única clave natural única de `t_usuario`.
+ * `usua_identificador_ad` NO tiene restricción de unicidad en el esquema: ver el aviso
+ * que emite esta función.
+ */
+async function sembrarUsuarios(): Promise<{
+  sembrados: number;
+  pendientes: UsuarioInsumo[];
+  repetidos: string[];
+  sinFicha: string[];
+  incompletas: UsuarioInsumo[];
+}> {
+  // Una entrada confirmada SIN los datos de la cuenta es un error del insumo, no una
+  // cuenta que sembrar: se aparta y se informa en lugar de fallar con un error de Prisma
+  // que no diría de qué entrada se trata.
+  const incompletas = usuariosInsumo.usuarios.filter(
+    (usuario) =>
+      usuario.confirmado &&
+      (!usuario.identificadorAd || !usuario.correo),
+  );
+
+  const confirmados = usuariosInsumo.usuarios.filter(
+    (usuario) => usuario.confirmado && usuario.identificadorAd && usuario.correo,
+  );
+  const pendientes = usuariosInsumo.usuarios.filter(
+    (usuario) => !usuario.confirmado,
+  );
+
+  const sinFicha: string[] = [];
+
+  for (const usuario of confirmados) {
+    // La ficha se resuelve por cédula. Si el insumo declara una que no está en
+    // `t_funcionario` NO se inventa el enlace: se deja nulo y se informa. Es la mitad de
+    // F-02, y una cuenta sin ficha simplemente no puede consultar sus órdenes.
+    let funcionarioId: number | null = null;
+    if (usuario.funcionarioCedula) {
+      const ficha = await prisma.funcionario.findUnique({
+        where: { cedula: usuario.funcionarioCedula },
+        select: { id: true },
+      });
+      if (ficha) {
+        funcionarioId = ficha.id;
+      } else {
+        sinFicha.push(
+          `${usuario.identificadorAd} · cédula ${usuario.funcionarioCedula}`,
+        );
+      }
+    }
+
+    const datos = {
+      nombre: usuario.nombre,
+      rol: usuario.rol,
+      identificadorAd: usuario.identificadorAd,
+      funcionarioId,
+      activo: true,
+    };
+
+    await prisma.usuario.upsert({
+      where: { correo: usuario.correo as string },
+      update: datos,
+      create: { correo: usuario.correo as string, ...datos },
+    });
+  }
+
+  // Dos cuentas con el mismo identificador de Auth resolverían el ingreso a una u otra
+  // sin criterio, porque la búsqueda del canje devuelve la primera. La base no lo
+  // impide —`usua_identificador_ad` no es único— así que se comprueba aquí.
+  const vistos = new Set<string>();
+  const repetidos = new Set<string>();
+  for (const usuario of confirmados) {
+    const llave = (usuario.identificadorAd ?? '').toLowerCase();
+    if (vistos.has(llave)) repetidos.add(usuario.identificadorAd ?? '');
+    vistos.add(llave);
+  }
+
+  return {
+    sembrados: confirmados.length,
+    pendientes,
+    repetidos: [...repetidos],
+    sinFicha,
+    incompletas,
+  };
+}
+
 async function sembrar(): Promise<void> {
   /* eslint-disable no-console */
   console.log(`\nSemilla del Cuadro de Colores · fuente: ${insumo.fuente}\n`);
@@ -685,6 +827,9 @@ async function sembrar(): Promise<void> {
   // Va después de tipos e instituciones: la delimitación por formulario los busca por
   // su nombre y necesita que ya existan.
   const formularios = esBaseDePruebas() ? null : await sembrarFormularios();
+  // Las cuentas no se siembran en la base de pruebas: las suites de integración crean
+  // las suyas y comparten la restricción de unicidad del correo.
+  const usuarios = esBaseDePruebas() ? null : await sembrarUsuarios();
 
   console.log('CARGADO');
   console.log(`  ${parametros} parámetros de política`);
@@ -731,6 +876,76 @@ async function sembrar(): Promise<void> {
     console.log(
       '  No se fusionan: unificarlos es una decisión del Gestor de Calidad.',
     );
+  }
+
+  if (usuarios) {
+    console.log(`  ${usuarios.sembrados} cuentas del cuadro`);
+
+    if (usuarios.repetidos.length > 0) {
+      console.log(
+        '\nCUENTAS QUE COMPARTEN IDENTIFICADOR DE AUTH · el ingreso resolvería a una cualquiera',
+      );
+      for (const repetido of usuarios.repetidos) {
+        console.log(`  · ${repetido}`);
+      }
+      console.log(
+        '  `usua_identificador_ad` no es único en el esquema. Corrija el insumo.',
+      );
+    }
+
+    if (usuarios.incompletas.length > 0) {
+      console.log(
+        '\nCUENTAS CONFIRMADAS SIN DATOS · NO se sembraron, y es un error del insumo',
+      );
+      for (const cuenta of usuarios.incompletas) {
+        console.log(`  · ${cuenta.rol} · ${cuenta.nombre}`);
+      }
+      console.log(
+        '  Una entrada marcada como confirmada necesita identificadorAd y correo.',
+      );
+    }
+
+    if (usuarios.sinFicha.length > 0) {
+      console.log(
+        '\nCUENTAS CUYA CÉDULA NO ESTÁ EN t_funcionario · quedaron sin ficha',
+      );
+      for (const cuenta of usuarios.sinFicha) {
+        console.log(`  · ${cuenta}`);
+      }
+      console.log(
+        '  No podrán consultar sus órdenes de servicio hasta que la ficha exista (PV-02).',
+      );
+    }
+
+    if (usuarios.pendientes.length > 0) {
+      console.log('\nCUENTAS SIN CONFIRMAR · NO se sembraron');
+      for (const pendiente of usuarios.pendientes) {
+        const quien = pendiente.identificadorAd ?? 'sin asignar';
+        console.log(
+          `  · ${pendiente.rol} ← ${pendiente.rolAuth ?? 'sin rol en Auth'} · ${quien}`,
+        );
+        console.log(`      ${pendiente.nota}`);
+      }
+      console.log(
+        '\n  Auth central YA tiene los seis roles de Transporte, creados el 2026-08-17 en',
+      );
+      console.log(
+        '  el subsistema 11. La correspondencia está en `_correspondencia_con_auth` del',
+      );
+      console.log(
+        '  insumo, y la entregó el negocio: no se infiere. Lo que falta es a QUIÉN se le',
+      );
+      console.log('  asigna cada uno.');
+      console.log(
+        '\n  Para confirmar una cuenta: asigne el rol en Auth, copie aquí el `username`',
+      );
+      console.log(
+        '  en `identificadorAd` con su nombre y correo, y ponga "confirmado": true.',
+      );
+      console.log(
+        '  `DIRECTOR` antes que ninguno: es el único que ve la matriz consolidada entera.',
+      );
+    }
   }
 
   console.log('\nNO CARGADO · pendiente de definición del negocio');

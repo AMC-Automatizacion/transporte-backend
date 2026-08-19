@@ -12,9 +12,7 @@ import 'dotenv/config';
 
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { existsSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import express from 'express';
+import cookieParser from 'cookie-parser';
 
 import { appConfig } from './config/app.config';
 import { AppModule } from './app.module';
@@ -33,6 +31,12 @@ async function bootstrap() {
   // cualquier petición, incluidas las que no emparejan con ninguna ruta.
   app.use(correlacionMiddleware);
 
+  // La sesión con Auth central viaja en una cookie HttpOnly, así que hay que
+  // interpretarla antes de que IdentidadGuard la lea. NO se firma la cookie: el
+  // contenido ya es un JWT firmado, y una segunda firma no añadiría nada.
+  // Ver docs/PLAN_INTEGRACION_AUTH.md §6.1.
+  app.use(cookieParser());
+
   // Todas las rutas cuelgan de /api/v1. Ver docs/FASE4-arquitectura-tecnica.md §8.1.
   app.setGlobalPrefix(appConfig.server.prefijoApi);
 
@@ -46,6 +50,33 @@ async function bootstrap() {
   app.enableCors({
     origin: origenes.length > 0 ? origenes : true,
     credentials: true,
+    /**
+     * `exposedHeaders` ES LO QUE FALTABA, y su ausencia rompía la traza de soporte.
+     *
+     * El middleware de correlación devuelve `x-correlation-id` en cada respuesta, y
+     * `httpClient` del frontend lo lee para adjuntarlo al error que muestra al
+     * funcionario. Cruzando origen, **el navegador oculta toda cabecera de respuesta que
+     * no esté en esta lista**: la lectura devolvía `undefined` siempre, así que el
+     * identificador que enlaza el clic del usuario con la consulta a la base no llegaba
+     * nunca a quien iba a pedir soporte. Ver docs/FASE4-arquitectura-tecnica.md §12.3 y
+     * la exigencia de `INTEGRACION_AUTH_CENTRALIZADO_BACKENDS.md`.
+     */
+    exposedHeaders: ['x-correlation-id', 'x-request-id'],
+    /**
+     * `allowedHeaders` explícito aunque hoy funcione sin él.
+     *
+     * El paquete de CORS refleja por omisión las cabeceras que pide el preflight, así que
+     * la petición pasa. Pero eso depende de que el preflight llegue íntegro: un proxy
+     * inverso que recorte `Access-Control-Request-Headers` dejaría de reflejarlas y las
+     * peticiones con correlación empezarían a fallar sin motivo visible. Declararlas
+     * cuesta una línea y quita esa dependencia.
+     */
+    allowedHeaders: [
+      'Content-Type',
+      'Accept',
+      'X-Correlation-Id',
+      'X-Request-Id',
+    ],
   });
 
   // whitelist + forbidNonWhitelisted son la garantía de que la DAF no pueda escribir campos
@@ -58,11 +89,26 @@ async function bootstrap() {
     }),
   );
 
-  const raizCargas = join(process.cwd(), 'uploads');
-  if (!existsSync(raizCargas)) {
-    mkdirSync(raizCargas, { recursive: true });
-  }
-  app.use('/uploads', express.static(raizCargas));
+  /*
+   * RETIRADO EL 2026-08-17 · el servidor de archivos estáticos de `/uploads`.
+   *
+   * Era un residuo del sistema de Instrucción y, mientras existió, fue un agujero real:
+   *
+   *   1. **No pasaba por ninguna guarda.** Se montaba con `app.use`, así que además
+   *      quedaba FUERA del prefijo `/api/v1` y de toda la cadena de autorización.
+   *      Cualquiera con la URL descargaba cualquier archivo del directorio.
+   *   2. **Nadie escribía en él.** Comprobado en todo `src/`: la matriz y las órdenes se
+   *      entregan con `StreamableFile`, en la respuesta, sin tocar el disco. El
+   *      directorio estaba vacío.
+   *   3. El frontend nunca lo consultó.
+   *
+   * En un sistema que existe porque el cuadro se filtraba por WhatsApp, un directorio
+   * público de documentos sin autenticar no es una deuda menor aunque esté vacío.
+   *
+   * El volumen `./uploads:/app/uploads` sigue declarado en `docker-compose.yml` con el
+   * comentario «persistencia de documentos emitidos». No se retira aquí porque decidir
+   * si los documentos deben persistirse es del dueño del producto, no del arranque.
+   */
 
   // Toda la aplicación emite el mismo formato estructurado, incluidos los mensajes
   // internos de NestJS: un registro donde la mitad de las líneas son JSON y la otra
@@ -76,10 +122,13 @@ async function bootstrap() {
   // Prisma queda abierta al detener el contenedor. Ver docs/IMPLEMENTATION_GUIDE.md §13.2.
   app.enableShutdownHooks();
 
-  // RT-05: la cabecera de identidad de pruebas nunca debe quedar activa en producción.
-  if (appConfig.modoIdentidadProvisional) {
+  // Sin el identificador del subsistema no se puede comprobar que el código canjeado
+  // fue emitido PARA este módulo: un redirectCode de Timbre o IVs entraría aquí. Se
+  // avisa en lugar de detener el arranque porque el valor lo asigna Auth central y la
+  // etapa 1 de la integración sigue abierta. Ver docs/PLAN_INTEGRACION_AUTH.md §4.3.
+  if (appConfig.sesion.subsistemaIdAuth === 0) {
     logger.warn(
-      'MODO_IDENTIDAD_PROVISIONAL está ACTIVO: la identidad se toma de una cabecera de pruebas. No usar en producción.',
+      'AUTH_SUBSYSTEM_ID no está configurado: no se comprueba a qué subsistema pertenece la sesión canjeada.',
     );
   }
 

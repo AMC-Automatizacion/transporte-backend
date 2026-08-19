@@ -227,6 +227,12 @@ function enPalabras(rol: RolDepartamental): string {
     DAF: 'la DAF',
     DIRECTOR: 'la Dirección',
     ADMINISTRADOR: 'la administración del sistema',
+    // No es una dirección y NUNCA llega hasta aquí: una solicitud de apoyo se dirige a
+    // una unidad que puede aportar personal, y `rolRequerido` solo admite las tres
+    // departamentales. Está porque el tipo exige el mapa completo, y esa exigencia es
+    // deseable: al agregar FUNCIONARIO al enumerado, el compilador señaló este sitio
+    // en lugar de dejar que un `undefined` apareciera dentro de un mensaje.
+    FUNCIONARIO: 'el funcionario',
   };
 
   return nombres[rol];

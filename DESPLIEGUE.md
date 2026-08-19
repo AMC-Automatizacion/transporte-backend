@@ -1,6 +1,6 @@
 # Despliegue · Módulo Transportes / Cuadro de Colores
 
-Agencia Metropolitana de Control · Actualizado el 2026-08-06 (M-30)
+Agencia Metropolitana de Control · Actualizado el 2026-08-19 (integración con Auth central)
 
 Este archivo es el procedimiento, no una explicación. Lo que hay detrás de cada decisión está
 comentado en `docker-compose.yml`, en los dos `Dockerfile` y en `M30_CONTENEDORES.md`.
@@ -18,14 +18,44 @@ Y completar en `.env`:
 | Variable | Qué poner |
 |---|---|
 | `DB_PASSWORD` | La contraseña de `postgres`. **Sin ella `docker compose up` se detiene.** |
-| `MODO_IDENTIDAD_PROVISIONAL` | **`false` en producción.** La plantilla ya lo deja así |
 | `TZ` | `America/Guayaquil`. **Crítico**: de esto dependen las ventanas de carga |
-| `CORS_ORIGINS` | El origen real del frontend |
+| `CORS_ORIGINS` | Los orígenes reales del frontend, separados por coma |
 
-> **`MODO_IDENTIDAD_PROVISIONAL=true` es solo para desarrollo.** Con el modo activo, la identidad
-> se toma de la cabecera `x-usuario-prueba` y **cualquiera puede decir quién es**. El arranque
-> escribe una advertencia en el registro cuando está encendido; si esa línea aparece en producción,
-> el despliegue está mal configurado.
+Y las de la sesión, sin las cuales **el contenedor arranca pero nadie puede entrar**: el canje
+responde 401 y el registro dice por qué.
+
+| Variable | Qué poner |
+|---|---|
+| `AUTH_EXCHANGE_URL` | `http://<host-de-auth>:10004/auth/exchange` |
+| `AUTH_JWT_SECRET` | **Secreto.** La clave con que Auth central firma. La entrega ese equipo |
+| `AUTH_SUBSYSTEM_ID` | `11` · SIGOC |
+| `SESSION_JWT_SECRET` | **Secreto, y distinto del anterior.** Con el que este módulo firma su propia cookie |
+| `JWT_AUDIENCE` | `TRANSPORTE` · el mismo valor que `AUTH_MODULE_CODE` en el frontend |
+| `AUTH_COOKIE_SECURE` | `false` sobre HTTP. **`true` en producción con HTTPS**, o el navegador descarta la cookie |
+
+> **Los dos secretos son distintos a propósito.** `AUTH_JWT_SECRET` sirve para *verificar* lo que
+> Auth firmó, y vale para **todos** los módulos del ecosistema; `SESSION_JWT_SECRET` es solo de
+> este módulo y firma su cookie. Usar el mismo valor en los dos permitiría a cualquier módulo
+> integrado emitir sesiones válidas aquí.
+>
+> **Si `SESSION_JWT_SECRET` queda vacía**, el guardián ignora la cookie y escribe una advertencia
+> en el registro en lugar de fallar. Toda petición responderá 401.
+
+> **Ya no existe `MODO_IDENTIDAD_PROVISIONAL`.** Se retiró el 2026-08-18 con la etapa 5, junto a la
+> cabecera `x-usuario-prueba` y el catálogo `usuarios-prueba.ts`. Mientras existió, con el modo
+> encendido **cualquiera podía declararse `DIRECTOR`** y ver la matriz consolidada entera. Si
+> encuentra esa variable en un `.env` heredado, sobra: no la lee nadie.
+
+### El origen del frontend debe coincidir con el registrado en Auth
+
+El portal devuelve al usuario a la ruta que tenga el **módulo 80** en el subsistema 11, y le añade
+`/auth/callback` por su cuenta. Hoy es `localhost:5180`. Si el frontend se sirve desde otro
+origen, hay que cambiarlo **en los dos sitios** —Auth y `CORS_ORIGINS`— o el ingreso no se cierra.
+
+> **`localhost` solo funciona en la máquina que abre el navegador**, y se eligió a propósito: es
+> **contexto seguro**, y varias API del navegador —`crypto.randomUUID` entre ellas— no existen
+> sobre HTTP en una dirección IP. Para que entre alguien desde otro equipo hace falta la IP o un
+> nombre, y entonces **HTTPS deja de ser opcional**.
 
 ---
 
@@ -132,7 +162,7 @@ docker compose up -d
 |---|---|---|
 | `transportedb` | 5434 | `pg_isready` |
 | `transporte-app` | 3003 | `GET /api/v1/estado` |
-| `transporte-front` | 5176 | `GET /health` |
+| `transporte-front` | 5180 | `GET /health` |
 
 Los puertos evitan la colisión con el módulo de Instrucción (5433, 3002, 5175).
 
@@ -143,8 +173,8 @@ Los puertos evitan la colisión con el módulo de Instrucción (5433, 3002, 5175
 ```bash
 docker compose ps                                        # los tres «healthy»
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3003/api/v1/estado    # 200
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5176/health           # 200
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5176/api/v1/estado    # 200, por el proxy
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5180/health           # 200
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5180/api/v1/estado    # 200, por el proxy
 
 docker exec transporte-app id                            # uid=1001(nestjs) · NO root
 docker exec transporte-front id                          # uid=101(nginx)  · NO root
@@ -174,13 +204,20 @@ no había nada en el registro que lo explicara.
 
 ## 8. Lo que este despliegue todavía no cubre
 
-- **Identidad real (E12).** El microservicio contra Active Directory está en desarrollo y su token
-  no tiene contrato publicado. Mientras tanto, el sistema **no se puede poner en producción**: con
-  `MODO_IDENTIDAD_PROVISIONAL=false` nadie se autentica, y con `true` cualquiera se hace pasar por
-  quien quiera. Ver `M30_CONTENEDORES.md` §5.
+- **~~Identidad real (E12)~~ · RESUELTA el 2026-08-18.** El ingreso con Auth central está
+  construido y probado de punta a punta contra el servidor de desarrollo. Lo que queda **no es
+  nuestro**: falta crear el rol `Transporte - Funcionario` en Auth —sin él **P-06 «Mis órdenes» es
+  inaccesible**—, y que el canje devuelva `roles` y el token lleve `subsystemId`, sin lo cual no se
+  puede comprobar que un código se emitió para este módulo y no para otro de SIGOC. Ver
+  `docs/PLAN_INTEGRACION_AUTH.md`.
+- **Poblar `t_usuario`.** Auth dice **quién** es cada quien; el rol lo decide este módulo con
+  `usua_identificador_ad`. Quien no tenga fila **no entra**, aunque Auth lo autentique. La semilla
+  parte de `prisma/insumos/usuarios-cuadro.json`.
 - **Copias de seguridad.** No hay política definida (PV-19). El volumen `transporte_pgdata`
   contiene todo; respaldarlo es responsabilidad de la infraestructura.
 - **HTTPS.** El nginx del frontend sirve en claro. La terminación TLS corresponde al proxy
-  institucional.
+  institucional. **Deja de ser opcional en cuanto el frontend se sirva desde algo que no sea
+  `localhost`**: fuera de contexto seguro el navegador retira parte de su API —`crypto.randomUUID`
+  entre otras— y `AUTH_COOKIE_SECURE=true` exige TLS para que la cookie viaje.
 - **Los cinco bloqueantes del negocio** —PV-01, PV-02, PV-03, PV-25 y PV-26— siguen abiertos: el
   sistema se despliega y se recorre, pero no se puede usar con datos reales.

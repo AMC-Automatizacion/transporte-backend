@@ -14,7 +14,7 @@ Verificas que las cosas funcionen, reproduces problemas y reportas con evidencia
 | Servicio | Puerto | Comando |
 |---|---|---|
 | Backend | **3003** | `npm run start:dev` |
-| Frontend | **5176** | `npm run dev` |
+| Frontend | **5180** | `npm run dev` |
 | PostgreSQL | **5434** externo, 5432 interno | base `transportedb` |
 
 La contraseña está en el `.env` del backend (`DATABASE_URL`). **Léela de ahí, no la inventes.**

@@ -24,4 +24,15 @@ export interface UsuarioAutenticado extends AuthUser {
   nombre: string;
   /** Mismo rol en forma de arreglo, para el `RolesGuard` heredado. */
   roles: string[];
+  /**
+   * Usuario con el que Auth central acreditó la sesión.
+   *
+   * OBLIGATORIO desde la etapa 5. Era opcional mientras existía el modo provisional, que
+   * fijaba la identidad con una cabecera y no tenía ninguno; retirado aquél, toda
+   * identidad viene de un canje y siempre trae su usuario de Auth.
+   *
+   * Se usa para devolver el perfil en `GET /auth/session` y para la traza; **ninguna
+   * decisión de autorización depende de este campo**, que sigue siendo `rol`.
+   */
+  usuarioAuth: string;
 }

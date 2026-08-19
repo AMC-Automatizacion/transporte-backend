@@ -63,6 +63,20 @@ export const CODIGO_ERROR_INTERNO = 'ERROR_INTERNO';
 /** Código de la petición sin identidad resuelta. Es el 401 de la cadena. */
 export const CODIGO_NO_AUTENTICADO = 'NO_AUTENTICADO';
 
+/**
+ * Código del 401 de la sesión con Auth central.
+ *
+ * NO SIGUE LA NOMENCLATURA DEL MÓDULO, y es deliberado: lo fija
+ * `INTEGRACION_AUTH_CENTRALIZADO_BACKENDS.md`, que es contrato compartido entre todos
+ * los módulos del ecosistema. Un código propio obligaría a cada frontend a distinguir
+ * un caso que en todos los demás módulos se llama igual.
+ *
+ * El sobre que lo envuelve SÍ es el del módulo —`statusCode`, `codigo`, `mensaje`,
+ * `correlacionId`—, no el `{success, error}` de la guía. Ver PLAN_INTEGRACION_AUTH.md
+ * §4.2: es una desviación consciente, pendiente de confirmar en la etapa 1.
+ */
+export const CODIGO_SESION_NO_VALIDA = 'APP-UNAUTHORIZED-001';
+
 /** Código de los datos con forma incorrecta que no encajan en ningún otro. */
 export const CODIGO_VALIDACION = 'VALIDACION';
 

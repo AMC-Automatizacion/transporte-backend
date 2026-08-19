@@ -33,6 +33,7 @@ import {
   type VentanaCarga,
 } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -40,6 +41,7 @@ import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter
 import { correlacionMiddleware } from '../src/common/interceptors/correlacion.middleware';
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
 const PREFIJO = 'PRUEBA_M20';
 const API = '/api/v1';
@@ -86,6 +88,9 @@ describe('Órdenes de servicio · integración', () => {
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -187,9 +192,10 @@ describe('Órdenes de servicio · integración', () => {
     //
     // Los identificadores se fijan A MANO —1 y 2— y no se dejan a la secuencia: mientras
     // la identidad sea provisional, `IdentidadGuard` resuelve el rol con
-    // `usuarios-prueba.ts`, donde el 1 es Operativos y el 2 Inspecciones. Si estas filas
-    // tomaran otro identificador, la cabecera `x-usuario-prueba` no encontraría perfil y
-    // la petición respondería 401 sin que el fallo dijera por qué.
+    // `test/identidad-de-prueba.ts`, donde el 1 es Operativos y el 2 Inspecciones. Si
+    // estas filas tomaran otro identificador, la cookie de sesión traería un `usuarioId`
+    // que no enlaza con ninguna ficha y `GET /ordenes-servicio/mias` respondería que la
+    // cuenta no tiene personal asociado, sin que el fallo dijera por qué.
     //
     // Se comprueba antes que la tabla esté libre, para no pisar datos institucionales.
     // ─────────────────────────────────────────────────────────────────────────
@@ -198,7 +204,7 @@ describe('Órdenes de servicio · integración', () => {
     });
     if (usuariosExistentes > 0) {
       throw new Error(
-        't_usuario ya tiene filas con los identificadores 1 y 2. Esta prueba los necesita para enlazar con los perfiles provisionales de usuarios-prueba.ts: revise la estrategia de datos de prueba antes de continuar.',
+        't_usuario ya tiene filas con los identificadores 1 y 2. Esta prueba los necesita para enlazar con las identidades de test/identidad-de-prueba.ts: revise la estrategia de datos de prueba antes de continuar.',
       );
     }
 
@@ -333,7 +339,6 @@ describe('Órdenes de servicio · integración', () => {
     return creado.id;
   };
 
-  const como = (usuario: string) => ({ 'x-usuario-prueba': usuario });
   const servidor = (): Server => app.getHttpServer() as Server;
 
   const emitir = (usuario: string, operativoId: number) =>

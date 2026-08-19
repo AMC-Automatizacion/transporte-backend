@@ -31,6 +31,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PoliticaVehiculo, RolDepartamental } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -38,8 +39,9 @@ import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter
 import { correlacionMiddleware } from '../src/common/interceptors/correlacion.middleware';
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
-/** Perfiles de `usuarios-prueba.ts`. */
+/** Identidades de prueba. Ver `test/identidad-de-prueba.ts`. */
 const ADMINISTRADOR = '6';
 const DIRECTOR = '5';
 const OPERATIVOS = '1';
@@ -60,7 +62,15 @@ interface CatalogosRespuesta {
   puntos: { id: number; nombre: string }[];
   tiposControl: { id: number; nombre: string }[];
   instituciones: { id: number; sigla: string }[];
-  permiteCapturaLibre: boolean;
+  /**
+   * RN-20 · una bandera POR CATÁLOGO, no una por formulario.
+   *
+   * Sustituyen a `permiteCapturaLibre`, que la migración del 11-AGO retiró (I-15). La
+   * columna única aplicaba la misma respuesta a los dos desplegables y ofrecía capturar
+   * a mano un punto de encuentro que ningún catálogo del insumo aprobado contempla.
+   */
+  capturaLibrePunto: boolean;
+  capturaLibreTipo: boolean;
 }
 
 describe('Formularios y catálogos · integración', () => {
@@ -85,6 +95,9 @@ describe('Formularios y catálogos · integración', () => {
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -126,7 +139,8 @@ describe('Formularios y catálogos · integración', () => {
         rolDueno: RolDepartamental.DMIP_OPERATIVOS,
         rolCompartido: null,
         cupoCompartido: null,
-        permiteCapturaLibre: false,
+        capturaLibrePunto: false,
+        capturaLibreTipo: false,
       },
       {
         numero: 8,
@@ -134,7 +148,11 @@ describe('Formularios y catálogos · integración', () => {
         rolDueno: RolDepartamental.DMIP_INSPECCIONES,
         rolCompartido: null,
         cupoCompartido: null,
-        permiteCapturaLibre: true,
+        // Solo el tipo de control. Es lo que decía el insumo aprobado y lo que la
+        // migración del 11-AGO trasladó desde la columna única: `ADICIONALES` figura
+        // en `tiposControl` de los formularios 2 y 8, y en ningún `puntosEncuentro`.
+        capturaLibrePunto: false,
+        capturaLibreTipo: true,
       },
       {
         numero: 9,
@@ -142,7 +160,8 @@ describe('Formularios y catálogos · integración', () => {
         rolDueno: RolDepartamental.DMIP_INSPECCIONES,
         rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
         cupoCompartido: 1,
-        permiteCapturaLibre: false,
+        capturaLibrePunto: false,
+        capturaLibreTipo: false,
       },
     ];
 
@@ -185,7 +204,6 @@ describe('Formularios y catálogos · integración', () => {
     await app.close();
   });
 
-  const como = (usuario: string) => ({ 'x-usuario-prueba': usuario });
 
   /** `getHttpServer()` devuelve `any`; se tipa una sola vez y no en cada llamada. */
   const servidor = (): Server => app.getHttpServer() as Server;
@@ -307,7 +325,18 @@ describe('Formularios y catálogos · integración', () => {
       expect(catalogos.instituciones).toEqual([]);
     });
 
-    it('RN-20 · informa si el formulario ofrece la captura libre', async () => {
+    /**
+     * RN-20 dice «los CATÁLOGOS que lo prevén»: la captura libre es propiedad de cada
+     * catálogo, no del formulario. Es el defecto I-15, corregido el 11-AGO en el modelo
+     * y no solo en la pantalla.
+     *
+     * LA COMPROBACIÓN QUE IMPORTA ES LA TERCERA: que un formulario con captura libre en
+     * el tipo de control **no** la ofrezca además en el punto de encuentro. Mientras
+     * hubo una sola columna, la interfaz aplicaba la misma respuesta a los dos
+     * desplegables y ofrecía capturar a mano un punto que ningún catálogo contempla,
+     * justo en los formularios cuyos puntos no están cargados por PV-01.
+     */
+    it('RN-20 · la captura libre se informa por catálogo, no por formulario', async () => {
       const conCaptura = await request(servidor())
         .get(`${API}/formularios/${PREFIJO}INSP/catalogos`)
         .set(como(OPERATIVOS))
@@ -317,12 +346,16 @@ describe('Formularios y catálogos · integración', () => {
         .set(como(OPERATIVOS))
         .expect(200);
 
-      expect((conCaptura.body as CatalogosRespuesta).permiteCapturaLibre).toBe(
-        true,
-      );
-      expect((sinCaptura.body as CatalogosRespuesta).permiteCapturaLibre).toBe(
-        false,
-      );
+      const con = conCaptura.body as CatalogosRespuesta;
+      const sin = sinCaptura.body as CatalogosRespuesta;
+
+      expect(con.capturaLibreTipo).toBe(true);
+      expect(sin.capturaLibreTipo).toBe(false);
+
+      // Ninguno de los dos la ofrece en el punto de encuentro: en el insumo aprobado
+      // `ADICIONALES` no figura en `puntosEncuentro` de ninguno de los nueve.
+      expect(con.capturaLibrePunto).toBe(false);
+      expect(sin.capturaLibrePunto).toBe(false);
     });
 
     it('un código inexistente responde 404', async () => {

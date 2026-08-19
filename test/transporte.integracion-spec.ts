@@ -37,6 +37,7 @@ import {
   type VentanaCarga,
 } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -44,6 +45,7 @@ import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter
 import { correlacionMiddleware } from '../src/common/interceptors/correlacion.middleware';
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
 const PREFIJO = 'PRUEBA_M17';
 const API = '/api/v1';
@@ -96,6 +98,9 @@ describe('Asignación de transporte · integración', () => {
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -323,7 +328,6 @@ describe('Asignación de transporte · integración', () => {
     return creado.id;
   };
 
-  const como = (usuario: string) => ({ 'x-usuario-prueba': usuario });
   const servidor = (): Server => app.getHttpServer() as Server;
 
   const asignar = (

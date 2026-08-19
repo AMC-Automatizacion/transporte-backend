@@ -115,7 +115,9 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 
 ---
 
-## 5. Los seis roles
+## 5. Los siete roles
+
+Seis departamentales, que escriben en el cuadro, y uno que no.
 
 | Rol | Escritura |
 |---|---|
@@ -125,6 +127,31 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 | `DAF` | **Solo `conductorId` y `vehiculoId`**, en los nueve formularios |
 | `DIRECTOR` | Solo lectura. Único que ve la matriz, exporta el PDF y emite órdenes |
 | `ADMINISTRADOR` | Catálogos, personal y parámetros |
+| `FUNCIONARIO` | **Ninguna.** Solo `GET /ordenes-servicio/mias`, que no lleva `@Roles` porque ahí el filtro es la identidad, no el rol |
+
+`FUNCIONARIO` se agregó el 2026-08-17 y **exigió migración**, porque `RolDepartamental` es un
+enumerado de PostgreSQL. Sin él, P-06 «Mis órdenes» no funcionaba para nadie: el frontend ofrecía
+el perfil desde M-21 y el servidor lo rechazaba con 401. No tiene ventana de carga, y darle una
+sugeriría que hay algo que puede cargar.
+
+### De dónde sale la identidad
+
+De **la cookie de sesión que emite el canje con Auth central**, y de ningún otro sitio.
+`IdentidadGuard` la verifica y llena `request.user`; el resto de la cadena no cambió al llegar
+Auth. Ver `docs/PLAN_INTEGRACION_AUTH.md`.
+
+**Auth central dice QUIÉN es; este módulo decide QUÉ ROL tiene**, resolviendo el `username` contra
+`t_usuario.usua_identificador_ad`. No es una preferencia: el canje del Auth desplegado no
+transmite el rol elegido.
+
+> **Retirado el 2026-08-18, etapa 5.** Hasta entonces existía un segundo camino:
+> `MODO_IDENTIDAD_PROVISIONAL` con la cabecera `x-usuario-prueba` y el catálogo
+> `usuarios-prueba.ts`. Los tres desaparecieron. Mientras existieron, **con el modo encendido
+> cualquiera podía declararse `DIRECTOR` enviando un número** y ver la matriz consolidada entera.
+> Era el riesgo B-01 de `17_KNOWN_ISSUES.md`.
+>
+> Las pruebas de integración firman su propia cookie con `test/identidad-de-prueba.ts`: ejercitan
+> el mismo camino que el navegador, no uno paralelo.
 
 ### Cadena de autorización
 

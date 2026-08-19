@@ -11,7 +11,7 @@ description: Contenerización y despliegue del Módulo Transportes de la AMC con
 |---|---|---|---|---|
 | Base de datos | `transportedb` | 5434 | 5432 | `transporte_pgdata` |
 | Backend | `transporte-app` | 3003 | 3003 | `./uploads` |
-| Frontend | `transporte-front` | 5176 | 5176 | — |
+| Frontend | `transporte-front` | 5180 | 5180 | — |
 
 ## 2. La regla que más falla
 
@@ -37,7 +37,7 @@ Se retira: la instalación de LibreOffice, que servía a la generación de docum
 |---|---|---|
 | `PORT` | `3003` | |
 | `DATABASE_URL` | `postgresql://postgres:***@transportedb:5432/transportedb?schema=public` | |
-| `CORS_ORIGINS` | `http://localhost:5176` | Lista blanca |
+| `CORS_ORIGINS` | `http://localhost:5180` | Lista blanca |
 | `TZ` | `America/Guayaquil` | **Crítico**: las ventanas de carga dependen de ella |
 | `LOG_LEVEL` | `info` | |
 | `MODO_IDENTIDAD_PROVISIONAL` | `false` | **Debe ser falso en producción** |

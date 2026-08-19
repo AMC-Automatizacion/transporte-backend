@@ -20,6 +20,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { RolDepartamental, type VentanaCarga } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -27,6 +28,7 @@ import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter
 import { correlacionMiddleware } from '../src/common/interceptors/correlacion.middleware';
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
 const ADMINISTRADOR = '6';
 const DIRECTOR = '5';
@@ -63,6 +65,9 @@ describe('Ventanas de carga · integración', () => {
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -103,8 +108,6 @@ describe('Ventanas de carga · integración', () => {
     }
     await app.close();
   });
-
-  const como = (usuario: string) => ({ 'x-usuario-prueba': usuario });
   const servidor = (): Server => app.getHttpServer() as Server;
 
   describe('GET /ventanas/estado', () => {
