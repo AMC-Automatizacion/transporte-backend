@@ -95,13 +95,20 @@ export const como = (usuario: string): Record<string, string> => {
 
   const token = firmarSesion({
     usuarioId: identidad.usuarioId,
-    rol: identidad.rol,
+    // UN SOLO ROL POR IDENTIDAD DE PRUEBA, aunque el token admita varios desde el
+    // 2026-08-19. Las suites verifican que cada rol ve lo suyo y nada mas; la union de
+    // varios tiene sus propias pruebas unitarias.
+    roles: [identidad.rol],
     nombre: identidad.nombre,
     // Las suites que necesitan ficha de personal la crean ellas y usan el identificador
     // que corresponda; el token no la lleva porque `funcionarioDeUsuario` la lee de
     // `t_usuario`, que es la fuente.
     funcionarioId: null,
     usuarioAuth: `prueba.${identidad.rol.toLowerCase()}`,
+    // NULO A PROPOSITO, y no es un hueco por rellenar: ninguna suite de integracion habla
+    // con Auth central, y darle un valor aqui haria que el endpoint del directorio
+    // intentara salir a la red desde una prueba. Quien lo necesite, que lo ponga.
+    tokenAuth: null,
   });
 
   return { Cookie: `${appConfig.sesion.cookie.nombre}=${token}` };

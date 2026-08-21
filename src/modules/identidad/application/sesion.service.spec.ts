@@ -17,22 +17,25 @@
  */
 
 import jwt from 'jsonwebtoken';
-import { RolDepartamental, type Usuario } from '@prisma/client';
+import { RolDepartamental } from '@prisma/client';
 
 import { appConfig } from '../../../config/app.config';
 import { verificarSesion } from '../../../common/auth/token-sesion';
 import { SesionNoValidaError, SesionService } from './sesion.service';
-import type { UsuarioSesionRepository } from '../infrastructure/usuario-sesion.repository';
+import type {
+  CuentaConRoles,
+  UsuarioSesionRepository,
+} from '../infrastructure/usuario-sesion.repository';
 
 const CLAVE_PROPIA = 'clave-de-pruebas-del-modulo';
 const CLAVE_AUTH = 'clave-de-pruebas-de-auth-central';
 const URL_CANJE = 'http://auth-api.pruebas/auth/exchange';
 
-const CUENTA: Usuario = {
+const CUENTA: CuentaConRoles = {
   id: 4,
   correo: 'daf.transportes@amc.gob.ec',
   nombre: 'Analista de Transportes',
-  rol: RolDepartamental.DAF,
+  roles: [{ rol: RolDepartamental.DAF }],
   identificadorAd: 'daf.transportes',
   funcionarioId: 150,
   activo: true,
@@ -63,7 +66,10 @@ const respuestaDeAuth = (cuerpo: unknown, ok = true): Response =>
 
 describe('SesionService', () => {
   const original = { ...appConfig.sesion };
-  const buscarPorIdentificadorAd = jest.fn<Promise<Usuario | null>, [string]>();
+  const buscarPorIdentificadorAd = jest.fn<
+    Promise<CuentaConRoles | null>,
+    [string]
+  >();
   const repositorio = {
     buscarPorIdentificadorAd,
   } as unknown as UsuarioSesionRepository;
@@ -103,12 +109,38 @@ describe('SesionService', () => {
 
     expect(perfil).toEqual({
       usuarioId: 4,
-      rol: RolDepartamental.DAF,
+      // El perfil trae los roles YA APLANADOS: la forma con { rol } es la del repositorio.
+      roles: [RolDepartamental.DAF],
       nombre: 'Analista de Transportes',
       funcionarioId: 150,
       usuarioAuth: 'daf.transportes',
+      // El token de Auth se conserva desde el 2026-08-21. Ver la prueba siguiente.
+      tokenAuth: expect.any(String) as string,
     });
     expect(verificarSesion(token).usuarioId).toBe(4);
+  });
+
+  /**
+   * EL TOKEN DE AUTH SE CONSERVA, Y ES UN CAMBIO DE POSTURA DE SEGURIDAD. 2026-08-21.
+   *
+   * Antes se descartaba en cuanto se validaba. Ahora viaja dentro de nuestro token de
+   * sesión porque **Auth central no tiene token de servicio ni clave de API**: la
+   * credencial de quien pregunta es la única con la que se puede consultar `/users`, y
+   * sin ella el directorio de personal de P-07 no existe.
+   *
+   * Que sea EL MISMO que devolvió Auth no es un detalle de implementación: si se guardara
+   * otro, la consulta al directorio fallaría con un 401 que nadie sabría a qué atribuir.
+   */
+  it('conserva el token de Auth en el perfil, tal como Auth lo devolvió', async () => {
+    const devueltoPorAuth = tokenDeAuth();
+
+    peticionesAAuth.mockResolvedValue(
+      respuestaDeAuth({ token: devueltoPorAuth, username: 'daf.transportes' }),
+    );
+
+    const { perfil } = await servicio.canjear('codigo-de-un-solo-uso');
+
+    expect(perfil.tokenAuth).toBe(devueltoPorAuth);
   });
 
   it('envía el código a Auth central por la URL configurada', async () => {
@@ -199,7 +231,7 @@ describe('SesionService', () => {
 
     const { perfil } = await servicio.canjear('codigo');
 
-    expect(perfil.rol).toBe(RolDepartamental.DAF);
+    expect(perfil.roles).toEqual([RolDepartamental.DAF]);
   });
 
   it('no reintenta el canje: el código es de un solo uso', async () => {
@@ -218,12 +250,12 @@ describe('SesionService', () => {
     it('devuelve el rol ACTUAL, no el que se firmó al entrar', async () => {
       buscarPorIdentificadorAd.mockResolvedValue({
         ...CUENTA,
-        rol: RolDepartamental.DIRECTOR,
+        roles: [{ rol: RolDepartamental.DIRECTOR }],
       });
 
       const perfil = await servicio.perfilVigente('daf.transportes');
 
-      expect(perfil.rol).toBe(RolDepartamental.DIRECTOR);
+      expect(perfil.roles).toEqual([RolDepartamental.DIRECTOR]);
       expect(buscarPorIdentificadorAd).toHaveBeenCalledWith('daf.transportes');
     });
 

@@ -31,10 +31,13 @@ const CLAVE_AUTH = 'clave-de-pruebas-de-auth-central';
 
 const PERFIL: ContenidoSesion = {
   usuarioId: 7,
-  rol: RolDepartamental.DAF,
+  roles: [RolDepartamental.DAF],
   nombre: 'Analista de Transportes',
   funcionarioId: 150,
   usuarioAuth: 'daf.transportes',
+  // El token de Auth viaja dentro de la sesión desde el 2026-08-21: el directorio de
+  // personal lo necesita y Auth no tiene token de servicio. Aquí basta con que exista.
+  tokenAuth: 'token-de-auth-de-pruebas',
 };
 
 /** Token de sesión tal como lo firma Auth central. Ver PLAN_INTEGRACION_AUTH.md §1.3. */
@@ -109,7 +112,7 @@ describe('token-sesion', () => {
         Buffer.from(JSON.stringify(valor)).toString('base64url');
       const sinFirma = `${enBase64({ alg: 'none', typ: 'JWT' })}.${enBase64({
         ...PERFIL,
-        rol: RolDepartamental.DIRECTOR,
+        roles: [RolDepartamental.DIRECTOR],
       })}.`;
 
       expect(() => verificarSesion(sinFirma)).toThrow(TokenInvalidoError);
@@ -253,6 +256,89 @@ describe('token-sesion', () => {
       expect(() => verificarTokenDeAuth(firmarSesion(PERFIL))).toThrow(
         TokenInvalidoError,
       );
+    });
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════
+   * LA SESIÓN NO DURA MÁS QUE EL TOKEN DE AUTH.
+   *
+   * Sin este tope, la cookie duraba sus ocho horas pasara lo que pasara: si Auth emitía
+   * un token de diez minutos, este módulo seguía admitiendo a esa persona casi ocho horas
+   * más. **La sesión sobrevivía a la credencial que la originó.**
+   *
+   * Adoptado del módulo de Instrucción, que integró Auth con el mismo patrón y ya lo
+   * acotaba. Ver instruccion-backend/src/modules/auth-central.
+   * ═══════════════════════════════════════════════════════════════════════════
+   */
+  describe('la vigencia no supera la del token de Auth', () => {
+    const ahora = () => Math.floor(Date.now() / 1000);
+
+    // OCHO HORAS, LAS DE PRODUCCIÓN, y no los 600 segundos que fija el `beforeEach` de
+    // esta suite. Con 600 la prueba no distinguía nada: coincidía con el vencimiento de
+    // Auth que se le pasaba, así que pasaba igual con tope y sin él. Lo descubrí al
+    // degradar el código a propósito y ver que seguía en verde.
+    const OCHO_HORAS = 28_800;
+    beforeEach(() => {
+      appConfig.sesion.vigenciaSegundos = OCHO_HORAS;
+    });
+
+    const vencimientoDe = (token: string): number => {
+      const carga = JSON.parse(
+        Buffer.from(token.split('.')[1], 'base64url').toString(),
+      ) as { exp: number };
+      return carga.exp;
+    };
+
+    const PERFIL = {
+      usuarioId: 4,
+      roles: [RolDepartamental.DAF],
+      nombre: 'Analista de Transportes',
+      funcionarioId: null,
+      usuarioAuth: 'daf.transportes',
+      tokenAuth: 'token-de-auth-de-pruebas',
+    };
+
+    it('acorta la sesión cuando el token de Auth vence antes', () => {
+      const enUnMinuto = ahora() + 60;
+
+      const token = firmarSesion(PERFIL, enUnMinuto);
+
+      // Tolerancia de un segundo: entre firmar y leer puede cruzarse el reloj.
+      expect(vencimientoDe(token)).toBeLessThanOrEqual(enUnMinuto + 1);
+      // Y MUY por debajo de las ocho horas propias: es lo que distingue el tope de su
+      // ausencia, y lo que la versión anterior de esta prueba no comprobaba.
+      expect(vencimientoDe(token)).toBeLessThan(ahora() + OCHO_HORAS - 60);
+    });
+
+    it('conserva la vigencia propia cuando el token de Auth dura más', () => {
+      const dentroDeUnMes = ahora() + 60 * 60 * 24 * 30;
+
+      const token = firmarSesion(PERFIL, dentroDeUnMes);
+
+      expect(vencimientoDe(token)).toBeLessThan(dentroDeUnMes);
+      // Rige el nuestro, entero.
+      expect(vencimientoDe(token)).toBeGreaterThan(ahora() + OCHO_HORAS - 60);
+    });
+
+    it('sin vencimiento de Auth rige solo el propio', () => {
+      const conAuth = vencimientoDe(firmarSesion(PERFIL, null));
+      const sinArgumento = vencimientoDe(firmarSesion(PERFIL));
+
+      expect(Math.abs(conAuth - sinArgumento)).toBeLessThanOrEqual(1);
+    });
+
+    /**
+     * UN TOKEN DE AUTH YA VENCIDO NO PRODUCE UNA COOKIE INVÁLIDA. Con `expiresIn` cero o
+     * negativo, la cookie nacería muerta y esa persona vería un 401 justo después de
+     * entrar, sin entender por qué. Se le da un segundo: pasa, y se le obliga a renovar.
+     */
+    it('un token de Auth ya vencido no produce una cookie nacida inválida', () => {
+      const haceUnaHora = ahora() - 3600;
+
+      const token = firmarSesion(PERFIL, haceUnaHora);
+
+      expect(vencimientoDe(token)).toBeGreaterThanOrEqual(ahora());
     });
   });
 });

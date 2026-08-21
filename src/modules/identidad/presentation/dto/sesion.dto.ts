@@ -54,7 +54,7 @@ export class CanjearCodigoDto {
 export interface PerfilSesionDto {
   username: string;
   displayName: string;
-  rolCode: RolDepartamental;
+  rolCodes: RolDepartamental[];
 }
 
 /** Sobre de respuesta que fija el contrato compartido. */

@@ -99,7 +99,9 @@ export class SesionController {
       {
         username: perfil.usuarioAuth,
         displayName: perfil.nombre,
-        rolCode: perfil.rol,
+        // PLURAL DESDE EL 2026-08-19. El frontend monta las pantallas según el rol, y
+        // ahora puede haber varios: se le entregan todos y él calcula la unión.
+        rolCodes: perfil.roles,
       },
       peticionId,
     );
@@ -131,7 +133,9 @@ export class SesionController {
       {
         username: perfil.usuarioAuth,
         displayName: perfil.nombre,
-        rolCode: perfil.rol,
+        // PLURAL DESDE EL 2026-08-19. El frontend monta las pantallas según el rol, y
+        // ahora puede haber varios: se le entregan todos y él calcula la unión.
+        rolCodes: perfil.roles,
       },
       peticionId,
     );

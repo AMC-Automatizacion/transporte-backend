@@ -25,10 +25,15 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { Usuario } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+
+/** La cuenta con sus roles. Desde el 2026-08-19 una persona puede tener varios. */
+export type CuentaConRoles = Prisma.UsuarioGetPayload<{
+  include: { roles: { select: { rol: true } } };
+}>;
 
 @Injectable()
 export class UsuarioSesionRepository extends RepositorioPrisma {
@@ -51,11 +56,14 @@ export class UsuarioSesionRepository extends RepositorioPrisma {
    */
   async buscarPorIdentificadorAd(
     identificador: string,
-  ): Promise<Usuario | null> {
+  ): Promise<CuentaConRoles | null> {
     return this.prisma.usuario.findFirst({
       where: {
         identificadorAd: { equals: identificador, mode: 'insensitive' },
       },
+      // Los roles vienen CON la cuenta y no en una segunda consulta: esto está en el
+      // camino crítico del ingreso, y una ida más a la base por cada canje no aporta nada.
+      include: { roles: { select: { rol: true } } },
     });
   }
 }

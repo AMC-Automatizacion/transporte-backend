@@ -155,6 +155,92 @@ export class CrearOperativoDto {
 }
 
 /**
+ * Registro de un ADICIONAL. 2026-08-20.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * ES `CrearOperativoDto` MENOS DOS CAMPOS, y su ausencia es el contrato:
+ *
+ *   · `cuadroFecha` la pone el operativo del que nace. Un adicional en otra fecha no
+ *     es un adicional: se dispone el mismo día que se ejecuta lo que lo motivó.
+ *   · `formularioCodigo` también. En otro formulario llevaría un prefijo que no
+ *     corresponde a su padre, y el identificador dejaría de significar lo que nombra.
+ *
+ * Con `whitelist` y `forbidNonWhitelisted`, enviarlos produce `400 CAMPOS_NO_PERMITIDOS`
+ * con el campo nombrado. NO se hereda de `CrearOperativoDto` con `Omit`: `class-validator`
+ * trabaja sobre metadatos de la clase, y omitir propiedades en el tipo no retira sus
+ * decoradores. La lista se escribe entera, que es lo único que garantiza el rechazo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * TODO LO DEMÁS SÍ VIAJA, y puede diferir del padre: horario, zonales, punto, tipo,
+ * instituciones y personal son del adicional. Si coincidiera en todo con el operativo del
+ * que nace, no habría razón para crearlo.
+ */
+export class CrearAdicionalDto {
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
+  @IsNotEmpty({ message: 'Indique la hora de inicio del operativo adicional.' })
+  horaInicio: string;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
+  @IsNotEmpty({ message: 'Indique la hora de fin del operativo adicional.' })
+  horaFin: string;
+
+  @IsInt({
+    each: true,
+    message: 'Alguna de las zonales indicadas no es válida.',
+  })
+  @ArrayNotEmpty({ message: 'Elija al menos una zonal.' })
+  @IsArray({ message: 'Elija al menos una zonal.' })
+  zonalesIds: number[];
+
+  @IsPositive({ message: 'El punto de encuentro seleccionado no es válido.' })
+  @IsInt({ message: 'El punto de encuentro seleccionado no es válido.' })
+  @IsOptional()
+  puntoEncuentroId?: number;
+
+  @MaxLength(220, {
+    message:
+      'El punto de encuentro adicional no puede superar los 220 caracteres.',
+  })
+  @IsOptional()
+  puntoLibre?: string;
+
+  @IsPositive({ message: 'El tipo de control seleccionado no es válido.' })
+  @IsInt({ message: 'El tipo de control seleccionado no es válido.' })
+  @IsOptional()
+  tipoControlId?: number;
+
+  @MaxLength(220, {
+    message:
+      'El tipo de control adicional no puede superar los 220 caracteres.',
+  })
+  @IsOptional()
+  tipoLibre?: string;
+
+  @IsInt({
+    each: true,
+    message: 'Alguna de las instituciones indicadas no es válida.',
+  })
+  @ArrayNotEmpty({ message: 'Elija al menos una institución participante.' })
+  @IsArray({ message: 'Elija al menos una institución participante.' })
+  institucionesIds: number[];
+
+  /** Todo o nada, igual que en el registro ordinario. Ver `CrearOperativoDto`. */
+  @IsInt({
+    each: true,
+    message: 'Alguna de las personas indicadas no es válida.',
+  })
+  @IsArray({ message: 'El personal se indica como una lista.' })
+  @IsOptional()
+  personalIds?: number[];
+
+  @MaxLength(2000, {
+    message: 'Las observaciones no pueden superar los 2000 caracteres.',
+  })
+  @IsOptional()
+  observaciones?: string;
+}
+
+/**
  * Edición. Todo opcional salvo `version`, que sostiene el bloqueo optimista.
  *
  * `version` es obligatoria a propósito: sin ella, dos asistentes editando el mismo
@@ -304,11 +390,31 @@ export interface PersonaAsignadaDto {
   asignadoPorRol: string;
 }
 
+/**
+ * De qué operativo nació un adicional. `null` en un operativo ordinario.
+ *
+ * VIAJA EL IDENTIFICADOR Y NO SOLO EL NÚMERO DE FILA. La pantalla escribe «adicional de
+ * OCPMO-004», y con el `id` a secas tendría que pedir el padre entero para poder
+ * nombrarlo: una consulta por fila del cuadro para pintar cinco caracteres.
+ */
+export interface OrigenDelOperativoDto {
+  id: number;
+  identificador: string;
+}
+
 export interface OperativoResponseDto {
   id: number;
   identificador: string;
   secuencial: number;
   cuadroFecha: string;
+  /**
+   * RN-20 no tiene nada que ver con esto: aquí «adicional» es la salida extraordinaria
+   * del 2026-08-20, no la captura libre de un punto o un tipo de control.
+   */
+  esAdicional: boolean;
+  origen: OrigenDelOperativoDto | null;
+  /** Cuántos adicionales nacieron de este operativo. Cero en la inmensa mayoría. */
+  adicionales: number;
   formulario: FormularioDelOperativoDto;
   horaInicio: string;
   horaFin: string;
@@ -350,6 +456,16 @@ export function aOperativoResponse(
     identificador: operativo.identificador,
     secuencial: operativo.secuencial,
     cuadroFecha: operativo.cuadro.fecha.toISOString().slice(0, 10),
+    // Se deriva de `origenId` y no de `origen`, que es la relación cargada: los dos dicen
+    // lo mismo, pero la columna es la fuente y la relación su reflejo.
+    esAdicional: operativo.origenId !== null,
+    origen: operativo.origen
+      ? {
+          id: operativo.origen.id,
+          identificador: operativo.origen.identificador,
+        }
+      : null,
+    adicionales: operativo._count.adicionales,
     formulario: {
       codigo: operativo.formulario.codigo,
       nombre: operativo.formulario.nombre,

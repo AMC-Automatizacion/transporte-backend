@@ -57,10 +57,13 @@ describe('IdentidadGuard', () => {
   ) => ({
     [NOMBRE_COOKIE]: firmarSesion({
       usuarioId: 4,
-      rol: RolDepartamental.DAF,
+      roles: [RolDepartamental.DAF],
       nombre: 'Analista de Transportes',
       funcionarioId: 150,
       usuarioAuth: 'daf.transportes',
+      // Presente desde el 2026-08-21. La guarda lo traslada a `request.user` sin mirarlo:
+      // quien decide si sirve es el endpoint del directorio, no ella.
+      tokenAuth: 'token-de-auth-de-pruebas',
       ...cambios,
     }),
   });

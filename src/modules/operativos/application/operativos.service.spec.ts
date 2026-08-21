@@ -11,12 +11,15 @@
 import {
   AccionAuditoria,
   AreaPersonal,
+  EstadoCuadro,
   PoliticaVehiculo,
   Prisma,
   RolDepartamental,
 } from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import type { VentanaCargaEvaluador } from '../../../common/auth/application/ventana-carga.evaluador';
+import type { VentanaCargaRepository } from '../../../common/auth/infrastructure/ventana-carga.repository';
 import {
   AutorizacionError,
   ConflictoConcurrenciaError,
@@ -133,6 +136,11 @@ const operativoGuardado = (
     tipoControlId: 30,
     tipoLibre: null,
     observaciones: null,
+    // Adicional del día · 2026-08-20. Un operativo ordinario no nace de ninguno y no
+    // tiene ninguno colgando: es el caso por defecto en casi todas las pruebas.
+    origenId: null,
+    origen: null,
+    _count: { adicionales: 0 },
     estadoTransporte: 'PENDIENTE',
     conductorId: null,
     vehiculoId: null,
@@ -145,7 +153,9 @@ const operativoGuardado = (
     modificadoPor: 2,
     version: 1,
     creadoEn: new Date(),
-    cuadro: { id: 9, fecha: JORNADA },
+    // `estado` viaja desde el 2026-08-20: de él depende si un adicional se admite, y
+    // quién puede disponerlo. `APROBADO` es el estado normal el día de la ejecución.
+    cuadro: { id: 9, fecha: JORNADA, estado: EstadoCuadro.APROBADO },
     formulario: FORMULARIO,
     puntoEncuentro: {
       id: 10,
@@ -203,6 +213,19 @@ const armar = (
      * configuración real del insumo aprobado.
      */
     catalogos?: { capturaLibrePunto?: boolean; capturaLibreTipo?: boolean };
+    /**
+     * Adicional del día · 2026-08-20. Cuántos cuelgan del operativo, y si la ventana de
+     * carga del rol está abierta en el momento de crearlo.
+     *
+     * `ventanaAbierta` viene en **falso por defecto a propósito**: el caso real del
+     * adicional es la ventana cerrada —se dispone el día de la ejecución, cuando la
+     * carga ya cerró— y una prueba que solo ejercitara el caso cómodo no comprobaría lo
+     * único que este cambio vino a permitir.
+     */
+    adicionales?: { activos: number; total: number };
+    ventanaAbierta?: boolean;
+    /** Si el formulario tiene configurado un prefijo para sus adicionales. */
+    admiteAdicionales?: boolean;
   } = {},
 ) => {
   const {
@@ -215,6 +238,9 @@ const armar = (
     veredictoDescanso = { elegible: true },
     ordenesEmitidas = 0,
     catalogos = {},
+    adicionales = { activos: 0, total: 0 },
+    ventanaAbierta = false,
+    admiteAdicionales = true,
   } = opciones;
 
   let restantes = fallosDeUnicidad;
@@ -233,6 +259,7 @@ const armar = (
       operativoGuardado({
         identificador: datos.identificador,
         secuencial: datos.secuencial,
+        origenId: datos.origenId,
       }),
     );
   });
@@ -247,12 +274,41 @@ const armar = (
       versionDesactualizada ? null : operativoGuardado({ activo: false }),
     );
   const contarOrdenesEmitidas = jest.fn().mockResolvedValue(ordenesEmitidas);
+  const contarAdicionales = jest.fn().mockResolvedValue(adicionales);
+  // El evaluador es el MISMO que usa `VentanaCargaGuard`, y se dobla con su contrato:
+  // devuelve el veredicto, no una decisión. Aquí nunca bloquea; solo se audita.
+  const evaluarVentana = jest.fn().mockReturnValue({
+    puedeEscribir: ventanaAbierta,
+    horaCierre: '14:50',
+    motivo: ventanaAbierta ? undefined : 'La ventana de carga está cerrada.',
+  });
+  const buscarVentanaPorRol = jest.fn().mockResolvedValue(null);
   const eliminar = jest.fn().mockResolvedValue(!versionDesactualizada);
   const reemplazarZonales = jest.fn().mockResolvedValue(undefined);
   const reemplazarInstituciones = jest.fn().mockResolvedValue(undefined);
   const listar = jest.fn().mockResolvedValue({ datos: [], total: 0 });
   const registrar = jest.fn().mockResolvedValue(undefined);
-  const generar = jest.fn().mockResolvedValue('INSP-001-05-AGO-2026');
+  const generar = jest
+    .fn()
+    .mockImplementation((_formulario, secuencial: number, _fecha, adicional) =>
+      Promise.resolve(
+        adicional
+          ? `AINSP-${String(secuencial).padStart(3, '0')}-05-AGO-2026`
+          : `INSP-${String(secuencial).padStart(3, '0')}-05-AGO-2026`,
+      ),
+    );
+  const exigirQueAdmitaAdicionales = jest
+    .fn()
+    .mockImplementation(() =>
+      admiteAdicionales
+        ? Promise.resolve(undefined)
+        : Promise.reject(
+            new ValidacionError(
+              'El formulario INSPECCIONES no admite operativos adicionales.',
+              {},
+            ),
+          ),
+    );
   const exigirEscritura = jest
     .fn()
     .mockImplementation(() =>
@@ -286,6 +342,11 @@ const armar = (
     .fn()
     .mockResolvedValue({ ...FUNCIONARIO, ...funcionario });
   const verificar = jest.fn().mockResolvedValue(veredictoDescanso);
+  // Desde el 2026-08-21 el adicional también pregunta por el CONDUCTOR del operativo
+  // original antes de heredarle el transporte. Comparte `veredictoDescanso` con el
+  // personal a propósito: las dos preguntas son la misma —¿puede salir a esta hora?— y
+  // tenerlas separadas obligaría a preparar dos veces el mismo caso en cada prueba.
+  const verificarConductor = jest.fn().mockResolvedValue(veredictoDescanso);
 
   const servicio = new OperativosService(
     {
@@ -306,6 +367,7 @@ const armar = (
       reemplazarInstituciones,
       desactivar,
       contarOrdenesEmitidas,
+      contarAdicionales,
       eliminar,
       ejecutarEnTransaccion: jest
         .fn()
@@ -339,16 +401,26 @@ const armar = (
           ),
         ),
     } as unknown as ParametroPoliticaService,
-    { generar } as unknown as GeneradorIdentificadorService,
+    {
+      generar,
+      exigirQueAdmitaAdicionales,
+    } as unknown as GeneradorIdentificadorService,
     { recalcular } as unknown as CalculadorAlertasService,
     { obtener: obtenerFuncionario } as unknown as FuncionariosService,
-    { verificar } as unknown as ElegibilidadService,
+    {
+      verificar,
+      verificarConductor,
+    } as unknown as ElegibilidadService,
     {
       registrar,
       compararCambios: jest
         .fn()
         .mockReturnValue([{ campo: 'oper_hora_fin', valorNuevo: '13:00' }]),
     } as unknown as AuditoriaService,
+    {
+      buscarPorRol: buscarVentanaPorRol,
+    } as unknown as VentanaCargaRepository,
+    { evaluar: evaluarVentana } as unknown as VentanaCargaEvaluador,
     { log, warn } as unknown as LoggerService,
   );
 
@@ -359,6 +431,7 @@ const armar = (
     eliminarAsignacion,
     recalcular,
     verificar,
+    verificarConductor,
     crear,
     enviados,
     contarDelFormulario,
@@ -372,7 +445,11 @@ const armar = (
     exigirEscritura,
     asegurarParaRegistro,
     contarOrdenesEmitidas,
+    contarAdicionales,
     eliminar,
+    evaluarVentana,
+    exigirQueAdmitaAdicionales,
+    warn,
   };
 };
 
@@ -558,6 +635,9 @@ describe('OperativosService · registro', () => {
       expect.objectContaining({ id: 8 }),
       5,
       JORNADA,
+      // `false` desde el 2026-08-20: el cuarto argumento dice si el operativo nace como
+      // adicional, y de él dependen la serie del secuencial y el prefijo.
+      false,
     );
     expect(crear).toHaveBeenCalledWith(
       expect.objectContaining({ secuencial: 5 }),
@@ -1371,6 +1451,554 @@ describe('OperativosService · consulta (PER-02)', () => {
   });
 });
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL ADICIONAL DEL DÍA · 2026-08-20
+ *
+ * Un operativo extraordinario que se dispone POR URGENCIA el mismo día en que se ejecuta,
+ * colgando de otro ya registrado. Es la ÚNICA escritura del sistema que se salta la
+ * ventana de carga, y por eso lo que se protege aquí es, sobre todo, el perímetro de esa
+ * excepción: qué sigue estando prohibido, y que quede constancia de cuándo se usó.
+ *
+ * NINGUNA DE ESTAS PRUEBAS COMPRUEBA MAQUETADO. Todas comprueban decisiones que, de
+ * romperse, no darían ningún error visible: un secuencial que continúa la serie
+ * equivocada, una traza sin el veredicto de la ventana, una excepción que se extiende a
+ * una escritura que no debía tenerla.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('OperativosService · adicional del día', () => {
+  /** Lo que la pantalla envía: un registro sin jornada ni formulario. */
+  const ADICIONAL = {
+    horaInicio: '14:00',
+    horaFin: '18:00',
+    zonalesIds: [1],
+    puntoEncuentroId: 10,
+    tipoControlId: 30,
+    institucionesIds: [40],
+  };
+
+  const PADRE = () => operativoGuardado({ id: 500 });
+
+  describe('la serie propia', () => {
+    /**
+     * EL ADICIONAL ENUMERA APARTE. Decisión del negocio: el primero del día es el 001
+     * aunque el formulario lleve seis operativos ordinarios. Si el conteo no discriminara,
+     * saldría `OCAPMO-007`, un código que sugiere seis adicionales previos que no
+     * existieron —y que además iría impreso en una orden de servicio—.
+     */
+    it('cuenta solo entre adicionales, no continúa la serie ordinaria', async () => {
+      const { servicio, contarDelFormulario, crear } = armar({
+        existente: PADRE(),
+        conteoInicial: 0,
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      // El tercer argumento es el que separa las dos series.
+      expect(contarDelFormulario).toHaveBeenCalledWith(9, 8, true, CLIENTE);
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({ secuencial: 1, origenId: 500 }),
+        CLIENTE,
+      );
+    });
+
+    it('pide el identificador con el prefijo de adicional', async () => {
+      const { servicio, generar } = armar({ existente: PADRE() });
+
+      const adicional = await servicio.registrarAdicional(
+        500,
+        ADICIONAL,
+        AUTOR,
+      );
+
+      expect(generar).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 8 }),
+        1,
+        JORNADA,
+        true,
+      );
+      expect(adicional.identificador).toBe('AINSP-001-05-AGO-2026');
+    });
+
+    /**
+     * ANTES QUE NADA MÁS. Un formulario sin prefijo de adicional se rechaza sin haber
+     * mirado el punto de encuentro ni el personal: si no, el motivo verdadero llegaría al
+     * final y los rechazos anteriores habrían sido ruido. Ver §11.1 de la guía.
+     */
+    it('se detiene si el formulario no contempla adicionales, antes de validar catálogos', async () => {
+      const { servicio, crear } = armar({
+        existente: PADRE(),
+        admiteAdicionales: false,
+      });
+
+      await expect(
+        servicio.registrarAdicional(
+          500,
+          { ...ADICIONAL, puntoEncuentroId: 999 },
+          AUTOR,
+        ),
+      ).rejects.toBeInstanceOf(ValidacionError);
+
+      expect(crear).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('la ventana de carga', () => {
+    /** El caso real: se dispone el día de la ejecución, con la carga ya cerrada. */
+    it('se crea aunque la ventana esté cerrada', async () => {
+      const { servicio, crear } = armar({
+        existente: PADRE(),
+        ventanaAbierta: false,
+      });
+
+      const adicional = await servicio.registrarAdicional(
+        500,
+        ADICIONAL,
+        AUTOR,
+      );
+
+      expect(adicional.origenId).toBe(500);
+      expect(crear).toHaveBeenCalled();
+    });
+
+    /**
+     * «AUDITADA» SIGNIFICA ESTO. Sin el veredicto en la traza, un adicional creado a las
+     * diez de la mañana —dentro de ventana, sin nada excepcional— quedaría escrito igual
+     * que uno creado a las once de la noche, y la pregunta que justifica la excepción
+     * —«¿cuántos se crearon fuera de ventana?»— no tendría respuesta.
+     */
+    it('deja constancia de que la ventana estaba cerrada, y de qué operativo nació', async () => {
+      const { servicio, registrar } = armar({
+        existente: PADRE(),
+        ventanaAbierta: false,
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      const traza = primeraTraza(registrar);
+
+      const asiento = (campo: string) =>
+        traza.cambios?.find((cambio) => cambio.campo === campo)?.valorNuevo;
+
+      expect(traza.accion).toBe('CREAR');
+      // De qué nació: el IDENTIFICADOR del padre, no su número de fila. Una traza que
+      // dijera «500» no permitiría reconstruir nada si esa fila desapareciera.
+      expect(asiento('oper_origen_id')).toBe('INSP-001-05-AGO-2026');
+      expect(asiento('ventana_carga')).toContain('excepción');
+    });
+
+    /** Y distingue: con la ventana abierta la traza NO puede decir que hubo excepción. */
+    it('no llama excepción a un adicional creado con la ventana abierta', async () => {
+      const { servicio, registrar } = armar({
+        existente: PADRE(),
+        ventanaAbierta: true,
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      const ventana = primeraTraza(registrar).cambios?.find(
+        (cambio) => cambio.campo === 'ventana_carga',
+      );
+
+      expect(ventana?.valorNuevo).toBe('abierta al crear el adicional');
+      expect(ventana?.valorNuevo).not.toContain('excepción');
+    });
+
+    /**
+     * EL REGISTRO ORDINARIO NO DEBE ARRASTRAR NADA DE ESTO. Es la prueba que caería si
+     * alguien decidiera «unificar» ambos caminos: la traza de un operativo normal no
+     * habla de ventanas ni de orígenes, porque su ventana sí lo protegió.
+     */
+    it('el registro ordinario sigue sin llevar detalle en su traza', async () => {
+      const { servicio, registrar } = armar();
+
+      await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+
+      expect(primeraTraza(registrar).cambios).toBeUndefined();
+    });
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LA DIRECCIÓN SOBRE UN CUADRO CERRADO · 2026-08-20
+   *
+   * La operación real es: se arma el cuadro, se consolida la matriz, **se cierra**, y
+   * ENTONCES aparece la urgencia. Con el cuadro abierto el adicional casi no hace falta.
+   *
+   * RN-58 no dice que un cuadro cerrado sea inmutable: dice que no admite modificaciones
+   * **sin autorización de la Dirección**. Estas pruebas fijan las dos mitades de esa
+   * frase, y la segunda importa tanto como la primera: si el departamento pudiera
+   * escribir sobre lo cerrado, la autorización dejaría de existir sin que nada fallara.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  describe('la Dirección y el cuadro cerrado', () => {
+    const DIRECCION = { usuarioId: 1, rol: RolDepartamental.DIRECTOR };
+
+    const cerrado = () =>
+      operativoGuardado({
+        id: 500,
+        cuadro: { id: 9, fecha: JORNADA, estado: EstadoCuadro.CERRADO },
+      } as Partial<OperativoCompleto>);
+
+    it('la Dirección crea el adicional sobre un cuadro ya cerrado', async () => {
+      const { servicio, crear, exigirEscritura } = armar({
+        existente: cerrado(),
+      });
+
+      const adicional = await servicio.registrarAdicional(
+        500,
+        ADICIONAL,
+        DIRECCION,
+      );
+
+      expect(adicional.origenId).toBe(500);
+      expect(crear).toHaveBeenCalled();
+      // Ni siquiera se pregunta: para la Dirección, RN-58 se satisface con que sea ella.
+      expect(exigirEscritura).not.toHaveBeenCalled();
+    });
+
+    /**
+     * LA OTRA MITAD DE RN-58, y es la que impide que la excepción se extienda sola. Si
+     * esto cayera, cualquier departamento podría sumar operativos a un cuadro cerrado y
+     * la matriz firmada dejaría de significar nada.
+     */
+    it('un departamento NO puede, sobre el mismo cuadro cerrado', async () => {
+      const cuadroCerrado = new ReglaNegocioError(
+        'CUADRO_CERRADO',
+        'El cuadro del 2026-08-05 fue cerrado por la Dirección y no admite modificaciones.',
+      );
+      const { servicio, crear, exigirEscritura } = armar({
+        existente: cerrado(),
+        escrituraBloqueada: cuadroCerrado,
+      });
+
+      await expect(
+        servicio.registrarAdicional(500, ADICIONAL, AUTOR),
+      ).rejects.toBe(cuadroCerrado);
+
+      expect(exigirEscritura).toHaveBeenCalled();
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    /** La Dirección responde por el cuadro entero, no por un formulario. */
+    it('la Dirección puede sobre un formulario que no es suyo', async () => {
+      const { servicio, crear } = armar({ existente: cerrado() });
+
+      await servicio.registrarAdicional(500, ADICIONAL, DIRECCION);
+
+      expect(crear).toHaveBeenCalled();
+    });
+
+    /**
+     * LA TRAZA ES LA AUTORIZACIÓN. Sin este asiento, escribir sobre un cuadro cerrado
+     * sería indistinguible de escribir sobre uno abierto, y RN-58 quedaría sin evidencia
+     * de haberse cumplido.
+     */
+    it('deja constancia de que se dispuso sobre un cuadro CERRADO', async () => {
+      const { servicio, registrar } = armar({ existente: cerrado() });
+
+      await servicio.registrarAdicional(500, ADICIONAL, DIRECCION);
+
+      const asiento = primeraTraza(registrar).cambios?.find(
+        (cambio) => cambio.campo === 'estado_cuadro',
+      );
+
+      expect(asiento?.valorNuevo).toContain('CERRADO');
+      expect(asiento?.valorNuevo).toContain('Dirección');
+    });
+
+    /** Con el cuadro abierto la traza no puede insinuar que hubo nada excepcional. */
+    it('sobre un cuadro abierto la traza no habla de excepción', async () => {
+      const { servicio, registrar } = armar({ existente: PADRE() });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      const asiento = primeraTraza(registrar).cambios?.find(
+        (cambio) => cambio.campo === 'estado_cuadro',
+      );
+
+      expect(asiento?.valorNuevo).toBe('APROBADO');
+    });
+
+    /** La excepción es de RN-58, no de todo: un adicional sigue sin engendrar adicionales. */
+    it('la Dirección tampoco puede encadenar adicionales', async () => {
+      const { servicio } = armar({
+        existente: operativoGuardado({
+          id: 501,
+          origenId: 500,
+          cuadro: { id: 9, fecha: JORNADA, estado: EstadoCuadro.CERRADO },
+        } as Partial<OperativoCompleto>),
+      });
+
+      const error = (await capturar(
+        servicio.registrarAdicional(501, ADICIONAL, DIRECCION),
+      )) as ReglaNegocioError;
+
+      expect(error.code).toBe('ADICIONAL_NO_ENCADENABLE');
+    });
+  });
+
+  describe('lo que la excepción NO alcanza', () => {
+    /**
+     * VENTANA Y CUADRO CERRADO SON COSAS DISTINTAS. La primera acota el horario de carga;
+     * el segundo dice si la jornada admite cambios. Reabrir el cuadro es potestad de la
+     * Dirección y deja su propia traza: es quien debe enterarse de que algo se sale de lo
+     * que ya aprobó.
+     */
+    it('sobre un cuadro cerrado se detiene, aunque la ventana no importe', async () => {
+      const cerrado = new ReglaNegocioError(
+        'CUADRO_CERRADO',
+        'El cuadro del 2026-08-05 fue cerrado por la Dirección y no admite modificaciones.',
+      );
+      const { servicio, crear } = armar({
+        existente: PADRE(),
+        escrituraBloqueada: cerrado,
+      });
+
+      await expect(
+        servicio.registrarAdicional(500, ADICIONAL, AUTOR),
+      ).rejects.toBe(cerrado);
+
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    /** La propiedad del formulario se comprueba igual: la excepción es solo horaria. */
+    it('un operativo de otro departamento no admite adicionales de este', async () => {
+      const { servicio, crear } = armar({ existente: PADRE() });
+
+      await expect(
+        servicio.registrarAdicional(500, ADICIONAL, {
+          usuarioId: 1,
+          rol: RolDepartamental.DMIP_OPERATIVOS,
+        }),
+      ).rejects.toBeInstanceOf(AutorizacionError);
+
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    /**
+     * UN ADICIONAL NO PUEDE TENER ADICIONALES. Encadenarlos convertiría una excepción
+     * acotada en una cadena sin fondo: lo que se dispone por urgencia se cuelga de lo
+     * planificado, no de otra urgencia.
+     */
+    it('no se encadena sobre otro adicional, y dice dónde colgarlo', async () => {
+      const { servicio, crear } = armar({
+        existente: operativoGuardado({ id: 501, origenId: 500 }),
+      });
+
+      const error = (await capturar(
+        servicio.registrarAdicional(501, ADICIONAL, AUTOR),
+      )) as ReglaNegocioError;
+
+      expect(error).toBeInstanceOf(ReglaNegocioError);
+      expect(error.code).toBe('ADICIONAL_NO_ENCADENABLE');
+      expect(error.message).toContain('operativo original de la jornada');
+      expect(crear).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * EL TRANSPORTE HEREDADO · 2026-08-21
+   *
+   * Un adicional se dispone cuando la ventana de la DAF —15H00 a 16H30— también ha
+   * cerrado. Sin heredar, nacería sin conductor ni vehículo y nadie podría asignárselos
+   * hasta el día siguiente: llegaría al operativo sin transporte.
+   *
+   * LO QUE SE PROTEGE AQUÍ SON LAS DOS MITADES:
+   *
+   *   · que se herede, porque si no la funcionalidad no sirve;
+   *   · que **se verifique**, porque el mismo conductor no puede estar en dos operativos
+   *     con horario cruzado (RN-28), y heredarlo a ciegas produciría un cuadro que afirma
+   *     algo físicamente imposible **sin dar ningún error**.
+   *
+   * Y que la traza diga de dónde salió: un operativo `ASIGNADO` sin que la DAF lo haya
+   * tocado contradice lo que RN-40 hace esperar a quien audite.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  describe('el transporte heredado del operativo original', () => {
+    const conTransporte = () =>
+      operativoGuardado({
+        id: 500,
+        conductorId: 77,
+        vehiculoId: 88,
+        estadoTransporte: 'ASIGNADO',
+      } as Partial<OperativoCompleto>);
+
+    it('hereda conductor y vehículo cuando el conductor puede', async () => {
+      const { servicio, crear, verificarConductor } = armar({
+        existente: conTransporte(),
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      // Se le preguntó a `talento-operativo`, que es quien sabe de descanso.
+      expect(verificarConductor).toHaveBeenCalled();
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transporte: { conductorId: 77, vehiculoId: 88 },
+        }),
+        CLIENTE,
+      );
+    });
+
+    /**
+     * LA VERIFICACIÓN NO SE SALTA. Si el adicional cruza el horario del padre, el mismo
+     * conductor no puede estar en los dos. Ésta es la prueba que impide que heredar se
+     * convierta en un atajo para escribir un imposible.
+     */
+    it('NO lo hereda si el conductor no puede, y el adicional nace PENDIENTE', async () => {
+      const { servicio, crear } = armar({
+        existente: conTransporte(),
+        veredictoDescanso: {
+          elegible: false,
+          motivo: 'El conductor ya conduce en otro operativo de 08H30 a 16H30.',
+        },
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({ transporte: null }),
+        CLIENTE,
+      );
+    });
+
+    /** Sin transporte en el original no hay nada que heredar, y no es un fallo. */
+    it('si el original no tiene transporte, el adicional nace sin él', async () => {
+      const { servicio, crear, verificarConductor } = armar({
+        existente: PADRE(),
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({ transporte: null }),
+        CLIENTE,
+      );
+      // Ni siquiera se pregunta: no hay conductor por el que preguntar.
+      expect(verificarConductor).not.toHaveBeenCalled();
+    });
+
+    /**
+     * RN-40 SIGUE EN PIE PARA EL REGISTRO ORDINARIO. Es la prueba que caería si alguien
+     * extendiera la herencia más allá del adicional: un operativo normal nace sin
+     * conductor ni vehículo, y solo la DAF los completa.
+     */
+    it('el registro ordinario sigue naciendo sin transporte', async () => {
+      const { servicio, crear } = armar();
+
+      await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({ transporte: null }),
+        CLIENTE,
+      );
+    });
+
+    it('la traza dice que el transporte se heredó, y de dónde', async () => {
+      const { servicio, registrar } = armar({ existente: conTransporte() });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      const asiento = primeraTraza(registrar).cambios?.find(
+        (cambio) => cambio.campo === 'transporte',
+      );
+
+      expect(asiento?.valorNuevo).toContain('heredado de');
+      expect(asiento?.valorNuevo).toContain('DAF');
+    });
+
+    it('y cuando no se hereda, dice el motivo del servidor', async () => {
+      const { servicio, registrar } = armar({
+        existente: conTransporte(),
+        veredictoDescanso: {
+          elegible: false,
+          motivo: 'El conductor ya conduce en otro operativo de 08H30 a 16H30.',
+        },
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      const asiento = primeraTraza(registrar).cambios?.find(
+        (cambio) => cambio.campo === 'transporte',
+      );
+
+      expect(asiento?.valorNuevo).toContain('ya conduce en otro operativo');
+    });
+  });
+
+  describe('la baja del operativo del que nació', () => {
+    /**
+     * Retirar el original dejaría al adicional colgando de una salida que ya no está en el
+     * cuadro, y el adicional describe algo que va a ocurrir hoy. Se rechaza indicando el
+     * orden correcto en lugar de resolverlo por nuestra cuenta.
+     */
+    it('no se retira mientras cuelgue un adicional vigente', async () => {
+      const { servicio, eliminar, desactivar } = armar({
+        existente: PADRE(),
+        adicionales: { activos: 1, total: 1 },
+      });
+
+      const error = (await capturar(
+        servicio.retirar(500, 1, AUTOR),
+      )) as ReglaNegocioError;
+
+      expect(error.code).toBe('OPERATIVO_CON_ADICIONALES');
+      expect(error.message).toContain('Retire primero el adicional');
+      expect(eliminar).not.toHaveBeenCalled();
+      expect(desactivar).not.toHaveBeenCalled();
+    });
+
+    /**
+     * PERO UN ADICIONAL YA RETIRADO NO LO BLOQUEA PARA SIEMPRE: baja lógica en vez de
+     * borrado físico. `fk_operativo_origen` es RESTRICT y esa fila sigue existiendo, así
+     * que el `DELETE` fallaría contra la base. Es el mismo criterio de las órdenes ya
+     * emitidas, y sin él el original quedaría imposible de retirar.
+     */
+    it('con un adicional ya retirado, la baja es lógica y no física', async () => {
+      const { servicio, eliminar, desactivar } = armar({
+        existente: PADRE(),
+        adicionales: { activos: 0, total: 1 },
+      });
+
+      const resultado = await servicio.retirar(500, 1, AUTOR);
+
+      expect(resultado.eliminado).toBe(false);
+      expect(eliminar).not.toHaveBeenCalled();
+      expect(desactivar).toHaveBeenCalled();
+    });
+
+    /** Sin adicionales y sin órdenes, la baja sigue siendo física. PV-10 intacto. */
+    it('sin adicionales, la baja física de PV-10 sigue funcionando igual', async () => {
+      const { servicio, eliminar } = armar({ existente: PADRE() });
+
+      const resultado = await servicio.retirar(500, 1, AUTOR);
+
+      expect(resultado.eliminado).toBe(true);
+      expect(eliminar).toHaveBeenCalled();
+    });
+  });
+});
+
 async function capturar(promesa: Promise<unknown>): Promise<unknown> {
   return promesa.catch((error: unknown) => error);
+}
+
+/**
+ * La primera traza que el servicio pidió escribir, ya tipada.
+ *
+ * `mock.calls` es una matriz de `any`, y leerla en cada prueba obligaba a repetir la
+ * aserción de tipo cuatro veces —y a que el linter marcara las cuatro—. Aquí se hace una
+ * sola vez, y de paso el nombre dice lo que se está mirando.
+ */
+function primeraTraza(registrar: jest.Mock): {
+  accion?: string;
+  cambios?: { campo: string; valorNuevo: string }[];
+} {
+  const llamadas = registrar.mock.calls as unknown as [
+    { accion?: string; cambios?: { campo: string; valorNuevo: string }[] },
+  ][];
+
+  return llamadas[0][0];
 }

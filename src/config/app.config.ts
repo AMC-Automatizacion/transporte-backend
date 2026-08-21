@@ -65,6 +65,13 @@ export interface SesionConfig {
   /** Endpoint de canje de Auth central: `GET …/auth/exchange?code=`. */
   urlCanjeAuth: string;
   /**
+   * Base de la API de Auth central, de la que cuelga `/users`. 2026-08-21.
+   *
+   * Alimenta el directorio de personal de P-07. **Vacía significa sin directorio**, no
+   * error: la pantalla lo dice y el maestro se sigue administrando como siempre.
+   */
+  urlApiAuth: string;
+  /**
    * Clave con la que Auth central firma sus tokens, HS256.
    *
    * Es un SECRETO COMPARTIDO: quien la tiene puede firmar tokens válidos para todos
@@ -145,6 +152,15 @@ export const appConfig: AppConfig = {
   zonaHoraria: process.env.TZ ?? 'America/Guayaquil',
   sesion: {
     urlCanjeAuth: process.env.AUTH_EXCHANGE_URL ?? '',
+    /**
+     * Base de la API de Auth central, de la que cuelga `/users`. 2026-08-21.
+     *
+     * VARIABLE APARTE Y NO DERIVADA DE `AUTH_EXCHANGE_URL`, aunque hoy sean el mismo
+     * servidor: aquélla apunta a un endpoint concreto —`…/auth/exchange`— y recortarle el
+     * camino para adivinar la base sería una suposición que se rompe el día que Auth
+     * mueva una de las dos. Vacía significa **sin directorio**, y la pantalla lo dice.
+     */
+    urlApiAuth: (process.env.AUTH_API_URL ?? '').replace(/\/$/, ''),
     secretoAuth: process.env.AUTH_JWT_SECRET ?? '',
     subsistemaIdAuth: aNumero(process.env.AUTH_SUBSYSTEM_ID, 0),
     secretoPropio: process.env.SESSION_JWT_SECRET ?? '',

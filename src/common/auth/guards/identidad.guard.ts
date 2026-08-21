@@ -76,6 +76,9 @@ export class IdentidadGuard implements CanActivate {
     peticion.user = usuario;
     // Deja la identidad disponible para el registro y la auditoría sin que cada
     // servicio tenga que arrastrarla. Ver common/contexto/contexto-peticion.ts.
+    // Se registra el rol de partida. Si una guarda posterior lo estrecha, la traza de
+    // esta petición ya salió: es aceptable porque el contexto sirve para correlacionar,
+    // y lo que se AUDITA se toma de `request.user`, que sí queda estrechado.
     registrarIdentidad(usuario.usuarioId, usuario.rol);
 
     return true;
@@ -108,10 +111,15 @@ export class IdentidadGuard implements CanActivate {
       return {
         id: String(sesion.usuarioId),
         usuarioId: sesion.usuarioId,
-        rol: sesion.rol,
+        // Rol de PARTIDA. Las guardas siguientes lo estrechan al que autoriza esta
+        // peticion concreta. Ver la interfaz UsuarioAutenticado.
+        rol: sesion.roles[0],
         nombre: sesion.nombre,
-        roles: [sesion.rol],
+        roles: sesion.roles,
         usuarioAuth: sesion.usuarioAuth,
+        // Viaja hasta aquí para que P-07 pueda consultarle el directorio a Auth. No lo
+        // mira ninguna guarda: ver `UsuarioAutenticado`.
+        tokenAuth: sesion.tokenAuth,
       };
     } catch (error) {
       if (error instanceof TokenInvalidoError) {

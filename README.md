@@ -36,7 +36,7 @@ servicios de aplicación nunca lo inyectan.
 | Variable | Ejemplo | Nota |
 |---|---|---|
 | `PORT` | `3003` | |
-| `DATABASE_URL` | `postgresql://postgres:***@transportedb:5432/transportedb?schema=public` | |
+| `DATABASE_URL` | `postgresql://…/transportedb?schema=public&connection_limit=10&pool_timeout=20` | **`connection_limit` es obligatorio**: sin él Prisma abre 57 conexiones por instancia contra un tope de 100 |
 | `CORS_ORIGINS` | `http://localhost:5180` | Lista blanca |
 | `TZ` | `America/Guayaquil` | **Crítico**: las ventanas de carga dependen de ella |
 | `AUTH_EXCHANGE_URL` | `http://172.20.136.127:10004/auth/exchange` | Canje con Auth central |

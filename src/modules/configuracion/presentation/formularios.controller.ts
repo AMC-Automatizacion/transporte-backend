@@ -56,7 +56,7 @@ export class FormulariosController {
   async permitidos(
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<FormularioResponseDto[]> {
-    const permitidos = await this.formularios.obtenerPermitidos(usuario.rol);
+    const permitidos = await this.formularios.obtenerPermitidos(usuario.roles);
     return permitidos.map(aFormularioResponse);
   }
 

@@ -214,7 +214,7 @@ describe('Órdenes de servicio · integración', () => {
           id: 1,
           correo: `${PREFIJO.toLowerCase()}.benavides@amc.gob.ec`,
           nombre: 'BENAVIDES FERNANDO',
-          rol: RolDepartamental.DMIP_OPERATIVOS,
+          roles: { create: [{ rol: RolDepartamental.DMIP_OPERATIVOS }] },
           funcionarioId: benavides,
         },
       })
@@ -225,7 +225,7 @@ describe('Órdenes de servicio · integración', () => {
           id: 2,
           correo: `${PREFIJO.toLowerCase()}.segovia@amc.gob.ec`,
           nombre: 'SEGOVIA MARIA',
-          rol: RolDepartamental.DMIP_INSPECCIONES,
+          roles: { create: [{ rol: RolDepartamental.DMIP_INSPECCIONES }] },
           funcionarioId: segovia,
         },
       })

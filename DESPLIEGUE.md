@@ -17,7 +17,8 @@ Y completar en `.env`:
 
 | Variable | Qué poner |
 |---|---|
-| `DB_PASSWORD` | La contraseña de `postgres`. **Sin ella `docker compose up` se detiene.** |
+| `DB_PASSWORD` | La contraseña de `postgres`. **Sin ella `docker compose up` se detiene.** La usan el contenedor de la base y **las migraciones**, no la aplicación |
+| `APP_DB_PASSWORD` | La contraseña de `transporte_app`, el rol con que corre la aplicación. **Distinta de la anterior** |
 | `TZ` | `America/Guayaquil`. **Crítico**: de esto dependen las ventanas de carga |
 | `CORS_ORIGINS` | Los orígenes reales del frontend, separados por coma |
 
@@ -32,6 +33,88 @@ responde 401 y el registro dice por qué.
 | `SESSION_JWT_SECRET` | **Secreto, y distinto del anterior.** Con el que este módulo firma su propia cookie |
 | `JWT_AUDIENCE` | `TRANSPORTE` · el mismo valor que `AUTH_MODULE_CODE` en el frontend |
 | `AUTH_COOKIE_SECURE` | `false` sobre HTTP. **`true` en producción con HTTPS**, o el navegador descarta la cookie |
+
+### La aplicación NO corre como superusuario
+
+Son **dos roles distintos**, y la separación es el motivo de que existan dos claves.
+
+| Rol | Quién lo usa | Qué puede |
+|---|---|---|
+| `transporte_app` | La aplicación en ejecución | `SELECT`, `INSERT`, `UPDATE`, `DELETE` sobre las tablas, y usar las secuencias. **Nada más** |
+| `postgres` | El contenedor de la base y **las migraciones** | Todo |
+
+`transporte_app` **no puede** crear ni alterar tablas, ni leer `_prisma_migrations`, ni crear
+roles. Si una inyección SQL prospera, ése es el límite del daño. Antes la aplicación se conectaba
+como `postgres` —superusuario, con `BYPASSRLS`— y el límite era el servidor entero.
+
+**Prisma separa las dos por su cuenta:** el cliente en ejecución usa `url` y las migraciones usan
+`directUrl`, ambas declaradas en `schema.prisma`. No hay que acordarse de cambiar nada al migrar.
+
+```
+DATABASE_URL         → transporte_app   · el cliente, en ejecución
+DIRECT_DATABASE_URL  → postgres         · migrate deploy, migrate dev, introspección
+```
+
+#### Dar de alta a una persona
+
+**El alta se hace desde la aplicación**, en **Administración → Cuentas del cuadro**
+(`/administracion/usuarios`). La pantalla resuelve la ficha de personal **por cédula**, avisa si el
+rol elegido no tiene camino desde Auth, y señala las cuentas que no pueden entrar por faltarles el
+usuario de Auth.
+
+Se conserva el SQL de abajo para el **primer administrador**, que es el problema del huevo y la
+gallina: sin una cuenta con rol `ADMINISTRADOR` nadie puede abrir esa pantalla.
+
+```sql
+INSERT INTO t_usuario (usua_correo, usua_nombre, usua_rol, usua_identificador_ad, func_id, usua_activo)
+VALUES ('nombre.apellido@quito.gob.ec', 'Apellidos Nombres', 'DMIP_OPERATIVOS', 'nusuario',
+        (SELECT func_id FROM t_funcionario WHERE func_cedula = '0000000000'), true);
+```
+
+Tres cosas que hay que acertar:
+
+- **`usua_identificador_ad`** es el usuario de Auth y es la llave del canje. Si no coincide, esa
+  persona no entra.
+- **`usua_rol`** decide qué formularios ve. La correspondencia con los roles de Auth —53 a 58— es
+  la de la tabla de abajo.
+- **`func_id`** enlaza con la ficha de personal. Sin él, P-06 «Mis órdenes» responde que no tiene
+  ficha asociada. La subconsulta por cédula lo resuelve; si la persona no sale a operativos
+  —Dirección, administración— déjelo nulo.
+
+| Rol en Auth | `usua_rol` |
+|---|---|
+| 53 · Transporte - Operativos | `DMIP_OPERATIVOS` |
+| 54 · Transporte - DMIP Inspeccion | `DMIP_INSPECCIONES` |
+| 55 · Transporte - DMIT Instructor | `DMIT_INSTRUCTOR` |
+| 56 · Transporte - DAF | `DAF` |
+| 57 · Transporte - Director | `DIRECTOR` |
+| 58 · Transporte - Administrador | `ADMINISTRADOR` |
+| *(no existe todavía)* | `FUNCIONARIO` |
+
+> **Sigue sin haber pantalla de administración de usuarios.** Es el coste conocido de esta decisión,
+> y está registrado como limitación.
+
+#### Al crear la base por primera vez
+
+El rol no existe hasta que se crea. El guion está en `prisma/roles/crear-rol-aplicacion.sql` y hay
+que ejecutarlo **una vez por base**, incluida `transportedb_pruebas`, después de la primera
+migración.
+
+> **Lo que se olvida siempre, y falla en ejecución y no al migrar:** los `GRANT` solo alcanzan a lo
+> que ya existe. Por eso el guion incluye `ALTER DEFAULT PRIVILEGES`: sin eso, **la próxima
+> migración que cree una tabla la dejaría inaccesible** para la aplicación, con un
+> `permission denied` en producción y ninguna pista al desplegar.
+
+#### Dos valores que ya vienen puestos y conviene no quitar
+
+| Dónde | Valor | Qué evita |
+|---|---|---|
+| `DATABASE_URL` | `connection_limit=10` | Sin él Prisma abre **57 conexiones por instancia** —`num_cpus × 2 + 1`, y son 28 núcleos— contra un `max_connections` de 100. **Dos réplicas agotan el servidor** |
+| `command:` de la base | `idle_in_transaction_session_timeout=60000` | Que una transacción abandonada retenga bloqueos e **impida que autovacuum limpie**, indefinidamente |
+| `command:` de la base | `lock_timeout=10000` | Que una consulta espere para siempre por un bloqueo |
+
+Si aumenta el número de réplicas, **baje `connection_limit`**: el presupuesto total es
+`max_connections`, repartido entre todas las instancias.
 
 > **Los dos secretos son distintos a propósito.** `AUTH_JWT_SECRET` sirve para *verificar* lo que
 > Auth firmó, y vale para **todos** los módulos del ecosistema; `SESSION_JWT_SECRET` es solo de
@@ -116,7 +199,8 @@ docker compose run --rm transporte-app npx prisma migrate status
 Desde la máquina de desarrollo, con `DATABASE_URL` apuntando al puerto publicado (5434):
 
 ```bash
-npx prisma db seed
+# Ya NO hace falta sembrar: los catálogos institucionales —los nueve formularios, zonales,
+# tipos de control, instituciones, ventanas y parámetros— entran con `migrate deploy`.
 ```
 
 La semilla termina ejecutando **`ANALYZE`**. No es opcional: el planificador de PostgreSQL decide
@@ -145,7 +229,9 @@ docker exec transportedb psql -U postgres -c "CREATE DATABASE transportedb_prueb
 # Migraciones y catálogos base sobre ella. La semilla detecta el nombre y NO siembra
 # los nueve formularios, a propósito.
 DATABASE_URL="postgresql://postgres:CLAVE@localhost:5434/transportedb_pruebas?schema=public" npx prisma migrate deploy
-DATABASE_URL="postgresql://postgres:CLAVE@localhost:5434/transportedb_pruebas?schema=public" npx prisma db seed
+# Tampoco aquí. La migración detecta que es la base de pruebas y omite a propósito los
+# nueve formularios: `ck_formulario_numero` solo admite del 1 al 9 y las suites necesitan
+# esos casilleros libres.
 ```
 
 Tras cada migración nueva hay que repetir el `migrate deploy` sobre esa base.

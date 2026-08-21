@@ -984,6 +984,10 @@ describe('Operativos · integración', () => {
               observaciones: null,
               zonalIds: [zonalA],
               institucionIds: [institucion],
+              origenId: null,
+              // Un operativo nace sin transporte: los dos campos son de la DAF (RN-40).
+              // Solo un adicional los recibe al nacer, heredados de su origen.
+              transporte: null,
               rol: RolDepartamental.DMIP_INSPECCIONES,
               usuarioId: 2,
             },

@@ -33,18 +33,73 @@ import { appConfig } from '../../config/app.config';
 /** Algoritmo de firma. Auth central firma en HS256; comprobado contra el servidor real. */
 const ALGORITMO = 'HS256';
 
+/**
+ * Cuántos segundos debe durar la sesión, sin pasarse del token de Auth.
+ *
+ * DEVUELVE AL MENOS UN SEGUNDO. Si el token de Auth ya venció o vence ahora mismo, un
+ * `expiresIn` de cero o negativo produciría una cookie inválida desde el instante en que
+ * se emite, y esa persona vería un 401 sin entender por qué acaba de entrar. Un segundo
+ * la deja pasar y la obliga a renovar, que es lo que debe ocurrir.
+ */
+function vigenciaEfectiva(vencimientoAuth: number | null): number {
+  const propia = appConfig.sesion.vigenciaSegundos;
+  if (vencimientoAuth === null) return propia;
+
+  const restanteEnAuth = vencimientoAuth - Math.floor(Date.now() / 1000);
+  return Math.max(1, Math.min(propia, restanteEnAuth));
+}
+
 /** Registro propio: estas funciones no son un proveedor y no reciben el del módulo. */
 const registro = new Logger('TokenSesion');
 
 /** Contenido del token que emite este módulo y viaja en la cookie de sesión. */
 export interface ContenidoSesion {
   usuarioId: number;
-  rol: RolDepartamental;
+  /**
+   * Roles del Cuadro de Colores que tiene esta persona.
+   *
+   * ERA UNO SOLO -`rol`- hasta el 2026-08-19. Auth admite asignar varios roles de
+   * Transporte a la misma persona, y el negocio decidio que valen TODOS a la vez: se ve
+   * la union de los formularios de cada uno.
+   *
+   * CONSECUENCIA AL DESPLEGAR: las cookies emitidas antes de este cambio no traen
+   * `roles` y se rechazan al verificarse. Es correcto -esa sesion no puede saber que
+   * roles tiene- y se traduce en que quien la tuviera abierta vuelve al portal una vez.
+   */
+  roles: RolDepartamental[];
   nombre: string;
   /** Enlace con la ficha de personal. Nulo en los perfiles que no salen a operativos. */
   funcionarioId: number | null;
   /** Usuario de Auth central que originó la sesión. Solo para la traza. */
   usuarioAuth: string;
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * EL TOKEN DE AUTH, GUARDADO. Cambio del 2026-08-21, y es un cambio de POSTURA.
+   *
+   * Hasta hoy este token se descartaba en el propio canje, deliberadamente: la sesión de
+   * este módulo no necesitaba a Auth para nada más. Ahora sí — P-07 consulta
+   * `GET /users` de Auth para pintar el directorio de personal, y **Auth no tiene token
+   * de servicio ni API key**: la única credencial que existe es la sesión de una persona.
+   *
+   * QUÉ SIGNIFICA ESTO, SIN ADORNARLO. Quien obtenga esta cookie obtiene también una
+   * credencial de Auth central, no solo de este módulo. Se acepta porque:
+   *
+   *   · la cookie es `HttpOnly`: el JavaScript de la aplicación no la lee;
+   *   · la CSP declara `connect-src 'self'`, así que aunque alguien lograra ejecutar
+   *     código, no podría enviarla a otro origen;
+   *   · la sesión **ya estaba acotada al vencimiento de Auth** (`vigenciaEfectiva`), de
+   *     modo que este token nunca sobrevive a la sesión que lo originó.
+   *
+   * NO ESTÁ CIFRADO, SOLO FIRMADO. Un JWT es legible por quien lo tenga en la mano. Si
+   * algún día hace falta más que esto, la respuesta no es cifrar la cookie: es pedirle a
+   * Auth central una credencial de servicio, que es lo que corresponde a una consulta
+   * máquina a máquina.
+   *
+   * Nulo en las sesiones emitidas antes de este cambio, y en cualquiera donde el canje no
+   * lo entregue. Quien lo consuma debe tratarlo como ausente, no como error.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  tokenAuth: string | null;
 }
 
 /**
@@ -56,6 +111,15 @@ export interface ContenidoSesion {
  */
 export interface ContenidoAuth {
   userId: number;
+  /**
+   * Vencimiento del token de Auth, en segundos desde la época.
+   *
+   * SE EXPONE PARA PODER ACOTAR NUESTRA SESIÓN A ÉL. Es la única reclamación de este
+   * token que el Auth desplegado SÍ envía siempre —junto a `userId` e `iat`—, a
+   * diferencia de `tokenType`, `subsystemId` y `roleIds`, que el repositorio declara y
+   * el despliegue no manda. Comprobado contra el servidor el 2026-08-20.
+   */
+  exp: number | null;
   tokenType: string;
   sessionId: string;
   subsystemId: number;
@@ -87,7 +151,29 @@ function exigirClave(clave: string, nombreVariable: string): string {
 }
 
 /** Firma el token de sesión de este módulo. */
-export function firmarSesion(contenido: ContenidoSesion): string {
+/**
+ * Firma la sesión de este módulo.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA SESIÓN NO DURA MÁS QUE EL TOKEN DE AUTH, y eso es lo que hace `vencimientoAuth`.
+ *
+ * Sin ese tope, nuestra cookie duraba sus ocho horas pasara lo que pasara: si Auth
+ * emitía un token de diez minutos —porque así lo decidiera esa política, o porque la
+ * sesión del portal estuviera a punto de caducar—, este módulo seguía admitiendo a esa
+ * persona durante casi ocho horas más. **La sesión sobrevivía a la credencial que la
+ * originó.**
+ *
+ * Idea tomada del módulo de Instrucción, que integró Auth central con el mismo patrón y
+ * ya lo acotaba. Ver instruccion-backend/src/modules/auth-central/application.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * @param vencimientoAuth Vencimiento del token de Auth, en segundos desde la época.
+ *                        Nulo cuando Auth no lo declara: entonces rige solo el nuestro.
+ */
+export function firmarSesion(
+  contenido: ContenidoSesion,
+  vencimientoAuth: number | null = null,
+): string {
   const clave = exigirClave(
     appConfig.sesion.secretoPropio,
     'SESSION_JWT_SECRET',
@@ -95,7 +181,7 @@ export function firmarSesion(contenido: ContenidoSesion): string {
 
   return jwt.sign({ ...contenido }, clave, {
     algorithm: ALGORITMO,
-    expiresIn: appConfig.sesion.vigenciaSegundos,
+    expiresIn: vigenciaEfectiva(vencimientoAuth),
     issuer: appConfig.sesion.emisor,
     audience: appConfig.sesion.destinatario,
   });
@@ -122,20 +208,32 @@ export function verificarSesion(token: string): ContenidoSesion {
   });
 
   const usuarioId = numero(contenido.usuarioId);
-  const rol = texto(contenido.rol);
   const nombre = texto(contenido.nombre);
   const usuarioAuth = texto(contenido.usuarioAuth);
 
-  if (usuarioId === undefined || rol === undefined || nombre === undefined) {
+  // Se exige que sea un arreglo NO VACIO. Una sesion sin ningun rol no podria hacer nada,
+  // y admitirla dejaria a esa persona dentro de la aplicacion sin entender por que todo
+  // le responde 403. Se rechaza en el ingreso, que es donde el mensaje sirve.
+  const roles = Array.isArray(contenido.roles)
+    ? contenido.roles.filter(
+        (r): r is string => typeof r === 'string' && r !== '',
+      )
+    : [];
+
+  if (usuarioId === undefined || nombre === undefined || roles.length === 0) {
     throw new TokenInvalidoError('El token de sesión no trae la identidad.');
   }
 
   return {
     usuarioId,
-    rol: rol as RolDepartamental,
+    roles: roles as RolDepartamental[],
     nombre,
     funcionarioId: numero(contenido.funcionarioId) ?? null,
     usuarioAuth: usuarioAuth ?? '',
+    // NO se exige: las cookies emitidas antes del 2026-08-21 no lo traen, y rechazarlas
+    // devolvería al portal a todo el mundo por una funcionalidad que casi nadie usa. Su
+    // ausencia la resuelve quien lo consume, con un mensaje que se entiende.
+    tokenAuth: texto(contenido.tokenAuth) ?? null,
   };
 }
 
@@ -207,6 +305,7 @@ export function verificarTokenDeAuth(token: string): ContenidoAuth {
 
   return {
     userId,
+    exp: numero(contenido.exp) ?? null,
     tokenType: tipo ?? '',
     sessionId: texto(contenido.sessionId) ?? '',
     subsystemId: subsystemId ?? 0,

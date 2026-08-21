@@ -18,12 +18,41 @@
 
 import { Module } from '@nestjs/common';
 
+import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
+import { DirectorioAuthService } from './application/directorio-auth.service';
 import { SesionService } from './application/sesion.service';
+import { UsuariosAdminService } from './application/usuarios-admin.service';
+import { AuthUsuariosClient } from './infrastructure/auth-usuarios.client';
 import { UsuarioSesionRepository } from './infrastructure/usuario-sesion.repository';
+import { UsuariosAdminRepository } from './infrastructure/usuarios-admin.repository';
+import { AdministracionUsuariosController } from './presentation/administracion-usuarios.controller';
+import { DirectorioController } from './presentation/directorio.controller';
 import { SesionController } from './presentation/sesion.controller';
 
 @Module({
-  controllers: [SesionController],
-  providers: [SesionService, UsuarioSesionRepository],
+  /**
+   * SE IMPORTA `TalentoOperativoModule` desde el 2026-08-21, y es la primera dependencia
+   * de este submódulo hacia uno de negocio.
+   *
+   * El directorio cruza lo que Auth sabe con las fichas de personal, y las fichas son de
+   * allí. Preguntárselo a `FuncionariosService` —un servicio publicado— es lo que evita
+   * que este submódulo lea `t_funcionario` por su cuenta, que es la regla 3 del stack.
+   *
+   * No hay ciclo: `talento-operativo` no conoce a `identidad`.
+   */
+  imports: [TalentoOperativoModule],
+  controllers: [
+    SesionController,
+    AdministracionUsuariosController,
+    DirectorioController,
+  ],
+  providers: [
+    SesionService,
+    UsuarioSesionRepository,
+    UsuariosAdminService,
+    UsuariosAdminRepository,
+    DirectorioAuthService,
+    AuthUsuariosClient,
+  ],
 })
 export class IdentidadModule {}

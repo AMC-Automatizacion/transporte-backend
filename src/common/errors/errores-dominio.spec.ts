@@ -69,11 +69,25 @@ describe('Jerarquía de errores', () => {
     });
   });
 
-  it('declara los quince códigos de la guía §11.3, más el que agregó M-15', () => {
+  it('declara los quince códigos de la guía §11.3, más los cuatro que se agregaron después', () => {
     // La guía §11.3 enumera quince. `AREA_NO_ADMITIDA` es el decimosexto: el plan exige
     // responder 409 cuando la persona es de un área que el formulario no admite, y
     // ninguno de los quince describe ese rechazo. Ver M15_ASIGNACION_PERSONAL.md §4.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(16);
+    //
+    // El diecisiete y el dieciocho llegaron con el adicional del día, el 2026-08-20, y van
+    // separados aunque nazcan del mismo vínculo: la pantalla reacciona distinto a cada uno.
+    //
+    // El diecinueve, `AUTH_NO_DISPONIBLE`, es del 2026-08-21 y **no habla del negocio sino
+    // de una dependencia**. Existe porque sin él el fallo de Auth caía en el genérico y la
+    // pantalla mostraba «No se pudo completar la operación» en lugar del motivo redactado.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(19);
     expect(CODIGOS_ERROR.AREA_NO_ADMITIDA).toBe('AREA_NO_ADMITIDA');
+    expect(CODIGOS_ERROR.ADICIONAL_NO_ENCADENABLE).toBe(
+      'ADICIONAL_NO_ENCADENABLE',
+    );
+    expect(CODIGOS_ERROR.OPERATIVO_CON_ADICIONALES).toBe(
+      'OPERATIVO_CON_ADICIONALES',
+    );
+    expect(CODIGOS_ERROR.AUTH_NO_DISPONIBLE).toBe('AUTH_NO_DISPONIBLE');
   });
 });

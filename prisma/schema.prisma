@@ -15,9 +15,9 @@
 // ATENCION: las restricciones CHECK y los indices parciales NO se expresan aqui porque
 // Prisma no los soporta. Viven en las migraciones 0002 y 0003.
 //
-// Cuatro indices que el diseno declara como parciales -idx_operativo_conductor,
-// idx_disponibilidad_func, idx_disponibilidad_cond e idx_funcionario_area- se retiraron
-// deliberadamente de este archivo. Si se declaran aqui, Prisma no reconoce su predicado,
+// Cinco indices que el diseno declara como parciales -idx_operativo_conductor,
+// idx_operativo_vehiculo, idx_disponibilidad_func, idx_disponibilidad_cond e
+// idx_funcionario_area- se retiraron deliberadamente de este archivo. Si se declaran aqui, Prisma no reconoce su predicado,
 // los reporta como "indice eliminado" y la siguiente migracion los recrearia COMPLETOS,
 // destruyendo el predicado en silencio. Al no declararlos, Prisma los ignora y persisten.
 // Comprobar con: npm run prisma:verificar. Ver prisma/README.md.
@@ -28,7 +28,14 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // Lo usa el CLIENTE en ejecucion: el rol `transporte_app`, que solo lee y escribe
+  // datos. No puede crear ni alterar tablas, ni leer el historial de migraciones, ni
+  // crear roles. Si una inyeccion SQL prospera, ese es el limite del dano.
+  url       = env("DATABASE_URL")
+  // Lo usan las MIGRACIONES, que si necesitan DDL: el rol `postgres`. Van por aqui y no
+  // por `url` porque son un paso explicito del despliegue, ejecutado por un operador y
+  // separado del arranque de la aplicacion. Ver DESPLIEGUE.md.
+  directUrl = env("DIRECT_DATABASE_URL")
 }
 
 // ─────────────────────────── Enumerados ───────────────────────────
@@ -203,6 +210,9 @@ model FormularioPrefijo {
   prefijo          String        @map("fpre_prefijo") @db.VarChar(12)
   areaAplica       AreaPersonal? @map("fpre_area_aplica")
   esPredeterminado Boolean       @default(false) @map("fpre_es_predeterminado")
+  /// El prefijo nombra a los ADICIONALES del formulario, no a los operativos ordinarios.
+  /// El PMO usa OCPMO para lo planificado y OCAPMO para lo que se dispone por urgencia.
+  esAdicional      Boolean       @default(false) @map("fpre_es_adicional")
 
   formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_prefijo_formulario")
 
@@ -448,8 +458,10 @@ model HistorialJornada {
 
   funcionario Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Cascade, map: "fk_historial_funcionario")
 
+  // El indice unico ES el indice de acceso: sirve tanto "funcionarioId = X" como
+  // "... ORDER BY fecha DESC", porque un btree se recorre en los dos sentidos. Aqui
+  // habia ademas un @@index sobre las MISMAS columnas; se retiro el 2026-08-19.
   @@unique([funcionarioId, fecha], map: "uq_historial_func_fecha")
-  @@index([funcionarioId, fecha(sort: Desc)], map: "idx_historial_func_fecha")
   @@map("t_historial_jornada")
 }
 
@@ -482,8 +494,12 @@ model Operativo {
   formularioId  Int    @map("form_id")
   /// RN-09: codigo generado, nunca digitado.
   identificador String @map("oper_identificador") @db.VarChar(50)
-  /// RN-12: reinicia cada dia, por formulario.
+  /// RN-12: reinicia cada dia, por formulario. Los adicionales llevan SERIE PROPIA.
   secuencial    Int    @map("oper_secuencial")
+  /// Operativo del que nace este adicional. Nulo en un operativo ordinario.
+  /// Un adicional se dispone por urgencia el mismo dia de la ejecucion, sobre un
+  /// operativo del formulario PMO ya registrado. Ver la migracion del 2026-08-20.
+  origenId      Int?   @map("oper_origen_id")
 
   /// RN-07: formato HH:MM, solo :00 o :30.
   horaInicio      String  @map("oper_hora_inicio") @db.VarChar(5)
@@ -535,6 +551,11 @@ model Operativo {
   conductor      Conductor?      @relation(fields: [conductorId], references: [id], onDelete: Restrict, map: "fk_operativo_conductor")
   vehiculo       Vehiculo?       @relation(fields: [vehiculoId], references: [id], onDelete: Restrict, map: "fk_operativo_vehiculo")
 
+  /// RESTRICT y no CASCADE: PV-10 admite borrar fisicamente un operativo sin ordenes,
+  /// y arrastrar al adicional borraria la unica evidencia de una salida extraordinaria.
+  origen      Operativo?  @relation("AdicionalDeOperativo", fields: [origenId], references: [id], onDelete: Restrict, map: "fk_operativo_origen")
+  adicionales Operativo[] @relation("AdicionalDeOperativo")
+
   zonales       OperativoZonal[]
   personal      AsignacionPersonal[]
   instituciones OperativoInstitucion[]
@@ -543,8 +564,24 @@ model Operativo {
   auditoria     Auditoria[]
 
   @@unique([cuadroId, identificador], map: "uq_operativo_cuad_ident")
-  @@unique([cuadroId, formularioId, secuencial], map: "uq_operativo_cuad_form_sec")
-  @@index([cuadroId, formularioId, secuencial], map: "idx_operativo_cuad_form")
+  // Tenia al lado un @@index sobre estas MISMAS tres columnas en el mismo orden. La
+  // restriccion unica ya crea su indice, asi que el gemelo no aceleraba ninguna
+  // consulta y encarecia cada escritura de la tabla que mas se escribe. Retirado el
+  // 2026-08-19.
+  // uq_operativo_cuad_form_sec NO SE DECLARA AQUI desde el 2026-08-20. Dejo de ser un
+  // unico entero para partirse en DOS PARCIALES -uno para los operativos ordinarios y
+  // otro para los adicionales, que enumeran aparte-, y Prisma no expresa predicados de
+  // indice: declararlo haria que la siguiente migracion lo recreara completo y sin
+  // predicado, prohibiendo en silencio que el adicional 001 coexista con el ordinario
+  // 001. Es el mismo criterio, y el mismo motivo comprobado, que aparta del esquema a
+  // idx_operativo_conductor y a los otros cuatro. Ver prisma/README.md.
+  // Los dos indices los vigila `npm run prisma:verificar`.
+  //
+  // idx_operativo_origen tampoco se declara, por lo mismo: tambien es parcial.
+  //
+  // Clave foranea RESTRICT: sin este indice, desactivar un tipo de control obliga a
+  // recorrer t_operativo entera para comprobar que nadie lo referencia.
+  @@index([tipoControlId], map: "idx_operativo_tipo_control")
   @@index([cuadroId, estadoTransporte], map: "idx_operativo_transporte")
   @@index([creadoPorRol, cuadroId], map: "idx_operativo_creador")
   @@index([puntoEncuentroId], map: "idx_operativo_punto")
@@ -592,6 +629,10 @@ model OperativoInstitucion {
   institucion Institucion @relation(fields: [institucionId], references: [id], onDelete: Restrict, map: "fk_oper_inst_institucion")
 
   @@id([operativoId, institucionId])
+  // institucionId es la SEGUNDA columna de la clave primaria, de modo que la regla de
+  // prefijo por la izquierda la deja sin indice util. La relacion es RESTRICT: sin esto,
+  // desactivar una institucion recorre la tabla entera.
+  @@index([institucionId], map: "idx_oper_inst_institucion")
   @@map("t_operativo_institucion")
 }
 
@@ -611,6 +652,9 @@ model SolicitudApoyo {
   operativo Operativo @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_solicitud_operativo")
 
   @@index([rolRequerido, estado], map: "idx_solicitud_requerido")
+  // No habia ningun indice sobre la clave foranea, asi que "las solicitudes de este
+  // operativo" era recorrido completo, y el borrado en cascada tambien.
+  @@index([operativoId], map: "idx_solicitud_operativo")
   @@map("t_solicitud_apoyo")
 }
 
@@ -684,11 +728,72 @@ model Auditoria {
 /// Provisional en su alcance: mantiene la identidad mientras el microservicio de
 /// Active Directory no este disponible. La columna de correspondencia ya existe
 /// para que la integracion no requiera migracion.
+/// Correspondencia entre los roles de Auth central y los de este modulo.
+///
+/// POR QUE EXISTE. Auth nombra sus roles "Transporte - Operativos"; este modulo los
+/// llama DMIP_OPERATIVOS. Hasta hoy la equivalencia vivia como comentario en un JSON de
+/// semilla, y quien daba de alta a alguien la copiaba a ojo: equivocarse hacia DIRECTOR
+/// significa ver la matriz consolidada entera. Ahora es dato, y se puede comprobar.
+///
+/// LA LLAVE ES EL NUMERO, NO EL NOMBRE. Un nombre para mostrar se edita desde una
+/// pantalla de administracion de Auth; el dia que alguien escriba "Transporte -
+/// Direccion" el modulo dejaria de reconocer al Director sin que nada lo avise.
+/// `idAuth` es estable.
+///
+/// LO QUE ESTA TABLA NO PUEDE HACER. Registrar un rol de Auth que corresponda a un rol
+/// que YA existe aqui es un alta y no necesita migracion. Pero un actor genuinamente
+/// nuevo -un "Auditor" que solo lee- SI la necesita: hay que definir que formularios
+/// posee, si tiene ventana de carga y que le permiten las cuatro guardas. Si bastara una
+/// fila, se crearian roles cuyo comportamiento no esta definido en ninguna parte.
+/// Rol que tiene un usuario. Tabla de union: una fila por rol y persona.
+///
+/// SIN IDENTIFICADOR PROPIO. La clave primaria es el par, que es lo que la hace unica por
+/// construccion: no puede asignarse dos veces el mismo rol a la misma persona.
+model UsuarioRol {
+  usuarioId Int              @map("usua_id")
+  rol       RolDepartamental @map("usro_rol")
+  /// Cuando se le concedio. Sirve para auditar quien tuvo que rol y desde cuando.
+  creadoEn  DateTime         @default(now()) @map("usro_creado_en") @db.Timestamptz(3)
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade, map: "fk_usuario_rol_usuario")
+
+  @@id([usuarioId, rol])
+  @@index([rol], map: "idx_usuario_rol_rol")
+  @@map("t_usuario_rol")
+}
+
+model RolAuth {
+  /// Identificador del rol en Auth central. Es la llave y no se genera aqui.
+  idAuth     Int              @id @map("rola_id_auth")
+  /// Nombre tal como lo muestra Auth. Solo para mostrar y auditar: NO se decide con el.
+  nombreAuth String           @map("rola_nombre_auth") @db.VarChar(120)
+  /// Rol de este modulo al que corresponde.
+  rol        RolDepartamental @map("rola_rol")
+  /// Subsistema de Auth. SIGOC es el 11.
+  subsistema Int              @default(11) @map("rola_subsistema")
+  activo     Boolean          @default(true) @map("rola_activo")
+  creadoEn   DateTime         @default(now()) @map("rola_creado_en") @db.Timestamptz(3)
+  actualizadoEn DateTime      @updatedAt @map("rola_actualizado_en") @db.Timestamptz(3)
+
+  @@index([rol], map: "idx_rol_auth_rol")
+  @@map("t_rol_auth")
+}
+
 model Usuario {
   id              Int              @id @default(autoincrement()) @map("usua_id")
   correo          String           @unique(map: "uq_usuario_correo") @map("usua_correo") @db.VarChar(160)
   nombre          String           @map("usua_nombre") @db.VarChar(160)
-  rol             RolDepartamental @map("usua_rol")
+  /// Roles del Cuadro de Colores que tiene esta persona.
+  ///
+  /// ERA UNA COLUMNA HASTA EL 2026-08-19. Auth central admite asignar VARIOS roles de
+  /// Transporte a la misma persona, y el modulo solo podia representar uno: quien tuviera
+  /// dos entraba con el que alguien hubiera escrito aqui, no con los suyos.
+  ///
+  /// SEMANTICA ACORDADA CON EL NEGOCIO: varios A LA VEZ, no uno por sesion. Quien tenga
+  /// DAF y DMIP Operativos ve la UNION de los formularios de ambos. No es lo que modela el
+  /// portal -que hace elegir uno- pero es lo unico construible mientras el canje no
+  /// transmita cual se eligio, que es el desajuste D-5 pendiente de Auth central.
+  roles           UsuarioRol[]
   /// Usuario con el que Auth central acredita a esta persona. Es la LLAVE del canje:
   /// `username` de Auth -> esta columna -> la fila decide el rol. Unica desde la etapa 3
   /// de la integracion: dos cuentas con el mismo identificador harian que el ingreso
@@ -703,6 +808,8 @@ model Usuario {
 
   funcionario Funcionario? @relation(fields: [funcionarioId], references: [id], onDelete: SetNull, map: "fk_usuario_funcionario")
 
-  @@index([rol, activo], map: "idx_usuario_rol")
+  // El indice sobre (rol, activo) se retiro con la columna: el rol vive ahora en
+  // t_usuario_rol, que tiene el suyo propio.
+  @@index([activo], map: "idx_usuario_activo")
   @@map("t_usuario")
 }

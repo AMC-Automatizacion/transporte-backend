@@ -27,6 +27,26 @@
  * solo prefijo, ese. Si hay varios y ninguno es predeterminado, **se detiene con un
  * mensaje que nombra el formulario**: elegir por orden alfabético produciría un código
  * institucional que no significa lo que aparenta. Ver PV-27.
+ *
+ * PV-27 SIGUE ABIERTO PARA LOS FORMULARIOS 5, 6, 7 Y 8, y conviene decirlo porque el
+ * cambio del 2026-08-20 podría hacer creer lo contrario: allí los dos prefijos designan
+ * ÁREAS del personal —`IG` frente a `IT`—, no la naturaleza del operativo, y ese criterio
+ * sigue sin fuente. Lo que se resolvió es únicamente el PMO.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * 2026-08-20 · EL ADICIONAL SE NOMBRA CON SU PROPIO PREFIJO.
+ *
+ * Un adicional del PMO no es `OCPMO-007`: es `OCAPMO-001`. Lleva prefijo distinto y
+ * **serie propia**, de modo que el primer adicional del día es el 001 aunque el
+ * formulario lleve seis operativos ordinarios. Los dos códigos no se confunden porque el
+ * prefijo los separa, y `uq_operativo_cuad_ident` sigue garantizando que ninguno se
+ * repita dentro de la jornada.
+ *
+ * QUÉ PREFIJO ES EL DEL ADICIONAL LO DICE LA FILA, con `fpre_es_adicional`. No se deduce
+ * del texto: la A de `OCAPMO` significa «adicional», pero la I de `IG` e `IT` significa
+ * otra cosa, y una regla que acierta por casualidad en un caso y falla en el otro no es
+ * una regla.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
@@ -47,20 +67,45 @@ export class GeneradorIdentificadorService {
    * @param formulario identificador y nombre, para elegir el prefijo y redactar el error
    * @param secuencial número dentro de la jornada, que el repositorio obtuvo en la transacción
    * @param fechaJornada día del operativo en UTC, tal como se guarda en `cuad_fecha`
+   * @param esAdicional si el operativo nace como adicional de otro
    */
   async generar(
     formulario: { id: number; nombre: string },
     secuencial: number,
     fechaJornada: Date,
+    esAdicional = false,
   ): Promise<string> {
     const prefijos = await this.formularios.obtenerPrefijos(formulario.id);
-    const prefijo = elegirPrefijo(prefijos, formulario.nombre);
+    const prefijo = esAdicional
+      ? elegirPrefijoDeAdicional(prefijos, formulario.nombre)
+      : elegirPrefijo(prefijos, formulario.nombre);
 
     return IdentificadorOperativo.componer(
       prefijo,
       secuencial,
       comoFechaDeCalendario(fechaJornada),
     ).toString();
+  }
+
+  /**
+   * Comprueba que el formulario admita adicionales, **antes de validar nada más**.
+   *
+   * Se expone aparte porque el orden de las comprobaciones importa (§11.1 de la guía):
+   * sin esto, quien intentara colgar un adicional de un formulario que no los contempla
+   * recibiría primero los rechazos de sus catálogos o de su personal, y descubriría el
+   * verdadero motivo al final. El mensaje habría sido correcto y la explicación, tardía.
+   *
+   * Que `generar` vuelva a resolverlo después no es una duplicación ociosa: es la
+   * invariante del identificador, y vive donde el identificador se compone.
+   */
+  async exigirQueAdmitaAdicionales(formulario: {
+    id: number;
+    nombre: string;
+  }): Promise<void> {
+    elegirPrefijoDeAdicional(
+      await this.formularios.obtenerPrefijos(formulario.id),
+      formulario.nombre,
+    );
   }
 }
 
@@ -69,22 +114,58 @@ function elegirPrefijo(
   prefijos: FormularioPrefijo[],
   nombreFormulario: string,
 ): string {
-  if (prefijos.length === 0) {
+  // Los de adicional no compiten por el puesto de prefijo ordinario: sin apartarlos, el
+  // PMO volvería a tener «varios y ninguno predeterminado» en cuanto se le quitara la
+  // marca a OCPMO, y el mensaje culparía a una configuración que sí es correcta.
+  const ordinarios = prefijos.filter((prefijo) => !prefijo.esAdicional);
+
+  if (ordinarios.length === 0) {
     throw new ValidacionError(
       `El formulario ${nombreFormulario} no tiene configurado ningún prefijo de identificador. Comuníquelo al administrador del sistema.`,
       { nombreFormulario },
     );
   }
 
-  const predeterminado = prefijos.find((prefijo) => prefijo.esPredeterminado);
+  const predeterminado = ordinarios.find((prefijo) => prefijo.esPredeterminado);
   if (predeterminado) return predeterminado.prefijo;
 
-  if (prefijos.length === 1) return prefijos[0].prefijo;
+  if (ordinarios.length === 1) return ordinarios[0].prefijo;
 
   throw new ValidacionError(
     `El formulario ${nombreFormulario} tiene varios prefijos de identificador y ninguno está marcado como predeterminado. Comuníquelo al administrador del sistema.`,
-    { nombreFormulario, prefijos: prefijos.map((fila) => fila.prefijo) },
+    { nombreFormulario, prefijos: ordinarios.map((fila) => fila.prefijo) },
   );
+}
+
+/**
+ * El prefijo con el que se nombran los adicionales del formulario.
+ *
+ * NO HAY VALOR DE RESPALDO. Si el formulario no declara ninguno, esto se detiene en
+ * lugar de reutilizar el ordinario: un adicional nombrado `OCPMO` sería indistinguible
+ * de un operativo planificado en la matriz y en la orden de servicio, que es justo la
+ * diferencia que el negocio pidió poder ver.
+ */
+function elegirPrefijoDeAdicional(
+  prefijos: FormularioPrefijo[],
+  nombreFormulario: string,
+): string {
+  const deAdicional = prefijos.filter((prefijo) => prefijo.esAdicional);
+
+  if (deAdicional.length === 0) {
+    throw new ValidacionError(
+      `El formulario ${nombreFormulario} no admite operativos adicionales: no tiene configurado un prefijo para ellos. Comuníquelo al administrador del sistema.`,
+      { nombreFormulario },
+    );
+  }
+
+  if (deAdicional.length > 1) {
+    throw new ValidacionError(
+      `El formulario ${nombreFormulario} tiene más de un prefijo marcado para adicionales y no se puede saber cuál corresponde. Comuníquelo al administrador del sistema.`,
+      { nombreFormulario, prefijos: deAdicional.map((fila) => fila.prefijo) },
+    );
+  }
+
+  return deAdicional[0].prefijo;
 }
 
 /**

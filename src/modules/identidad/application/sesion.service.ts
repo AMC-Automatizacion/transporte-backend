@@ -10,16 +10,20 @@
  * Implementa el patrón de cookie `HttpOnly` de `INTEGRACION_AUTH_CENTRALIZADO_BACKENDS.md`
  * sobre el `GET /auth/exchange` que Auth central sí tiene. Ver PLAN_INTEGRACION_AUTH.md §6.1.
  *
- * EL TOKEN DE AUTH NO SE GUARDA EN NINGUNA PARTE. Se verifica, se traduce a identidad
- * local y se descarta en la misma función. Lo que persiste es el token propio, dentro
- * de una cookie que el navegador no puede leer.
+ * EL TOKEN DE AUTH SE CONSERVA DESDE EL 2026-08-21, y hasta esa fecha no. Se verifica, se
+ * traduce a identidad local y **se guarda dentro del token propio**, en una cookie que el
+ * navegador no puede leer.
+ *
+ * Cambió porque P-07 consulta el directorio de personal de Auth (`GET /users`) y **Auth no
+ * tiene token de servicio ni API key**: la única credencial que existe es la sesión de una
+ * persona. Es un cambio de postura de seguridad, no una comodidad, y lo que implica está
+ * escrito donde se declara el campo, en `ContenidoSesion` de `token-sesion.ts`.
  *
  * SIN AXIOS. Node trae `fetch` global desde la versión 18 y el módulo corre sobre 20.
  * Una dependencia menos en la imagen, y era la tercera que este trabajo iba a pedir.
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import type { Usuario } from '@prisma/client';
 
 import { appConfig } from '../../../config/app.config';
 import { CODIGO_SESION_NO_VALIDA } from '../../../common/errors/codigos-error';
@@ -30,7 +34,10 @@ import {
   TokenInvalidoError,
   type ContenidoSesion,
 } from '../../../common/auth/token-sesion';
-import { UsuarioSesionRepository } from '../infrastructure/usuario-sesion.repository';
+import {
+  UsuarioSesionRepository,
+  type CuentaConRoles,
+} from '../infrastructure/usuario-sesion.repository';
 
 /** Tiempo máximo de la llamada a Auth central, en milisegundos. */
 const ESPERA_MAXIMA_MS = 5000;
@@ -90,17 +97,25 @@ export class SesionService {
 
     const perfil: ContenidoSesion = {
       usuarioId: cuenta.id,
-      rol: cuenta.rol,
+      roles: cuenta.roles.map((fila) => fila.rol),
       nombre: cuenta.nombre,
       funcionarioId: cuenta.funcionarioId,
       usuarioAuth: respuesta.username,
+      // SE CONSERVA desde el 2026-08-21, y hasta hoy se descartaba a propósito. P-07
+      // consulta el directorio de personal de Auth, y **Auth no tiene token de servicio**:
+      // la única credencial que existe es la sesión de una persona. Lo que esto implica
+      // está escrito donde se declara el campo, en `ContenidoSesion`.
+      tokenAuth: respuesta.token,
     };
 
     this.logger.log(
-      `Sesión abierta para ${respuesta.username} · usuario ${cuenta.id} · rol ${cuenta.rol} · Auth userId ${contenidoAuth.userId}`,
+      `Sesión abierta para ${respuesta.username} · usuario ${cuenta.id} · roles ${cuenta.roles.map((f) => f.rol).join(', ')} · Auth userId ${contenidoAuth.userId}`,
     );
 
-    return { token: firmarSesion(perfil), perfil };
+    // LA SESIÓN NO DURA MÁS QUE EL TOKEN DE AUTH. Sin este tope, nuestra cookie duraba
+    // sus ocho horas aunque el token que la originó venciera en diez minutos: la sesión
+    // sobrevivía a la credencial. Idea tomada del módulo de Instrucción.
+    return { token: firmarSesion(perfil, contenidoAuth.exp), perfil };
   }
 
   /**
@@ -123,6 +138,17 @@ export class SesionService {
   async perfilVigente(usuarioAuth: string): Promise<ContenidoSesion> {
     const cuenta = await this.usuarios.buscarPorIdentificadorAd(usuarioAuth);
 
+    // SIN NINGÚN ROL NO SE ENTRA, y se dice aquí y no cuando todo responda 403. Puede
+    // pasar: la pantalla de cuentas permite retirar el último rol de alguien.
+    if (cuenta && cuenta.activo && cuenta.roles.length === 0) {
+      this.logger.warn(
+        `${usuarioAuth} tiene cuenta activa pero ningún rol asignado.`,
+      );
+      throw new AccesoRetiradoError(
+        'Su usuario no tiene ningún rol asignado en el Cuadro de Colores, así que no puede trabajar en él. Solicíteselo al administrador del módulo.',
+      );
+    }
+
     if (!cuenta || !cuenta.activo) {
       this.logger.warn(
         `La sesión de «${usuarioAuth}» sigue vigente pero su cuenta ${cuenta ? 'está desactivada' : 'ya no existe'}.`,
@@ -136,10 +162,15 @@ export class SesionService {
 
     return {
       usuarioId: cuenta.id,
-      rol: cuenta.rol,
+      roles: cuenta.roles.map((fila) => fila.rol),
       nombre: cuenta.nombre,
       funcionarioId: cuenta.funcionarioId,
       usuarioAuth,
+      // NULO, y no es un descuido: este método relee la identidad **de la base**, y el
+      // token de Auth no está en la base ni debe estarlo. Vive solo en la cookie, y quien
+      // lo necesita lo toma de `UsuarioAutenticado`. Nadie consume este campo aquí: la
+      // respuesta de `GET /auth/session` son tres datos y ninguno es el token.
+      tokenAuth: null,
     };
   }
 
@@ -247,7 +278,7 @@ export class SesionService {
    * perder una llamada. Ninguno de los dos revela si el usuario existe en Auth: eso ya
    * lo sabe quien acaba de autenticarse.
    */
-  private async resolverCuenta(usuarioAuth: string): Promise<Usuario> {
+  private async resolverCuenta(usuarioAuth: string): Promise<CuentaConRoles> {
     const cuenta = await this.usuarios.buscarPorIdentificadorAd(usuarioAuth);
 
     if (!cuenta) {
