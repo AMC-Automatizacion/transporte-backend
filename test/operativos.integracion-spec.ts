@@ -35,6 +35,7 @@ import {
   type VentanaCarga,
 } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -43,6 +44,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { OperativosRepository } from '../src/modules/operativos/infrastructure/operativos.repository';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
 const PREFIJO = 'PRUEBA_M14';
 const API = '/api/v1';
@@ -101,6 +103,9 @@ describe('Operativos · integración', () => {
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -290,7 +295,6 @@ describe('Operativos · integración', () => {
     return punto.id;
   };
 
-  const como = (usuario: string) => ({ 'x-usuario-prueba': usuario });
   const servidor = (): Server => app.getHttpServer() as Server;
 
   /** Registro válido de Inspecciones. Cada prueba ajusta lo que necesita. */
@@ -980,6 +984,10 @@ describe('Operativos · integración', () => {
               observaciones: null,
               zonalIds: [zonalA],
               institucionIds: [institucion],
+              origenId: null,
+              // Un operativo nace sin transporte: los dos campos son de la DAF (RN-40).
+              // Solo un adicional los recibe al nacer, heredados de su origen.
+              transporte: null,
               rol: RolDepartamental.DMIP_INSPECCIONES,
               usuarioId: 2,
             },

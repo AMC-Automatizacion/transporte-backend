@@ -165,12 +165,59 @@ function imprimirSeccion(
 
   imprimirEncabezadoDeTabla(documento);
 
+  // Vienen ya ordenados: lo planificado primero, los adicionales detrás. Ver
+  // `MatrizRepository.listarOperativos`.
+  let bandaImpresa = false;
+
   for (const operativo of seccion.operativos) {
     exigirEspacio(documento, ALTO_FILA * 2);
+
+    // La banda se imprime UNA vez, justo antes del primer adicional de la sección.
+    if (operativo.origenId !== null && !bandaImpresa) {
+      imprimirBandaDeAdicionales(documento);
+      bandaImpresa = true;
+    }
+
     imprimirFila(documento, operativo);
   }
 
   documento.moveDown(0.4);
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA FRANJA QUE SEPARA LO PLANIFICADO DE LO DISPUESTO POR URGENCIA. 2026-08-20.
+ *
+ * Desde que la Dirección puede sumar un adicional a un cuadro ya cerrado, **existen dos
+ * versiones del mismo documento firmado**. Quien compare la matriz de las 16H00 con la de
+ * las 18H00 tiene que ver qué se añadió, y no deducirlo de que un identificador empiece
+ * por `OCAPMO` en vez de por `OCPMO`.
+ *
+ * SE RESUELVE CON UNA FRANJA Y NO EN LA COLUMNA DEL IDENTIFICADOR, porque no cabe: son
+ * 108 puntos, y `OCAPMO-001-21-AGO-2026` ya ocupa tres cuartas partes. La de
+ * observaciones son 40. Ensanchar una columna estrecharía otra, y las once columnas y sus
+ * anchos son el diseño aprobado en FASE5 §4.3.
+ *
+ * La franja no altera ninguna columna: ocupa una fila propia, entre las dos series.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function imprimirBandaDeAdicionales(documento: PDFKit.PDFDocument): void {
+  const y = documento.y;
+
+  documento.rect(MARGEN, y, ANCHO_UTIL, ALTO_FILA).fill('#E8E8E8');
+
+  documento
+    .font('Helvetica-Bold')
+    .fontSize(6.5)
+    .fillColor('#000000')
+    .text(
+      'OPERATIVOS ADICIONALES · dispuestos por urgencia, fuera de la planificación de la jornada',
+      MARGEN + 4,
+      y + 5,
+      { width: ANCHO_UTIL - 8, lineBreak: false },
+    );
+
+  documento.y = y + ALTO_FILA;
 }
 
 /** El banner lleva **el color del formulario**, que viene de la base (RN-21). */
@@ -304,6 +351,30 @@ function imprimirFila(
     x += columna.ancho;
   }
 
+  /**
+   * DE QUÉ OPERATIVO NACE, bajo su identificador.
+   *
+   * SE ESCRIBE LA FORMA CORTA —`OCPMO-001` y no `OCPMO-001-21-AGO-2026`— y es inequívoca:
+   * la matriz es de **un día** y la fila está dentro de la sección de **un formulario**,
+   * así que el prefijo y el secuencial ya identifican al padre sin ambigüedad. El
+   * identificador completo no cabe: la columna son 108 puntos y el propio del adicional
+   * ya ocupa tres cuartas partes.
+   */
+  if (operativo.origen) {
+    documento
+      .fontSize(5)
+      .fillColor('#444444')
+      .text(
+        `de ${formaCorta(operativo.origen.identificador)}`,
+        MARGEN + 3,
+        y + 11,
+        {
+          width: COLUMNAS[0].ancho - 6,
+          lineBreak: false,
+        },
+      );
+  }
+
   documento
     .moveTo(MARGEN, y + ALTO_FILA)
     .lineTo(MARGEN + ANCHO_UTIL, y + ALTO_FILA)
@@ -404,4 +475,17 @@ function contrasteSobre(color: string): string {
   const luminancia = (0.299 * rojo + 0.587 * verde + 0.114 * azul) / 255;
 
   return luminancia > 0.6 ? '#000000' : '#ffffff';
+}
+
+/**
+ * `OCPMO-001-21-AGO-2026` → `OCPMO-001`.
+ *
+ * La matriz es de un solo día, así que la fecha del identificador se repite en cada fila
+ * y no distingue nada. Lo que identifica al operativo dentro de su sección es el prefijo y
+ * el secuencial. Si el texto no tuviera la forma esperada se devuelve entero: es mejor una
+ * celda apretada que un identificador recortado a la mitad.
+ */
+function formaCorta(identificador: string): string {
+  const partes = /^([A-Z]{1,12}-\d{3})-/.exec(identificador);
+  return partes ? partes[1] : identificador;
 }

@@ -28,11 +28,13 @@ import {
   TipoContrato,
 } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 import { HistorialJornadaService } from '../src/modules/talento-operativo/application/historial-jornada.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
 const PREFIJO = 'PRUEBA_M11';
 const API = '/api/v1';
@@ -61,6 +63,9 @@ describe('Historial de jornada · integración', () => {
     }).compile();
 
     app = modulo.createNestApplication({ bufferLogs: true });
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     await app.init();
 
@@ -412,7 +417,7 @@ describe('Historial de jornada · integración', () => {
     it.each(inexistentes)('%s no existe', async (ruta) => {
       await request(servidor())
         .get(`${API}${ruta}`)
-        .set({ 'x-usuario-prueba': '6' })
+        .set(como('6'))
         .expect(404);
     });
 
@@ -421,14 +426,14 @@ describe('Historial de jornada · integración', () => {
       // «historial» donde espera un número. Sale 400, no 200, que es lo que importa.
       await request(servidor())
         .get(`${API}/administracion/personal/historial`)
-        .set({ 'x-usuario-prueba': '6' })
+        .set(como('6'))
         .expect(400);
     });
 
     it('la ficha completa del funcionario TAMPOCO trae el acumulado', async () => {
       const respuesta = await request(servidor())
         .get(`${API}/administracion/personal/${personaUno}`)
-        .set({ 'x-usuario-prueba': '6' })
+        .set(como('6'))
         .expect(200);
 
       const cuerpo = JSON.stringify(respuesta.body);

@@ -36,10 +36,18 @@ servicios de aplicación nunca lo inyectan.
 | Variable | Ejemplo | Nota |
 |---|---|---|
 | `PORT` | `3003` | |
-| `DATABASE_URL` | `postgresql://postgres:***@transportedb:5432/transportedb?schema=public` | |
-| `CORS_ORIGINS` | `http://localhost:5176` | Lista blanca |
+| `DATABASE_URL` | `postgresql://…/transportedb?schema=public&connection_limit=10&pool_timeout=20` | **`connection_limit` es obligatorio**: sin él Prisma abre 57 conexiones por instancia contra un tope de 100 |
+| `CORS_ORIGINS` | `http://localhost:5180` | Lista blanca |
 | `TZ` | `America/Guayaquil` | **Crítico**: las ventanas de carga dependen de ella |
-| `MODO_IDENTIDAD_PROVISIONAL` | `false` | **Debe ser falso en producción** |
+| `AUTH_EXCHANGE_URL` | `http://172.20.136.127:10004/auth/exchange` | Canje con Auth central |
+| `AUTH_JWT_SECRET` | — | **Secreto.** Verifica lo que Auth firmó |
+| `AUTH_SUBSYSTEM_ID` | `11` | SIGOC |
+| `SESSION_JWT_SECRET` | — | **Secreto, y distinto del anterior.** Firma la cookie de este módulo |
+| `JWT_AUDIENCE` | `TRANSPORTE` | Destinatario del token propio |
+| `AUTH_COOKIE_SECURE` | `false` | **`true` en producción con HTTPS** |
+
+> `MODO_IDENTIDAD_PROVISIONAL` **ya no existe**: se retiró el 2026-08-18 con la etapa 5. Si aparece
+> en un `.env` heredado, sobra. Ver `DESPLIEGUE.md` §0.
 
 ## Documentación
 

@@ -49,7 +49,8 @@ propia asignación.
 npm install
 npx prisma generate
 npx prisma migrate dev          # desarrollo
-npx prisma db seed
+# La semilla se retiro el 2026-08-19: los catalogos institucionales viven ahora en la
+# migracion 20260819210000, asi que `migrate deploy` los aplica sin ningun paso extra.
 npm run start:dev               # http://localhost:3003
 
 npm run build                   # debe salir con código 0
@@ -57,7 +58,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 27 tablas, 11 enums, 24 CHECK, 7 índices parciales
+npm run prisma:verificar        # 29 tablas, 11 enums, 24 CHECK, 8 índices parciales
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
@@ -115,7 +116,23 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 
 ---
 
-## 5. Los seis roles
+## 5. Los siete roles
+
+> **Una persona puede tener VARIOS desde el 2026-08-19**, y valen todos a la vez: ve la
+> **unión** de los formularios de cada uno. Los roles viven en `t_usuario_rol`, no en una
+> columna de `t_usuario`.
+>
+> No es lo que modela el portal de Auth —que hace elegir uno en «Seleccione un rol»— pero
+> es lo único construible mientras el canje no transmita cuál se eligió: el desajuste D-5,
+> pendiente de ese equipo. El día que lo transmita, la tabla sigue valiendo.
+>
+> **`usuario.rol` cambió de significado**: ya no es «el rol del usuario» sino **el rol bajo
+> el que se hace esta petición**, que la cadena de guardas estrecha —`RolesGuard` al que el
+> endpoint admite, `FormularioRolGuard` al dueño del formulario—. Es lo que se graba en
+> `oper_creado_por_rol` y `audi_rol`. Para preguntar «¿tiene este rol?» se usa
+> `usuario.roles`.
+
+Seis departamentales, que escriben en el cuadro, y uno que no.
 
 | Rol | Escritura |
 |---|---|
@@ -125,6 +142,52 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 | `DAF` | **Solo `conductorId` y `vehiculoId`**, en los nueve formularios |
 | `DIRECTOR` | Solo lectura. Único que ve la matriz, exporta el PDF y emite órdenes |
 | `ADMINISTRADOR` | Catálogos, personal y parámetros |
+| `FUNCIONARIO` | **Ninguna.** Solo `GET /ordenes-servicio/mias`, que no lleva `@Roles` porque ahí el filtro es la identidad, no el rol |
+
+`FUNCIONARIO` se agregó el 2026-08-17 y **exigió migración**, porque `RolDepartamental` es un
+enumerado de PostgreSQL. Sin él, P-06 «Mis órdenes» no funcionaba para nadie: el frontend ofrecía
+el perfil desde M-21 y el servidor lo rechazaba con 401. No tiene ventana de carga, y darle una
+sugeriría que hay algo que puede cargar.
+
+### De dónde sale la identidad
+
+De **la cookie de sesión que emite el canje con Auth central**, y de ningún otro sitio.
+`IdentidadGuard` la verifica y llena `request.user`; el resto de la cadena no cambió al llegar
+Auth. Ver `docs/PLAN_INTEGRACION_AUTH.md`.
+
+**Auth central dice QUIÉN es; este módulo decide QUÉ ROL tiene**, resolviendo el `username` contra
+`t_usuario.usua_identificador_ad`. No es una preferencia: el canje del Auth desplegado no
+transmite el rol elegido.
+
+> **Retirado el 2026-08-18, etapa 5.** Hasta entonces existía un segundo camino:
+> `MODO_IDENTIDAD_PROVISIONAL` con la cabecera `x-usuario-prueba` y el catálogo
+> `usuarios-prueba.ts`. Los tres desaparecieron. Mientras existieron, **con el modo encendido
+> cualquiera podía declararse `DIRECTOR` enviando un número** y ver la matriz consolidada entera.
+> Era el riesgo B-01 de `17_KNOWN_ISSUES.md`.
+>
+> Las pruebas de integración firman su propia cookie con `test/identidad-de-prueba.ts`: ejercitan
+> el mismo camino que el navegador, no uno paralelo.
+
+### El token de Auth se conserva, y no es un detalle de implementación
+
+**Desde el 2026-08-21**, `ContenidoSesion` lleva `tokenAuth`. Antes se descartaba en cuanto se
+validaba el canje.
+
+Se conserva porque **Auth central no tiene token de servicio ni clave de API**: la credencial de
+la persona que pregunta es la única con la que se puede consultar `GET /users`, y de ahí sale el
+directorio de personal de P-07 (`identidad/infrastructure/auth-usuarios.client.ts`).
+
+**Es un cambio de postura de seguridad, no una comodidad.** Quien obtenga la cookie obtiene una
+credencial de **Auth**, no solo de este módulo. Lo que lo contiene: la cookie es `HttpOnly`, la
+sesión ya caducaba con la de Auth y la CSP del frontend impide sacarla desde el navegador. Está
+registrado como riesgo aceptado en `17_KNOWN_ISSUES.md`, B-01.
+
+Dos consecuencias al escribir código aquí:
+
+- **No lo registre en la bitácora, no lo devuelva en ningún DTO y no lo reenvíe a nada que no sea
+  Auth.** `perfilVigente` devuelve `tokenAuth: null` a propósito: relee de la base y ahí no está.
+- **Una sesión abierta antes de esa fecha no lo lleva.** El endpoint que lo necesita lo comprueba
+  y responde con un mensaje que pide volver a entrar, no con un `500`.
 
 ### Cadena de autorización
 
@@ -150,6 +213,19 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 6. **Los eventos se emiten después de confirmar la transacción**, nunca dentro.
 7. **Cada validación cita su regla** en el comentario: `RN-24`, `RN-43`, etc.
 8. **Los mensajes de error se escriben para el funcionario**, no para el desarrollador.
+9. **`AdicionalesController` es el único endpoint de escritura sin `VentanaCargaGuard`,** y así
+   debe seguir. Desde el 2026-08-20 un operativo **adicional** se dispone por urgencia el mismo día
+   en que se ejecuta, cuando la carga del departamento ya cerró.
+
+   La excepción vive en la **firma de un controlador aparte** y no en un decorador que la guarda
+   lea, deliberadamente: un mecanismo general de exención acabaría puesto en otro endpoint «porque
+   hace falta», y la ventana dejaría de ser una garantía. Eximir a un segundo endpoint debe seguir
+   costando crear otro controlador.
+
+   Y **es solo horaria**. Identidad, rol, propiedad del formulario y estado del cuadro se
+   comprueban igual; el adicional no encadena; y la traza anota si la ventana estaba abierta o
+   cerrada, que es lo que hace la excepción *auditable* en lugar de meramente permitida.
+   Ver RN-61 a RN-64 y `docs/FASE4-arquitectura-tecnica.md` §8.3.
 
 ---
 

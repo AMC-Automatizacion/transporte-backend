@@ -79,16 +79,30 @@ export class FormularioRolGuard implements CanActivate {
       );
     }
 
-    const esDueno = formulario.rolDueno === usuario.rol;
-    const esCompartido = formulario.rolCompartido === usuario.rol;
+    // Se comprueba contra TODOS sus roles, no contra el efectivo: la persona puede
+    // escribir en este formulario si CUALQUIERA de los que tiene lo posee.
+    const esDueno = usuario.roles.includes(formulario.rolDueno);
+    const esCompartido =
+      formulario.rolCompartido !== null &&
+      usuario.roles.includes(formulario.rolCompartido);
 
     if (!esDueno && !esCompartido) {
       throw new AutorizacionError(
         CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
         `El formulario ${formulario.nombre} no corresponde a su departamento.`,
-        { formularioCodigo: codigo, rol: usuario.rol },
+        { formularioCodigo: codigo, roles: usuario.roles },
       );
     }
+
+    // ES EL ESTRECHAMIENTO MÁS IMPORTANTE DE LA CADENA. El rol con el que se escribe en
+    // un formulario es el DUEÑO de ese formulario, no uno cualquiera de los que la
+    // persona tenga. De ahí salen `oper_creado_por_rol` y la ventana de carga que se
+    // aplica: quien tenga DAF y DMIP Operativos y registre en un formulario de DMIP lo
+    // hace como DMIP y se le aplica la ventana de DMIP, no la de la DAF.
+    //
+    // El cupo compartido —formulario 6— es la excepción: ahí escribe quien aporta, y su
+    // propio rol es el correcto.
+    usuario.rol = esDueno ? formulario.rolDueno : formulario.rolCompartido!;
 
     return true;
   }

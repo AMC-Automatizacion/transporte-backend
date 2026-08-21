@@ -43,15 +43,28 @@ export class FormulariosService {
    * cada uno. La lista NO se filtra en el cliente: llega ya filtrada.
    */
   async obtenerPermitidos(
-    rol: RolDepartamental,
+    roles: RolDepartamental[],
   ): Promise<FormularioConAcceso[]> {
     const formularios = await this.repositorio.listarActivos();
 
+    // LA UNIÓN, no la intersección: quien tenga DAF y DMIP Operativos ve los formularios
+    // de ambos. Es la semántica que el negocio acordó el 2026-08-19 para «varios roles a
+    // la vez». Un formulario aparece UNA vez aunque dos de sus roles lo alcancen.
+    //
+    // EL ACCESO SE TOMA DEL PRIMER ROL QUE LO ALCANZA, y el orden importa: `accesoDe`
+    // distingue ser dueño de aportar al cupo compartido. Se busca primero el rol que lo
+    // posee, para que quien sea dueño Y aportante lo vea como dueño, que es lo más amplio.
     return formularios
-      .filter((formulario) => leCorresponde(formulario, rol))
+      .filter((formulario) =>
+        roles.some((rol) => leCorresponde(formulario, rol)),
+      )
       .map((formulario) => ({
         formulario,
-        acceso: accesoDe(formulario, rol),
+        acceso: accesoDe(
+          formulario,
+          roles.find((rol) => formulario.rolDueno === rol) ??
+            roles.find((rol) => leCorresponde(formulario, rol))!,
+        ),
       }));
   }
 

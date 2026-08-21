@@ -37,12 +37,22 @@ import { SolicitudApoyoService } from './application/solicitud-apoyo.service';
 import { AsignacionPersonalRepository } from './infrastructure/asignacion-personal.repository';
 import { OperativosRepository } from './infrastructure/operativos.repository';
 import { SolicitudApoyoRepository } from './infrastructure/solicitud-apoyo.repository';
+import { AdicionalesController } from './presentation/adicionales.controller';
 import { OperativosController } from './presentation/operativos.controller';
 import { SolicitudesApoyoController } from './presentation/solicitudes-apoyo.controller';
 
 @Module({
   imports: [ConfiguracionModule, CuadroDiarioModule, TalentoOperativoModule],
-  controllers: [OperativosController, SolicitudesApoyoController],
+  /**
+   * `AdicionalesController` comparte la ruta `operativos` con el primero y está aparte a
+   * propósito: es el único que **no declara `VentanaCargaGuard`**, y esa excepción debe
+   * verse en la firma de una clase y no esconderse en un decorador. Ver su cabecera.
+   */
+  controllers: [
+    OperativosController,
+    AdicionalesController,
+    SolicitudesApoyoController,
+  ],
   providers: [
     OperativosService,
     GeneradorIdentificadorService,

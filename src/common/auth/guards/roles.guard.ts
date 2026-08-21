@@ -35,7 +35,11 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<{ user?: AuthUser }>();
+    // `rol` es opcional a propósito: `AuthUser` es el contrato heredado y esta guarda
+    // debe seguir sirviendo a quien no tenga la identidad completa de este módulo.
+    const request = context
+      .switchToHttp()
+      .getRequest<{ user?: AuthUser & { rol?: string } }>();
     const user = request.user;
 
     if (!user) {
@@ -54,6 +58,24 @@ export class RolesGuard implements CanActivate {
       requiredPermissions.every((permission) =>
         userPermissions.includes(permission),
       );
+
+    // ESTRECHA EL ROL EFECTIVO al primero que el endpoint admite y la persona tiene.
+    //
+    // Desde que alguien puede tener varios roles, «con que rol hace esto» deja de ser
+    // evidente. Quien tenga DAF y DMIP Operativos y llame a un endpoint de la DAF lo hace
+    // como DAF, y eso es lo que debe quedar en la auditoria: grabar el primero de su lista
+    // diria que la DAF asigno transporte «como DMIP Operativos».
+    //
+    // Si el endpoint no declara roles no hay nada que estrechar: cualquiera de los suyos
+    // vale, y se conserva el de partida.
+    if (rolesOk && requiredRoles.length > 0) {
+      const efectivo = requiredRoles.find((requerido) =>
+        userRoles.includes(requerido),
+      );
+      if (efectivo !== undefined) {
+        user.rol = efectivo;
+      }
+    }
 
     return rolesOk && permissionsOk;
   }

@@ -28,6 +28,23 @@ import { comoHoraInstitucional } from '../../application/reglas-matriz';
 export interface FilaMatrizDto {
   id: number;
   identificador: string;
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DE QUÉ OPERATIVO NACE, SI ES UN ADICIONAL. Agregado el 2026-08-20.
+   *
+   * AMPLÍA UN DOCUMENTO APROBADO, y por eso vale la pena decir por qué. La matriz se
+   * firma y se distribuye, y desde que la Dirección puede sumar un adicional a un cuadro
+   * ya cerrado, **existen dos versiones del mismo documento**. Quien compare la de las
+   * 16H00 con la de las 18H00 tiene que ver qué se añadió y de dónde salió.
+   *
+   * El prefijo `OCAPMO` ya lo delata a quien lo conozca; esto lo dice con palabras, que
+   * es lo que exige la regla 6: ninguna información depende de un detalle que hay que
+   * saber interpretar.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  esAdicional: boolean;
+  /** Identificador del operativo del que nace. Nulo en un operativo ordinario. */
+  origen: string | null;
   horario: string;
   personal: { funcionarioId: number; nombre: string; esResponsable: boolean }[];
   zonales: string[];
@@ -118,6 +135,10 @@ function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
   return {
     id: operativo.id,
     identificador: operativo.identificador,
+    // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
+    // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
+    esAdicional: operativo.origenId !== null,
+    origen: operativo.origen?.identificador ?? null,
     horario: `${comoHoraInstitucional(operativo.horaInicio)} A ${comoHoraInstitucional(operativo.horaFin)}`,
     personal: operativo.personal.map((fila) => ({
       funcionarioId: fila.funcionarioId,

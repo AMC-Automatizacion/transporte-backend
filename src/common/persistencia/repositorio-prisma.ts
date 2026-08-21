@@ -30,6 +30,12 @@ import type { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 
+/** Espera máxima por una conexión libre del pool, en milisegundos. */
+const ESPERA_MAXIMA_MS = 5_000;
+
+/** Duración máxima de una transacción antes de que Prisma la aborte, en milisegundos. */
+const DURACION_MAXIMA_MS = 20_000;
+
 export abstract class RepositorioPrisma {
   protected constructor(protected readonly prisma: PrismaService) {}
 
@@ -38,10 +44,24 @@ export abstract class RepositorioPrisma {
    *
    * La auditoría se escribe DENTRO, con el cliente que recibe la operación: una
    * evidencia que puede perderse ante un fallo parcial no sirve como evidencia (DA-09).
+   *
+   * LOS DOS TIEMPOS SE FIJAN AQUÍ, Y NO SE DEJAN POR DEFECTO. Prisma aplica `maxWait`
+   * de 2 s y `timeout` de 5 s si no se dicen, y cinco segundos se quedan cortos para
+   * este sistema: **toda escritura multitabla lleva la auditoría dentro**, así que las
+   * transacciones son más largas que la media. Con datos reales, un `P2028` abortaría
+   * una escritura válida y el funcionario vería un error que no sabría reproducir.
+   *
+   * Veinte segundos son holgados sin ser indefinidos: el tope existe para que una
+   * transacción atascada no retenga sus bloqueos, no para acotar el trabajo normal. El
+   * seguro del lado del servidor —`idle_in_transaction_session_timeout`— está en
+   * `docker-compose.yml` y cubre el caso en que la aplicación muera sin cerrar.
    */
   async ejecutarEnTransaccion<T>(
     operacion: (cliente: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
-    return this.prisma.$transaction(operacion);
+    return this.prisma.$transaction(operacion, {
+      maxWait: ESPERA_MAXIMA_MS,
+      timeout: DURACION_MAXIMA_MS,
+    });
   }
 }

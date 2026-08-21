@@ -28,7 +28,15 @@ const prefijo = (
     prefijo: texto,
     areaAplica,
     esPredeterminado,
+    esAdicional: false,
   }) as FormularioPrefijo;
+
+/** El prefijo con el que se nombran los adicionales del formulario. 2026-08-20. */
+const prefijoDeAdicional = (texto: string): FormularioPrefijo =>
+  ({ ...prefijo(texto), esAdicional: true }) as FormularioPrefijo;
+
+/** La configuración real del PMO tras la migración del 2026-08-20. */
+const PMO = [prefijo('OCPMO', true), prefijoDeAdicional('OCAPMO')];
 
 const armar = (prefijos: FormularioPrefijo[]) => {
   const obtenerPrefijos = jest.fn().mockResolvedValue(prefijos);
@@ -146,5 +154,117 @@ describe('GeneradorIdentificadorService · elección del prefijo (PV-27)', () =>
     await servicio.generar(FORMULARIO, 1, JORNADA);
 
     expect(obtenerPrefijos).toHaveBeenCalledWith(8);
+  });
+
+  /**
+   * PV-27 SIGUE ABIERTO PARA LOS FORMULARIOS 5, 6, 7 Y 8, y esta prueba existe para que
+   * no se dé por cerrado. El cambio del 2026-08-20 resolvió el PMO —dos prefijos, uno de
+   * ellos declarado como adicional— y podría hacer creer que resolvió el resto.
+   *
+   * No lo hizo: allí los dos prefijos designan ÁREAS del personal, `IG` frente a `IT`, y
+   * el criterio para elegir entre ellas sigue sin fuente. Además no podría aplicarse
+   * todavía, porque el personal se asigna después de que el identificador ya esté impreso.
+   */
+  it('la marca de adicional NO cierra PV-27 en los formularios que distinguen área', async () => {
+    const { servicio } = armar([
+      prefijo('IT', false, AreaPersonal.TECNICO),
+      prefijo('IG', false, AreaPersonal.GENERAL),
+      prefijoDeAdicional('AIG'),
+    ]);
+
+    const fallo: unknown = await servicio
+      .generar(FORMULARIO, 1, JORNADA)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('predeterminado');
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL PREFIJO DEL ADICIONAL · 2026-08-20
+ *
+ * Un adicional del PMO no es `OCPMO-007`: es `OCAPMO-001`. Prefijo distinto y serie
+ * propia. Lo que aquí se protege es que la elección se haga por la MARCA de la fila y no
+ * por el texto del prefijo: la A de `OCAPMO` significa «adicional», pero la I de `IG` e
+ * `IT` significa otra cosa, y una regla que acierta por casualidad no es una regla.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('GeneradorIdentificadorService · el prefijo del adicional', () => {
+  it('usa el prefijo marcado como de adicional, no el predeterminado', async () => {
+    const { servicio } = armar(PMO);
+
+    expect(await servicio.generar(FORMULARIO, 1, JORNADA, true)).toBe(
+      'OCAPMO-001-31-JUL-2026',
+    );
+  });
+
+  it('un operativo ordinario del mismo formulario sigue usando el suyo', async () => {
+    const { servicio } = armar(PMO);
+
+    expect(await servicio.generar(FORMULARIO, 1, JORNADA, false)).toBe(
+      'OCPMO-001-31-JUL-2026',
+    );
+  });
+
+  /**
+   * LOS DOS CÓDIGOS 001 CONVIVEN, y es exactamente lo que el negocio pidió: el adicional
+   * enumera aparte. No se confunden porque el prefijo los separa.
+   */
+  it('el adicional 001 y el ordinario 001 coexisten sin ambigüedad', async () => {
+    const { servicio } = armar(PMO);
+
+    const ordinario = await servicio.generar(FORMULARIO, 1, JORNADA, false);
+    const adicional = await servicio.generar(FORMULARIO, 1, JORNADA, true);
+
+    expect(ordinario).not.toBe(adicional);
+    expect(adicional).toContain('OCAPMO-');
+  });
+
+  /**
+   * SIN VALOR DE RESPALDO. Nombrar el adicional con el prefijo ordinario lo haría
+   * indistinguible de un operativo planificado en la matriz y en la orden de servicio,
+   * que es justo la diferencia que se pidió poder ver.
+   */
+  it('se detiene si el formulario no declara prefijo de adicional', async () => {
+    const { servicio } = armar([prefijo('ICNECU')]);
+
+    const fallo: unknown = await servicio
+      .generar(FORMULARIO, 1, JORNADA, true)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain(
+      'no admite operativos adicionales',
+    );
+  });
+
+  it('se detiene si hay más de uno marcado, en lugar de elegir', async () => {
+    const { servicio } = armar([
+      prefijo('OCPMO', true),
+      prefijoDeAdicional('OCAPMO'),
+      prefijoDeAdicional('OCXPMO'),
+    ]);
+
+    const fallo: unknown = await servicio
+      .generar(FORMULARIO, 1, JORNADA, true)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('INSPECCIONES');
+  });
+
+  /** La comprobación anticipada del servicio usa el mismo criterio, no una copia. */
+  it('exigirQueAdmitaAdicionales acepta al PMO y rechaza a quien no lo declara', async () => {
+    await expect(
+      armar(PMO).servicio.exigirQueAdmitaAdicionales(FORMULARIO),
+    ).resolves.toBeUndefined();
+
+    await expect(
+      armar([prefijo('ICNECU')]).servicio.exigirQueAdmitaAdicionales(
+        FORMULARIO,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
   });
 });

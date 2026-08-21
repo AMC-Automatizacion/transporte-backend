@@ -69,7 +69,10 @@ describe('FormularioRolGuard', () => {
       guarda.canActivate(
         contextoCon({
           body: { formularioCodigo: 'FIJOS' },
-          user: { rol: RolDepartamental.DMIP_OPERATIVOS },
+          user: {
+            rol: RolDepartamental.DMIP_OPERATIVOS,
+            roles: [RolDepartamental.DMIP_OPERATIVOS],
+          },
         }),
       ),
     ).resolves.toBe(true);
@@ -81,7 +84,10 @@ describe('FormularioRolGuard', () => {
       guarda.canActivate(
         contextoCon({
           body: { formularioCodigo: 'FIJOS' },
-          user: { rol: RolDepartamental.DMIT_INSTRUCTOR },
+          user: {
+            rol: RolDepartamental.DMIT_INSTRUCTOR,
+            roles: [RolDepartamental.DMIT_INSTRUCTOR],
+          },
         }),
       ),
     ).rejects.toMatchObject({
@@ -96,7 +102,10 @@ describe('FormularioRolGuard', () => {
       guarda.canActivate(
         contextoCon({
           body: { formularioCodigo: 'REACN' },
-          user: { rol: RolDepartamental.DMIT_INSTRUCTOR },
+          user: {
+            rol: RolDepartamental.DMIT_INSTRUCTOR,
+            roles: [RolDepartamental.DMIT_INSTRUCTOR],
+          },
         }),
       ),
     ).resolves.toBe(true);
@@ -113,7 +122,10 @@ describe('FormularioRolGuard', () => {
             formularioCodigo: 'FIJOS',
             rolDueno: RolDepartamental.DMIT_INSTRUCTOR,
           },
-          user: { rol: RolDepartamental.DMIT_INSTRUCTOR },
+          user: {
+            rol: RolDepartamental.DMIT_INSTRUCTOR,
+            roles: [RolDepartamental.DMIT_INSTRUCTOR],
+          },
         }),
       ),
     ).rejects.toBeInstanceOf(AutorizacionError);
@@ -126,7 +138,10 @@ describe('FormularioRolGuard', () => {
       guarda.canActivate(
         contextoCon({
           body: { formularioCodigo: 'NOEXISTE' },
-          user: { rol: RolDepartamental.DMIP_OPERATIVOS },
+          user: {
+            rol: RolDepartamental.DMIP_OPERATIVOS,
+            roles: [RolDepartamental.DMIP_OPERATIVOS],
+          },
         }),
       ),
     ).rejects.toMatchObject({ code: 'FORMULARIO_NO_AUTORIZADO' });
@@ -138,7 +153,10 @@ describe('FormularioRolGuard', () => {
       guarda.canActivate(
         contextoCon({
           body: { formularioCodigo: 'FIJOS' },
-          user: { rol: RolDepartamental.DMIP_OPERATIVOS },
+          user: {
+            rol: RolDepartamental.DMIP_OPERATIVOS,
+            roles: [RolDepartamental.DMIP_OPERATIVOS],
+          },
         }),
       ),
     ).rejects.toMatchObject({ code: 'FORMULARIO_NO_AUTORIZADO' });
@@ -150,7 +168,10 @@ describe('FormularioRolGuard', () => {
       guarda.canActivate(
         contextoCon({
           body: {},
-          user: { rol: RolDepartamental.DMIP_OPERATIVOS },
+          user: {
+            rol: RolDepartamental.DMIP_OPERATIVOS,
+            roles: [RolDepartamental.DMIP_OPERATIVOS],
+          },
         }),
       ),
     ).rejects.toBeInstanceOf(AutorizacionError);
@@ -174,7 +195,10 @@ describe('FormularioRolGuard', () => {
       guarda.canActivate(
         contextoCon({
           params: { codigo: 'FIJOS' },
-          user: { rol: RolDepartamental.DMIP_OPERATIVOS },
+          user: {
+            rol: RolDepartamental.DMIP_OPERATIVOS,
+            roles: [RolDepartamental.DMIP_OPERATIVOS],
+          },
         }),
       ),
     ).resolves.toBe(true);

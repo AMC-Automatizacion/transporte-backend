@@ -93,8 +93,77 @@ const armar = (formularios = NUEVE) => {
   } as unknown as FormulariosRepository);
 };
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * VARIOS ROLES A LA VEZ · lo acordado con el negocio el 2026-08-19.
+ *
+ * Auth central admite asignar de uno a los seis roles de Transporte a la misma persona.
+ * El negocio decidió que valen TODOS: se ve la UNIÓN de los formularios de cada uno, no
+ * uno por sesión —que es lo que modela el portal, pero exige que el canje transmita cuál
+ * se eligió, y hoy no lo hace: es el desajuste D-5—.
+ *
+ * Estas cuatro pruebas son las que impiden que la unión degenere en algo distinto: que
+ * duplique formularios, que pierda alguno, o que rebaje el acceso de quien es dueño.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('varios roles a la vez', () => {
+  it('devuelve la UNIÓN de los formularios de todos sus roles', async () => {
+    const soloOperativos = await codigosPara(RolDepartamental.DMIP_OPERATIVOS);
+    const soloInstructor = await codigosPara(RolDepartamental.DMIT_INSTRUCTOR);
+
+    const permitidos = await armar().obtenerPermitidos([
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    ]);
+    const codigos = permitidos.map((p) => p.formulario.codigo);
+
+    for (const codigo of [...soloOperativos, ...soloInstructor]) {
+      expect(codigos).toContain(codigo);
+    }
+  });
+
+  it('no repite un formulario que dos de sus roles alcanzan', async () => {
+    // El 6 lo alcanzan DMIP_INSPECCIONES —como dueño— y DMIT_INSTRUCTOR —por el cupo
+    // compartido—. Con los dos roles debe aparecer UNA vez, no dos.
+    const permitidos = await armar().obtenerPermitidos([
+      RolDepartamental.DMIP_INSPECCIONES,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    ]);
+    const codigos = permitidos.map((p) => p.formulario.codigo);
+
+    expect(codigos.length).toBe(new Set(codigos).size);
+  });
+
+  /**
+   * SER DUEÑO GANA A APORTAR. Quien tenga los dos roles del formulario 6 debe verlo con
+   * el acceso más amplio; si se tomara el primero de la lista, el orden en que se
+   * escribieron sus roles cambiaría lo que puede hacer.
+   */
+  it('toma el acceso más amplio cuando dos de sus roles alcanzan el mismo formulario', async () => {
+    const comoDueno = await armar().obtenerPermitidos([
+      RolDepartamental.DMIP_INSPECCIONES,
+    ]);
+    const seis = comoDueno.find((p) => p.formulario.numero === 6);
+
+    const conAmbos = await armar().obtenerPermitidos([
+      RolDepartamental.DMIT_INSTRUCTOR,
+      RolDepartamental.DMIP_INSPECCIONES,
+    ]);
+    const seisConAmbos = conAmbos.find((p) => p.formulario.numero === 6);
+
+    expect(seisConAmbos?.acceso).toEqual(seis?.acceso);
+  });
+
+  it('con un solo rol se comporta igual que antes del cambio', async () => {
+    const permitidos = await armar().obtenerPermitidos([RolDepartamental.DAF]);
+    const codigos = permitidos.map((p) => p.formulario.codigo);
+
+    expect(codigos).toEqual(await codigosPara(RolDepartamental.DAF));
+  });
+});
+
 const codigosPara = async (rol: RolDepartamental): Promise<string[]> => {
-  const permitidos = await armar().obtenerPermitidos(rol);
+  const permitidos = await armar().obtenerPermitidos([rol]);
   return permitidos.map((p) => p.formulario.codigo);
 };
 
@@ -110,9 +179,9 @@ describe('FormulariosService', () => {
     });
 
     it('caso 2 del plan · DMIT_INSTRUCTOR ve el 7 y el 9, más el 6 como compartido', async () => {
-      const permitidos = await armar().obtenerPermitidos(
+      const permitidos = await armar().obtenerPermitidos([
         RolDepartamental.DMIT_INSTRUCTOR,
-      );
+      ]);
 
       expect(permitidos.map((p) => p.formulario.codigo)).toEqual([
         'REACN',
@@ -128,7 +197,9 @@ describe('FormulariosService', () => {
     });
 
     it('caso 3 del plan · la DAF ve los nueve, todos en lectura', async () => {
-      const permitidos = await armar().obtenerPermitidos(RolDepartamental.DAF);
+      const permitidos = await armar().obtenerPermitidos([
+        RolDepartamental.DAF,
+      ]);
 
       expect(permitidos).toHaveLength(9);
       expect(permitidos.every((p) => p.acceso === 'LECTURA')).toBe(true);
@@ -140,7 +211,9 @@ describe('FormulariosService', () => {
     });
 
     it('respeta el orden de presentación del cuadro', async () => {
-      const permitidos = await armar().obtenerPermitidos(RolDepartamental.DAF);
+      const permitidos = await armar().obtenerPermitidos([
+        RolDepartamental.DAF,
+      ]);
       expect(permitidos.map((p) => p.formulario.numero)).toEqual([
         1, 2, 3, 4, 5, 6, 7, 8, 9,
       ]);
@@ -154,9 +227,9 @@ describe('FormulariosService', () => {
       // El repositorio ya filtra por activo; se comprueba que el servicio no lo
       // reintroduce por su cuenta.
       const servicio = armar([baja]);
-      const listados = await servicio.obtenerPermitidos(
+      const listados = await servicio.obtenerPermitidos([
         RolDepartamental.DMIP_OPERATIVOS,
-      );
+      ]);
       expect(listados.map((p) => p.formulario.activo)).toEqual([false]);
     });
   });
@@ -214,7 +287,7 @@ describe('FormulariosService', () => {
         switchToHttp: () => ({
           getRequest: () => ({
             body: { formularioCodigo: codigo },
-            user: { rol },
+            user: { rol, roles: [rol] },
           }),
         }),
         getHandler: () => undefined,
@@ -233,7 +306,7 @@ describe('FormulariosService', () => {
     it.each(ROLES_DEPARTAMENTALES)(
       'para %s, «acceso de escritura» y «la guarda deja pasar» coinciden en los nueve',
       async (rol) => {
-        const permitidos = await armar().obtenerPermitidos(rol);
+        const permitidos = await armar().obtenerPermitidos([rol]);
 
         for (const definicion of NUEVE) {
           const ofrecido = permitidos.find(

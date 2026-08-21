@@ -45,20 +45,36 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_solicitud_cantidad',
   'ck_parametro_valor',
   'ck_parametro_rango',
+  // 2026-08-20: un operativo no puede ser adicional de sí mismo.
+  'ck_operativo_origen',
 ];
 
-/** Índices con predicado esperados. Fuente: migración 0003. */
+/**
+ * Índices con predicado esperados. Fuente: migración 0003 y la del 2026-08-20.
+ *
+ * LOS TRES ÚLTIMOS SE SUMARON CON EL ADICIONAL DEL DÍA, y los dos únicos son los que
+ * más importa vigilar de toda esta lista: si una migración futura los recreara sin su
+ * predicado, la base volvería a exigir que el secuencial fuera único entre ordinarios y
+ * adicionales juntos. Nada fallaría al desplegar; fallaría el día en que alguien
+ * intentara registrar el primer adicional de un formulario que ya lleva un operativo.
+ */
 const INDICES_PARCIALES_ESPERADOS = [
   'idx_operativo_conductor',
+  'idx_operativo_vehiculo',
   'idx_operativo_alerta',
   'idx_historial_pesadas',
   'idx_disponibilidad_func',
   'idx_disponibilidad_cond',
   'idx_funcionario_area',
   'uq_orden_vigente',
+  'uq_operativo_cuad_form_sec',
+  'uq_operativo_cuad_form_sec_adic',
+  'idx_operativo_origen',
 ];
 
-const TABLAS_ESPERADAS = 27;
+// 29 desde el 2026-08-19: se sumaron t_rol_auth -homologacion con Auth central- y
+// t_usuario_rol -una persona puede tener varios roles-.
+const TABLAS_ESPERADAS = 29;
 const ENUMERADOS_ESPERADOS = 11;
 
 async function verificar(): Promise<void> {

@@ -51,6 +51,8 @@ export type OperativoCompleto = Prisma.OperativoGetPayload<{
     zonales: { include: { zonal: true } };
     instituciones: { include: { institucion: true } };
     personal: { include: { funcionario: true } };
+    origen: { select: { id: true; identificador: true } };
+    _count: { select: { adicionales: true } };
   };
 }>;
 
@@ -67,6 +69,17 @@ const RELACIONES = {
     // El responsable primero: es el nombre que encabeza la fila del cuadro.
     orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
   },
+  // ADICIONAL DEL DÍA · 2026-08-20.
+  //
+  // Del padre se traen SOLO dos columnas y no el operativo entero: la pantalla necesita
+  // nombrar de dónde nació el adicional —«adicional de OCPMO-004»—, no repetir su
+  // horario, su personal ni su transporte. Traerlo completo abriría además una cadena de
+  // cargas anidadas sobre la tabla que más se lee.
+  origen: { select: { id: true, identificador: true } },
+  // Cuántos adicionales cuelgan de este operativo. Es un conteo y no la lista por lo
+  // mismo: la fila del cuadro solo necesita saber que existen, y la baja necesita saber
+  // que impiden borrarlo.
+  _count: { select: { adicionales: true } },
   // `satisfies` y no `as const`: este último congela los `orderBy` en tuplas de solo
   // lectura, que Prisma rechaza porque espera un arreglo mutable.
 } satisfies Prisma.OperativoInclude;
@@ -89,6 +102,29 @@ export interface DatosOperativo {
   observaciones: string | null;
   zonalIds: number[];
   institucionIds: number[];
+  /** Operativo del que nace, si es un adicional. Nulo en un registro ordinario. */
+  origenId: number | null;
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * TRANSPORTE HEREDADO DE OTRO OPERATIVO. Solo para adicionales. 2026-08-21.
+   *
+   * **NO CONTRADICE RN-40.** La regla dice que la DAF es quien escribe conductor y
+   * vehículo, y sigue siendo cierta: estos valores **no llegan del cliente** —
+   * `CrearAdicionalDto` no los admite y el servidor los rechazaría— sino que el servicio
+   * los **copia del operativo del que nace el adicional**, donde ya los puso la DAF.
+   *
+   * Se hereda una decisión suya, no se toma una nueva. Y queda en la traza, porque un
+   * operativo que nace `ASIGNADO` sin que la DAF lo haya tocado es algo que quien audite
+   * tiene que poder explicar.
+   *
+   * LOS DOS VIAJAN JUNTOS O NINGUNO: `ck_operativo_transporte` exige que `ASIGNADO`
+   * lleve conductor **y** vehículo, y que los otros dos estados no lleven ninguno.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  transporte: {
+    conductorId: number;
+    vehiculoId: number;
+  } | null;
   rol: RolDepartamental;
   usuarioId: number;
 }
@@ -178,13 +214,33 @@ export class OperativosRepository extends RepositorioPrisma {
    * Cuenta también los dados de baja: el secuencial de un operativo retirado NO se
    * reutiliza. `uq_operativo_cuad_form_sec` sigue ocupándolo, y volver a emitirlo
    * produciría dos códigos iguales en dos órdenes de servicio distintas.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DOS SERIES, NO UNA · 2026-08-20. `esAdicional` decide cuál se cuenta, y la consulta
+   * se filtra por `oper_origen_id` porque es la columna que las separa.
+   *
+   * El negocio decidió que el adicional enumere aparte: el primero del día es el 001
+   * aunque el formulario lleve seis operativos ordinarios. Contar las dos series juntas
+   * daría `OCAPMO-007`, un código que sugiere seis adicionales previos que no existieron.
+   *
+   * Cada `where` corresponde exactamente a uno de los dos índices únicos parciales que
+   * lo respaldan, y esa correspondencia es la garantía real frente a dos registros
+   * simultáneos: sin ella el conteo seguiría siendo solo una intención.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
   async contarDelFormulario(
     cuadroId: number,
     formularioId: number,
+    esAdicional: boolean,
     cliente: Prisma.TransactionClient,
   ): Promise<number> {
-    return cliente.operativo.count({ where: { cuadroId, formularioId } });
+    return cliente.operativo.count({
+      where: {
+        cuadroId,
+        formularioId,
+        origenId: esAdicional ? { not: null } : null,
+      },
+    });
   }
 
   // ─────────────────────────── Escritura ───────────────────────────
@@ -209,6 +265,18 @@ export class OperativosRepository extends RepositorioPrisma {
         tipoControlId: datos.tipoControlId,
         tipoLibre: datos.tipoLibre,
         observaciones: datos.observaciones,
+        origenId: datos.origenId,
+        // Sin transporte heredado, los tres campos quedan como nacen siempre (RN-40):
+        // conductor y vehículo nulos, estado PENDIENTE. Es el valor por defecto del
+        // esquema, y se escribe explícito para que la alternativa se lea de un vistazo.
+        conductorId: datos.transporte?.conductorId ?? null,
+        vehiculoId: datos.transporte?.vehiculoId ?? null,
+        estadoTransporte: datos.transporte
+          ? EstadoTransporte.ASIGNADO
+          : EstadoTransporte.PENDIENTE,
+        // El momento del servidor, no un dato del cliente. Mismo criterio que
+        // `actualizarTransporte`, donde lo pone la DAF.
+        asignadoEn: datos.transporte ? new Date() : null,
         creadoPorRol: datos.rol,
         creadoPor: datos.usuarioId,
         modificadoPorRol: datos.rol,
@@ -404,6 +472,30 @@ export class OperativosRepository extends RepositorioPrisma {
    */
   async contarOrdenesEmitidas(id: number): Promise<number> {
     return this.prisma.ordenServicio.count({ where: { operativoId: id } });
+  }
+
+  /**
+   * Cuántos adicionales cuelgan de este operativo. 2026-08-20.
+   *
+   * DEVUELVE DOS CIFRAS PORQUE RESPONDEN A DOS PREGUNTAS DISTINTAS, y confundirlas deja
+   * un operativo que no se puede retirar nunca:
+   *
+   *   · `activos` decide si el retiro **se permite**. Un adicional vigente describe una
+   *     salida que va a ocurrir hoy; retirar aquello de lo que nació la dejaría colgando.
+   *   · `total` decide si el retiro puede ser **físico**. `fk_operativo_origen` es
+   *     RESTRICT, así que un adicional ya retirado —que sigue siendo una fila— impide el
+   *     `DELETE` igual que uno vigente. Es el mismo criterio con el que
+   *     `contarOrdenesEmitidas` cuenta también las anuladas.
+   */
+  async contarAdicionales(
+    id: number,
+  ): Promise<{ activos: number; total: number }> {
+    const [activos, total] = await Promise.all([
+      this.prisma.operativo.count({ where: { origenId: id, activo: true } }),
+      this.prisma.operativo.count({ where: { origenId: id } }),
+    ]);
+
+    return { activos, total };
   }
 
   /**

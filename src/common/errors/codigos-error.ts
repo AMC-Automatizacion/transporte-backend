@@ -51,6 +51,27 @@ export const CODIGOS_ERROR = {
   CONDICIONANTE_NOCTURNO: 'CONDICIONANTE_NOCTURNO',
   /** RN-58 · El cuadro fue cerrado por la Dirección. */
   CUADRO_CERRADO: 'CUADRO_CERRADO',
+  /**
+   * 2026-08-20 · Se intenta colgar un adicional de otro adicional.
+   *
+   * Códigos DIECIOCHO y DIECINUEVE, y van separados aunque los dos nazcan del mismo
+   * vínculo. La pantalla reacciona distinto a cada uno: éste se corrige eligiendo el
+   * operativo original de la jornada, y el siguiente, retirando antes el adicional.
+   * Fundirlos obligaría al frontend a distinguirlos por el texto, que es justo lo que
+   * los códigos existen para evitar.
+   */
+  ADICIONAL_NO_ENCADENABLE: 'ADICIONAL_NO_ENCADENABLE',
+  /** 2026-08-20 · Se intenta retirar un operativo del que cuelgan adicionales vigentes. */
+  OPERATIVO_CON_ADICIONALES: 'OPERATIVO_CON_ADICIONALES',
+  /**
+   * 2026-08-21 · Auth central no respondió, o respondió algo que no se puede usar.
+   *
+   * Código VEINTE, y el primero que **no habla del negocio sino de una dependencia**. Va
+   * con 503: lo que falló no es este módulo. La pantalla lo necesita separado para decir
+   * que el maestro de personal se sigue administrando igual, que es verdad y que no lo
+   * sería con cualquier otro rechazo.
+   */
+  AUTH_NO_DISPONIBLE: 'AUTH_NO_DISPONIBLE',
   /** Bloqueo optimista · la versión del operativo está desactualizada. */
   CONFLICTO_CONCURRENCIA: 'CONFLICTO_CONCURRENCIA',
 } as const;
@@ -62,6 +83,20 @@ export const CODIGO_ERROR_INTERNO = 'ERROR_INTERNO';
 
 /** Código de la petición sin identidad resuelta. Es el 401 de la cadena. */
 export const CODIGO_NO_AUTENTICADO = 'NO_AUTENTICADO';
+
+/**
+ * Código del 401 de la sesión con Auth central.
+ *
+ * NO SIGUE LA NOMENCLATURA DEL MÓDULO, y es deliberado: lo fija
+ * `INTEGRACION_AUTH_CENTRALIZADO_BACKENDS.md`, que es contrato compartido entre todos
+ * los módulos del ecosistema. Un código propio obligaría a cada frontend a distinguir
+ * un caso que en todos los demás módulos se llama igual.
+ *
+ * El sobre que lo envuelve SÍ es el del módulo —`statusCode`, `codigo`, `mensaje`,
+ * `correlacionId`—, no el `{success, error}` de la guía. Ver PLAN_INTEGRACION_AUTH.md
+ * §4.2: es una desviación consciente, pendiente de confirmar en la etapa 1.
+ */
+export const CODIGO_SESION_NO_VALIDA = 'APP-UNAUTHORIZED-001';
 
 /** Código de los datos con forma incorrecta que no encajan en ningún otro. */
 export const CODIGO_VALIDACION = 'VALIDACION';

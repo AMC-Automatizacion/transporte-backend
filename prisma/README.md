@@ -38,6 +38,7 @@ un arranque que modifica el esquema puede dejar la base a medias.
 | 2 | `agrega_restricciones_verificacion` | **24 restricciones `CHECK`**: las 22 de FASE4-base-datos §7.1 más dos de `t_parametro_politica` |
 | 3 | `agrega_indices_parciales` | **7 índices con predicado**: los 6 del diseño más el único parcial de órdenes vigentes |
 | 4 | `agrega_valor_por_defecto_a_marcas_de_actualizacion` | `DEFAULT now()` en las columnas con `@updatedAt`. Ver más abajo |
+| 15 | `adicional_del_dia_sobre_un_operativo` | `oper_origen_id`, **dos únicos parciales** que separan la serie del adicional de la ordinaria, y el parcial de su clave foránea |
 
 ## Elementos que Prisma no expresa
 
@@ -49,17 +50,34 @@ Prisma no soporta restricciones `CHECK` ni predicados de índice. Van en migraci
 npm run prisma:verificar
 ```
 
-Comprueba que están las 27 tablas, los 11 enumerados, las 24 restricciones y los 7 índices
-parciales. **Ejecutarlo después de cada migración estructural.** Si algo se perdió, falla con el
-nombre exacto del objeto ausente.
+Comprueba que están las **29 tablas**, los 11 enumerados, las **25 restricciones** y los **11
+índices parciales**. **Ejecutarlo después de cada migración estructural.** Si algo se perdió, falla
+con el nombre exacto del objeto ausente.
 
 > La restricción `ck_operativo_transporte` **nunca se elimina** para simplificar una migración: es
 > la que hace imposible almacenar un operativo `ASIGNADO` sin conductor.
 
-### Los cuatro índices que NO se declaran en el esquema
+> **Y desde el 2026-08-20, `uq_operativo_cuad_form_sec` y `uq_operativo_cuad_form_sec_adic`
+> tampoco.** Son los dos únicos parciales que permiten que el adicional `001` conviva con el
+> ordinario `001` del mismo formulario. Recrearlos sin predicado —o fundirlos otra vez en uno
+> solo— no rompería nada al desplegar: rompería el día en que alguien intentara registrar el
+> primer adicional de un formulario que ya tiene operativos.
 
-`idx_operativo_conductor`, `idx_disponibilidad_func`, `idx_disponibilidad_cond` e
-`idx_funcionario_area` **se retiraron a propósito de `schema.prisma`**.
+### Los ocho índices que NO se declaran en el esquema
+
+`idx_operativo_conductor`, `idx_operativo_vehiculo`, `idx_disponibilidad_func`,
+`idx_disponibilidad_cond`, `idx_funcionario_area`, `uq_operativo_cuad_form_sec`,
+`uq_operativo_cuad_form_sec_adic` e `idx_operativo_origen` **se retiraron a propósito de
+`schema.prisma`**.
+
+> Los tres últimos se sumaron el 2026-08-20 con el adicional del día. `idx_operativo_origen` es
+> parcial por el mismo criterio de dominio que `idx_operativo_conductor`: **casi ningún operativo
+> es un adicional**, y un índice completo pagaría el mantenimiento de todas las filas nulas para
+> responder consultas que solo preguntan por las otras.
+
+> `idx_operativo_vehiculo` se sumó el 2026-08-19, por la misma razón que los otros y con el mismo
+> criterio de dominio que `idx_operativo_conductor`: **conductor y vehículo nacen nulos** y solo la
+> DAF los completa, así que indexar las filas sin asignar sería pagar por lo que nadie consulta.
 
 Se comprobó empíricamente: si se declaran ahí, Prisma no reconoce su predicado `WHERE`, los reporta
 como *«índice eliminado»* en cada comparación, y la siguiente migración **los recrearía completos**,
@@ -100,6 +118,7 @@ de restricciones de M-02, que se ejecutan con `psql`.
 |---|---|---|---|---|---|---|
 | 2026-08-05 | `esquema_inicial` … `agrega_indices_parciales` | 27 | 11 | 24 | 7 | Jose Sosa |
 | 2026-08-05 | `agrega_valor_por_defecto_a_marcas_de_actualizacion` | 27 | 11 | 24 | 7 | Jose Sosa |
+| 2026-08-20 | `adicional_del_dia_sobre_un_operativo` | 29 | 11 | 25 | 11 | Jose Sosa |
 
 ## Datos iniciales
 

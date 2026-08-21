@@ -30,6 +30,7 @@ import {
   TipoContrato,
 } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -37,6 +38,7 @@ import { AllExceptionsFilter } from '../src/common/filters/http-exception.filter
 import { correlacionMiddleware } from '../src/common/interceptors/correlacion.middleware';
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
 const ADMINISTRADOR = '6';
 const INSPECCIONES = '2';
@@ -58,6 +60,9 @@ interface FuncionarioRespuesta {
 interface ElegibleRespuesta {
   id: number;
   apellidos: string;
+  /** Desde PV-37 la lista llega completa y cada persona trae su veredicto. */
+  elegible: boolean;
+  motivo: string | null;
 }
 
 describe('Personal y disponibilidad · integración', () => {
@@ -72,6 +77,9 @@ describe('Personal y disponibilidad · integración', () => {
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -123,7 +131,6 @@ describe('Personal y disponibilidad · integración', () => {
     });
   };
 
-  const como = (usuario: string) => ({ 'x-usuario-prueba': usuario });
   const servidor = (): Server => app.getHttpServer() as Server;
 
   const nuevaFicha = (cedula: string, apellidos: string) => ({
@@ -264,7 +271,20 @@ describe('Personal y disponibilidad · integración', () => {
       expect(elegibles.map((p) => p.id)).toContain(creadoId);
     });
 
-    it('caso 4 · quien está de vacaciones NO aparece', async () => {
+    /**
+     * PV-37, resuelto el 11-AGO. **Antes esta prueba exigía lo contrario**: que quien
+     * está ausente desapareciera de la lista.
+     *
+     * Se cambió porque desaparecer sin explicación obliga a levantar el teléfono, que es
+     * el canal que este sistema existe para reemplazar: quien armaba el cuadro veía una
+     * lista más corta sin saber por qué faltaba alguien.
+     *
+     * LA SEGUNDA MITAD ES LA QUE HAY QUE VIGILAR. Una ausencia dice QUE la hay, nunca
+     * cuál es: no se publica que alguien está de vacaciones, de reposo médico o de
+     * calamidad doméstica. Las reglas de descanso sí explican su rechazo entero, porque
+     * son hechos operativos del cuadro; una ausencia, no.
+     */
+    it('caso 4 · quien está de vacaciones aparece, no elegible, y sin decir por qué', async () => {
       const respuesta = await request(servidor())
         .get(
           `${API}/personal/elegible?formulario=${PREFIJO}_INSP&inicio=2026-09-05`,
@@ -272,10 +292,19 @@ describe('Personal y disponibilidad · integración', () => {
         .set(como(INSPECCIONES))
         .expect(200);
 
-      const elegibles = (respuesta.body as ElegibleRespuesta[]).filter((p) =>
+      const nuestros = (respuesta.body as ElegibleRespuesta[]).filter((p) =>
         p.apellidos.startsWith(PREFIJO),
       );
-      expect(elegibles).toHaveLength(0);
+
+      expect(nuestros).toHaveLength(1);
+      expect(nuestros[0].id).toBe(creadoId);
+      expect(nuestros[0].elegible).toBe(false);
+      expect(nuestros[0].motivo).toContain('no está disponible');
+
+      // Ni el tipo de ausencia ni el motivo que escribió el administrador salen de la
+      // base. El funcionario que arma el cuadro no tiene por qué saberlos.
+      expect(nuestros[0].motivo).not.toContain('VACACIONES');
+      expect(nuestros[0].motivo).not.toContain('programadas');
     });
 
     it('caso 5 · LA RESPUESTA NO LLEVA TELÉFONO NI CÉDULA', async () => {

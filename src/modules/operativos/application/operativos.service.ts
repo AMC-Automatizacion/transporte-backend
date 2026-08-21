@@ -37,12 +37,18 @@ import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
   type AreaPersonal,
+  EstadoCuadro,
   EstadoTransporte,
   Prisma,
   RolDepartamental,
 } from '@prisma/client';
 
-import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import {
+  AuditoriaService,
+  type CambioCampo,
+} from '../../../common/auditoria/auditoria.service';
+import { VentanaCargaEvaluador } from '../../../common/auth/application/ventana-carga.evaluador';
+import { VentanaCargaRepository } from '../../../common/auth/infrastructure/ventana-carga.repository';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   AutorizacionError,
@@ -102,6 +108,18 @@ export interface DatosRegistro {
   observaciones?: string;
 }
 
+/**
+ * Datos de un adicional. Es un registro **sin jornada ni formulario**.
+ *
+ * Los dos se heredan del operativo del que nace y no se pueden enviar: un adicional en
+ * otra fecha no es un adicional, y en otro formulario tendría un prefijo que no
+ * corresponde al código de su padre.
+ */
+export type DatosAdicional = Omit<
+  DatosRegistro,
+  'cuadroFecha' | 'formularioCodigo'
+>;
+
 /** Datos de edición. Lo que no viene, no cambia. */
 export interface DatosEdicion {
   version: number;
@@ -160,6 +178,11 @@ export class OperativosService {
     private readonly funcionarios: FuncionariosService,
     private readonly elegibilidad: ElegibilidadService,
     private readonly auditoria: AuditoriaService,
+    // Las dos siguientes NO sirven para bloquear: `AdicionalesController` no declara
+    // `VentanaCargaGuard`, y la ventana se evalúa aquí solo para dejar constancia de si
+    // estaba abierta cuando se creó el adicional. Ver `registrarAdicional`.
+    private readonly ventanas: VentanaCargaRepository,
+    private readonly evaluadorDeVentana: VentanaCargaEvaluador,
     private readonly logger: LoggerService,
   ) {}
 
@@ -322,6 +345,266 @@ export class OperativosService {
     });
 
     return operativo;
+  }
+
+  // ─────────────────────────── Adicional del día ───────────────────────────
+
+  /**
+   * Registra un operativo ADICIONAL sobre otro ya existente. 2026-08-20.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * QUÉ ES. Una salida extraordinaria que se dispone POR URGENCIA el mismo día en que se
+   * ejecuta, colgando de un operativo que ya estaba planificado. No corrige al original
+   * —para eso está `editar`— ni es una segunda salida programada: es una salida que no
+   * existía cuando se armó el cuadro, y por eso llega tarde por definición.
+   *
+   * LO QUE HEREDA DEL PADRE, y no se puede enviar: la jornada y el formulario. Todo lo
+   * demás —horario, zonales, punto, tipo, instituciones, personal— es suyo y puede
+   * diferir: si coincidiera en todo con el padre no habría razón para crearlo.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * SE SALTA LA VENTANA DE CARGA, Y ES LA ÚNICA ESCRITURA DEL SISTEMA QUE LO HACE.
+   *
+   * `AdicionalesController` no declara `VentanaCargaGuard`. Es deliberado que la excepción
+   * viva en la firma de un controlador aparte y no en un decorador que la guarda lea: un
+   * mecanismo general de exención acabaría puesto en otro endpoint «porque hace falta», y
+   * la ventana dejaría de ser una garantía. Para eximir a un segundo endpoint hay que
+   * crear otro controlador, que es exactamente la fricción que esto debe tener.
+   *
+   * LAS OTRAS TRES GUARDAS SE CONSERVAN: identidad, rol y —aquí, en el servicio, porque la
+   * ruta lleva el identificador del padre y no un código de formulario— la propiedad del
+   * formulario. Lo único que se salta es el horario.
+   *
+   * Y «AUDITADA» SIGNIFICA ALGO CONCRETO. La ventana se evalúa igual, no bloquea, y su
+   * veredicto se escribe en la traza. Sin eso, un adicional creado a las diez de la mañana
+   * —dentro de ventana, sin nada excepcional— sería indistinguible de uno creado a las
+   * once de la noche, y la pregunta que justifica la excepción —«¿cuántos adicionales se
+   * crearon fuera de ventana el mes pasado?»— no tendría respuesta.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * LO QUE NO SE SALTA ES EL CUADRO CERRADO. Ventana y estado del cuadro son cosas
+   * distintas: la primera acota el horario de carga de cada departamento, el segundo dice
+   * si la jornada admite cambios. `APROBADO` —el estado normal el día de la ejecución— sí
+   * los admite. `CERRADO` no, y entonces esto se detiene: reabrir el cuadro es potestad de
+   * la Dirección, deja su propia traza, y es quien debe enterarse de que algo se sale de
+   * lo que ya aprobó.
+   */
+  async registrarAdicional(
+    origenId: number,
+    datos: DatosAdicional,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    // ═══════════════════════════════════════════════════════════════════════════
+    // LA DIRECCIÓN SE MIDE CON OTRA VARA, Y ES LO QUE HACE UTILIZABLE ESTO. 2026-08-20.
+    //
+    // Un rol departamental solo puede sobre SU formulario y con el cuadro abierto. La
+    // Dirección puede sobre cualquiera y **también sobre un cuadro cerrado**, porque
+    // RN-58 no exige que el cuadro sea inmutable: exige *autorización de la Dirección*, y
+    // aquí ella es la autorización.
+    //
+    // No es una comodidad: la operación real es armar el cuadro, consolidar la matriz,
+    // CERRARLO, y entonces recibir la urgencia. Exigir el cuadro abierto dejaba el
+    // adicional inservible justo en el momento para el que se construyó.
+    // ═══════════════════════════════════════════════════════════════════════════
+    const laDisponeLaDireccion = autor.rol === RolDepartamental.DIRECTOR;
+
+    // Existe, está activo y —salvo la Dirección— el formulario es del rol.
+    const padre = laDisponeLaDireccion
+      ? await this.exigirOperativo(origenId)
+      : await this.exigirOperativoPropio(origenId, autor);
+
+    // UN ADICIONAL NO PUEDE TENER ADICIONALES. Decisión del negocio del 2026-08-20.
+    // Encadenarlos convertiría una excepción acotada en una cadena sin fondo, y ningún
+    // caso descrito lo necesita: lo que se dispone por urgencia se cuelga de lo
+    // planificado, no de otra urgencia.
+    if (padre.origenId !== null) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.ADICIONAL_NO_ENCADENABLE,
+        `El operativo ${padre.identificador} ya es un adicional, y un adicional no admite adicionales. Cuélguelo del operativo original de la jornada.`,
+        { operativoId: origenId, origenId: padre.origenId },
+      );
+    }
+
+    // RN-58, para todos MENOS la Dirección. Un departamento no escribe en un cuadro que
+    // la Dirección cerró; la Dirección sí, y por eso lo que queda escrito en la traza es
+    // el estado del cuadro y quién lo dispuso.
+    if (!laDisponeLaDireccion) {
+      await this.cuadros.exigirEscritura(padre.cuadro.fecha);
+    }
+
+    const formulario = await this.formularios.obtenerDefinicion(
+      padre.formulario.codigo,
+    );
+
+    // ANTES QUE NADA MÁS. Si el formulario no contempla adicionales, decirlo ahora y no
+    // después de rechazarle un punto de encuentro o una persona: el motivo verdadero
+    // llegaría al final y los anteriores habrían sido ruido. Ver §11.1 de la guía.
+    await this.generador.exigirQueAdmitaAdicionales(formulario);
+
+    const rango = RangoHorario.de(datos.horaInicio, datos.horaFin);
+    const catalogos = await this.catalogos.obtenerCatalogos(formulario.codigo);
+
+    const ubicacion = UbicacionOperativa.de({
+      zonalIds: datos.zonalesIds,
+      puntoId: datos.puntoEncuentroId,
+      puntoLibre: datos.puntoLibre,
+      capturaLibrePermitida: catalogos.capturaLibrePunto,
+    });
+
+    const clasificacion = ClasificacionControl.de({
+      tipoId: datos.tipoControlId,
+      tipoLibre: datos.tipoLibre,
+      permiteCapturaLibre: catalogos.capturaLibreTipo,
+    });
+
+    this.exigirCatalogosDelFormulario(
+      catalogos,
+      formulario.nombre,
+      ubicacion,
+      clasificacion,
+      datos.institucionesIds,
+    );
+
+    const esNocturno = rango.esNocturno(await this.franjaNocturna());
+
+    // TODO O NADA, igual que en el registro ordinario.
+    const personal = await this.verificarPersonalDelRegistro(
+      [...new Set(datos.personalIds ?? [])],
+      formulario,
+      { fecha: padre.cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
+      autor,
+    );
+
+    const ventana = await this.estadoDeLaVentana(autor.rol);
+    const transporte = await this.heredarTransporte(padre, rango, formulario);
+
+    const adicional = await this.registrarConSecuencial(
+      {
+        cuadroId: padre.cuadroId,
+        formulario,
+        fechaJornada: padre.cuadro.fecha,
+        rango,
+        esNocturno,
+        ubicacion,
+        clasificacion,
+        institucionIds: [...new Set(datos.institucionesIds)],
+        observaciones: datos.observaciones?.trim() || null,
+        personal,
+        transporte,
+        origen: {
+          id: padre.id,
+          identificador: padre.identificador,
+          ventana,
+          // El estado del cuadro **en el momento de crearlo**, no el de ahora: si la
+          // Dirección lo reabriera después, la traza seguiría diciendo la verdad de lo
+          // que ocurrió.
+          estadoCuadro: padre.cuadro.estado,
+          laDisponeLaDireccion,
+        },
+      },
+      autor,
+    );
+
+    // Se registra como AVISO y no como información: un adicional es, por definición, algo
+    // que no estaba previsto, y quien lea el registro del día debe verlo sin buscarlo.
+    this.logger.warn('Operativo adicional registrado', {
+      identificador: adicional.identificador,
+      origen: padre.identificador,
+      formulario: formulario.codigo,
+      fecha: comoFecha(padre.cuadro.fecha),
+      horario: rango.toString(),
+      ventanaDeCarga: ventana.abierta ? 'abierta' : 'cerrada',
+      estadoCuadro: padre.cuadro.estado,
+      transporte: transporte.conductorId === null ? 'sin heredar' : 'heredado',
+    });
+
+    return adicional;
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * EL TRANSPORTE DEL OPERATIVO ORIGINAL, SI SIGUE SIENDO VIABLE. 2026-08-21.
+   *
+   * POR QUÉ SE HEREDA. Un adicional se dispone cuando la ventana de la DAF —15H00 a
+   * 16H30— **también ha cerrado**. Sin heredar, el adicional nacería sin conductor ni
+   * vehículo y nadie podría asignárselos hasta el día siguiente: llegaría al operativo
+   * sin transporte, que es tanto como no existir.
+   *
+   * POR QUÉ NO CONTRADICE RN-40. La regla dice que la DAF es quien escribe conductor y
+   * vehículo, y sigue siendo cierta: **no llegan del cliente** —`CrearAdicionalDto` no los
+   * admite y el servidor los rechazaría con `400`— sino que se copian del operativo del
+   * que nace, donde ya los puso ella. Se hereda una decisión de la DAF, no se toma una
+   * nueva en su nombre.
+   *
+   * PERO SE VERIFICA, y por eso esto no es una copia. El conductor pasa por
+   * `ElegibilidadService`, que es quien sabe de descanso, solapamiento y jornada: si el
+   * adicional cruza el horario del padre, el mismo conductor **no puede estar en los dos**
+   * (RN-28), y heredarlo produciría un cuadro que afirma algo imposible. Igual que con el
+   * personal: se hereda a quien puede, y de quien no, se dice el motivo.
+   *
+   * LOS DOS O NINGUNO. `ck_operativo_transporte` exige que `ASIGNADO` lleve conductor y
+   * vehículo; si el conductor no puede, el adicional nace `PENDIENTE` y la DAF lo resuelve
+   * cuando su ventana vuelva a abrirse.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  private async heredarTransporte(
+    padre: OperativoCompleto,
+    rango: RangoHorario,
+    formulario: { esPatrulla: boolean },
+  ): Promise<TransporteHeredado> {
+    // El padre no tiene transporte asignado: no hay nada que heredar, y no es un fallo.
+    if (padre.conductorId === null || padre.vehiculoId === null) {
+      return { conductorId: null, vehiculoId: null, motivo: null };
+    }
+
+    const veredicto = await this.elegibilidad.verificarConductor(
+      padre.conductorId,
+      {
+        fecha: padre.cuadro.fecha,
+        horaInicio: rango.horaInicio,
+        horaFin: rango.horaFin,
+        esPatrulla: formulario.esPatrulla,
+      },
+    );
+
+    if (!veredicto.elegible) {
+      return {
+        conductorId: null,
+        vehiculoId: null,
+        // Redactado por `talento-operativo`, que es quien decidió. Se traslada tal cual.
+        motivo:
+          veredicto.motivo ??
+          'El conductor del operativo original no puede conducir en este horario.',
+      };
+    }
+
+    return {
+      conductorId: padre.conductorId,
+      vehiculoId: padre.vehiculoId,
+      motivo: null,
+    };
+  }
+
+  /**
+   * Si la ventana del rol está abierta **ahora mismo**, sin impedir nada.
+   *
+   * Reutiliza el mismo evaluador que `VentanaCargaGuard`, y esto no es una comodidad:
+   * una segunda forma de calcularlo haría que la traza afirmara «cerrada» sobre un
+   * criterio distinto del que bloquea al resto del sistema, y la evidencia dejaría de
+   * significar lo que dice.
+   */
+  private async estadoDeLaVentana(
+    rol: RolDepartamental,
+  ): Promise<EstadoDeVentana> {
+    const veredicto = this.evaluadorDeVentana.evaluar(
+      await this.ventanas.buscarPorRol(rol),
+    );
+
+    return {
+      abierta: veredicto.puedeEscribir,
+      horaCierre: veredicto.horaCierre ?? null,
+    };
   }
 
   // ─────────────────────────── Edición ───────────────────────────
@@ -505,8 +788,28 @@ export class OperativosService {
     this.exigirPropiedad(actual, autor.rol);
     await this.cuadros.exigirEscritura(actual.cuadro.fecha);
 
-    const ordenes = await this.repositorio.contarOrdenesEmitidas(id);
-    const sePuedeBorrar = ordenes === 0;
+    const [ordenes, adicionales] = await Promise.all([
+      this.repositorio.contarOrdenesEmitidas(id),
+      this.repositorio.contarAdicionales(id),
+    ]);
+
+    // 2026-08-20. Retirar el operativo del que nació un adicional VIGENTE lo dejaría
+    // colgando de una salida que ya no está en el cuadro, y el adicional describe algo
+    // que va a ocurrir hoy. Se rechaza con el orden correcto —primero el adicional,
+    // después el original— en lugar de resolverlo por nuestra cuenta.
+    if (adicionales.activos > 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.OPERATIVO_CON_ADICIONALES,
+        adicionales.activos === 1
+          ? `Del operativo ${actual.identificador} nació un operativo adicional que sigue vigente. Retire primero el adicional.`
+          : `Del operativo ${actual.identificador} nacieron ${adicionales.activos} operativos adicionales que siguen vigentes. Retírelos primero.`,
+        { operativoId: id, adicionalesVigentes: adicionales.activos },
+      );
+    }
+
+    // `fk_operativo_origen` es RESTRICT: un adicional ya retirado sigue siendo una fila
+    // y el `DELETE` fallaría. Se cae a la baja lógica, igual que con las órdenes.
+    const sePuedeBorrar = ordenes === 0 && adicionales.total === 0;
 
     await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
       // Antes de borrar: después de un `DELETE` la auditoría perdería el enlace y aquí
@@ -1015,9 +1318,15 @@ export class OperativosService {
     for (let intento = 1; intento <= INTENTOS_SECUENCIAL; intento += 1) {
       try {
         return await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+          // DOS SERIES INDEPENDIENTES desde el 2026-08-20: los adicionales se cuentan
+          // entre ellos. El primero del día es el 001 aunque el formulario lleve seis
+          // operativos ordinarios, y cada serie tiene su propio índice único parcial.
+          const esAdicional = contexto.origen !== undefined;
+
           const registrados = await this.repositorio.contarDelFormulario(
             contexto.cuadroId,
             contexto.formulario.id,
+            esAdicional,
             cliente,
           );
           const secuencial = registrados + 1;
@@ -1026,6 +1335,7 @@ export class OperativosService {
             contexto.formulario,
             secuencial,
             contexto.fechaJornada,
+            esAdicional,
           );
 
           const creado = await this.repositorio.crear(
@@ -1046,6 +1356,18 @@ export class OperativosService {
               observaciones: contexto.observaciones,
               zonalIds: [...contexto.ubicacion.zonalIds],
               institucionIds: contexto.institucionIds,
+              origenId: contexto.origen?.id ?? null,
+              // Los dos juntos o ninguno: `ck_operativo_transporte` no admite un
+              // `ASIGNADO` a medias.
+              transporte:
+                contexto.transporte?.conductorId !== undefined &&
+                contexto.transporte.conductorId !== null &&
+                contexto.transporte.vehiculoId !== null
+                  ? {
+                      conductorId: contexto.transporte.conductorId,
+                      vehiculoId: contexto.transporte.vehiculoId,
+                    }
+                  : null,
               rol: autor.rol,
               usuarioId: autor.usuarioId,
             },
@@ -1060,6 +1382,12 @@ export class OperativosService {
               accion: AccionAuditoria.CREAR,
               usuario: autor.usuarioId,
               rol: autor.rol,
+              // Un registro ordinario no lleva detalle: el asiento de creación ya dice
+              // quién, cuándo y sobre qué. El adicional sí, porque nace de una excepción
+              // y la excepción es lo que hay que poder auditar después.
+              cambios: contexto.origen
+                ? trazaDelAdicional(contexto.origen, contexto.transporte)
+                : undefined,
             },
             cliente,
           );
@@ -1265,6 +1593,45 @@ interface ContextoRegistro {
    * un rechazo no deje nada escrito. Ver `verificarPersonalDelRegistro`.
    */
   personal: PersonaVerificada[];
+  /**
+   * Transporte heredado del operativo original, ya verificado. Solo en los adicionales;
+   * un registro ordinario nace siempre sin conductor ni vehículo (RN-40).
+   */
+  transporte?: TransporteHeredado;
+  /**
+   * Presente **solo si el operativo nace como adicional**. Su ausencia es lo que
+   * distingue un registro ordinario, y de ella dependen las tres cosas que cambian:
+   * la serie del secuencial, el prefijo del identificador y lo que se escribe en la traza.
+   */
+  origen?: {
+    id: number;
+    /** Del padre. Se guarda en la traza: un número de fila no dice de qué nació. */
+    identificador: string;
+    ventana: EstadoDeVentana;
+    /** Estado del cuadro **al crearlo**. Ver `trazaDelAdicional`. */
+    estadoCuadro: EstadoCuadro;
+    /** Si lo dispuso la Dirección, que es lo que autoriza escribir sobre lo cerrado. */
+    laDisponeLaDireccion: boolean;
+  };
+}
+
+/** Cómo estaba la ventana de carga cuando se creó el adicional. Se audita, no bloquea. */
+interface EstadoDeVentana {
+  abierta: boolean;
+  horaCierre: string | null;
+}
+
+/**
+ * Resultado de intentar heredar el transporte del operativo original.
+ *
+ * `motivo` no es un error: es la explicación de por qué el adicional nace `PENDIENTE`
+ * pudiendo haber nacido `ASIGNADO`. Sin él, quien lo captura no sabría si el original no
+ * tenía transporte o si el conductor no podía, que son dos situaciones muy distintas.
+ */
+interface TransporteHeredado {
+  conductorId: number | null;
+  vehiculoId: number | null;
+  motivo: string | null;
 }
 
 /** Persona que ya pasó composición y descanso, lista para asignarse al registrar. */
@@ -1396,6 +1763,65 @@ function cambiaronNumeros(nuevos: number[], anteriores: number[]): boolean {
   const previos = [...anteriores].sort((uno, otro) => uno - otro);
 
   return ordenados.some((valor, indice) => valor !== previos[indice]);
+}
+
+/**
+ * La traza de un adicional. Es la evidencia de la excepción, no un adorno.
+ *
+ * DOS ASIENTOS Y NO UNO. `oper_origen_id` responde *de qué* nació; `ventana_carga`
+ * responde *si hacía falta la excepción*. Sin el segundo, un adicional creado a las diez
+ * de la mañana —dentro de ventana, sin nada excepcional— quedaría escrito igual que uno
+ * creado a las once de la noche, y la pregunta que justifica todo esto —«¿cuántos
+ * adicionales se crearon fuera de ventana?»— no se podría responder.
+ *
+ * EL TEXTO ES LEGIBLE A PROPÓSITO. Quien consulte la auditoría es un funcionario, no
+ * quien escribió esto: un `false` no dice qué significaba estar cerrada.
+ */
+function trazaDelAdicional(
+  origen: {
+    identificador: string;
+    ventana: EstadoDeVentana;
+    estadoCuadro: EstadoCuadro;
+    laDisponeLaDireccion: boolean;
+  },
+  transporte: TransporteHeredado | undefined,
+): CambioCampo[] {
+  const cierre = origen.ventana.horaCierre
+    ? ` (cerró a las ${origen.ventana.horaCierre.replace(':', 'H')})`
+    : '';
+
+  return [
+    { campo: 'oper_origen_id', valorNuevo: origen.identificador },
+    {
+      campo: 'ventana_carga',
+      valorNuevo: origen.ventana.abierta
+        ? 'abierta al crear el adicional'
+        : `cerrada${cierre} · adicional creado como excepción`,
+    },
+    {
+      campo: 'estado_cuadro',
+      valorNuevo:
+        origen.estadoCuadro === EstadoCuadro.CERRADO
+          ? 'CERRADO · dispuesto por la Dirección sobre un cuadro ya cerrado (RN-58)'
+          : `${origen.estadoCuadro}${origen.laDisponeLaDireccion ? ' · dispuesto por la Dirección' : ''}`,
+    },
+    /**
+     * DE DÓNDE SALIÓ EL TRANSPORTE, Y ESTE ASIENTO ES OBLIGATORIO.
+     *
+     * Un operativo que nace `ASIGNADO` **sin que la DAF lo haya tocado** contradice lo
+     * que RN-40 hace esperar a cualquiera que audite. La traza tiene que decir que se
+     * heredó, y de qué operativo: entonces deja de ser una anomalía y pasa a ser una
+     * decisión de la DAF reutilizada.
+     */
+    {
+      campo: 'transporte',
+      valorNuevo:
+        transporte?.conductorId != null
+          ? `heredado de ${origen.identificador}, donde lo asignó la DAF`
+          : (transporte?.motivo ??
+            'sin heredar · el operativo original no tenía transporte asignado'),
+    },
+  ];
 }
 
 /** P2002 es la violación de restricción única de Prisma. */

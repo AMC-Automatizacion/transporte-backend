@@ -24,14 +24,17 @@
 import { Module } from '@nestjs/common';
 
 import { CatalogosService } from './application/catalogos.service';
+import { RolesAuthService } from './application/roles-auth.service';
 import { FormulariosService } from './application/formularios.service';
 import { ParametroPoliticaService } from './application/parametro-politica.service';
 import { VentanaCargaService } from './application/ventana-carga.service';
 import { CatalogosRepository } from './infrastructure/catalogos.repository';
+import { RolesAuthRepository } from './infrastructure/roles-auth.repository';
 import { FormulariosRepository } from './infrastructure/formularios.repository';
 import { ParametroPoliticaRepository } from './infrastructure/parametro-politica.repository';
 import { VentanasRepository } from './infrastructure/ventanas.repository';
 import { AdministracionCatalogosController } from './presentation/administracion-catalogos.controller';
+import { AdministracionRolesAuthController } from './presentation/administracion-roles-auth.controller';
 import { AdministracionVentanasController } from './presentation/administracion-ventanas.controller';
 import { FormulariosController } from './presentation/formularios.controller';
 import { ParametrosController } from './presentation/parametros.controller';
@@ -46,6 +49,7 @@ import { ZonalesController } from './presentation/zonales.controller';
     VentanasController,
     AdministracionCatalogosController,
     AdministracionVentanasController,
+    AdministracionRolesAuthController,
   ],
   providers: [
     ParametroPoliticaService,
@@ -56,6 +60,8 @@ import { ZonalesController } from './presentation/zonales.controller';
     CatalogosRepository,
     VentanaCargaService,
     VentanasRepository,
+    RolesAuthService,
+    RolesAuthRepository,
   ],
   exports: [
     ParametroPoliticaService,

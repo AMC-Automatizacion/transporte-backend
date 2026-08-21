@@ -27,6 +27,7 @@ import {
   TipoContrato,
 } from '@prisma/client';
 import type { Server } from 'node:http';
+import cookieParser from 'cookie-parser';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -36,6 +37,7 @@ import { LoggerService } from '../src/common/logger/logger.service';
 import { ParametroPoliticaService } from '../src/modules/configuracion/application/parametro-politica.service';
 import { ElegibilidadService } from '../src/modules/talento-operativo/application/elegibilidad.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { como } from './identidad-de-prueba';
 
 const PREFIJO = 'PRUEBA_M12';
 const API = '/api/v1';
@@ -52,6 +54,9 @@ const SABADO = dia('2026-08-08');
 interface ElegibleRespuesta {
   id: number;
   apellidos: string;
+  /** Desde PV-37 la lista llega completa y cada persona trae su veredicto. */
+  elegible: boolean;
+  motivo: string | null;
 }
 
 describe('Políticas de descanso · integración', () => {
@@ -73,6 +78,9 @@ describe('Políticas de descanso · integración', () => {
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
+    // La identidad viaja en la cookie de sesion: sin esto `request.cookies` es indefinido
+    // y toda peticion recibe 401. Lo registra tambien `main.ts`.
+    app.use(cookieParser());
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -447,7 +455,7 @@ describe('Políticas de descanso · integración', () => {
 
       await request(servidor())
         .put(`${API}/parametros/JORNADA_MAXIMA_HORAS`)
-        .set({ 'x-usuario-prueba': ADMINISTRADOR })
+        .set(como(ADMINISTRADOR))
         .send({ valor: '8' })
         .expect(200);
 
@@ -457,7 +465,7 @@ describe('Políticas de descanso · integración', () => {
 
       await request(servidor())
         .put(`${API}/parametros/JORNADA_MAXIMA_HORAS`)
-        .set({ 'x-usuario-prueba': ADMINISTRADOR })
+        .set(como(ADMINISTRADOR))
         .send({ valor: '12' })
         .expect(200);
 
@@ -473,7 +481,7 @@ describe('Políticas de descanso · integración', () => {
         .get(
           `${API}/personal/elegible?formulario=${PREFIJO}_PATRULLA&inicio=2026-08-05`,
         )
-        .set({ 'x-usuario-prueba': INSPECCIONES })
+        .set(como(INSPECCIONES))
         .expect(200);
 
       const nuestros = (respuesta.body as ElegibleRespuesta[]).filter((p) =>
@@ -482,18 +490,33 @@ describe('Políticas de descanso · integración', () => {
       expect(nuestros.map((p) => p.id)).toContain(conPatrullaAyer);
     });
 
-    it('con horario, quien salió ayer en patrulla desaparece de la lista', async () => {
+    /**
+     * PV-37, resuelto el 11-AGO. **Antes esta prueba exigía que desapareciera.**
+     *
+     * Ahora aparece rechazado y con su motivo, y la diferencia no es cosmética: quien
+     * arma el cuadro necesita saber que esa persona existe y por qué no puede salir. Si
+     * desaparece, el motivo solo se veía al intentar asignarla —cosa imposible, porque
+     * no estaba en la lista—.
+     *
+     * UNA REGLA DE DESCANSO SÍ EXPLICA SU RECHAZO ENTERO, al contrario que una ausencia:
+     * es un hecho operativo del cuadro, no un dato personal.
+     */
+    it('con horario, quien salió ayer en patrulla aparece rechazado y con su motivo', async () => {
       const respuesta = await request(servidor())
         .get(
           `${API}/personal/elegible?formulario=${PREFIJO}_PATRULLA&inicio=2026-08-05&horaInicio=08:00&horaFin=16:00`,
         )
-        .set({ 'x-usuario-prueba': INSPECCIONES })
+        .set(como(INSPECCIONES))
         .expect(200);
 
       const nuestros = (respuesta.body as ElegibleRespuesta[]).filter((p) =>
         p.apellidos.startsWith(PREFIJO),
       );
-      expect(nuestros.map((p) => p.id)).not.toContain(conPatrullaAyer);
+
+      const rechazado = nuestros.find((p) => p.id === conPatrullaAyer);
+      expect(rechazado).toBeDefined();
+      expect(rechazado?.elegible).toBe(false);
+      expect(rechazado?.motivo).toContain('patrulla');
     });
 
     it('exige las dos horas o ninguna', async () => {
@@ -501,7 +524,7 @@ describe('Políticas de descanso · integración', () => {
         .get(
           `${API}/personal/elegible?formulario=${PREFIJO}_PATRULLA&inicio=2026-08-05&horaInicio=08:00`,
         )
-        .set({ 'x-usuario-prueba': INSPECCIONES })
+        .set(como(INSPECCIONES))
         .expect(400);
     });
 
@@ -510,7 +533,7 @@ describe('Políticas de descanso · integración', () => {
         .get(
           `${API}/personal/elegible?formulario=${PREFIJO}_PATRULLA&inicio=2026-08-05&horaInicio=08:00&horaFin=16:00`,
         )
-        .set({ 'x-usuario-prueba': INSPECCIONES })
+        .set(como(INSPECCIONES))
         .expect(200);
 
       const cuerpo = JSON.stringify(respuesta.body);
@@ -520,17 +543,45 @@ describe('Políticas de descanso · integración', () => {
   });
 
   describe('caso 13 · la lógica de descanso no vive fuera del submódulo', () => {
-    it('ningún endpoint expone el veredicto con datos del funcionario', async () => {
-      // El único endpoint que consume las políticas devuelve la lista reducida.
+    /**
+     * VIAJA EL VEREDICTO, NO LOS DATOS CON LOS QUE SE TOMÓ. Es la frontera que sostiene
+     * que las reglas de descanso vivan solo en `talento-operativo`: quien pregunta
+     * recibe «puede o no puede, y por qué», nunca el tipo de contrato ni el historial
+     * con el que se decidió.
+     *
+     * `elegible` y `motivo` FORMAN PARTE DEL CONTRATO desde PV-37, así que ya no se
+     * prohíben —esta prueba los exigía ausentes y por eso fallaba—. Lo que sigue
+     * prohibido es lo de debajo:
+     *
+     *   · `tipoContrato` · dato laboral de la persona, y el insumo de RN-26.
+     *   · `codigo` · el identificador de la regla, escrito para el desarrollador. El
+     *     funcionario lee el motivo redactado, no `PATRULLA_CONSECUTIVA`.
+     *   · cédula y teléfono · datos personales que ninguna pantalla del cuadro necesita.
+     *
+     * Se consulta el formulario de patrulla y no el normal, a propósito: ahí hay un
+     * rechazo real, así que el veredicto viaja lleno y la comprobación tiene sustancia.
+     */
+    it('el veredicto viaja, pero no los datos del funcionario con los que se tomó', async () => {
       const respuesta = await request(servidor())
         .get(
-          `${API}/personal/elegible?formulario=${PREFIJO}_NORMAL&inicio=2026-08-05&horaInicio=08:00&horaFin=16:00`,
+          `${API}/personal/elegible?formulario=${PREFIJO}_PATRULLA&inicio=2026-08-05&horaInicio=08:00&horaFin=16:00`,
         )
-        .set({ 'x-usuario-prueba': INSPECCIONES })
+        .set(como(INSPECCIONES))
         .expect(200);
 
+      const nuestros = (respuesta.body as ElegibleRespuesta[]).filter((p) =>
+        p.apellidos.startsWith(PREFIJO),
+      );
+      expect(nuestros.some((p) => !p.elegible)).toBe(true);
+
       const cuerpo = JSON.stringify(respuesta.body);
-      for (const campo of ['codigo', 'motivo', 'elegible', 'tipoContrato']) {
+      for (const campo of [
+        'tipoContrato',
+        'codigo',
+        'PATRULLA_CONSECUTIVA',
+        'cedula',
+        'telefono',
+      ]) {
         expect(cuerpo).not.toContain(campo);
       }
     });

@@ -43,6 +43,7 @@ export type OperativoDeMatriz = Prisma.OperativoGetPayload<{
     personal: { include: { funcionario: true } };
     conductor: true;
     vehiculo: true;
+    origen: { select: { identificador: true } };
   };
 }>;
 
@@ -63,6 +64,14 @@ const RELACIONES = {
   },
   conductor: true,
   vehiculo: true,
+  /**
+   * De qué operativo nace, si es un adicional. 2026-08-20.
+   *
+   * SOLO EL IDENTIFICADOR. La matriz necesita **nombrar** el origen —«Adicional de
+   * OCPMO-001»—, no repetir sus datos: el operativo del que nace ya tiene su propia fila
+   * unas líneas más arriba, en la misma sección.
+   */
+  origen: { select: { identificador: true } },
 } satisfies Prisma.OperativoInclude;
 
 @Injectable()
@@ -97,7 +106,26 @@ export class MatrizRepository {
     return this.prisma.operativo.findMany({
       where: { activo: true, cuadro: { fecha } },
       include: RELACIONES,
-      orderBy: [{ formularioId: 'asc' }, { secuencial: 'asc' }],
+      /**
+       * ═══════════════════════════════════════════════════════════════════════════
+       * LO PLANIFICADO PRIMERO, LOS ADICIONALES DETRÁS. Corregido el 2026-08-20.
+       *
+       * Ordenar solo por `secuencial` era correcto mientras hubo una sola serie. Desde
+       * que el adicional numera aparte —el primero del día es el `001` aunque el
+       * formulario lleve seis— **empataba con el ordinario `001` y se colaba por delante
+       * del `002`**: en el documento que se archiva y se firma, una salida dispuesta por
+       * urgencia aparecía como si fuera lo primero que se planificó.
+       *
+       * `origenId` nulo es el operativo ordinario, así que `nulls: 'first'` separa las dos
+       * series conservando el orden dentro de cada una. No hace falta más: dentro de una
+       * serie el secuencial ya es único por formulario y jornada.
+       * ═══════════════════════════════════════════════════════════════════════════
+       */
+      orderBy: [
+        { formularioId: 'asc' },
+        { origenId: { sort: 'asc', nulls: 'first' } },
+        { secuencial: 'asc' },
+      ],
     });
   }
 }

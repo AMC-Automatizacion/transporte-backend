@@ -23,12 +23,26 @@ services:
     # se puede activar en caliente. La extension en si la crea el script de init-db.
     # Se mide desde el primer dia porque esta vista acumula desde el arranque: habilitarla
     # cuando alguien ya se queja de lentitud deja sin nada con que comparar.
+    #
+    # LOS DOS TIEMPOS MAXIMOS NO SON AJUSTE FINO, SON UN SEGURO. Sin ellos, una
+    # transaccion que quede abierta -un contenedor que se reinicia a mitad, un corte de
+    # red- retiene sus bloqueos y, sobre todo, IMPIDE QUE AUTOVACUUM LIMPIE, sin limite de
+    # tiempo. Es una causa clasica de caida en produccion y no avisa: la base se degrada
+    # despacio hasta que algo se bloquea.
+    #
+    # NO se fija statement_timeout aqui a proposito: global romperia las migraciones si
+    # alguna tarda mas de la cuenta. Va por rol de aplicacion, con
+    # ALTER ROLE ... SET statement_timeout, cuando ese rol exista.
     command:
       - "postgres"
       - "-c"
       - "shared_preload_libraries=pg_stat_statements"
       - "-c"
       - "pg_stat_statements.track=all"
+      - "-c"
+      - "idle_in_transaction_session_timeout=60000"
+      - "-c"
+      - "lock_timeout=10000"
     ports:
       - "5434:5432"                  # externo 5434 (evita chocar con Instruccion en 5433)
     volumes:
@@ -67,10 +81,48 @@ services:
       - .env
     environment:                     # estos ganan sobre .env (red interna de Docker)
       PORT: "3003"
-      DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
-      CORS_ORIGINS: "http://localhost:5176"
+      # connection_limit ACOTA EL POOL DE PRISMA, que sin el usa num_cpus*2+1. En la
+      # maquina de despliegue son 28 nucleos: 57 conexiones POR INSTANCIA, contra un
+      # max_connections de 100. Con dos replicas el servidor se agota y la segunda
+      # responde "too many connections". Diez sobran: PostgreSQL no rinde mas por tener
+      # mas conexiones concurrentes, y la base comparte esas mismas CPU.
+      # LA APLICACION EN EJECUCION NO ES SUPERUSUARIO. `transporte_app` lee y escribe
+      # datos y nada mas: no puede crear ni alterar tablas, ni leer el historial de
+      # migraciones, ni crear roles. Si una inyeccion SQL prospera, ese es el limite del
+      # dano. Antes se conectaba como `postgres` y el limite era el servidor entero.
+      DATABASE_URL: "postgresql://transporte_app:${APP_DB_PASSWORD:?defina APP_DB_PASSWORD en el archivo .env}@transportedb:5432/transportedb?schema=public&connection_limit=10&pool_timeout=20"
+      # Las MIGRACIONES si necesitan DDL y van por aqui: Prisma usa `directUrl` para
+      # `migrate deploy` y `url` para el cliente. Son un paso explicito del despliegue.
+      DIRECT_DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
+      # Los dos origenes: por localhost desde la propia maquina, por IP desde otra.
+      # El navegador los considera distintos y la cookie no viajaria.
+      CORS_ORIGINS: "http://localhost:5180,http://172.20.136.73:5180"
       TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
-      # MODO_IDENTIDAD_PROVISIONAL se toma de .env y NO se fija aqui.
+      #
+      # ---- Sesion con Auth central ----
+      # Se toman de .env y NO se fijan aqui, por dos motivos distintos:
+      #
+      #   · AUTH_JWT_SECRET y SESSION_JWT_SECRET son secretos. Escribirlos en un
+      #     archivo versionado los publicaria, y AUTH_JWT_SECRET vale para TODOS los
+      #     modulos del ecosistema, no solo para este.
+      #   · Las URL y el subsistema cambian por ambiente. Fijarlos aqui obligaria a
+      #     editar el compose en cada despliegue.
+      #
+      # Sin ellas el contenedor arranca, pero NO se puede iniciar sesion: el canje
+      # responde 401 y el registro dice por que. Ver docs/PLAN_INTEGRACION_AUTH.md.
+      AUTH_EXCHANGE_URL: ${AUTH_EXCHANGE_URL}
+      # Base de la API de Auth, de la que cuelga /users. Alimenta el directorio de P-07.
+      # Vacia = sin directorio; el maestro de personal sigue administrandose igual.
+      AUTH_API_URL: ${AUTH_API_URL}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
+      AUTH_SUBSYSTEM_ID: ${AUTH_SUBSYSTEM_ID}
+      SESSION_JWT_SECRET: ${SESSION_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-transporte-backend}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-TRANSPORTE}
+      SESSION_EXPIRES_IN: ${SESSION_EXPIRES_IN:-28800}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-cuadro_colores_sesion}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_COOKIE_SAME_SITE: ${AUTH_COOKIE_SAME_SITE:-lax}
       #
       # Estaba forzado a "false", y eso dejaba al contenedor respondiendo 401 a TODA
       # peticion: la cabecera x-usuario-prueba se ignora con el modo desactivado, y el
@@ -115,7 +167,7 @@ services:
       # con las del backend al seguir una peticion de punta a punta.
       TZ: America/Guayaquil
     ports:
-      - "5176:5176"
+      - "5180:5180"
 
 volumes:
   transporte_pgdata:

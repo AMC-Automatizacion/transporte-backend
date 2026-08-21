@@ -41,6 +41,30 @@ const MENSAJE_HORA =
 const MENSAJE_DIA =
   'El día se indica de 1 a 7, donde 1 es lunes y 7 es domingo.';
 
+/**
+ * Consulta del estado de la ventana. 2026-08-20.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * `rol` ES OPCIONAL, Y ADMITIRLO NO CONTRADICE LA REGLA DE ESTE ENDPOINT.
+ *
+ * La cabecera del controlador decía —con razón— que la ventana no se pide, se deduce de
+ * la identidad: si viniera libremente en la petición, cualquiera podría consultar el
+ * horario de otro departamento. Eso sigue en pie. Lo que cambió es otra cosa: **desde el
+ * 19-AGO-2026 una persona puede tener varios roles**, y entonces «su» ventana deja de ser
+ * una sola. Preguntar por una de las propias no es espiar a nadie, y el controlador
+ * **comprueba que el rol pedido esté entre los suyos** antes de responder.
+ *
+ * Omitirlo conserva el comportamiento anterior: la ventana del rol efectivo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export class ConsultarVentanaDto {
+  @IsEnum(RolDepartamental, {
+    message: 'El rol indicado no es un rol del Cuadro de Colores.',
+  })
+  @IsOptional()
+  rol?: RolDepartamental;
+}
+
 export class ActualizarVentanaDto {
   @IsEnum(TipoVentana, {
     message:
