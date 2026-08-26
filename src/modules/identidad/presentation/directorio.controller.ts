@@ -34,12 +34,12 @@ import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.de
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { RolesGuard } from '../../../common/auth/guards/roles.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
-import { AutorizacionError } from '../../../common/errors/errores-dominio';
-import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { DirectorioAuthService } from '../application/directorio-auth.service';
+import { AuthNoDisponibleError } from '../infrastructure/auth-usuarios.client';
 import {
   aDirectorioResponse,
-  type FilaDirectorioDto,
+  directorioNoDisponible,
+  type RespuestaDirectorioDto,
 } from './dto/directorio.dto';
 
 @Controller('administracion/directorio')
@@ -59,16 +59,33 @@ export class DirectorioController {
   @Get()
   async consultar(
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<FilaDirectorioDto[]> {
+  ): Promise<RespuestaDirectorioDto> {
     if (!usuario.tokenAuth) {
-      throw new AutorizacionError(
-        CODIGOS_ERROR.ROL_NO_AUTORIZADO,
+      return directorioNoDisponible(
         'Su sesión se abrió antes de que el módulo pudiera consultar el directorio de Auth central. Vuelva a entrar desde el portal institucional.',
-        { motivo: 'sesion_sin_token_auth' },
       );
     }
 
-    const filas = await this.directorio.consultar(usuario.tokenAuth);
-    return filas.map(aDirectorioResponse);
+    try {
+      const filas = await this.directorio.consultar(usuario.tokenAuth);
+
+      return {
+        disponible: true,
+        motivo: null,
+        personas: filas.map(aDirectorioResponse),
+      };
+    } catch (error: unknown) {
+      /*
+        SOLO SE ATRAPA LA INDISPONIBILIDAD DE AUTH. Un fallo de nuestra base o un defecto
+        de programación tiene que seguir subiendo al filtro global: convertirlo en
+        `disponible: false` diría que el problema es de Auth cuando es nuestro, y quien
+        lea la pantalla iría a reclamar al equipo equivocado.
+      */
+      if (error instanceof AuthNoDisponibleError) {
+        return directorioNoDisponible(error.message);
+      }
+
+      throw error;
+    }
   }
 }
