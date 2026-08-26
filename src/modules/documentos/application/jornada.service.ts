@@ -1,0 +1,257 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Jornada del día (P-13)
+ * Archivo: jornada.service.ts
+ * Responsabilidad: Componer la jornada y decir qué secciones puede tocar quien consulta.
+ * Desarrollador: Jose Sosa
+ * Fecha: 2026-08-26
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * ESTO NO ES LA MATRIZ CONSOLIDADA, Y LA DIFERENCIA IMPORTA.
+ *
+ * P-04 es de la Dirección: los nueve formularios, exportable a PDF y con el cierre de la
+ * jornada. Esto es de **DMIT Instrucción**: los nueve formularios en pantalla, el personal
+ * editable en los cuatro donde su rol tiene fila en `t_formulario_rol`, y **ni exportación
+ * ni cierre**.
+ *
+ * Se decidió el 2026-08-26 con el conflicto sobre la mesa: PER-02 dice que la vista
+ * consolidada no se sirve a perfiles departamentales, y RN-48 explica por qué —el cuadro
+ * circulaba por WhatsApp y los intervenidos se anticipaban al operativo—. El negocio
+ * amplió el alcance de lectura del DMIT de cuatro formularios a nueve con esa información
+ * delante. Queda dicho aquí porque es donde lo vería quien mañana toque este archivo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * `acceso` DECIDE QUÉ SE PINTA. NO AUTORIZA NADA.
+ *
+ * La pantalla necesita saber en qué secciones ofrecer el botón de personal, y eso es lo
+ * que este campo responde. **La autorización de verdad sigue estando en la escritura**:
+ * `exigirParticipacion` de `operativos.service.ts`, contra la base y no contra lo que la
+ * pantalla creyera. Si alguien falseara la respuesta de este servicio, lo único que
+ * conseguiría es un botón que devuelve 403 al pulsarlo.
+ *
+ * Es la misma división que ya declara `accesoOperativo.util.ts` en el frontend: «esto no
+ * autoriza nada».
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+
+import { Injectable } from '@nestjs/common';
+import type { CuadroDiario, RolDepartamental } from '@prisma/client';
+
+import { LoggerService } from '../../../common/logger/logger.service';
+import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
+import type { Alerta } from '../../operativos/application/politicas/alertas-operativo';
+import {
+  JornadaRepository,
+  type FormularioDeJornada,
+  type OperativoDeJornada,
+} from '../infrastructure/jornada.repository';
+import {
+  componerEvidencia,
+  correspondeEvidencia,
+  enLenguajeNatural,
+  nombreDeDireccion,
+  type FilaEvidencia,
+} from './reglas-matriz';
+
+/**
+ * Qué puede hacer en esta sección quien la consulta.
+ *
+ * `ESCRITURA` y `APORTA` se distinguen aunque la pantalla haga lo mismo con las dos —en
+ * ambas ofrece el personal— porque **el cupo solo existe en `APORTA`** y el servidor lo
+ * aplica al asignar. Fundirlas en un booleano perdería el motivo del rechazo.
+ */
+export type AccesoSeccion = 'ESCRITURA' | 'APORTA' | 'LECTURA';
+
+/** Una sección de la jornada: un formulario con sus filas o su evidencia. */
+export interface SeccionJornada {
+  formulario: FormularioDeJornada;
+  responsable: string;
+  acceso: AccesoSeccion;
+  operativos: OperativoDeJornada[];
+  /** RN-53. Presente solo si el formulario quedó vacío y su ventana venció. */
+  evidencia: FilaEvidencia | null;
+}
+
+/** La jornada completa, tal como la pinta P-13. */
+export interface JornadaCompuesta {
+  cuadro: CuadroDiario;
+  fechaNatural: string;
+  secciones: SeccionJornada[];
+  totales: {
+    operativos: number;
+    alertas: number;
+    formulariosSinCarga: number;
+  };
+}
+
+@Injectable()
+export class JornadaService {
+  constructor(
+    private readonly repositorio: JornadaRepository,
+    private readonly cuadros: CuadroDiarioService,
+    private readonly ventanas: VentanaCargaService,
+    private readonly logger: LoggerService,
+  ) {}
+
+  /**
+   * Compone la jornada para un rol.
+   *
+   * Exige que el cuadro exista: la jornada **de un día que nadie abrió** no es una
+   * jornada vacía, es una fecha equivocada, y confundirlas ocultaría el error. Mismo
+   * criterio que M-19.
+   */
+  async componer(
+    fecha: Date,
+    rol: RolDepartamental,
+  ): Promise<JornadaCompuesta> {
+    const inicio = Date.now();
+    const cuadro = await this.cuadros.obtenerPorFecha(fecha);
+
+    const [formularios, operativos] = await Promise.all([
+      this.repositorio.listarFormularios(),
+      this.repositorio.listarOperativos(fecha),
+    ]);
+
+    const porFormulario = agruparPorFormulario(operativos);
+    const secciones: SeccionJornada[] = [];
+
+    for (const formulario of formularios) {
+      const suyos = porFormulario.get(formulario.id) ?? [];
+
+      secciones.push({
+        formulario,
+        responsable: responsableDe(formulario),
+        acceso: accesoDe(formulario, rol),
+        operativos: suyos,
+        evidencia: await this.evidenciaDe(formulario, suyos.length > 0),
+      });
+    }
+
+    const jornada: JornadaCompuesta = {
+      cuadro,
+      fechaNatural: enLenguajeNatural(cuadro.fecha),
+      secciones,
+      totales: {
+        operativos: operativos.length,
+        alertas: contarAlertas(operativos),
+        formulariosSinCarga: secciones.filter(
+          (seccion) => seccion.evidencia !== null,
+        ).length,
+      },
+    };
+
+    this.logger.log('Jornada del día compuesta', {
+      fecha: comoFecha(fecha),
+      rol,
+      operativos: jornada.totales.operativos,
+      seccionesEditables: secciones.filter(
+        (seccion) => seccion.acceso !== 'LECTURA',
+      ).length,
+      duracionMs: Date.now() - inicio,
+    });
+
+    return jornada;
+  }
+
+  // ─────────────────────────── Apoyo ───────────────────────────
+
+  /**
+   * RN-53. Decide si al formulario vacío le corresponde fila de evidencia.
+   *
+   * Se pregunta a M-08 **solo por los formularios vacíos**: consultar la ventana de los
+   * nueve cuando ocho tienen carga sería trabajo que nadie mira.
+   */
+  private async evidenciaDe(
+    formulario: FormularioDeJornada,
+    tieneOperativos: boolean,
+  ): Promise<FilaEvidencia | null> {
+    if (tieneOperativos) return null;
+
+    const estado = await this.ventanas.obtenerEstado(formulario.rolDueno);
+    const ventana = {
+      activo: estado.activo,
+      abierta: estado.abierta,
+      horaCierre: estado.horaCierre,
+    };
+
+    if (!correspondeEvidencia(false, ventana)) return null;
+
+    return componerEvidencia(responsableDe(formulario), ventana);
+  }
+}
+
+/**
+ * Qué acceso tiene ese rol sobre ese formulario, según `t_formulario_rol`.
+ *
+ * Sin fila, `LECTURA`: es el caso de los cinco formularios que el DMIT no toca. La tabla
+ * es la única fuente; no se deduce del `rolDueno`, que desde el 2026-08-25 ya no decide
+ * la autorización.
+ */
+function accesoDe(
+  formulario: FormularioDeJornada,
+  rol: RolDepartamental,
+): AccesoSeccion {
+  const participacion = formulario.roles.find((fila) => fila.rol === rol);
+
+  if (!participacion) return 'LECTURA';
+
+  return participacion.acceso === 'ESCRITURA' ? 'ESCRITURA' : 'APORTA';
+}
+
+/**
+ * Quién responde por esta sección.
+ *
+ * Pueden ser varios desde el 2026-08-25: la patrulla ECU la registran dos departamentos.
+ * Se enumeran los que **escriben** y detrás los que **aportan personal**; el responsable
+ * declarado va primero aunque el orden alfabético diga otra cosa.
+ */
+function responsableDe(formulario: FormularioDeJornada): string {
+  const escriben = formulario.roles
+    .filter((fila) => fila.acceso === 'ESCRITURA')
+    .map((fila) => fila.rol)
+    .sort((uno, otro) =>
+      uno === formulario.rolDueno ? -1 : otro === formulario.rolDueno ? 1 : 0,
+    );
+
+  const aportan = formulario.roles
+    .filter((fila) => fila.acceso === 'APORTA')
+    .map((fila) => fila.rol);
+
+  return [...escriben, ...aportan].map(nombreDeDireccion).join(' + ');
+}
+
+/** Agrupa en memoria lo que ya se trajo: sin una consulta por formulario. */
+function agruparPorFormulario(
+  operativos: OperativoDeJornada[],
+): Map<number, OperativoDeJornada[]> {
+  const porFormulario = new Map<number, OperativoDeJornada[]>();
+
+  for (const operativo of operativos) {
+    const suyos = porFormulario.get(operativo.formularioId) ?? [];
+    suyos.push(operativo);
+    porFormulario.set(operativo.formularioId, suyos);
+  }
+
+  return porFormulario;
+}
+
+/**
+ * Cuántas alertas hay en la jornada.
+ *
+ * Se cuentan las guardadas, no se recalculan: `oper_alertas` es la proyección que M-15
+ * mantiene coherente, y volver a derivarlas aquí daría un segundo cálculo que podría
+ * discrepar del que ve el departamento en su propia pantalla.
+ */
+function contarAlertas(operativos: OperativoDeJornada[]): number {
+  return operativos.reduce((suma, operativo) => {
+    const alertas = (operativo.alertas as unknown as Alerta[] | null) ?? [];
+    return suma + alertas.length;
+  }, 0);
+}
+
+function comoFecha(fecha: Date): string {
+  return fecha.toISOString().slice(0, 10);
+}
