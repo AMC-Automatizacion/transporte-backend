@@ -69,7 +69,7 @@ describe('Jerarquía de errores', () => {
     });
   });
 
-  it('declara los quince códigos de la guía §11.3, más los cuatro que se agregaron después', () => {
+  it('declara los quince códigos de la guía §11.3, más los cinco que se agregaron después', () => {
     // La guía §11.3 enumera quince. `AREA_NO_ADMITIDA` es el decimosexto: el plan exige
     // responder 409 cuando la persona es de un área que el formulario no admite, y
     // ninguno de los quince describe ese rechazo. Ver M15_ASIGNACION_PERSONAL.md §4.
@@ -80,7 +80,14 @@ describe('Jerarquía de errores', () => {
     // El diecinueve, `AUTH_NO_DISPONIBLE`, es del 2026-08-21 y **no habla del negocio sino
     // de una dependencia**. Existe porque sin él el fallo de Auth caía en el genérico y la
     // pantalla mostraba «No se pudo completar la operación» en lugar del motivo redactado.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(19);
+    // El veinte, `APORTE_COMPARTIDO_PENDIENTE`, es del 2026-08-25: la patrulla compartida
+    // que se cierra sin el personal que aporta el otro departamento. Es el ESPEJO de
+    // `CUPO_COMPARTIDO_SUPERADO` —aquél sobra, éste falta— y por eso no se reutiliza:
+    // uno se corrige quitando a alguien y el otro añadiéndolo.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(20);
+    expect(CODIGOS_ERROR.APORTE_COMPARTIDO_PENDIENTE).toBe(
+      'APORTE_COMPARTIDO_PENDIENTE',
+    );
     expect(CODIGOS_ERROR.AREA_NO_ADMITIDA).toBe('AREA_NO_ADMITIDA');
     expect(CODIGOS_ERROR.ADICIONAL_NO_ENCADENABLE).toBe(
       'ADICIONAL_NO_ENCADENABLE',

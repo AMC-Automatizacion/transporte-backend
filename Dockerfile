@@ -58,11 +58,14 @@ COPY --from=builder /app/prisma ./prisma
 # fuentes incrustadas. Las cuatro Roboto de /app/fonts eran de pdfmake y no las lee nadie:
 # comprobado con `grep -rn "Roboto\|registerFont\|fonts/" src/`, sin una sola coincidencia.
 #
-# ADVERTENCIA SOBRE ESTE ARCHIVO. `src/assets/LogoAmc.jpeg` **existe pero no es el
-# logotipo**: son 70 bytes, un PNG transparente de 1x1 con extension .jpeg, heredado de la
-# linea base. El logotipo real vive en el frontend y pesa 98 kB. Se copia igualmente para
-# no cambiar la ruta que el exportador usara, pero mientras siga asi, imprimirlo produciria
-# un pixel invisible donde va la identificacion institucional. Ver PV-30.
+# EL LOGOTIPO INSTITUCIONAL VIVE AQUI, Y ESTA LINEA ES LA UNICA QUE LO METE EN LA IMAGEN.
+# Desde el 2026-08-25 `src/assets/logo-amc.png` es el bloque real entregado por la
+# institucion —1200x268, 101 kB— y `identidad-institucional.ts` lo busca en
+# `<cwd>/src/assets`. `nest-cli.json` NO copia activos a dist, asi que sin este COPY los
+# dos documentos salen con el membrete de texto de respaldo. PV-30 cerrado.
+#
+# Hasta esa fecha aqui habia un marcador de 70 bytes —un PNG transparente de 1x1 con
+# extension .jpeg— con el nombre y la ruta correctos. Se retiro.
 COPY src/assets ./src/assets
 
 # Usuario no privilegiado.

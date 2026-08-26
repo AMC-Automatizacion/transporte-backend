@@ -44,7 +44,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
  */
 export type OperativoCompleto = Prisma.OperativoGetPayload<{
   include: {
-    formulario: { include: { areas: true } };
+    formulario: { include: { areas: true; prefijos: true; roles: true } };
     cuadro: true;
     puntoEncuentro: { include: { zonal: true } };
     tipoControl: true;
@@ -58,7 +58,7 @@ export type OperativoCompleto = Prisma.OperativoGetPayload<{
 
 /** Carga anticipada común a todas las lecturas. Evita la consulta por fila. */
 const RELACIONES = {
-  formulario: { include: { areas: true } },
+  formulario: { include: { areas: true, prefijos: true, roles: true } },
   cuadro: true,
   puntoEncuentro: { include: { zonal: true } },
   tipoControl: true,
@@ -573,10 +573,11 @@ function condiciones(filtro: FiltroOperativos): Prisma.OperativoWhereInput {
   }
 
   if (filtro.visiblesPara) {
+    // Lo ve quien lo registró y quien participa en su formulario, escriba o aporte.
+    // Desde el 2026-08-25 la participación son filas, no dos columnas.
     where.OR = [
       { creadoPorRol: filtro.visiblesPara },
-      { formulario: { rolDueno: filtro.visiblesPara } },
-      { formulario: { rolCompartido: filtro.visiblesPara } },
+      { formulario: { roles: { some: { rol: filtro.visiblesPara } } } },
     ];
   }
 

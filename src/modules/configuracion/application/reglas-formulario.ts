@@ -20,14 +20,29 @@
 
 import { RolDepartamental } from '@prisma/client';
 
-/** Con qué autoridad ve un rol un formulario concreto. */
+/**
+ * Con qué autoridad ve un rol un formulario concreto.
+ *
+ * SON LOS VALORES QUE VIAJAN AL NAVEGADOR y no cambian con el modelo nuevo: la base
+ * distingue `ESCRITURA` de `APORTA`, y aquí `APORTA` se dice `COMPARTIDO` porque es la
+ * palabra que la pantalla lleva usando desde M-16. Renombrarla habría obligado a tocar
+ * el frontend sin que nada se comportara distinto.
+ */
 export type AccesoFormulario = 'ESCRITURA' | 'COMPARTIDO' | 'LECTURA';
 
-/** Lo mínimo que se necesita saber del formulario para decidir el acceso. */
+/**
+ * Lo mínimo que se necesita saber del formulario para decidir el acceso.
+ *
+ * ERA `rolDueno` Y `rolCompartido` hasta el 2026-08-25. Ahora es el conjunto de
+ * participaciones, porque un formulario puede tener **dos departamentos que registran**
+ * —la patrulla ECU— y eso en dos columnas no cabía.
+ */
 export interface PropiedadFormulario {
-  rolDueno: RolDepartamental;
-  rolCompartido: RolDepartamental | null;
+  roles: { rol: RolDepartamental; acceso: AccesoEnBase }[];
 }
+
+/** Los dos valores que guarda `t_formulario_rol`. */
+export type AccesoEnBase = 'ESCRITURA' | 'APORTA';
 
 /**
  * Roles que ven los nueve formularios sin escribir la planificación de ninguno.
@@ -42,12 +57,21 @@ const ROLES_TRANSVERSALES: RolDepartamental[] = [
   RolDepartamental.ADMINISTRADOR,
 ];
 
+/**
+ * ESCRITURA GANA A APORTA, y no es un detalle de estilo. Un rol solo puede tener una
+ * fila por formulario —la clave primaria es (formulario, rol)—, así que hoy no pueden
+ * coincidir; la comprobación está escrita en ese orden para que el día que un formulario
+ * admita las dos cosas por dos vías distintas, la pantalla ofrezca **la más amplia** y no
+ * la que llegara primero en la consulta.
+ */
 export function accesoDe(
   formulario: PropiedadFormulario,
   rol: RolDepartamental,
 ): AccesoFormulario {
-  if (formulario.rolDueno === rol) return 'ESCRITURA';
-  if (formulario.rolCompartido === rol) return 'COMPARTIDO';
+  const suyas = formulario.roles.filter((fila) => fila.rol === rol);
+
+  if (suyas.some((fila) => fila.acceso === 'ESCRITURA')) return 'ESCRITURA';
+  if (suyas.some((fila) => fila.acceso === 'APORTA')) return 'COMPARTIDO';
   return 'LECTURA';
 }
 

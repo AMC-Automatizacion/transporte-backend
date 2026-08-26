@@ -107,8 +107,6 @@ export function motivoDeRechazo(ventana: VentanaPropuesta): string | undefined {
 export interface ContextoAdvertencia {
   /** Ventanas de los demás roles, tal como están guardadas. */
   otras: VentanaCarga[];
-  /** `HORA_CIERRE_DEPARTAMENTAL` de los parámetros de política. */
-  cierreDepartamental?: string;
   /** `HORA_LIMITE_CUADRO` de los parámetros de política. */
   limiteCuadro?: string;
 }
@@ -172,17 +170,29 @@ export function advertenciasDe(
     }
   }
 
-  // Coherencia con el parámetro de política, que expresa el MISMO hecho de negocio.
-  if (
-    ROLES_DEPARTAMENTALES.includes(ventana.rol) &&
-    ventana.horaCierre &&
-    contexto.cierreDepartamental &&
-    ventana.horaCierre !== contexto.cierreDepartamental
-  ) {
-    advertencias.push(
-      `El parámetro HORA_CIERRE_DEPARTAMENTAL dice ${comoHoraInstitucional(contexto.cierreDepartamental)} y esta ventana diría ${comoHoraInstitucional(ventana.horaCierre)}. Son dos formas de guardar el mismo dato: conviene cambiar también el parámetro.`,
-    );
-  }
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    AQUÍ HABÍA UN AVISO DE COHERENCIA, Y SE FUE CON LO QUE LO CAUSABA. 2026-08-25.
+
+    Decía: «El parámetro HORA_CIERRE_DEPARTAMENTAL dice 15H00 y esta ventana diría 16H00.
+    Son dos formas de guardar el mismo dato: conviene cambiar también el parámetro.»
+
+    Era cierto, y ese es justamente el problema: **el dato estaba dos veces**. Quien movía
+    la hora en la ventana tenía que acordarse de moverla también en los parámetros, y el
+    sistema solo podía pedírselo por favor —la advertencia no impedía nada—.
+
+    `HORA_CIERRE_DEPARTAMENTAL` se retiró. La hora de cierre vive **solo en
+    `t_ventana_carga`**, que es la que gobierna: `VentanaCargaGuard` lee esa tabla y
+    ninguna otra. El parámetro no decidía nada; solo alimentaba este aviso.
+
+    Y es lo que pide RF-059: «parametrizar las ventanas de carga **por rol**». Un valor
+    único no puede expresar que la DAF cierre a las 16H30 y los departamentos a las 15H00,
+    ni que mañana dos departamentos difieran.
+
+    `HORA_LIMITE_CUADRO` **se queda**: expresa otro hecho —cuándo debe estar cerrado el
+    cuadro (RN-57)— y sí gobierna la comprobación de arriba.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
 
   return advertencias;
 }

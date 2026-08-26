@@ -70,6 +70,17 @@ export interface SeccionMatrizDto {
   colorNombre: string;
   responsable: string;
   esPatrulla: boolean;
+  /**
+   * RN-61. Si este formulario admite operativos adicionales. Desde el 2026-08-24.
+   *
+   * Lo dice el dato, no el código: el formulario los admite si tiene un prefijo marcado
+   * con `fpre_es_adicional`, y hoy lo tiene **uno solo**, `OCAPMO` del 2 · PMO.
+   *
+   * P-05 lo necesita porque **ofrecía «Adicional» en los nueve formularios** y el
+   * servidor lo rechazaba en ocho al pulsarlo. Sus filas nacen de esta matriz, no del
+   * contrato de operativo, así que el dato tiene que viajar también por aquí.
+   */
+  admiteAdicionales: boolean;
   totalOperativos: number;
   filas: FilaMatrizDto[];
   /** RN-53 y RN-54. Presente solo si el formulario quedó vacío y su ventana venció. */
@@ -124,6 +135,9 @@ export function aMatrizResponse(matriz: MatrizCompuesta): MatrizResponseDto {
       colorNombre: seccion.formulario.colorNombre,
       responsable: seccion.responsable,
       esPatrulla: seccion.formulario.esPatrulla,
+      admiteAdicionales: seccion.formulario.prefijos.some(
+        (prefijo) => prefijo.esAdicional,
+      ),
       totalOperativos: seccion.operativos.length,
       filas: seccion.operativos.map(aFilaMatriz),
       evidencia: seccion.evidencia,

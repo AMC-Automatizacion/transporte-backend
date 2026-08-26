@@ -26,7 +26,13 @@
 
 import PDFDocument from 'pdfkit';
 
+import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
 import type { DatoAislado } from '../domain/dato-aislado';
+import {
+  imprimirFilete,
+  imprimirMembrete,
+  TINTA,
+} from './identidad-institucional';
 
 const MARGEN = 48;
 /** A4 vertical: 595 puntos de ancho. */
@@ -70,46 +76,64 @@ export async function exportarOrden(
   return terminado;
 }
 
+/** Ancho del logotipo en la orden. A4 vertical: cabe holgado y se lee al imprimir. */
+const ANCHO_LOGO = 232;
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL MEMBRETE ES EL LOGOTIPO, Y POR ESO SE FUE EL TITULAR DE TEXTO.
+ *
+ * El bloque institucional que entrega la DNP **ya dice** «Agencia Metropolitana de
+ * Control» y «Quito · Alcaldía Metropolitana». Repetirlo debajo en Helvetica no añadía
+ * nada y competía con lo único que esta hoja tiene que gritar: **de quién es la orden y
+ * cuál es**.
+ *
+ * Lo que queda es una jerarquía de tres pisos: la institución (logotipo), el tipo de
+ * documento (versalita azul, como pide el manual para los títulos) y su identidad
+ * (el código, que es lo que se cita por radio y lo que se archiva).
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 function imprimirCabecera(
   documento: PDFKit.PDFDocument,
   encabezado: EncabezadoOrden,
 ): void {
+  const finLogo = imprimirMembrete(documento, {
+    ancho: ANCHO_LOGO,
+    x: MARGEN + (ANCHO_UTIL - ANCHO_LOGO) / 2,
+    y: MARGEN,
+    respaldo: 'AGENCIA METROPOLITANA DE CONTROL',
+  });
+
   documento
     .font('Helvetica-Bold')
-    .fontSize(14)
-    .fillColor('#000000')
-    .text('AGENCIA METROPOLITANA DE CONTROL', MARGEN, MARGEN, {
+    .fontSize(10)
+    .fillColor(TINTA.institucional)
+    .text('ORDEN DE SERVICIO', MARGEN, finLogo + 22, {
+      width: ANCHO_UTIL,
+      align: 'center',
+      characterSpacing: 2.2,
+    });
+
+  documento
+    .font('Helvetica-Bold')
+    .fontSize(17)
+    .fillColor(TINTA.cuerpo)
+    .text(encabezado.codigo, MARGEN, documento.y + 8, {
       width: ANCHO_UTIL,
       align: 'center',
     });
 
   documento
     .font('Helvetica')
-    .fontSize(11)
-    .text('ORDEN DE SERVICIO', { width: ANCHO_UTIL, align: 'center' });
+    .fontSize(9.5)
+    .fillColor(TINTA.apoyo)
+    .text(encabezado.fechaNatural, MARGEN, documento.y + 3, {
+      width: ANCHO_UTIL,
+      align: 'center',
+    });
 
-  documento.moveDown(0.6);
-
-  documento
-    .font('Helvetica-Bold')
-    .fontSize(10)
-    .text(encabezado.codigo, { width: ANCHO_UTIL, align: 'center' });
-
-  documento
-    .font('Helvetica')
-    .fontSize(9)
-    .fillColor('#444444')
-    .text(encabezado.fechaNatural, { width: ANCHO_UTIL, align: 'center' });
-
-  documento
-    .moveTo(MARGEN, documento.y + 12)
-    .lineTo(MARGEN + ANCHO_UTIL, documento.y + 12)
-    .strokeColor('#999999')
-    .lineWidth(0.8)
-    .stroke();
-
-  documento.y += 26;
-  documento.fillColor('#000000');
+  imprimirFilete(documento, MARGEN, documento.y + 16, ANCHO_UTIL);
+  documento.y += 16;
 }
 
 /**
@@ -122,36 +146,77 @@ function imprimirCampos(
   documento: PDFKit.PDFDocument,
   dato: DatoAislado,
 ): void {
-  imprimirCampo(documento, 'FUNCIONARIO', dato.funcionario);
-  imprimirCampo(documento, 'HORARIO', dato.horario);
-  imprimirCampo(
-    documento,
-    'CONDUCTOR',
-    dato.conductor
-      ? `${dato.conductor.nombre}${dato.conductor.telefono ? `\n${dato.conductor.telefono}` : ''}`
-      : 'Sin conductor asignado',
-  );
-  imprimirCampo(documento, 'PLACA', dato.placa ?? 'Sin vehículo asignado');
-}
+  const campos: [string, string][] = [
+    ['FUNCIONARIO', dato.funcionario],
+    ['HORARIO', dato.horario],
+    [
+      'CONDUCTOR',
+      dato.conductor
+        ? `${dato.conductor.nombre}${dato.conductor.telefono ? `\n${dato.conductor.telefono}` : ''}`
+        : 'Sin conductor asignado',
+    ],
+    ['PLACA', dato.placa ?? 'Sin vehículo asignado'],
+  ];
 
-function imprimirCampo(
-  documento: PDFKit.PDFDocument,
-  titulo: string,
-  valor: string,
-): void {
+  /*
+    LAS CUATRO EN UNA CAJA, Y LA CAJA ES RECTA.
+
+    Sueltas sobre el blanco se leían como cuatro apuntes; encerradas se leen como **la
+    asignación**, que es lo que son (INV-24, RN-50). El manual de marca pide cajas rectas:
+    `rect`, no `roundedRect`, y filete de un punto sin sombra.
+
+    El alto se mide antes de dibujar el marco, porque el nombre del conductor y su teléfono
+    ocupan dos renglones y el resto uno: un alto fijo dejaría la caja corta o sobrada.
+  */
+  const ALTO_CAMPO = 56;
+  const ALTO_CONDUCTOR = 74;
+  const altoCaja =
+    ALTO_CAMPO * 3 + (dato.conductor?.telefono ? ALTO_CONDUCTOR : ALTO_CAMPO);
+  const arriba = documento.y + 26;
+
   documento
-    .font('Helvetica')
-    .fontSize(8)
-    .fillColor('#666666')
-    .text(titulo, MARGEN, documento.y, { width: ANCHO_UTIL });
+    .rect(MARGEN, arriba, ANCHO_UTIL, altoCaja)
+    .strokeColor(TINTA.institucional)
+    .lineWidth(1)
+    .stroke();
 
-  documento
-    .font('Helvetica-Bold')
-    .fontSize(13)
-    .fillColor('#000000')
-    .text(valor, MARGEN, documento.y + 2, { width: ANCHO_UTIL });
+  let y = arriba;
 
-  documento.moveDown(1.2);
+  campos.forEach(([titulo, valor], indice) => {
+    const alto =
+      titulo === 'CONDUCTOR' && dato.conductor?.telefono
+        ? ALTO_CONDUCTOR
+        : ALTO_CAMPO;
+
+    // Filete de separación entre casillas, no alrededor: el marco ya está.
+    if (indice > 0) {
+      documento
+        .moveTo(MARGEN, y)
+        .lineTo(MARGEN + ANCHO_UTIL, y)
+        .strokeColor('#d2d9e7')
+        .lineWidth(0.6)
+        .stroke();
+    }
+
+    documento
+      .font('Helvetica')
+      .fontSize(7.5)
+      .fillColor(TINTA.apoyo)
+      .text(titulo, MARGEN + 18, y + 12, {
+        width: ANCHO_UTIL - 36,
+        characterSpacing: 1.4,
+      });
+
+    documento
+      .font('Helvetica-Bold')
+      .fontSize(15)
+      .fillColor(TINTA.cuerpo)
+      .text(valor, MARGEN + 18, y + 26, { width: ANCHO_UTIL - 36 });
+
+    y += alto;
+  });
+
+  documento.y = arriba + altoCaja;
 }
 
 /** FASE5 §9.6. El aviso que evita que el funcionario busque el resto por otro canal. */
@@ -159,29 +224,51 @@ function imprimirAviso(
   documento: PDFKit.PDFDocument,
   encabezado: EncabezadoOrden,
 ): void {
-  const y = documento.page.height - MARGEN - 78;
+  const y = documento.page.height - MARGEN - 86;
 
-  documento.rect(MARGEN, y, ANCHO_UTIL, 44).fill('#f2f6fa');
+  /*
+    RELLENO TENUE Y FILETE, NO UN BLOQUE DE COLOR. Es la misma regla que rige los avisos
+    de la aplicación: el manual prohíbe los complementarios como fondos completos.
+  */
+  documento.rect(MARGEN, y, ANCHO_UTIL, 46).fill(TINTA.reposo);
+  documento
+    .rect(MARGEN, y, ANCHO_UTIL, 46)
+    .strokeColor('#d2d9e7')
+    .lineWidth(0.8)
+    .stroke();
 
   documento
     .font('Helvetica')
     .fontSize(9)
-    .fillColor('#26365f')
+    .fillColor(TINTA.institucional)
     .text(
       'Este documento contiene únicamente su asignación. No incluye al resto del personal del operativo ni los demás operativos de la jornada.',
-      MARGEN + 12,
-      y + 12,
-      { width: ANCHO_UTIL - 24, align: 'center' },
+      MARGEN + 16,
+      y + 13,
+      { width: ANCHO_UTIL - 32, align: 'center' },
     );
 
+  imprimirFilete(documento, MARGEN, y + 62, ANCHO_UTIL, 0.8);
+
+  /*
+    LA FECHA DE EMISIÓN EN LA ZONA DE QUITO, NO EN UTC.
+
+    Decía `emitidaEn.toISOString().slice(0, 10)`, y eso **imprimía el día equivocado** en
+    toda emisión posterior a las 19H00: Quito es UTC−5, así que una orden emitida el 25 a
+    las 20H00 salía fechada el 26. En un documento que se entrega y se archiva, la fecha
+    es parte de lo que se firma.
+
+    `marcaDeTiempo` devuelve ISO 8601 con desfase —`2026-08-25T20:00:00-05:00`—, y los
+    diez primeros caracteres son ya el día correcto.
+  */
   documento
     .font('Helvetica')
     .fontSize(7.5)
-    .fillColor('#666666')
+    .fillColor(TINTA.apoyo)
     .text(
-      `Emitida el ${encabezado.emitidaEn.toISOString().slice(0, 10)} por la Dirección.`,
+      `Emitida el ${marcaDeTiempo(encabezado.emitidaEn).slice(0, 10)} por la Dirección · Agencia Metropolitana de Control`,
       MARGEN,
-      y + 52,
+      y + 70,
       { width: ANCHO_UTIL, align: 'center' },
     );
 }

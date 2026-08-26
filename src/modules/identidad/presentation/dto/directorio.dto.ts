@@ -60,6 +60,37 @@ export interface FilaDirectorioDto {
   ficha: FichaDto | null;
 }
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL FALLO DE AUTH VIAJA COMO DATO, NO COMO EXCEPCIÓN. 2026-08-24.
+ *
+ * Hasta hoy este endpoint respondía **503** cuando Auth no contestaba, y la pantalla lo
+ * atrapaba. Servía mientras el directorio era una pestaña de consulta: fallaba una vista
+ * y el resto seguía.
+ *
+ * Deja de servir cuando el directorio pasa a ser **el primer paso del alta**: un error
+ * en mitad de ese camino obliga a la pantalla a distinguir «no se pudo preguntar» de
+ * «preguntamos y no hay nadie», y con una excepción eso se hace por el `catch`, que es
+ * donde se pierden los matices.
+ *
+ * Con `disponible: false` y su `motivo`, la ventana se abre igual, dice qué pasó y ofrece
+ * la salida manual —que no toca Auth por ningún lado—. Es el contrato que ya usa el
+ * módulo de Instrucción para lo mismo, con los mismos tres campos.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export interface RespuestaDirectorioDto {
+  /** `false` si no se pudo consultar a Auth. **No es un error**: es el estado. */
+  disponible: boolean;
+  /** Redactado para el funcionario, se muestra tal cual. `null` si todo fue bien. */
+  motivo: string | null;
+  personas: FilaDirectorioDto[];
+}
+
+/** Lo que se responde cuando Auth no se pudo consultar. Nunca lanza. */
+export function directorioNoDisponible(motivo: string): RespuestaDirectorioDto {
+  return { disponible: false, motivo, personas: [] };
+}
+
 export function aDirectorioResponse(fila: FilaDirectorio): FilaDirectorioDto {
   return {
     authId: fila.authId,

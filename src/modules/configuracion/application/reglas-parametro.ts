@@ -36,11 +36,6 @@ const DOMINIO_TEXTO: Record<
     valido: (valor) => PERIODOS_COMPUTO.includes(valor),
     mensaje: `El período de cómputo admite estos valores: ${PERIODOS_COMPUTO.join(', ')}.`,
   },
-  HORA_CIERRE_DEPARTAMENTAL: {
-    valido: (valor) => PATRON_HORA.test(valor),
-    mensaje:
-      'La hora de cierre se escribe en formato HH:MM, por ejemplo 15:00.',
-  },
   HORA_LIMITE_CUADRO: {
     valido: (valor) => PATRON_HORA.test(valor),
     mensaje: 'La hora límite se escribe en formato HH:MM, por ejemplo 16:30.',

@@ -41,13 +41,24 @@ export interface AreaAdmitida {
   esCompartida: boolean;
 }
 
+/** Participación de un departamento en el formulario. `t_formulario_rol`. */
+export interface RolParticipante {
+  rol: RolDepartamental;
+  acceso: 'ESCRITURA' | 'APORTA';
+  /** Máximo de personas que puede asignar. Solo en `APORTA`. */
+  cupo: number | null;
+}
+
 /** Definición del formulario, en lo que toca a la composición. */
 export interface FormularioParaComposicion {
   nombre: string;
   rolDueno: RolDepartamental;
-  rolCompartido: RolDepartamental | null;
-  /** `form_cupo_compartido`. PV-09: provisional, una persona. */
-  cupoCompartido: number | null;
+  /**
+   * ERA `rolCompartido` Y `cupoCompartido` hasta el 2026-08-25, dos campos que solo
+   * daban para un invitado. Ahora son las filas de `t_formulario_rol`: un formulario
+   * puede tener varios departamentos que registran y varios que aportan.
+   */
+  roles: RolParticipante[];
   esPatrulla: boolean;
   areas: AreaAdmitida[];
 }
@@ -187,7 +198,16 @@ function reglaCupoCompartido(
   asignadas: AsignacionExistente[],
   rolQueAsigna: RolDepartamental,
 ): VeredictoComposicion | undefined {
-  if (rolQueAsigna !== formulario.rolCompartido) return undefined;
+  /*
+    SOLO SE APLICA A QUIEN APORTA. Un departamento con `ESCRITURA` —desde el 2026-08-25
+    pueden ser varios en el mismo formulario— arma el operativo entero y no tiene tope de
+    personal: el cupo existe para acotar la participación de quien **no** lo arma.
+  */
+  const participacion = formulario.roles.find(
+    (fila) => fila.rol === rolQueAsigna,
+  );
+
+  if (!participacion || participacion.acceso !== 'APORTA') return undefined;
 
   const areasCompartidas = formulario.areas
     .filter((fila) => fila.esCompartida)
@@ -201,7 +221,7 @@ function reglaCupoCompartido(
     };
   }
 
-  const cupo = formulario.cupoCompartido ?? 0;
+  const cupo = participacion.cupo ?? 0;
   const yaAsignadas = asignadas.filter(
     (asignada) => asignada.asignadoPorRol === rolQueAsigna,
   ).length;

@@ -49,7 +49,7 @@ export type OperativoDeMatriz = Prisma.OperativoGetPayload<{
 
 /** Formulario con sus prefijos, para la cabecera de cada sección. */
 export type FormularioDeMatriz = Prisma.FormularioGetPayload<{
-  include: { areas: true };
+  include: { areas: true; prefijos: true; roles: true };
 }>;
 
 const RELACIONES = {
@@ -91,7 +91,7 @@ export class MatrizRepository {
   async listarFormularios(): Promise<FormularioDeMatriz[]> {
     return this.prisma.formulario.findMany({
       where: { activo: true },
-      include: { areas: true },
+      include: { areas: true, prefijos: true, roles: true },
       orderBy: { orden: 'asc' },
     });
   }

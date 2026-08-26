@@ -52,7 +52,14 @@ const formulario = (
     colorAcento: '#000000',
     colorNombre: 'gris',
     rolDueno,
-    rolCompartido,
+    // Desde el 2026-08-25 la cabecera de sección nombra a TODOS los que participan, y
+    // eso son filas. El acompañante aporta personal, que es el caso del formulario 6.
+    roles: [
+      { rol: rolDueno, acceso: 'ESCRITURA', cupo: null },
+      ...(rolCompartido
+        ? [{ rol: rolCompartido, acceso: 'APORTA', cupo: 1 }]
+        : []),
+    ],
     esPatrulla: false,
     politicaVehiculo: PoliticaVehiculo.REQUERIDO,
     orden: numero,

@@ -22,8 +22,9 @@ const FIJOS: AutorizacionFormulario = {
   codigo: 'FIJOS',
   nombre: 'OPERATIVOS DE CONTROL FIJOS',
   rolDueno: RolDepartamental.DMIP_OPERATIVOS,
-  rolCompartido: null,
-  cupoCompartido: null,
+  roles: [
+    { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA', cupo: null },
+  ],
   activo: true,
 };
 
@@ -31,8 +32,26 @@ const REACCION_NOCTURNA: AutorizacionFormulario = {
   codigo: 'REACN',
   nombre: 'PATRULLA REACCIÓN NOCTURNA',
   rolDueno: RolDepartamental.DMIP_INSPECCIONES,
-  rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
-  cupoCompartido: 1,
+  roles: [
+    {
+      rol: RolDepartamental.DMIP_INSPECCIONES,
+      acceso: 'ESCRITURA',
+      cupo: null,
+    },
+    { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA', cupo: 1 },
+  ],
+  activo: true,
+};
+
+/** Formulario 4 desde el 2026-08-25: **dos departamentos que registran**. */
+const PATRULLA_ECU: AutorizacionFormulario = {
+  codigo: 'ECU',
+  nombre: 'PATRULLA ECU DIURNA',
+  rolDueno: RolDepartamental.DMIP_OPERATIVOS,
+  roles: [
+    { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA', cupo: null },
+    { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'ESCRITURA', cupo: null },
+  ],
   activo: true,
 };
 
@@ -94,6 +113,84 @@ describe('FormularioRolGuard', () => {
       statusCode: 403,
       code: 'FORMULARIO_NO_AUTORIZADO',
     });
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DOS DEPARTAMENTOS ESCRIBEN EN EL MISMO FORMULARIO. 2026-08-25.
+   *
+   * Es lo que `t_formulario_rol` vino a permitir, y lo que dos columnas no podían decir.
+   * Se comprueban los dos, y se comprueba **con qué sombrero queda cada uno**: de ahí
+   * salen `oper_creado_por_rol` y la ventana de carga que se le aplica. Si el
+   * estrechamiento se equivocara, el DMIT registraría bajo la ventana del DMIP y su
+   * propio horario dejaría de significar nada.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('permite a los DOS departamentos que registran la patrulla ECU', async () => {
+    for (const rol of [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    ]) {
+      const { guarda } = armar(PATRULLA_ECU);
+      const usuario = { rol: RolDepartamental.DAF, roles: [rol] };
+
+      await expect(
+        guarda.canActivate(
+          contextoCon({ body: { formularioCodigo: 'ECU' }, user: usuario }),
+        ),
+      ).resolves.toBe(true);
+
+      // El sombrero con el que se escribe es el que participa, no el de partida.
+      expect(usuario.rol).toBe(rol);
+    }
+  });
+
+  it('sigue rechazando a un tercero en la ECU', async () => {
+    const { guarda } = armar(PATRULLA_ECU);
+    await expect(
+      guarda.canActivate(
+        contextoCon({
+          body: { formularioCodigo: 'ECU' },
+          user: {
+            rol: RolDepartamental.DMIP_INSPECCIONES,
+            roles: [RolDepartamental.DMIP_INSPECCIONES],
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'FORMULARIO_NO_AUTORIZADO' });
+  });
+
+  /**
+   * ESCRITURA GANA A APORTA. Quien tiene los dos papeles en un formulario debe quedar con
+   * el más amplio; si se tomara la primera fila, el orden de la consulta decidiría lo que
+   * puede hacer.
+   */
+  it('con los dos papeles, se queda con el que escribe', async () => {
+    const mixto: AutorizacionFormulario = {
+      ...PATRULLA_ECU,
+      roles: [
+        { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA', cupo: 1 },
+        {
+          rol: RolDepartamental.DMIP_OPERATIVOS,
+          acceso: 'ESCRITURA',
+          cupo: null,
+        },
+      ],
+    };
+    const { guarda } = armar(mixto);
+    const usuario = {
+      rol: RolDepartamental.DAF,
+      roles: [
+        RolDepartamental.DMIT_INSTRUCTOR,
+        RolDepartamental.DMIP_OPERATIVOS,
+      ],
+    };
+
+    await guarda.canActivate(
+      contextoCon({ body: { formularioCodigo: 'ECU' }, user: usuario }),
+    );
+
+    expect(usuario.rol).toBe(RolDepartamental.DMIP_OPERATIVOS);
   });
 
   it('permite al rol COMPARTIDO del formulario 6', async () => {

@@ -16,6 +16,7 @@ import {
 } from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   RecursoNoEncontradoError,
   ReglaNegocioError,
@@ -26,6 +27,7 @@ import type { VentanaCargaService } from '../../configuracion/application/ventan
 import type { HistorialJornadaService } from '../../talento-operativo/application/historial-jornada.service';
 import type {
   CuadroDiarioRepository,
+  OperativoSinAporte,
   OperativoSinTransporte,
 } from '../infrastructure/cuadro-diario.repository';
 import { CuadroDiarioService } from './cuadro-diario.service';
@@ -56,6 +58,8 @@ const armar = (
     transporteAbierta?: boolean;
     ventanasActivas?: boolean;
     pendientes?: OperativoSinTransporte[];
+    /** Patrullas compartidas sin el aporte del departamento que lo pone. */
+    sinAporte?: OperativoSinAporte[];
   } = {},
 ) => {
   const {
@@ -64,6 +68,7 @@ const armar = (
     transporteAbierta = false,
     ventanasActivas = true,
     pendientes = [],
+    sinAporte = [],
   } = opciones;
 
   let guardado = existente;
@@ -106,6 +111,7 @@ const armar = (
       operativosConCondicionantePendiente: jest
         .fn()
         .mockResolvedValue(pendientes),
+      operativosSinAporteCompartido: jest.fn().mockResolvedValue(sinAporte),
       contarOperativos: jest.fn().mockResolvedValue(3),
       ejecutarEnTransaccion: jest
         .fn()
@@ -393,6 +399,88 @@ describe('CuadroDiarioService · cierre', () => {
     expect((fallo as ReglaNegocioError).message).toContain('ICNECU-001');
     expect((fallo as ReglaNegocioError).message).toContain('sin conductor');
     expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * EL MÍNIMO DEL CUPO COMPARTIDO · decidido por el negocio el 2026-08-25.
+   *
+   * En la patrulla ECU el DMIT aporta **de una a dos** personas. El máximo lo aplica
+   * `composicion-personal.ts` al asignar; el mínimo se exige aquí, al cerrar, porque
+   * aplicarlo al asignar rechazaría siempre a la primera persona (PV-29).
+   *
+   * ES UNA PUERTA QUE SE CIERRA, no un aviso: se prueba que **impide cerrar** y que no
+   * consolida la jornada. Si un día alguien la degradara a advertencia, esta prueba cae.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('no cierra si una patrulla compartida se quedó sin el aporte del otro departamento', async () => {
+    const { servicio, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      sinAporte: [
+        {
+          identificador: 'ICECU-001',
+          formularioNombre: 'PATRULLA ECU DIURNA',
+          rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
+        },
+      ],
+    });
+
+    const fallo: unknown = await servicio
+      .cerrar(MIERCOLES, 5)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).message).toContain('ICECU-001');
+    expect((fallo as ReglaNegocioError).message).toContain(
+      'PATRULLA ECU DIURNA',
+    );
+    expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  /**
+   * EL MENSAJE DICE A QUIÉN LLAMAR, y por eso lleva el departamento.
+   *
+   * La Dirección no puede resolver esto por su cuenta: quien tiene que asignar es el
+   * departamento que aporta. Un «falta personal» a secas la dejaría mirando el cuadro
+   * sin saber a qué extensión marcar.
+   */
+  it('el aviso nombra al departamento que tiene que poner la persona', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      sinAporte: [
+        {
+          identificador: 'ICECU-001',
+          formularioNombre: 'PATRULLA ECU DIURNA',
+          rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
+        },
+      ],
+    });
+
+    const fallo: unknown = await servicio
+      .cerrar(MIERCOLES, 5)
+      .catch((error: unknown) => error);
+
+    expect((fallo as ReglaNegocioError).message).toContain('DMIT_INSTRUCTOR');
+    expect((fallo as ReglaNegocioError).code).toBe(
+      CODIGOS_ERROR.APORTE_COMPARTIDO_PENDIENTE,
+    );
+  });
+
+  /**
+   * Los siete formularios sin rol compartido no entran en la consulta, así que un cuadro
+   * corriente cierra igual que antes del cambio. Es la prueba de que esto no le añade
+   * una condición a quien no la pidió.
+   */
+  it('un cuadro sin formularios compartidos cierra igual que antes', async () => {
+    const { servicio, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      sinAporte: [],
+    });
+
+    const cerrado = await servicio.cerrar(MIERCOLES, 5);
+
+    expect(cerrado.estado).toBe(EstadoCuadro.CERRADO);
+    expect(consolidarJornada).toHaveBeenCalled();
   });
 
   it('el mensaje enumera todos los operativos que faltan', async () => {

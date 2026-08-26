@@ -110,8 +110,10 @@ describe('motivoDeRechazo', () => {
       );
     });
 
+    // `HORA_LIMITE_CUADRO` es hoy la única hora con dominio propio: el cierre de cada
+    // ventana dejó de ser un parámetro el 2026-08-25 y vive en `t_ventana_carga`.
     const hora = parametro({
-      clave: 'HORA_CIERRE_DEPARTAMENTAL',
+      clave: 'HORA_LIMITE_CUADRO',
       tipo: TipoParametro.TEXTO,
     });
 

@@ -25,8 +25,12 @@ const COMPARTIDO = RolDepartamental.DMIT_INSTRUCTOR;
 const FORMULARIO: FormularioParaComposicion = {
   nombre: 'PATRULLA NOCTURNA',
   rolDueno: DUENO,
-  rolCompartido: COMPARTIDO,
-  cupoCompartido: 1,
+  // Desde el 2026-08-25 la participación son filas. El cupo cuelga de la del que aporta,
+  // no del formulario: dos departamentos que aportan pueden tener topes distintos.
+  roles: [
+    { rol: DUENO, acceso: 'ESCRITURA', cupo: null },
+    { rol: COMPARTIDO, acceso: 'APORTA', cupo: 1 },
+  ],
   esPatrulla: true,
   areas: [
     { area: AreaPersonal.GENERAL, esCompartida: false },
@@ -210,7 +214,13 @@ describe('PER-06 y VAL-18 · el cupo del rol compartido', () => {
   it('sin cupo declarado, el rol compartido no asigna', () => {
     const veredicto = verificarComposicion(
       persona({ area: AreaPersonal.INSTRUCCION }),
-      { ...FORMULARIO, cupoCompartido: null },
+      {
+        ...FORMULARIO,
+        roles: [
+          { rol: DUENO, acceso: 'ESCRITURA', cupo: null },
+          { rol: COMPARTIDO, acceso: 'APORTA', cupo: null },
+        ],
+      },
       [],
       COMPARTIDO,
     );
@@ -237,7 +247,10 @@ describe('PER-06 y VAL-18 · el cupo del rol compartido', () => {
   it('un formulario sin rol compartido no aplica la regla a nadie', () => {
     const veredicto = verificarComposicion(
       persona(),
-      { ...FORMULARIO, rolCompartido: null, cupoCompartido: null },
+      {
+        ...FORMULARIO,
+        roles: [{ rol: DUENO, acceso: 'ESCRITURA', cupo: null }],
+      },
       [],
       DUENO,
     );

@@ -16,16 +16,29 @@ import {
   type PropiedadFormulario,
 } from './reglas-formulario';
 
-/** Formulario 1. Propiedad exclusiva de la Unidad de Operativos. */
+/** Formulario 1. Un solo departamento, y registra. */
 const FIJOS: PropiedadFormulario = {
-  rolDueno: RolDepartamental.DMIP_OPERATIVOS,
-  rolCompartido: null,
+  roles: [{ rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' }],
 };
 
-/** Formulario 6. Inspecciones es dueño; Instrucción tiene un cupo de una persona. */
+/** Formulario 6. Inspecciones registra; Instrucción tiene un cupo de una persona. */
 const REACCION_NOCTURNA: PropiedadFormulario = {
-  rolDueno: RolDepartamental.DMIP_INSPECCIONES,
-  rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
+  roles: [
+    { rol: RolDepartamental.DMIP_INSPECCIONES, acceso: 'ESCRITURA' },
+    { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA' },
+  ],
+};
+
+/**
+ * Formulario 4, desde el 2026-08-25. **DOS departamentos que registran**, que es lo que
+ * el modelo anterior no podía expresar y el motivo de que `PropiedadFormulario` dejara de
+ * ser dos campos.
+ */
+const PATRULLA_ECU: PropiedadFormulario = {
+  roles: [
+    { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' },
+    { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'ESCRITURA' },
+  ],
 };
 
 describe('accesoDe', () => {
@@ -49,6 +62,37 @@ describe('accesoDe', () => {
 
   it('da LECTURA al Director', () => {
     expect(accesoDe(FIJOS, RolDepartamental.DIRECTOR)).toBe('LECTURA');
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DOS DEPARTAMENTOS CON ESCRITURA EN EL MISMO FORMULARIO. 2026-08-25.
+   *
+   * Es lo que el modelo de dos columnas no podía expresar, y el motivo de que
+   * `t_formulario_rol` exista. Sin esta prueba, el día que alguien volviera a un único
+   * dueño la patrulla ECU perdería a uno de los dos en silencio.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('da ESCRITURA a los DOS departamentos que registran en el mismo formulario', () => {
+    expect(accesoDe(PATRULLA_ECU, RolDepartamental.DMIP_OPERATIVOS)).toBe(
+      'ESCRITURA',
+    );
+    expect(accesoDe(PATRULLA_ECU, RolDepartamental.DMIT_INSTRUCTOR)).toBe(
+      'ESCRITURA',
+    );
+  });
+
+  it('y sigue dando LECTURA a un tercero', () => {
+    expect(accesoDe(PATRULLA_ECU, RolDepartamental.DMIP_INSPECCIONES)).toBe(
+      'LECTURA',
+    );
+  });
+
+  /** Un formulario sin ninguna fila no es de nadie: no se ofrece por descuido. */
+  it('sin participaciones declaradas, nadie escribe', () => {
+    expect(accesoDe({ roles: [] }, RolDepartamental.DMIP_OPERATIVOS)).toBe(
+      'LECTURA',
+    );
   });
 });
 

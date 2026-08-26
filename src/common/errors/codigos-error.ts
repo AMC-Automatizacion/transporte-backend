@@ -49,6 +49,22 @@ export const CODIGOS_ERROR = {
   CONDUCTOR_PATRULLA_CONSECUTIVA: 'CONDUCTOR_PATRULLA_CONSECUTIVA',
   /** RN-43 · Horario en franja nocturna sin conductor asignado. */
   CONDICIONANTE_NOCTURNO: 'CONDICIONANTE_NOCTURNO',
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * 2026-08-25 · UNA PATRULLA COMPARTIDA SE CIERRA SIN EL APORTE DEL DEPARTAMENTO QUE
+   * DEBÍA PONERLO.
+   *
+   * Va SEPARADO de `CUPO_COMPARTIDO_SUPERADO`, que es su espejo y su contrario: aquél
+   * dice «ya puso demasiados» y se corrige quitando a alguien; éste dice «no puso
+   * ninguno» y se corrige añadiéndolo. Fundirlos obligaría a la pantalla a distinguir
+   * dos situaciones opuestas leyendo el texto, que es justo lo que los códigos evitan.
+   *
+   * Y va separado de `CONDICIONANTE_NOCTURNO` aunque los dos frenen el mismo cierre:
+   * aquél lo resuelve la DAF asignando un conductor; éste, el departamento que aporta
+   * personal. Son dos personas distintas a las que avisar.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  APORTE_COMPARTIDO_PENDIENTE: 'APORTE_COMPARTIDO_PENDIENTE',
   /** RN-58 · El cuadro fue cerrado por la Dirección. */
   CUADRO_CERRADO: 'CUADRO_CERRADO',
   /**

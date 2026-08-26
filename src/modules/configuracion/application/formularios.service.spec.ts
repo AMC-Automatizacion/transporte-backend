@@ -27,11 +27,19 @@ import { FormulariosService } from './formularios.service';
  * pendientes PV-25 y PV-26 y no hay valor acordado. Aquí solo sostienen la estructura
  * de la prueba; ninguna aserción depende de ellos.
  */
+/**
+ * @param acompanante Departamento que participa además del dueño, y con qué papel.
+ *   `APORTA` es el cupo de personal del formulario 6; `ESCRITURA` es el caso nuevo del
+ *   2026-08-25, la patrulla ECU con **dos** departamentos que registran.
+ */
 const formulario = (
   numero: number,
   codigo: string,
   rolDueno: RolDepartamental,
-  rolCompartido: RolDepartamental | null = null,
+  acompanante: {
+    rol: RolDepartamental;
+    acceso: 'ESCRITURA' | 'APORTA';
+  } | null = null,
 ): FormularioConAreas =>
   ({
     id: numero,
@@ -42,8 +50,21 @@ const formulario = (
     colorAcento: '#000000',
     colorNombre: 'blanco',
     rolDueno,
-    rolCompartido,
-    cupoCompartido: rolCompartido ? 1 : null,
+    // Desde el 2026-08-25 la participación son filas. El dueño siempre escribe; el
+    // acompañante, cuando lo hay, escribe o aporta con cupo de una persona.
+    roles: [
+      { formularioId: numero, rol: rolDueno, acceso: 'ESCRITURA', cupo: null },
+      ...(acompanante
+        ? [
+            {
+              formularioId: numero,
+              rol: acompanante.rol,
+              acceso: acompanante.acceso,
+              cupo: acompanante.acceso === 'APORTA' ? 1 : null,
+            },
+          ]
+        : []),
+    ],
     politicaVehiculo: PoliticaVehiculo.CONDICIONAL,
     condicionanteNoct: false,
     esPatrulla: false,
@@ -60,14 +81,19 @@ const NUEVE = [
   formulario(1, 'FIJOS', RolDepartamental.DMIP_OPERATIVOS),
   formulario(2, 'PMO', RolDepartamental.DMIP_OPERATIVOS),
   formulario(3, 'LIMPIA', RolDepartamental.DMIP_OPERATIVOS),
-  formulario(4, 'ECU', RolDepartamental.DMIP_OPERATIVOS),
+  // 2026-08-25 · la patrulla ECU la registran DOS departamentos. Es el caso que el
+  // modelo de dos columnas no podía expresar, y por el que existe `t_formulario_rol`.
+  formulario(4, 'ECU', RolDepartamental.DMIP_OPERATIVOS, {
+    rol: RolDepartamental.DMIT_INSTRUCTOR,
+    acceso: 'ESCRITURA',
+  }),
   formulario(5, 'REACD', RolDepartamental.DMIP_INSPECCIONES),
-  formulario(
-    6,
-    'REACN',
-    RolDepartamental.DMIP_INSPECCIONES,
-    RolDepartamental.DMIT_INSTRUCTOR,
-  ),
+  // El 6 conserva el cupo: el DMIT aporta una persona y no registra. Es lo que
+  // distingue APORTA de ESCRITURA, y por eso los dos casos conviven en este juego.
+  formulario(6, 'REACN', RolDepartamental.DMIP_INSPECCIONES, {
+    rol: RolDepartamental.DMIT_INSTRUCTOR,
+    acceso: 'APORTA',
+  }),
   formulario(7, 'DMIT', RolDepartamental.DMIT_INSTRUCTOR),
   formulario(8, 'INSP', RolDepartamental.DMIP_INSPECCIONES),
   formulario(9, 'CBQ', RolDepartamental.DMIT_INSTRUCTOR),
@@ -154,6 +180,45 @@ describe('varios roles a la vez', () => {
     expect(seisConAmbos?.acceso).toEqual(seis?.acceso);
   });
 
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * UN ROL TRANSVERSAL NO PUEDE TAPAR A UNO DEPARTAMENTAL. Defecto corregido el
+   * 2026-08-25, y **anterior a ese día**.
+   *
+   * El acceso se tomaba de UN rol elegido así: primero el dueño del formulario y, si no,
+   * «el primero que lo alcanza». Y `leCorresponde` devuelve cierto para cualquier
+   * transversal, de modo que en una cuenta con `DIRECTOR` **más** uno departamental el
+   * transversal iba primero y devolvía `LECTURA`.
+   *
+   * La cuenta con Dirección + DMIT recibía el formulario 6 como LECTURA —su cupo
+   * desaparecía de la pantalla— y, desde que la ECU admite dos departamentos, la 4
+   * también. El 7 y el 9 se salvaban por casualidad: el DMIT es su dueño y la primera
+   * búsqueda acertaba, que es justo lo que hacía el defecto difícil de ver.
+   *
+   * SE PRUEBAN LOS DOS ÓRDENES. Si el transversal va primero o último no puede cambiar
+   * el resultado, y era exactamente de lo que dependía.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('el rol transversal no rebaja el acceso del departamental', async () => {
+    for (const orden of [
+      [RolDepartamental.DIRECTOR, RolDepartamental.DMIT_INSTRUCTOR],
+      [RolDepartamental.DMIT_INSTRUCTOR, RolDepartamental.DIRECTOR],
+    ]) {
+      const permitidos = await armar().obtenerPermitidos(orden);
+      const acceso = (codigo: string) =>
+        permitidos.find((p) => p.formulario.codigo === codigo)?.acceso;
+
+      // Los nueve, porque el Director los ve todos.
+      expect(permitidos).toHaveLength(9);
+      // Pero donde el DMIT participa, manda su acceso y no el del Director.
+      expect(acceso('ECU')).toBe('ESCRITURA');
+      expect(acceso('REACN')).toBe('COMPARTIDO');
+      expect(acceso('DMIT')).toBe('ESCRITURA');
+      // Y donde no participa, sigue siendo lectura.
+      expect(acceso('FIJOS')).toBe('LECTURA');
+    }
+  });
+
   it('con un solo rol se comporta igual que antes del cambio', async () => {
     const permitidos = await armar().obtenerPermitidos([RolDepartamental.DAF]);
     const codigos = permitidos.map((p) => p.formulario.codigo);
@@ -178,21 +243,53 @@ describe('FormulariosService', () => {
       ]);
     });
 
-    it('caso 2 del plan · DMIT_INSTRUCTOR ve el 7 y el 9, más el 6 como compartido', async () => {
+    /**
+     * ═══════════════════════════════════════════════════════════════════════════════
+     * REESCRITO EL 2026-08-25 · EL DMIT TIENE AHORA LAS DOS CLASES DE PARTICIPACIÓN.
+     *
+     * Registra en tres formularios —el 4, el 7 y el 9— y **aporta** personal en uno, el
+     * 6. Es la prueba de que el acceso lo dice la fila y no el número del formulario:
+     * antes bastaba con «es el dueño o es el invitado», y ahora el mismo departamento es
+     * las dos cosas en formularios distintos.
+     *
+     * El orden sigue siendo el del cuadro, y lo fija el servidor.
+     * ═══════════════════════════════════════════════════════════════════════════════
+     */
+    it('caso 2 del plan · DMIT_INSTRUCTOR registra en el 4, el 7 y el 9, y aporta en el 6', async () => {
       const permitidos = await armar().obtenerPermitidos([
         RolDepartamental.DMIT_INSTRUCTOR,
       ]);
 
       expect(permitidos.map((p) => p.formulario.codigo)).toEqual([
+        'ECU',
         'REACN',
         'DMIT',
         'CBQ',
       ]);
       expect(
+        permitidos.find((p) => p.formulario.codigo === 'ECU')?.acceso,
+      ).toBe('ESCRITURA');
+      expect(
         permitidos.find((p) => p.formulario.codigo === 'REACN')?.acceso,
       ).toBe('COMPARTIDO');
       expect(
         permitidos.find((p) => p.formulario.codigo === 'DMIT')?.acceso,
+      ).toBe('ESCRITURA');
+    });
+
+    /**
+     * Y EL OTRO DEPARTAMENTO NO PIERDE NADA. Es la mitad de la decisión que se olvida al
+     * comprobar solo al recién llegado: la patrulla ECU sigue siendo de DMIP Operativos
+     * para registrar, y son cuatro formularios, no tres.
+     */
+    it('DMIP_OPERATIVOS conserva la ECU con escritura', async () => {
+      const permitidos = await armar().obtenerPermitidos([
+        RolDepartamental.DMIP_OPERATIVOS,
+      ]);
+
+      expect(permitidos).toHaveLength(4);
+      expect(
+        permitidos.find((p) => p.formulario.codigo === 'ECU')?.acceso,
       ).toBe('ESCRITURA');
     });
 

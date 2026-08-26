@@ -273,9 +273,6 @@ export class VentanaCargaService {
 
     return advertenciasDe(propuesta, {
       otras,
-      cierreDepartamental: await this.parametroOpcional(
-        'HORA_CIERRE_DEPARTAMENTAL',
-      ),
       limiteCuadro: await this.parametroOpcional('HORA_LIMITE_CUADRO'),
     });
   }

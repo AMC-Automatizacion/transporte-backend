@@ -24,17 +24,20 @@
  * registrar archivos `.ttf` que habría que empaquetar en la imagen del contenedor, y un
  * documento que falla en producción por una fuente ausente es peor que uno más sobrio.
  *
- * SIN LOGOTIPO. El plan pide «logotipo institucional» y aquí solo hay uno de mentira.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * CON LOGOTIPO DESDE EL 2026-08-25. PV-30 CERRADO.
  *
- * **Corrección del 2026-08-06 (M-30).** Este comentario decía que el archivo «no existe
- * en este repositorio». Existe: `src/assets/LogoAmc.jpeg`, desde la línea base. Lo que no
- * existe es el logotipo: son **70 bytes, un PNG transparente de 1×1 con extensión
- * `.jpeg`**. El logotipo real vive en el frontend y pesa 98 kB.
+ * Hasta entonces se imprimía la identificación **en texto**, y este comentario explicaba
+ * por qué: `src/assets/LogoAmc.jpeg` existía desde la línea base pero eran **70 bytes, un
+ * PNG transparente de 1×1 con extensión `.jpeg`**. Un archivo con el nombre y la ruta
+ * correctos que no era lo que aparentaba; usarlo sin mirarlo habría impreso un píxel
+ * invisible donde va el membrete de un documento oficial.
  *
- * El efecto práctico no cambia —se imprime la identificación institucional en texto—,
- * pero la razón sí, y es peor de lo que parecía: hay un archivo con el nombre correcto y
- * la ruta correcta que **no es lo que aparenta**. Usarlo sin mirarlo produciría un píxel
- * invisible donde va el membrete de un documento oficial. Ver PV-30.
+ * Ya está el real, entregado por la institución: `src/assets/logo-amc.png`, el bloque
+ * completo —Agencia · escudo · Quito Alcaldía Metropolitana—. El membrete vive en
+ * `identidad-institucional.ts`, compartido con la orden de servicio, y **si el archivo
+ * faltara el documento sigue saliendo** con el membrete de texto de antes.
+ * ═══════════════════════════════════════════════════════════════════════════════
  */
 
 import PDFDocument from 'pdfkit';
@@ -45,24 +48,48 @@ import type {
 } from './matriz-consolidada.service';
 import type { OperativoDeMatriz } from '../infrastructure/matriz.repository';
 import { comoHoraInstitucional } from './reglas-matriz';
+import {
+  imprimirFilete,
+  imprimirMembrete,
+  TINTA,
+} from './identidad-institucional';
 
 /** A4 apaisado, en puntos. */
 const MARGEN = 28;
 const ANCHO_UTIL = 842 - MARGEN * 2;
 
-/** Las diez columnas de FASE5 §4.3, sin la de acciones. */
+/**
+ * Las diez columnas de FASE5 §4.3, sin la de acciones.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * REPARTO CORREGIDO EL 2026-08-25. OBSERVACIONES tenía **40 puntos**.
+ *
+ * Era la columna más estrecha del documento para el único campo de texto libre que
+ * existe: su propio título partía en dos renglones —«OBSERVA / CIONES»— y el contenido
+ * salía cortado con puntos suspensivos en cuanto pasaba de tres palabras. Un dato que se
+ * imprime cortado es un dato que no está.
+ *
+ * Los anchos siguen sumando exactamente `ANCHO_UTIL`: lo que gana OBSERVACIONES sale de
+ * las columnas cuyo contenido es de longitud **acotada y conocida** —el horario son once
+ * caracteres, la placa ocho, las siglas de institución tres o cuatro—, no de las que
+ * llevan nombres propios.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 const COLUMNAS: { titulo: string; ancho: number }[] = [
-  { titulo: 'IDENTIFICADOR', ancho: 108 },
-  { titulo: 'HORARIO', ancho: 74 },
-  { titulo: 'PERSONAL', ancho: 116 },
-  { titulo: 'ZONAL', ancho: 78 },
-  { titulo: 'PUNTO', ancho: 96 },
-  { titulo: 'TIPO', ancho: 78 },
-  { titulo: 'INST.', ancho: 54 },
-  { titulo: 'CONDUCTOR', ancho: 90 },
-  { titulo: 'PLACA', ancho: 52 },
-  { titulo: 'OBSERVACIONES', ancho: 40 },
+  { titulo: 'IDENTIFICADOR', ancho: 96 },
+  { titulo: 'HORARIO', ancho: 58 },
+  { titulo: 'PERSONAL', ancho: 108 },
+  { titulo: 'ZONAL', ancho: 76 },
+  { titulo: 'PUNTO', ancho: 88 },
+  { titulo: 'TIPO', ancho: 84 },
+  { titulo: 'INST.', ancho: 46 },
+  { titulo: 'CONDUCTOR', ancho: 88 },
+  { titulo: 'PLACA', ancho: 44 },
+  { titulo: 'OBSERVACIONES', ancho: 98 },
 ];
+
+/** Ancho del logotipo en la matriz. Apaisado: cabe sin quitar altura a la tabla. */
+const ANCHO_LOGO = 196;
 
 const ALTO_FILA = 16;
 const ALTO_BANNER = 20;
@@ -105,23 +132,52 @@ function imprimirCabecera(
   documento: PDFKit.PDFDocument,
   matriz: MatrizCompuesta,
 ): void {
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    EL LOGOTIPO A LA IZQUIERDA Y EL DOCUMENTO A SU DERECHA. 2026-08-25.
+
+    Apaisado hay ancho de sobra, así que el membrete no roba altura a la tabla: ocupa la
+    banda que antes estaba vacía a la derecha del titular. Y el titular de texto se va,
+    porque el bloque institucional **ya dice** el nombre de la Agencia.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
+  const finLogo = imprimirMembrete(documento, {
+    ancho: ANCHO_LOGO,
+    x: MARGEN,
+    y: MARGEN,
+    respaldo: 'AGENCIA METROPOLITANA DE CONTROL',
+  });
+
+  const izquierda = MARGEN + ANCHO_LOGO + 24;
+
   documento
     .font('Helvetica-Bold')
-    .fontSize(13)
-    .fillColor('#000000')
-    .text('AGENCIA METROPOLITANA DE CONTROL', MARGEN, MARGEN);
+    .fontSize(11)
+    .fillColor(TINTA.institucional)
+    .text('MATRIZ CONSOLIDADA DEL DÍA', izquierda, MARGEN + 4, {
+      characterSpacing: 1.6,
+    });
 
   documento
     .font('Helvetica')
-    .fontSize(10)
-    .text('Dirección Nacional de Planificación · Matriz Consolidada del Día');
+    .fontSize(9)
+    .fillColor(TINTA.apoyo)
+    .text('Dirección Nacional de Planificación', izquierda, documento.y + 2);
 
   documento
     .font('Helvetica-Bold')
     .fontSize(9)
+    .fillColor(TINTA.cuerpo)
     .text(
       `${matriz.cuadro.ordenTrabajo} · ${matriz.fechaNatural} · Semana ${matriz.cuadro.nroSemana} de ${matriz.cuadro.anioSemana} · ${matriz.cuadro.estado}`,
+      izquierda,
+      documento.y + 4,
     );
+
+  // El bloque más alto manda: con logotipo es él, sin logotipo es el texto.
+  documento.y = Math.max(documento.y, finLogo);
+
+  documento.x = izquierda;
 
   const resumen = [
     `${matriz.totales.operativos} operativos`,
@@ -141,9 +197,11 @@ function imprimirCabecera(
     .font('Helvetica')
     .fontSize(8)
     .fillColor('#444444')
-    .text(resumen.join('  ·  '));
+    .text(resumen.join('  ·  '), izquierda, documento.y + 3);
 
-  documento.moveDown(0.5);
+  imprimirFilete(documento, MARGEN, documento.y + 10, ANCHO_UTIL, 1);
+  documento.x = MARGEN;
+  documento.y += 18;
 }
 
 // ─────────────────────────── Secciones ───────────────────────────
