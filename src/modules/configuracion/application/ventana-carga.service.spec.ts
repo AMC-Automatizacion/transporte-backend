@@ -120,7 +120,6 @@ const armar = (filas: VentanaCarga[] = SEMBRADAS) => {
     );
 
   const obtenerTexto = jest.fn().mockImplementation((clave: string) => {
-    if (clave === 'HORA_CIERRE_DEPARTAMENTAL') return Promise.resolve('15:00');
     if (clave === 'HORA_LIMITE_CUADRO') return Promise.resolve('16:30');
     return Promise.reject(new Error('no configurado'));
   });
@@ -348,8 +347,13 @@ describe('VentanaCargaService · administración', () => {
     expect(resultado.advertencias[0]).toContain('RN-56');
   });
 
-  it('advierte de la contradicción con el parámetro de política', async () => {
-    const { servicio } = armar();
+  /**
+   * `HORA_CIERRE_DEPARTAMENTAL` se retiró el 2026-08-25: la hora de cierre vive solo en
+   * `t_ventana_carga`. Antes, mover el cierre de un departamento devolvía un aviso
+   * pidiendo que se cambiara también el parámetro; ahora se guarda y ya está.
+   */
+  it('mover el cierre de un departamento no arrastra ningún parámetro', async () => {
+    const { servicio, actualizar } = armar();
 
     const resultado = await servicio.actualizar(
       RolDepartamental.DMIP_OPERATIVOS,
@@ -357,7 +361,8 @@ describe('VentanaCargaService · administración', () => {
       6,
     );
 
-    expect(resultado.advertencias[0]).toContain('HORA_CIERRE_DEPARTAMENTAL');
+    expect(actualizar).toHaveBeenCalled();
+    expect(resultado.advertencias).toEqual([]);
   });
 
   it('un parámetro sin configurar no impide guardar la ventana', async () => {

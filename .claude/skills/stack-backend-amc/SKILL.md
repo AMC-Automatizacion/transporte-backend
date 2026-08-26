@@ -39,11 +39,21 @@ del funcionario. Así las reglas de descanso quedan en un solo lugar.
 
 ## 4. Parámetros, nunca constantes
 
-Ocho valores son política institucional configurable, en `t_parametro_politica`:
+Siete valores son política institucional configurable, en `t_parametro_politica`:
 
 `JORNADA_MAXIMA_HORAS`, `TOPE_SALIDAS_PESADAS`, `PERIODO_COMPUTO_SALIDAS`,
-`HORA_CIERRE_DEPARTAMENTAL`, `HORA_LIMITE_CUADRO`, `FRANJA_NOCTURNA_INICIO`,
-`FRANJA_NOCTURNA_FIN`, `DIAS_DESCANSO_PATRULLA`.
+`HORA_LIMITE_CUADRO`, `FRANJA_NOCTURNA_INICIO`, `FRANJA_NOCTURNA_FIN`,
+`DIAS_DESCANSO_PATRULLA`.
+
+> **`HORA_CIERRE_DEPARTAMENTAL` se retiró el 2026-08-25, y la lección es la de esta
+> misma sección.** No basta con que un valor no sea una constante: tiene que estar en
+> **un solo sitio**. La hora de cierre estaba a la vez en el parámetro y en
+> `t_ventana_carga`, y solo la tabla gobernaba —`VentanaCargaGuard` no lee otra cosa—.
+> El parámetro alimentaba una advertencia que pedía mantenerlos iguales; en cuanto
+> alguien la ignoraba, la pantalla decía una hora y el sistema cerraba a otra.
+>
+> **La hora de cada rol vive en su ventana**, que además es lo que pide RF-059. Antes de
+> añadir un parámetro, compruebe que nadie más guarda ya ese dato.
 
 ```ts
 // MAL

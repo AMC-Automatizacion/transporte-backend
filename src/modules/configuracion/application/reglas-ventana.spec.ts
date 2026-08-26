@@ -160,7 +160,6 @@ describe('advertenciasDe', () => {
       }),
       {
         otras: departamentales,
-        cierreDepartamental: '15:00',
         limiteCuadro: '16:30',
       },
     );
@@ -197,21 +196,31 @@ describe('advertenciasDe', () => {
     expect(advertencias[0]).toContain('16H30');
   });
 
-  it('avisa cuando la ventana contradice al parámetro que dice lo mismo', () => {
+  /**
+   * AQUÍ SE COMPARABA LA VENTANA CON `HORA_CIERRE_DEPARTAMENTAL`, Y ESE PARÁMETRO SE
+   * RETIRÓ EL 2026-08-25.
+   *
+   * El dato estaba dos veces —en la fila de la ventana y en el parámetro de política— y
+   * solo una de las dos gobernaba: `VentanaCargaGuard` lee `t_ventana_carga` y ninguna
+   * otra cosa. Quien movía la hora tenía que acordarse de moverla también en los
+   * parámetros, y el sistema solo podía pedírselo por favor.
+   *
+   * Esta prueba fija que ya no se lo pide, y **caería si alguien reintrodujera** una
+   * segunda fuente para la hora de cierre: mover el cierre de un departamento no
+   * contradice nada, porque no hay nada con qué contradecirlo.
+   */
+  it('la hora de cierre departamental no se contrasta con ningún parámetro', () => {
     const advertencias = advertenciasDe(propuesta({ horaCierre: '14:00' }), {
       otras: [],
-      cierreDepartamental: '15:00',
+      limiteCuadro: '16:30',
     });
 
-    expect(advertencias[0]).toContain('HORA_CIERRE_DEPARTAMENTAL');
-    expect(advertencias[0]).toContain('15H00');
-    expect(advertencias[0]).toContain('14H00');
+    expect(advertencias).toEqual([]);
   });
 
   it('desactivar una ventana se advierte siempre: deja el rol sin horario', () => {
     const advertencias = advertenciasDe(propuesta({ activo: false }), {
       otras: departamentales,
-      cierreDepartamental: '15:00',
     });
 
     expect(advertencias).toHaveLength(1);
