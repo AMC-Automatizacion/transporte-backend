@@ -34,6 +34,20 @@ export interface FormularioConAcceso {
   acceso: AccesoFormulario;
 }
 
+/**
+ * De más autoridad a menos. El orden **es** la regla, así que vive en un solo sitio.
+ *
+ * `ESCRITURA` registra; `COMPARTIDO` aporta personal con cupo; `LECTURA` solo mira.
+ */
+const AMPLITUD: AccesoFormulario[] = ['ESCRITURA', 'COMPARTIDO', 'LECTURA'];
+
+/** El mayor de dos accesos. Ver la nota de `obtenerPermitidos`. */
+const elMasAmplio = (
+  uno: AccesoFormulario,
+  otro: AccesoFormulario,
+): AccesoFormulario =>
+  AMPLITUD.indexOf(uno) <= AMPLITUD.indexOf(otro) ? uno : otro;
+
 @Injectable()
 export class FormulariosService {
   constructor(private readonly repositorio: FormulariosRepository) {}
@@ -47,24 +61,38 @@ export class FormulariosService {
   ): Promise<FormularioConAcceso[]> {
     const formularios = await this.repositorio.listarActivos();
 
-    // LA UNIÓN, no la intersección: quien tenga DAF y DMIP Operativos ve los formularios
-    // de ambos. Es la semántica que el negocio acordó el 2026-08-19 para «varios roles a
-    // la vez». Un formulario aparece UNA vez aunque dos de sus roles lo alcancen.
-    //
-    // EL ACCESO SE TOMA DEL PRIMER ROL QUE LO ALCANZA, y el orden importa: `accesoDe`
-    // distingue ser dueño de aportar al cupo compartido. Se busca primero el rol que lo
-    // posee, para que quien sea dueño Y aportante lo vea como dueño, que es lo más amplio.
+    /*
+      LA UNIÓN, no la intersección: quien tenga DAF y DMIP Operativos ve los formularios
+      de ambos. Es la semántica que el negocio acordó el 2026-08-19 para «varios roles a
+      la vez». Un formulario aparece UNA vez aunque dos de sus roles lo alcancen.
+
+      ═══════════════════════════════════════════════════════════════════════════════
+      EL ACCESO ES EL MÁS AMPLIO DE TODOS SUS ROLES, Y ANTES NO LO ERA. Corregido el
+      2026-08-25.
+
+      Hasta hoy se elegía **un** rol y se calculaba el acceso de ése: primero el dueño
+      del formulario y, si no, «el primero que lo alcanza». Y `leCorresponde` devuelve
+      cierto para cualquier rol transversal, así que en una cuenta con `DIRECTOR` o
+      `ADMINISTRADOR` **más** uno departamental, el transversal iba primero, ganaba el
+      sorteo y devolvía `LECTURA`.
+
+      El efecto: la persona con Dirección + DMIT recibía el formulario 6 como LECTURA
+      —su cupo desaparecía— y, desde que la patrulla ECU admite dos departamentos, la 4
+      también. Los formularios 7 y 9 se salvaban por casualidad: el DMIT es su dueño, y
+      la primera búsqueda acertaba.
+
+      Con `reduce` no hay sorteo que perder: se calculan los seis y se conserva el mayor.
+      ═══════════════════════════════════════════════════════════════════════════════
+    */
     return formularios
       .filter((formulario) =>
         roles.some((rol) => leCorresponde(formulario, rol)),
       )
       .map((formulario) => ({
         formulario,
-        acceso: accesoDe(
-          formulario,
-          roles.find((rol) => formulario.rolDueno === rol) ??
-            roles.find((rol) => leCorresponde(formulario, rol))!,
-        ),
+        acceso: roles
+          .map((rol) => accesoDe(formulario, rol))
+          .reduce(elMasAmplio, 'LECTURA'),
       }));
   }
 

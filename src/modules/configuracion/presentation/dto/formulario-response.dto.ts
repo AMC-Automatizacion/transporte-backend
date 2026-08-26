@@ -16,6 +16,7 @@
  */
 
 import type {
+  AccesoFormulario as AccesoEnBase,
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
@@ -28,6 +29,15 @@ import type { FormularioConAreas } from '../../infrastructure/formularios.reposi
 export interface AreaFormularioDto {
   area: AreaPersonal;
   esCompartida: boolean;
+}
+
+/** Qué puede hacer un departamento concreto en el formulario. Desde el 2026-08-25. */
+export interface RolDelFormularioDto {
+  rol: RolDepartamental;
+  /** `ESCRITURA` registra y edita lo suyo; `APORTA` solo asigna personal, con cupo. */
+  acceso: AccesoEnBase;
+  /** Máximo de personas que puede asignar. Solo en `APORTA`. */
+  cupo: number | null;
 }
 
 export interface FormularioResponseDto {
@@ -45,9 +55,19 @@ export interface FormularioResponseDto {
   colorFondo: string;
   colorAcento: string;
   colorNombre: string;
+  /** Departamento responsable. **No decide la autorización**: eso lo dice `acceso`. */
   rolDueno: RolDepartamental;
-  rolCompartido: RolDepartamental | null;
-  cupoCompartido: number | null;
+  /**
+   * Qué puede hacer cada departamento en este formulario. Desde el 2026-08-25.
+   *
+   * SUSTITUYE A `rolCompartido` Y `cupoCompartido`, que solo daban para un invitado. La
+   * patrulla ECU tiene **dos departamentos que registran**, y eso en dos campos no cabía.
+   *
+   * `acceso`, unas líneas más abajo, sigue siendo lo que la pantalla mira para decidir
+   * qué ofrecer: es el veredicto **para quien pregunta**. Esto es el cuadro completo, y
+   * sirve para explicarlo —la matriz nombra a los responsables con él—.
+   */
+  roles: RolDelFormularioDto[];
   politicaVehiculo: PoliticaVehiculo;
   condicionanteNocturno: boolean;
   esPatrulla: boolean;
@@ -72,8 +92,11 @@ export function aFormularioResponse({
     colorAcento: formulario.colorAcento,
     colorNombre: formulario.colorNombre,
     rolDueno: formulario.rolDueno,
-    rolCompartido: formulario.rolCompartido,
-    cupoCompartido: formulario.cupoCompartido,
+    roles: formulario.roles.map((fila) => ({
+      rol: fila.rol,
+      acceso: fila.acceso,
+      cupo: fila.cupo,
+    })),
     politicaVehiculo: formulario.politicaVehiculo,
     condicionanteNocturno: formulario.condicionanteNoct,
     esPatrulla: formulario.esPatrulla,

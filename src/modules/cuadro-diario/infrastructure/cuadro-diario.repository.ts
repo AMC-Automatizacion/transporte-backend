@@ -13,10 +13,16 @@
  * 14H50, que es justo cuando más prisa tienen. El cuadro gobierna el ciclo de vida; los
  * operativos son suyos por referencia.
  *
- * LEE `t_operativo` PARA UNA SOLA PREGUNTA: si queda algún operativo con condicionante
- * nocturno y transporte pendiente (INV-11). Es la misma licencia declarada en M-11 y
- * M-12 —una lectura de solo lectura, sin importar repositorios ajenos— y sin ella el
- * cierre no podría verificar lo único que el negocio exige verificar al cerrar.
+ * LEE `t_operativo` PARA DOS PREGUNTAS, Y SOLO PARA ESAS DOS:
+ *
+ *   1. Si queda algún operativo con condicionante nocturno y transporte pendiente
+ *      (INV-11).
+ *   2. Si queda alguna patrulla de formulario compartido sin una sola persona puesta
+ *      por el departamento que aporta (2026-08-25).
+ *
+ * Es la misma licencia declarada en M-11 y M-12 —una lectura de solo lectura, sin
+ * importar repositorios ajenos— y sin ella el cierre no podría verificar lo que el
+ * negocio exige verificar al cerrar.
  */
 
 import { Injectable } from '@nestjs/common';
@@ -25,10 +31,23 @@ import {
   EstadoTransporte,
   type CuadroDiario,
   type Prisma,
+  type RolDepartamental,
 } from '@prisma/client';
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+
+/**
+ * Operativo de formulario compartido sin una sola persona del departamento que aporta.
+ *
+ * Lleva el nombre del formulario y el rol porque el mensaje del cierre tiene que decir
+ * **a quién hay que llamar**: la Dirección no puede resolverlo por su cuenta.
+ */
+export interface OperativoSinAporte {
+  identificador: string;
+  formularioNombre: string;
+  rolCompartido: RolDepartamental;
+}
 
 /** Operativo que impide cerrar la jornada. INV-11. */
 export interface OperativoSinTransporte {
@@ -105,6 +124,68 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
       select: { identificador: true, horaInicio: true, horaFin: true },
       orderBy: { identificador: 'asc' },
     });
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * OPERATIVOS DE FORMULARIO COMPARTIDO A LOS QUE LES FALTA EL APORTE. 2026-08-25.
+   *
+   * El negocio fijó que en la patrulla ECU el DMIT aporta **de una a dos** personas de
+   * Instrucción. El máximo lo aplica `composicion-personal.ts` al asignar; el mínimo no
+   * puede aplicarse ahí —rechazaría siempre a la primera persona, que por definición
+   * deja la composición incompleta— y por eso se comprueba al cerrar, igual que INV-11
+   * y por la misma razón que declara PV-05: el aporte llega después del registro.
+   *
+   * SE CUENTA A QUIEN APORTÓ EL ROL COMPARTIDO, no a quien sea del área. Que DMIP
+   * Operativos ponga por su cuenta a alguien de Instrucción no es el aporte del DMIT:
+   * `aper_asignado_por_rol` existe para distinguirlo, y el cupo del máximo cuenta con
+   * ese mismo criterio. Medir el mínimo de otro modo haría que las dos mitades de la
+   * misma regla contaran cosas distintas.
+   *
+   * Los formularios sin rol compartido —siete de los nueve— no entran en la consulta.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async operativosSinAporteCompartido(
+    fecha: Date,
+  ): Promise<OperativoSinAporte[]> {
+    const candidatos = await this.prisma.operativo.findMany({
+      where: {
+        activo: true,
+        cuadro: { fecha },
+        formulario: { roles: { some: { acceso: 'APORTA' } } },
+      },
+      select: {
+        identificador: true,
+        formulario: {
+          select: {
+            nombre: true,
+            roles: { where: { acceso: 'APORTA' }, select: { rol: true } },
+          },
+        },
+        personal: { select: { asignadoPorRol: true } },
+      },
+      orderBy: { identificador: 'asc' },
+    });
+
+    /*
+      UN FORMULARIO PUEDE TENER VARIOS QUE APORTEN. Hoy ninguno los tiene —solo el 6, con
+      uno—, pero el modelo lo admite desde el 2026-08-25 y contar solo el primero dejaría
+      pasar en silencio al segundo el día que lo haya.
+    */
+    return candidatos.flatMap((operativo) =>
+      operativo.formulario.roles
+        .filter(
+          (participante) =>
+            !operativo.personal.some(
+              (fila) => fila.asignadoPorRol === participante.rol,
+            ),
+        )
+        .map((participante) => ({
+          identificador: operativo.identificador,
+          formularioNombre: operativo.formulario.nombre,
+          rolCompartido: participante.rol,
+        })),
+    );
   }
 
   /**

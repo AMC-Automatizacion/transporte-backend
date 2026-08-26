@@ -26,7 +26,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 
 /** Formulario con las áreas de personal que admite. */
 export type FormularioConAreas = Prisma.FormularioGetPayload<{
-  include: { areas: true };
+  include: { areas: true; roles: true };
 }>;
 
 @Injectable()
@@ -43,7 +43,7 @@ export class FormulariosRepository {
   async listarActivos(): Promise<FormularioConAreas[]> {
     return this.prisma.formulario.findMany({
       where: { activo: true },
-      include: { areas: true },
+      include: { areas: true, roles: true },
       orderBy: { orden: 'asc' },
     });
   }
@@ -51,7 +51,7 @@ export class FormulariosRepository {
   async buscarPorCodigo(codigo: string): Promise<FormularioConAreas | null> {
     return this.prisma.formulario.findFirst({
       where: { codigo, activo: true },
-      include: { areas: true },
+      include: { areas: true, roles: true },
     });
   }
 

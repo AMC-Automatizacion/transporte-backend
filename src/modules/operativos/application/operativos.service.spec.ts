@@ -49,15 +49,22 @@ const JORNADA = new Date(Date.UTC(2026, 7, 5));
 
 const AUTOR = { usuarioId: 2, rol: RolDepartamental.DMIP_INSPECCIONES };
 
-/** Formulario con rol compartido, para poder probar el cupo de PER-06. */
+/** Formulario con un rol que aporta, para poder probar el cupo de PER-06. */
 const FORMULARIO = {
   id: 8,
   codigo: 'INSP',
   nombre: 'INSPECCIONES',
   numero: 8,
   rolDueno: RolDepartamental.DMIP_INSPECCIONES,
-  rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
-  cupoCompartido: 1,
+  // Desde el 2026-08-25 la participación son filas de `t_formulario_rol`.
+  roles: [
+    {
+      rol: RolDepartamental.DMIP_INSPECCIONES,
+      acceso: 'ESCRITURA',
+      cupo: null,
+    },
+    { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA', cupo: 1 },
+  ],
   esPatrulla: false,
   condicionanteNoct: false,
   politicaVehiculo: PoliticaVehiculo.REQUERIDO,
@@ -1421,6 +1428,99 @@ describe('OperativosService · consulta (PER-02)', () => {
     }
   });
 
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CADA DEPARTAMENTO EDITA Y RETIRA LO QUE ÉL CREÓ. 2026-08-25.
+   *
+   * Hasta hoy bastaba con ser el dueño del formulario, y era equivalente porque el dueño
+   * era el único que podía haberlo creado. Con **dos departamentos escribiendo en el
+   * mismo formulario** —la patrulla ECU— deja de serlo, y el negocio eligió: cada uno lo
+   * suyo, para que no se pisen el trabajo en un cuadro que se arma contra reloj.
+   *
+   * ES LA PRUEBA QUE SEPARA «VER» DE «TOCAR». La de más abajo comprueba que el otro
+   * departamento SÍ ve el operativo; ésta, que no puede cambiarlo. Si algún día alguien
+   * unificara las dos comprobaciones, una de las dos caería.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('ni siquiera el responsable del formulario edita lo que registró el otro', async () => {
+    /*
+      ESTE ES EL CASO QUE SEPARA LOS DOS CRITERIOS, y por eso está escrito así.
+
+      El operativo es del formulario 8, cuyo RESPONSABLE es DMIP Inspecciones, pero lo
+      registró el DMIT —el segundo departamento con escritura—. Con el criterio anterior
+      —«manda el dueño del formulario»— Inspecciones podría retirarlo; con el nuevo, no.
+
+      Probarlo al revés no demuestra nada: un tercero ajeno lo rechazan los dos criterios
+      por igual, y la prueba pasaría aunque el cambio se hubiera revertido.
+    */
+    const compartido = {
+      ...FORMULARIO,
+      roles: [
+        {
+          rol: RolDepartamental.DMIP_INSPECCIONES,
+          acceso: 'ESCRITURA',
+          cupo: null,
+        },
+        {
+          rol: RolDepartamental.DMIT_INSTRUCTOR,
+          acceso: 'ESCRITURA',
+          cupo: null,
+        },
+      ],
+    };
+    const { servicio } = armar({
+      existente: operativoGuardado({
+        formulario: compartido,
+        creadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      } as Partial<OperativoCompleto>),
+    });
+
+    const fallo: unknown = await servicio
+      .retirar(500, 1, {
+        usuarioId: 3,
+        rol: RolDepartamental.DMIP_INSPECCIONES,
+      })
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    // El mensaje dice QUIÉN lo registró: sin eso hay que ir a preguntar por teléfono,
+    // que es el canal que este sistema existe para reemplazar.
+    expect((fallo as AutorizacionError).message).toContain('DMIT_INSTRUCTOR');
+  });
+
+  /** Y quien sí lo creó lo retira, aunque no sea el responsable del formulario. */
+  it('quien lo registró lo retira, aunque el formulario no sea suyo', async () => {
+    const compartido = {
+      ...FORMULARIO,
+      roles: [
+        {
+          rol: RolDepartamental.DMIP_INSPECCIONES,
+          acceso: 'ESCRITURA',
+          cupo: null,
+        },
+        {
+          rol: RolDepartamental.DMIT_INSTRUCTOR,
+          acceso: 'ESCRITURA',
+          cupo: null,
+        },
+      ],
+    };
+    const { servicio, eliminar } = armar({
+      existente: operativoGuardado({
+        formulario: compartido,
+        creadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      } as Partial<OperativoCompleto>),
+      ordenesEmitidas: 0,
+    });
+
+    await servicio.retirar(500, 1, {
+      usuarioId: 3,
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+    });
+
+    expect(eliminar).toHaveBeenCalled();
+  });
+
   it('un operativo de otro departamento no se puede abrir por su identificador', async () => {
     const { servicio } = armar({ existente: operativoGuardado() });
 
@@ -1432,13 +1532,10 @@ describe('OperativosService · consulta (PER-02)', () => {
     ).rejects.toBeInstanceOf(AutorizacionError);
   });
 
-  it('el rol COMPARTIDO sí puede consultarlo, aunque no editarlo', async () => {
+  it('el rol que APORTA sí puede consultarlo, aunque no editarlo', async () => {
     const { servicio } = armar({
       existente: operativoGuardado({
-        formulario: {
-          ...FORMULARIO,
-          rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
-        },
+        formulario: FORMULARIO,
       } as Partial<OperativoCompleto>),
     });
 

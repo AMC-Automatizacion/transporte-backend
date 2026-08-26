@@ -317,9 +317,14 @@ export class CuadroDiarioService {
   /**
    * CU-10. La Dirección congela la jornada.
    *
-   * Tres comprobaciones antes de escribir nada: que las ventanas hayan vencido, que el
-   * cuadro no estuviera ya cerrado y que **ningún operativo con condicionante nocturno
-   * siga sin conductor** (INV-11).
+   * Cuatro comprobaciones antes de escribir nada: que las ventanas hayan vencido, que el
+   * cuadro no estuviera ya cerrado, que **ningún operativo con condicionante nocturno
+   * siga sin conductor** (INV-11) y que **ninguna patrulla compartida se quede sin el
+   * personal que aporta el otro departamento** (desde el 2026-08-25).
+   *
+   * Las dos últimas son de la misma clase y por eso van juntas: exigen al cerrar algo
+   * que **llega después del registro** —el conductor lo pone la DAF, el aporte lo pone
+   * el departamento compartido—, así que comprobarlas al escribir rechazaría lo normal.
    */
   async cerrar(fecha: Date, usuarioId: number): Promise<CuadroDiario> {
     const cuadro = await this.sincronizarConVentanas(fecha);
@@ -341,6 +346,7 @@ export class CuadroDiarioService {
     }
 
     await this.exigirCondicionanteResuelto(fecha);
+    await this.exigirAporteCompartido(fecha);
 
     const cerrado = await this.repositorio.ejecutarEnTransaccion(
       async (cliente) => {
@@ -471,6 +477,55 @@ export class CuadroDiarioService {
     throw new ReglaNegocioError(
       CODIGOS_ERROR.CONDICIONANTE_NOCTURNO,
       `No se puede cerrar el cuadro: ${pendientes.length} operativo${pendientes.length === 1 ? '' : 's'} con horario nocturno sigue${pendientes.length === 1 ? '' : 'n'} sin conductor asignado. ${listado}.`,
+      { operativos: pendientes.map((operativo) => operativo.identificador) },
+    );
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * EL MÍNIMO DEL CUPO COMPARTIDO. 2026-08-25, por decisión del negocio.
+   *
+   * En la patrulla ECU el DMIT aporta **de una a dos** personas de Instrucción. El
+   * máximo lo aplica `composicion-personal.ts` en cada asignación; el mínimo **no puede
+   * aplicarse ahí**, y no es una comodidad: rechazaría siempre a la primera persona, que
+   * por definición deja la composición incompleta. Es el mismo razonamiento que dejó
+   * RN-31 y RN-32 sin bloquear, escrito en PV-29.
+   *
+   * ASÍ QUE SE COMPRUEBA AL CERRAR, junto a INV-11 y por el motivo que ya declaraba
+   * PV-05: lo que llega después del registro se exige cuando la jornada se congela, no
+   * cuando se escribe.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * ESTO PUEDE DEJAR UNA JORNADA SIN PODER CERRARSE, Y HAY QUE SABERLO.
+   *
+   * Si no queda nadie del área que aporta —de baja, ausente, o ya asignado a otro
+   * operativo que se cruza—, el cierre se queda bloqueado y **no hay excepción**. Es la
+   * consecuencia de convertir el mínimo en un bloqueo, que es lo que el negocio pidió.
+   * Por eso el mensaje nombra el operativo, el formulario y el departamento: lo tiene
+   * que resolver alguien, y la Dirección no puede hacerlo por su cuenta.
+   *
+   * La salida, si un día hiciera falta, es de datos y no de código: retirar el rol
+   * compartido del formulario lo saca de esta comprobación.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  private async exigirAporteCompartido(fecha: Date): Promise<void> {
+    const pendientes =
+      await this.repositorio.operativosSinAporteCompartido(fecha);
+
+    if (pendientes.length === 0) return;
+
+    const listado = pendientes
+      .map(
+        (operativo) =>
+          `${operativo.identificador} (${operativo.formularioNombre}, falta ${operativo.rolCompartido})`,
+      )
+      .join(', ');
+
+    const uno = pendientes.length === 1;
+
+    throw new ReglaNegocioError(
+      CODIGOS_ERROR.APORTE_COMPARTIDO_PENDIENTE,
+      `No se puede cerrar el cuadro: ${pendientes.length} operativo${uno ? '' : 's'} de formulario compartido sigue${uno ? '' : 'n'} sin el personal que aporta el otro departamento. ${listado}.`,
       { operativos: pendientes.map((operativo) => operativo.identificador) },
     );
   }

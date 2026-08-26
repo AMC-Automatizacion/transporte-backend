@@ -61,6 +61,19 @@ enum RolDepartamental {
   @@map("e_rol_departamental")
 }
 
+/// Que autoridad tiene un rol sobre un formulario. Desde el 2026-08-25.
+///
+/// SON DOS COSAS DISTINTAS Y NO UNA ESCALA. `APORTA` no es «media escritura»: quien
+/// aporta pone personal en operativos que arma otro, con un tope, y no crea ninguno.
+enum AccesoFormulario {
+  /// Registra, y edita y retira **lo que el mismo creo**.
+  ESCRITURA
+  /// Solo asigna personal, dentro de su cupo y de las areas marcadas como compartidas.
+  APORTA
+
+  @@map("e_acceso_formulario")
+}
+
 enum EstadoCuadro {
   BORRADOR
   EN_TRANSPORTE
@@ -165,9 +178,11 @@ model Formulario {
   colorFondo        String            @map("form_color_fondo") @db.Char(7)
   colorAcento       String            @map("form_color_acento") @db.Char(7)
   colorNombre       String            @map("form_color_nombre") @db.VarChar(40)
+  /// Departamento RESPONSABLE del formulario. Desde el 2026-08-25 **no decide la
+  /// autorizacion**: eso lo hace `t_formulario_rol`. Se conserva porque hay dos cosas
+  /// que exigen UNO y no un conjunto: la ventana que mira la fila de evidencia de la
+  /// Matriz Consolidada, y la cabecera que nombra al responsable del formulario.
   rolDueno          RolDepartamental  @map("form_rol_dueno")
-  rolCompartido     RolDepartamental? @map("form_rol_compartido")
-  cupoCompartido    Int?              @map("form_cupo_compartido")
   politicaVehiculo  PoliticaVehiculo  @default(CONDICIONAL) @map("form_politica_vehiculo")
   condicionanteNoct Boolean           @default(false) @map("form_condicionante_noct")
   esPatrulla        Boolean           @default(false) @map("form_es_patrulla")
@@ -192,6 +207,7 @@ model Formulario {
 
   prefijos      FormularioPrefijo[]
   areas         FormularioArea[]
+  roles         FormularioRol[]
   puntos        FormularioPunto[]
   tiposControl  FormularioTipoControl[]
   instituciones FormularioInstitucion[]
@@ -230,6 +246,29 @@ model FormularioArea {
 
   @@id([formularioId, area])
   @@map("t_formulario_area")
+}
+
+/// Que puede hacer cada rol en cada formulario. Desde el 2026-08-25.
+///
+/// SUSTITUYE A `form_rol_compartido` Y `form_cupo_compartido`, que solo daban para un
+/// dueño y un invitado. El negocio pidio que la patrulla ECU la registren DOS
+/// departamentos, y eso con dos columnas no cabe: lo que varia es el NUMERO de
+/// participantes, y eso se modela con filas.
+///
+/// Agregar un tercer departamento a un formulario es un `INSERT`, no un despliegue.
+model FormularioRol {
+  formularioId Int               @map("form_id")
+  rol          RolDepartamental  @map("frol_rol")
+  acceso       AccesoFormulario  @map("frol_acceso")
+  /// Maximo de personas que puede asignar. Solo en `APORTA`; nulo en `ESCRITURA`, donde
+  /// no hay tope. Lo respalda `ck_formulario_rol_cupo`.
+  cupo         Int?              @map("frol_cupo") @db.SmallInt
+
+  formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_rol_formulario")
+
+  @@id([formularioId, rol])
+  @@index([rol], map: "idx_formulario_rol_rol")
+  @@map("t_formulario_rol")
 }
 
 model Zonal {

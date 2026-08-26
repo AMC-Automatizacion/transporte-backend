@@ -267,11 +267,16 @@ export class OperativosService {
       datos.formularioCodigo,
     );
 
-    // PER-01 y PER-06. `FormularioRolGuard` deja pasar al rol COMPARTIDO, porque para
-    // la guarda compartir es una forma de acceso. Registrar, en cambio, es del dueño:
-    // el DMIT tiene cupo de UNA PERSONA en el formulario 6, no la potestad de crear
-    // operativos en él. El cupo se aplica en M-15, sobre un operativo que ya existe.
-    if (formulario.rolDueno !== autor.rol) {
+    /*
+      PER-01 y PER-06. `FormularioRolGuard` deja pasar a quien APORTA, porque para la
+      guarda aportar es una forma de participación. Registrar, en cambio, exige
+      `ESCRITURA`: quien tiene cupo pone personal en operativos que arma otro.
+
+      SE COMPRUEBA CONTRA LAS FILAS, no contra el dueño: desde el 2026-08-25 un
+      formulario puede tener **varios** departamentos que registran, y la patrulla ECU
+      tiene dos.
+    */
+    if (!escribeEn(formulario, autor.rol)) {
       throw new AutorizacionError(
         CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
         `El formulario ${formulario.nombre} no es de su departamento: usted participa en él con cupo de personal, pero no registra sus operativos.`,
@@ -1197,16 +1202,16 @@ export class OperativosService {
   /**
    * PER-06. Quién puede tocar el personal de un operativo.
    *
-   * A diferencia de `exigirPropiedad` —que gobierna el operativo en sí—, aquí el rol
-   * COMPARTIDO sí participa: para eso tiene cupo. Cuánto puede asignar y de qué área lo
-   * decide después `composicion-personal.ts`, que es donde esa cuenta tiene sentido.
+   * A diferencia de `exigirPropiedad` —que gobierna el operativo en sí—, aquí participa
+   * **cualquiera con una fila** en el formulario, escriba o aporte: para eso está el
+   * cupo. Cuánto puede asignar y de qué área lo decide después `composicion-personal.ts`,
+   * que es donde esa cuenta tiene sentido.
    */
   private exigirParticipacion(
     operativo: OperativoCompleto,
     rol: RolDepartamental,
   ): void {
-    if (operativo.formulario.rolDueno === rol) return;
-    if (operativo.formulario.rolCompartido === rol) return;
+    if (operativo.formulario.roles.some((fila) => fila.rol === rol)) return;
 
     throw new AutorizacionError(
       CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
@@ -1466,18 +1471,34 @@ export class OperativosService {
    * autorización —que `common/auth` evita a propósito— y consultaría el operativo dos
    * veces. La comprobación vive aquí y produce **el mismo 403** que la guarda.
    *
-   * Escribir exige ser el DUEÑO del formulario. El rol compartido —el DMIT en el
-   * formulario 6— tiene cupo de personal, no propiedad del operativo (PER-06, M-15).
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CADA DEPARTAMENTO EDITA Y RETIRA **LO QUE ÉL CREÓ**. 2026-08-25, por decisión del
+   * negocio al abrir la patrulla ECU a dos departamentos.
+   *
+   * Hasta hoy bastaba con ser el dueño del formulario, y era equivalente: el dueño era
+   * el único que podía haberlo creado. Con dos departamentos escribiendo en el mismo
+   * formulario deja de serlo, y hay que elegir:
+   *
+   *   · «cualquiera con ESCRITURA edita cualquier fila» — se pisan el trabajo, y en un
+   *     cuadro que se arma contra reloj eso se descubre tarde;
+   *   · «cada uno lo suyo» — lo que pidió el negocio, y lo que hace esto.
+   *
+   * `oper_creado_por_rol` ya guardaba con qué sombrero se registró cada operativo: la
+   * columna existía desde M-14 y aquí por fin decide algo.
+   *
+   * EL ROL COMPARTIDO SIGUE SIN ENTRAR, y por otra razón: tiene cupo de personal, no
+   * propiedad del operativo (PER-06, M-15). Su vía es `exigirParticipacion`.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
   private exigirPropiedad(
     operativo: OperativoCompleto,
     rol: RolDepartamental,
   ): void {
-    if (operativo.formulario.rolDueno === rol) return;
+    if (operativo.creadoPorRol === rol) return;
 
     throw new AutorizacionError(
       CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
-      `El operativo ${operativo.identificador} pertenece al formulario ${operativo.formulario.nombre}, que no corresponde a su departamento.`,
+      `El operativo ${operativo.identificador} lo registró ${operativo.creadoPorRol}. Cada departamento edita y retira los suyos.`,
       { operativoId: operativo.id, rol },
     );
   }
@@ -1653,14 +1674,27 @@ function comoFormularioParaComposicion(
   return {
     nombre: operativo.formulario.nombre,
     rolDueno: operativo.formulario.rolDueno,
-    rolCompartido: operativo.formulario.rolCompartido,
-    cupoCompartido: operativo.formulario.cupoCompartido,
+    roles: operativo.formulario.roles.map((fila) => ({
+      rol: fila.rol,
+      acceso: fila.acceso,
+      cupo: fila.cupo,
+    })),
     esPatrulla: operativo.formulario.esPatrulla,
     areas: operativo.formulario.areas.map((fila) => ({
       area: fila.area,
       esCompartida: fila.esCompartida,
     })),
   };
+}
+
+/** Si ese rol registra en el formulario. `t_formulario_rol`, desde el 2026-08-25. */
+function escribeEn(
+  formulario: { roles: { rol: RolDepartamental; acceso: string }[] },
+  rol: RolDepartamental,
+): boolean {
+  return formulario.roles.some(
+    (fila) => fila.rol === rol && fila.acceso === 'ESCRITURA',
+  );
 }
 
 function comoAsignacionesExistentes(
@@ -1673,15 +1707,20 @@ function comoAsignacionesExistentes(
   }));
 }
 
-/** PER-02 sobre una fila concreta: la registró o el formulario es suyo. */
+/**
+ * PER-02 sobre una fila concreta: la registró, o participa en su formulario.
+ *
+ * VER NO ES EDITAR. Aquí basta con tener una fila en el formulario —escriba o aporte—,
+ * porque para poner personal hay que ver primero el operativo. Quién puede **cambiarlo**
+ * lo decide `exigirPropiedad`, y desde el 2026-08-25 es solo quien lo creó.
+ */
 function leCorresponde(
   operativo: OperativoCompleto,
   rol: RolDepartamental,
 ): boolean {
   return (
     operativo.creadoPorRol === rol ||
-    operativo.formulario.rolDueno === rol ||
-    operativo.formulario.rolCompartido === rol
+    operativo.formulario.roles.some((fila) => fila.rol === rol)
   );
 }
 

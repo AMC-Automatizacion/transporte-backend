@@ -44,6 +44,8 @@ import {
   Min,
 } from 'class-validator';
 
+import type { PoliticaVehiculo } from '@prisma/client';
+
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
 import type { Alerta } from '../../application/politicas/alertas-operativo';
 import { estadoDeComposicion } from '../../application/politicas/composicion-personal';
@@ -371,6 +373,51 @@ export interface FormularioDelOperativoDto {
   colorNombre: string;
   esPatrulla: boolean;
   condicionanteNoct: boolean;
+  /**
+   * RN-41 y RN-42. Viaja desde el 2026-08-24, y sirve para que la fila **diga** lo que
+   * hasta entonces callaba.
+   *
+   * Un operativo de formulario `NO_APLICA` no lleva conductor ni placa por definición, y
+   * la celda de conductor quedaba en blanco: `alertasDeTransporte` no emite ninguna
+   * alerta para esos formularios —correctamente, porque nadie podría resolverla—, así
+   * que no había nada que pintar, y un guion es indistinguible de «todavía no asignado».
+   */
+  politicaVehiculo: PoliticaVehiculo;
+  /**
+   * RN-61. Si este formulario admite operativos adicionales. Desde el 2026-08-24.
+   *
+   * **No es una regla escrita en código: la dice el dato.** Un formulario los admite si
+   * y solo si tiene un prefijo marcado con `fpre_es_adicional`, y hoy lo tiene uno solo:
+   * `OCAPMO`, del formulario 2 · PMO. Las «A» de `ICA`, `OCA`, `IGA` e `ITA` son
+   * ordinarias. Cambiarlo es un `UPDATE`, no un despliegue.
+   */
+  admiteAdicionales: boolean;
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * QUIÉN MANDA SOBRE ESTE OPERATIVO Y QUIÉN SOLO APORTA. Desde el 2026-08-25.
+   *
+   * Hasta hoy la pantalla no necesitaba distinguirlo, y no era casualidad: el único
+   * formulario compartido era el 6, y su rol compartido —el DMIT— **no veía ningún
+   * operativo suyo en P-02**. Al abrir el formulario 4 al DMIT eso deja de ser cierto:
+   * la patrulla ECU aparece en «Mis operativos» de un departamento que **no puede
+   * editarla**, y sin estos dos campos la pantalla ofrecería «Editar» y «Retirar» para
+   * que el servidor los rechazara con un 403, con el trabajo ya capturado.
+   *
+   * SON LOS DOS ROLES, NO UN «PUEDE EDITAR» YA RESUELTO. El veredicto depende de quién
+   * mire, y `user.rolCodes` es plural desde el 19-AGO: la misma respuesta sirve a quien
+   * es dueño y a quien solo aporta. Devolverlo masticado ataría la respuesta al
+   * solicitante.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  rolDueno: string;
+  /**
+   * Qué puede hacer cada departamento en este formulario.
+   *
+   * SIN EL CUPO: la pantalla no lo usa —el tope lo aplica el servidor al asignar, y su
+   * mensaje llega redactado— y publicarlo invitaría a que alguien lo comprobara en el
+   * navegador, que es donde no debe comprobarse.
+   */
+  roles: { rol: string; acceso: string }[];
 }
 
 /**
@@ -475,6 +522,15 @@ export function aOperativoResponse(
       colorNombre: operativo.formulario.colorNombre,
       esPatrulla: operativo.formulario.esPatrulla,
       condicionanteNoct: operativo.formulario.condicionanteNoct,
+      politicaVehiculo: operativo.formulario.politicaVehiculo,
+      admiteAdicionales: operativo.formulario.prefijos.some(
+        (prefijo) => prefijo.esAdicional,
+      ),
+      rolDueno: operativo.formulario.rolDueno,
+      roles: operativo.formulario.roles.map((fila) => ({
+        rol: fila.rol,
+        acceso: fila.acceso,
+      })),
     },
     horaInicio: operativo.horaInicio,
     horaFin: operativo.horaFin,
@@ -535,8 +591,11 @@ function composicionDe(
     {
       nombre: operativo.formulario.nombre,
       rolDueno: operativo.formulario.rolDueno,
-      rolCompartido: operativo.formulario.rolCompartido,
-      cupoCompartido: operativo.formulario.cupoCompartido,
+      roles: operativo.formulario.roles.map((fila) => ({
+        rol: fila.rol,
+        acceso: fila.acceso,
+        cupo: fila.cupo,
+      })),
       esPatrulla: operativo.formulario.esPatrulla,
       areas: operativo.formulario.areas.map((fila) => ({
         area: fila.area,

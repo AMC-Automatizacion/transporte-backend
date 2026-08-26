@@ -199,13 +199,30 @@ export class MatrizConsolidadaService {
     return componerEvidencia(this.responsableDe(formulario), ventana);
   }
 
-  /** El dueño, y el rol compartido cuando lo hay: la cabecera de FASE5 los nombra. */
+  /**
+   * Quién responde por esta sección. La cabecera de FASE5 los nombra.
+   *
+   * DESDE EL 2026-08-25 PUEDEN SER VARIOS, y no solo «el dueño más el invitado»: la
+   * patrulla ECU la registran dos departamentos. Se enumeran los que **escriben** y a
+   * continuación los que **aportan personal**, que es el orden en que responden por lo
+   * que hay en la sección.
+   *
+   * El responsable declarado va primero aunque el orden alfabético diga otra cosa: es el
+   * departamento al que la Dirección le reclama la sección entera.
+   */
   private responsableDe(formulario: FormularioDeMatriz): string {
-    const dueno = nombreDeDireccion(formulario.rolDueno);
+    const escriben = formulario.roles
+      .filter((fila) => fila.acceso === 'ESCRITURA')
+      .map((fila) => fila.rol)
+      .sort((uno, otro) =>
+        uno === formulario.rolDueno ? -1 : otro === formulario.rolDueno ? 1 : 0,
+      );
 
-    return formulario.rolCompartido
-      ? `${dueno} + ${nombreDeDireccion(formulario.rolCompartido)}`
-      : dueno;
+    const aportan = formulario.roles
+      .filter((fila) => fila.acceso === 'APORTA')
+      .map((fila) => fila.rol);
+
+    return [...escriben, ...aportan].map(nombreDeDireccion).join(' + ');
   }
 }
 
