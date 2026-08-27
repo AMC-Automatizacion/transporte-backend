@@ -79,14 +79,29 @@ const COLUMNAS: { titulo: string; ancho: number }[] = [
   { titulo: 'IDENTIFICADOR', ancho: 96 },
   { titulo: 'HORARIO', ancho: 58 },
   { titulo: 'PERSONAL', ancho: 108 },
-  { titulo: 'ZONAL', ancho: 76 },
-  { titulo: 'PUNTO', ancho: 88 },
-  { titulo: 'TIPO', ancho: 84 },
+  { titulo: 'TELÉFONO', ancho: 50 },
+  { titulo: 'ZONAL', ancho: 68 },
+  { titulo: 'PUNTO', ancho: 78 },
+  { titulo: 'TIPO', ancho: 74 },
   { titulo: 'INST.', ancho: 46 },
-  { titulo: 'CONDUCTOR', ancho: 88 },
+  { titulo: 'CONDUCTOR', ancho: 78 },
   { titulo: 'PLACA', ancho: 44 },
-  { titulo: 'OBSERVACIONES', ancho: 98 },
+  { titulo: 'OBSERVACIONES', ancho: 86 },
 ];
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LAS DOS COLUMNAS QUE SE PARTEN POR PERSONA. El resto de la fila las abarca.
+ *
+ * Se guardan por índice y no por título porque el dibujo es posicional: `imprimirFila`
+ * recorre `COLUMNAS` acumulando `x`, y necesita saber en qué par de posiciones **no**
+ * escribir el valor del operativo. Si alguien reordena `COLUMNAS` sin tocar esto, el
+ * documento sale con los nombres en la columna del zonal, así que hay una prueba que lo
+ * comprueba por el título.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+const COLUMNA_PERSONAL = 2;
+const COLUMNA_TELEFONO = 3;
 
 /** Ancho del logotipo en la matriz. Apaisado: cabe sin quitar altura a la tabla. */
 const ANCHO_LOGO = 196;
@@ -211,7 +226,21 @@ function imprimirSeccion(
   seccion: SeccionMatriz,
 ): void {
   const filas = seccion.operativos.length;
-  const alto = ALTO_BANNER + ALTO_FILA * (filas === 0 ? 2 : filas + 1);
+
+  /*
+    ALTURA VARIABLE DESDE EL 2026-08-27. Un operativo ya no ocupa una fila: ocupa una
+    por persona asignada. Estimarla con una fila por operativo mandaría a otra página secciones que
+    caben, y —peor— dejaría a mitad de página las que no.
+  */
+  const alto =
+    ALTO_BANNER +
+    ALTO_FILA +
+    (filas === 0
+      ? ALTO_FILA
+      : seccion.operativos.reduce(
+          (suma, operativo) => suma + ALTO_FILA * renglonesDe(operativo),
+          0,
+        ));
 
   exigirEspacio(documento, alto);
   imprimirBanner(documento, seccion);
@@ -228,7 +257,7 @@ function imprimirSeccion(
   let bandaImpresa = false;
 
   for (const operativo of seccion.operativos) {
-    exigirEspacio(documento, ALTO_FILA * 2);
+    exigirEspacio(documento, ALTO_FILA * (renglonesDe(operativo) + 1));
 
     // La banda se imprime UNA vez, justo antes del primer adicional de la sección.
     if (operativo.origenId !== null && !bandaImpresa) {
@@ -383,10 +412,19 @@ function imprimirFila(
   const y = documento.y;
   let x = MARGEN;
 
-  const celdas = [
+  const personas = personasDe(operativo);
+  const alto = ALTO_FILA * personas.length;
+
+  /*
+    `null` EN LAS DOS COLUMNAS POR PERSONA, y no una cadena vacia: el bucle de abajo las
+    salta por identidad, de modo que una celda que de verdad quede vacia siga
+    imprimiendose. Con '' habria que distinguir dos vacios que significan cosas distintas.
+  */
+  const celdas: (string | null)[] = [
     operativo.identificador,
     `${comoHoraInstitucional(operativo.horaInicio)}–${comoHoraInstitucional(operativo.horaFin)}`,
-    personalDe(operativo),
+    null,
+    null,
     operativo.zonales.map((fila) => fila.zonal.nombre).join(', ') || '—',
     operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '—',
     operativo.tipoControl?.nombre ?? operativo.tipoLibre ?? '—',
@@ -399,15 +437,78 @@ function imprimirFila(
 
   documento.font('Helvetica').fontSize(6.5).fillColor('#000000');
 
+  /** Donde empieza cada columna, para poder volver a las dos que se parten. */
+  const inicioDe: number[] = [];
+
   for (const [indice, columna] of COLUMNAS.entries()) {
-    documento.text(celdas[indice], x + 3, y + 5, {
-      width: columna.ancho - 6,
-      height: ALTO_FILA,
-      ellipsis: true,
-      lineBreak: false,
-    });
+    inicioDe[indice] = x;
+    const texto = celdas[indice];
+
+    if (texto !== null) {
+      documento.text(texto, x + 3, y + 5, {
+        width: columna.ancho - 6,
+        height: ALTO_FILA,
+        ellipsis: true,
+        lineBreak: false,
+      });
+    }
+
     x += columna.ancho;
   }
+
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    UN RENGLON POR PERSONA, con su telefono al lado. 2026-08-27.
+
+    Antes esta celda decia `APELLIDO +2`: el documento firmado nombraba a una persona de
+    tres y no daba ningun telefono. Es la columna 3 del cuadro segun FASE2 16.1 —PERSONAL
+    ASIGNADO / TELEFONO— y RF-015 la pide con prioridad alta; HU-07 explica para que.
+
+    Las demas celdas se han impreso una sola vez arriba y el filete de cierre va al final
+    del grupo, que es lo que produce el efecto de celda combinada del Excel.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
+  personas.forEach((persona, indice) => {
+    const yPersona = y + ALTO_FILA * indice;
+
+    documento.text(
+      persona.nombre,
+      inicioDe[COLUMNA_PERSONAL] + 3,
+      yPersona + 5,
+      {
+        width: COLUMNAS[COLUMNA_PERSONAL].ancho - 6,
+        height: ALTO_FILA,
+        ellipsis: true,
+        lineBreak: false,
+      },
+    );
+
+    documento.text(
+      persona.telefono,
+      inicioDe[COLUMNA_TELEFONO] + 3,
+      yPersona + 5,
+      {
+        width: COLUMNAS[COLUMNA_TELEFONO].ancho - 6,
+        height: ALTO_FILA,
+        ellipsis: true,
+        lineBreak: false,
+      },
+    );
+
+    // Filete tenue entre personas, y SOLO bajo sus dos columnas: cruzar la fila entera
+    // partiria visualmente las celdas que el grupo mantiene unidas.
+    if (indice < personas.length - 1) {
+      documento
+        .moveTo(inicioDe[COLUMNA_PERSONAL], yPersona + ALTO_FILA)
+        .lineTo(
+          inicioDe[COLUMNA_TELEFONO] + COLUMNAS[COLUMNA_TELEFONO].ancho,
+          yPersona + ALTO_FILA,
+        )
+        .strokeColor('#eeeeee')
+        .lineWidth(0.3)
+        .stroke();
+    }
+  });
 
   /**
    * DE QUÉ OPERATIVO NACE, bajo su identificador.
@@ -434,13 +535,13 @@ function imprimirFila(
   }
 
   documento
-    .moveTo(MARGEN, y + ALTO_FILA)
-    .lineTo(MARGEN + ANCHO_UTIL, y + ALTO_FILA)
+    .moveTo(MARGEN, y + alto)
+    .lineTo(MARGEN + ANCHO_UTIL, y + alto)
     .strokeColor('#dddddd')
     .lineWidth(0.4)
     .stroke();
 
-  documento.y = y + ALTO_FILA;
+  documento.y = y + alto;
 }
 
 /** RN-40. El transporte pendiente se nombra; no se deja la celda en blanco. */
@@ -450,15 +551,38 @@ function pendiente(operativo: OperativoDeMatriz): string {
     : 'Pendiente';
 }
 
-function personalDe(operativo: OperativoDeMatriz): string {
-  if (operativo.personal.length === 0) return 'Sin asignar';
+/**
+ * Cuantos renglones ocupa el operativo. **Nunca cero.**
+ *
+ * Un operativo sin personal sigue ocupando su fila, y su celda vacia es la que lleva
+ * ALV-01. Devolver 0 lo borraria del documento justo cuando mas falta hace verlo.
+ */
+function renglonesDe(operativo: OperativoDeMatriz): number {
+  return Math.max(1, operativo.personal.length);
+}
 
-  const primero = operativo.personal[0].funcionario;
-  const restantes = operativo.personal.length - 1;
+/**
+ * Las personas del operativo, una por renglon, con su telefono.
+ *
+ * SUSTITUYE A `personalDe`, que devolvia `APELLIDO +2`. Aquel resumen no era una
+ * abreviatura: era informacion que no llegaba al documento firmado, y el documento
+ * firmado es el que se reparte.
+ *
+ * EL TELEFONO SALE DEL MAESTRO EN CADA EXPORTACION (RN-34), no de una copia guardada en
+ * la asignacion: un numero corregido en P-07 tiene que salir corregido en el PDF del dia
+ * siguiente. Que falte es un caso real del maestro, y se dice con palabras.
+ */
+function personasDe(
+  operativo: OperativoDeMatriz,
+): { nombre: string; telefono: string }[] {
+  if (operativo.personal.length === 0) {
+    return [{ nombre: 'Sin asignar', telefono: '—' }];
+  }
 
-  return restantes > 0
-    ? `${primero.apellidos} +${restantes}`
-    : `${primero.apellidos} ${primero.nombres}`;
+  return operativo.personal.map((fila) => ({
+    nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
+    telefono: fila.funcionario.telefono ?? 'Sin teléfono',
+  }));
 }
 
 // ─────────────────────────── Firmas ───────────────────────────
