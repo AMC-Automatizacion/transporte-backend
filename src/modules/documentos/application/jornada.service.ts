@@ -37,7 +37,11 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { CuadroDiario, RolDepartamental } from '@prisma/client';
+import type {
+  AreaPersonal,
+  CuadroDiario,
+  RolDepartamental,
+} from '@prisma/client';
 
 import { LoggerService } from '../../../common/logger/logger.service';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
@@ -70,6 +74,15 @@ export interface SeccionJornada {
   formulario: FormularioDeJornada;
   responsable: string;
   acceso: AccesoSeccion;
+  /**
+   * QUÉ PERSONAL SE ESPERA DE QUIEN CONSULTA, en esta sección. Vacío en `LECTURA`.
+   *
+   * No es lo mismo que las áreas del formulario. La 6 · Patrulla Reacción Nocturna admite
+   * tres —General, Técnico e Instrucción— y el DMIT solo pone la tercera: las otras dos
+   * las pone DMIP Inspecciones, y contarlas como pendientes suyas le pediría al DMIT
+   * gente que no puede asignar y que el servidor le rechazaría.
+   */
+  areasDelRol: AreaPersonal[];
   operativos: OperativoDeJornada[];
   /** RN-53. Presente solo si el formulario quedó vacío y su ventana venció. */
   evidencia: FilaEvidencia | null;
@@ -121,10 +134,13 @@ export class JornadaService {
     for (const formulario of formularios) {
       const suyos = porFormulario.get(formulario.id) ?? [];
 
+      const acceso = accesoDe(formulario, rol);
+
       secciones.push({
         formulario,
         responsable: responsableDe(formulario),
-        acceso: accesoDe(formulario, rol),
+        acceso,
+        areasDelRol: areasQueLeTocanAlRol(formulario, acceso),
         operativos: suyos,
         evidencia: await this.evidenciaDe(formulario, suyos.length > 0),
       });
@@ -199,6 +215,34 @@ function accesoDe(
   if (!participacion) return 'LECTURA';
 
   return participacion.acceso === 'ESCRITURA' ? 'ESCRITURA' : 'APORTA';
+}
+
+/**
+ * De qué áreas se espera personal de quien consulta, en este formulario.
+ *
+ * Son las mismas que `reglaCupoCompartido` le admitiría al asignar, y por eso se derivan
+ * del mismo dato —`t_formulario_area`— y no de una lista aparte:
+ *
+ * | Acceso | Áreas |
+ * |---|---|
+ * | `ESCRITURA` | todas las que el formulario admite: registra el operativo entero |
+ * | `APORTA` | solo las marcadas `esCompartida`. Es literalmente lo que ese rol puede asignar |
+ * | `LECTURA` | ninguna. No participa, y no se le pide nada |
+ *
+ * **Si un formulario de aporte no tiene ninguna área compartida, aquí sale vacío y es
+ * correcto que salga vacío**: ese rol no podría asignar a nadie —el servidor rechazaría
+ * cada intento con «participa con personal de: ninguna área»—, y anunciarle trabajo
+ * pendiente sería mandarlo a una puerta cerrada.
+ */
+function areasQueLeTocanAlRol(
+  formulario: FormularioDeJornada,
+  acceso: AccesoSeccion,
+): AreaPersonal[] {
+  if (acceso === 'LECTURA') return [];
+
+  return formulario.areas
+    .filter((fila) => acceso === 'ESCRITURA' || fila.esCompartida)
+    .map((fila) => fila.area);
 }
 
 /**

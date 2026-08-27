@@ -25,7 +25,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { EstadoCuadro, RolDepartamental } from '@prisma/client';
+import { AreaPersonal, EstadoCuadro, RolDepartamental } from '@prisma/client';
 
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
@@ -51,11 +51,17 @@ const CUADRO = {
   estado: EstadoCuadro.APROBADO,
 };
 
-/** Un formulario con las filas de `t_formulario_rol` que se le quieran dar. */
+/**
+ * Un formulario con las filas de `t_formulario_rol` y `t_formulario_area` que se le den.
+ *
+ * Las áreas por omisión son `[]`, y eso hace que las pruebas de acceso —que no hablan de
+ * personal— no tengan que declarar lo que no miran.
+ */
 const formulario = (
   numero: number,
   nombre: string,
   roles: { rol: RolDepartamental; acceso: 'ESCRITURA' | 'APORTA' }[],
+  areas: { area: AreaPersonal; esCompartida: boolean }[] = [],
 ): FormularioDeJornada =>
   ({
     id: numero,
@@ -74,9 +80,14 @@ const formulario = (
       acceso: fila.acceso,
       cupo: fila.acceso === 'APORTA' ? 1 : null,
     })),
+    areas,
   }) as unknown as FormularioDeJornada;
 
-const operativo = (id: number, formularioId: number): OperativoDeJornada =>
+const operativo = (
+  id: number,
+  formularioId: number,
+  personal: AreaPersonal[] = [],
+): OperativoDeJornada =>
   ({
     id,
     formularioId,
@@ -94,7 +105,12 @@ const operativo = (id: number, formularioId: number): OperativoDeJornada =>
     alertas: [],
     zonales: [],
     instituciones: [],
-    personal: [],
+    personal: personal.map((area, indice) => ({
+      funcionarioId: indice + 1,
+      esResponsable: indice === 0,
+      asignadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+      funcionario: { area },
+    })),
     conductor: null,
     vehiculo: null,
     puntoEncuentro: null,
@@ -272,6 +288,163 @@ describe('JornadaService · qué puede tocar quien consulta', () => {
     await expect(
       servicio.componer(JORNADA, RolDepartamental.DMIT_INSTRUCTOR),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LO QUE HACE QUE P-13 AVISE SIN QUE EXISTA UN SUBSISTEMA DE NOTIFICACIONES.
+ *
+ * El encargo era: cuando DMIP Operativos registra un operativo de la ECU, el DMIT debe
+ * enterarse de que le toca poner a su gente. En vez de una campana, la propia jornada lo
+ * dice, y lo dice **por operativo**.
+ *
+ * LA TRAMPA ESTÁ EN CONFUNDIR LAS ÁREAS DEL FORMULARIO CON LAS DEL ROL, y por eso los
+ * fixtures de aquí llevan la configuración real: la 6 · Patrulla Reacción Nocturna admite
+ * tres áreas y el DMIT solo pone una. Contar las tres le pediría gente que el servidor le
+ * rechazaría al asignar.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('JornadaService · qué personal se espera de quien consulta', () => {
+  /** 4 · ECU: DMIP registra, el DMIT aporta Instrucción. Configuración del 2026-08-27. */
+  const ECU_APORTE = formulario(
+    4,
+    'PATRULLA ECU DIURNA',
+    [
+      { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' },
+      { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA' },
+    ],
+    [
+      { area: AreaPersonal.OPERATIVOS, esCompartida: false },
+      { area: AreaPersonal.INSTRUCCION, esCompartida: true },
+    ],
+  );
+
+  /** 6 · REACN: tres áreas admitidas, y el DMIT solo aporta la tercera. */
+  const REACN_TRES_AREAS = formulario(
+    6,
+    'PATRULLA REACCIÓN NOCTURNA',
+    [
+      { rol: RolDepartamental.DMIP_INSPECCIONES, acceso: 'ESCRITURA' },
+      { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA' },
+    ],
+    [
+      { area: AreaPersonal.GENERAL, esCompartida: false },
+      { area: AreaPersonal.TECNICO, esCompartida: false },
+      { area: AreaPersonal.INSTRUCCION, esCompartida: true },
+    ],
+  );
+
+  /** 1 · FIJOS: el DMIT no participa. */
+  const FIJOS_AJENO = formulario(
+    1,
+    'OPERATIVOS DE CONTROL FIJOS',
+    [{ rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' }],
+    [{ area: AreaPersonal.OPERATIVOS, esCompartida: false }],
+  );
+
+  const jornadaDelDmit = async (
+    formularios: FormularioDeJornada[],
+    operativos: OperativoDeJornada[],
+  ) => {
+    const { servicio } = armar({ formularios, operativos });
+
+    return aJornadaResponse(
+      await servicio.componer(JORNADA, RolDepartamental.DMIT_INSTRUCTOR),
+    );
+  };
+
+  const pendientesDe = (
+    respuesta: Awaited<ReturnType<typeof jornadaDelDmit>>,
+    numero: number,
+  ) =>
+    respuesta.secciones.find((seccion) => seccion.numero === numero)?.filas[0]
+      ?.areasPendientesDelRol;
+
+  it('el operativo que DMIP registró sin el DMIT lo reclama por su nombre', async () => {
+    // Es el caso del encargo. DMIP puso a su gente de Operativos; falta la de Instrucción.
+    const respuesta = await jornadaDelDmit(
+      [ECU_APORTE],
+      [operativo(1, 4, [AreaPersonal.OPERATIVOS])],
+    );
+
+    expect(pendientesDe(respuesta, 4)).toEqual([AreaPersonal.INSTRUCCION]);
+  });
+
+  it('en cuanto el DMIT asigna a su gente, deja de reclamarlo', async () => {
+    const respuesta = await jornadaDelDmit(
+      [ECU_APORTE],
+      [operativo(1, 4, [AreaPersonal.OPERATIVOS, AreaPersonal.INSTRUCCION])],
+    );
+
+    expect(pendientesDe(respuesta, 4)).toEqual([]);
+  });
+
+  /**
+   * ES LA PRUEBA QUE DISCRIMINA, y la que cae si alguien devuelve las áreas del
+   * formulario en lugar de las del rol. El operativo no tiene a nadie: le faltan las
+   * tres. Al DMIT solo le toca una.
+   */
+  it('de un operativo vacío solo reclama su parte, no la del otro departamento', async () => {
+    const respuesta = await jornadaDelDmit(
+      [REACN_TRES_AREAS],
+      [operativo(1, 6)],
+    );
+
+    expect(pendientesDe(respuesta, 6)).toEqual([AreaPersonal.INSTRUCCION]);
+  });
+
+  it('de un formulario ajeno no reclama nada, aunque esté vacío', async () => {
+    // Ve la sección entera —el negocio lo decidió el 2026-08-26— pero no es su trabajo.
+    const respuesta = await jornadaDelDmit([FIJOS_AJENO], [operativo(1, 1)]);
+
+    expect(pendientesDe(respuesta, 1)).toEqual([]);
+  });
+
+  /**
+   * UN FORMULARIO DE APORTE SIN ÁREA COMPARTIDA NO RECLAMA NADA, Y ES CORRECTO.
+   *
+   * Sin esa fila el servidor rechaza cada asignación de ese rol con «participa con
+   * personal de: ninguna área». Anunciarle trabajo pendiente sería mandarlo a una puerta
+   * cerrada, y ya ocurrió una vez: es la lección de la migración del 25-AGO.
+   */
+  it('sin área compartida no se le pide nada al que solo aporta', async () => {
+    const sinCompartir = formulario(
+      4,
+      'PATRULLA ECU DIURNA',
+      [
+        { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' },
+        { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA' },
+      ],
+      [
+        { area: AreaPersonal.OPERATIVOS, esCompartida: false },
+        { area: AreaPersonal.INSTRUCCION, esCompartida: false },
+      ],
+    );
+
+    const respuesta = await jornadaDelDmit([sinCompartir], [operativo(1, 4)]);
+
+    expect(pendientesDe(respuesta, 4)).toEqual([]);
+  });
+
+  it('donde registra, se le reclaman todas las áreas del formulario', async () => {
+    // `ESCRITURA` es el otro extremo: ahí el operativo es suyo entero.
+    const propio = formulario(
+      7,
+      'OPERATIVO DMIT',
+      [{ rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'ESCRITURA' }],
+      [
+        { area: AreaPersonal.INSTRUCCION, esCompartida: false },
+        { area: AreaPersonal.OPERATIVOS, esCompartida: false },
+      ],
+    );
+
+    const respuesta = await jornadaDelDmit(
+      [propio],
+      [operativo(1, 7, [AreaPersonal.INSTRUCCION])],
+    );
+
+    expect(pendientesDe(respuesta, 7)).toEqual([AreaPersonal.OPERATIVOS]);
   });
 });
 

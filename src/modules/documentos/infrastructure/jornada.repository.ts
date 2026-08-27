@@ -48,11 +48,16 @@ export type OperativoDeJornada = Prisma.OperativoGetPayload<{
 }>;
 
 /**
- * Formulario con sus roles. **`roles` no es decorativo aquí**: es de donde sale si la
- * sección llega editable o de solo lectura para quien consulta.
+ * Formulario con sus roles y sus áreas. **Ninguna de las dos es decorativa aquí.**
+ *
+ * `roles` es de donde sale si la sección llega editable o de solo lectura para quien
+ * consulta. `areas` es de donde sale **qué personal se espera de quien consulta**: un
+ * formulario admite varias áreas y el rol que solo aporta pone únicamente la suya —la
+ * marcada `esCompartida`—, de modo que sin esta relación no se puede distinguir «falta
+ * personal» de «falta el personal que a usted le toca». Ver PER-06.
  */
 export type FormularioDeJornada = Prisma.FormularioGetPayload<{
-  include: { roles: true };
+  include: { roles: true; areas: true };
 }>;
 
 const RELACIONES = {
@@ -84,7 +89,7 @@ export class JornadaRepository {
   async listarFormularios(): Promise<FormularioDeJornada[]> {
     return this.prisma.formulario.findMany({
       where: { activo: true },
-      include: { roles: true },
+      include: { roles: true, areas: true },
       orderBy: { orden: 'asc' },
     });
   }

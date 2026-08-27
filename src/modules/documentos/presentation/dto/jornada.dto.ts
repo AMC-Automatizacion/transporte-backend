@@ -29,12 +29,18 @@
  * interpreta, los pinta. Son dato institucional del Excel aprobado.
  */
 
-import type { EstadoCuadro, EstadoTransporte } from '@prisma/client';
+import type {
+  AreaPersonal,
+  EstadoCuadro,
+  EstadoTransporte,
+} from '@prisma/client';
 
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
+import { estadoDeComposicion } from '../../../operativos/application/politicas/composicion-personal';
 import type {
   AccesoSeccion,
   JornadaCompuesta,
+  SeccionJornada,
 } from '../../application/jornada.service';
 import type { OperativoDeJornada } from '../../infrastructure/jornada.repository';
 import { comoHoraInstitucional } from '../../application/reglas-matriz';
@@ -47,7 +53,28 @@ export interface FilaJornadaDto {
   /** Identificador del operativo del que nace. Nulo en un operativo ordinario. */
   origen: string | null;
   horario: string;
-  personal: { funcionarioId: number; nombre: string; esResponsable: boolean }[];
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CON TELÉFONO DESDE EL 2026-08-27, igual que la matriz y el listado.
+   *
+   * Decía «lo justo para nombrarlo en la tabla, **sin `area` ni `telefono`**», y ese
+   * recorte tenía sentido mientras la celda solo pintaba nombres unidos por comas. Al
+   * agrupar la fila por persona el teléfono pasa a ser columna del cuadro —`FASE2 §16.1`,
+   * RF-015, RN-34— y P-13 muestra los nueve formularios: recortarlo aquí dejaría al DMIT
+   * mirando una columna vacía en las secciones ajenas.
+   *
+   * `area` SIGUE SIN VIAJAR, y esa parte del recorte se mantiene: para editar el personal
+   * se pide `GET /operativos/:id`, igual que hace P-05 al abrir una fila.
+   *
+   * NO CUESTA NI UNA CONSULTA: `jornada.repository` ya carga `funcionario: true` entero.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  personal: {
+    funcionarioId: number;
+    nombre: string;
+    telefono: string | null;
+    esResponsable: boolean;
+  }[];
   zonales: string[];
   puntoEncuentro: string;
   tipoControl: string;
@@ -57,6 +84,25 @@ export interface FilaJornadaDto {
   observaciones: string | null;
   estadoTransporte: EstadoTransporte;
   esNocturno: boolean;
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DE QUÉ ÁREAS ESPERA ESTE OPERATIVO PERSONAL **DE QUIEN CONSULTA**. Vacío si no
+   * espera nada, y vacío siempre en una sección de solo lectura.
+   *
+   * Es lo que hace que P-13 avise sin que exista un subsistema de notificaciones: cuando
+   * DMIP Operativos registra un operativo de la 4 · Patrulla ECU Diurna, el DMIT lo ve
+   * aquí con `['INSTRUCCION']` y sabe que le toca poner a su gente.
+   *
+   * **NO ES `EstadoComposicion.areasPendientes`, aunque salga de él.** Aquella son las
+   * áreas que le faltan al operativo, mire quien mire; esta es la parte de aquellas que
+   * le corresponde a quien está mirando. En la 6 · Patrulla Reacción Nocturna un
+   * operativo sin nadie tiene tres áreas pendientes y solo una es del DMIT.
+   *
+   * Se deriva en el servidor por el mismo motivo que las alertas (POL-06): un segundo
+   * cálculo en el navegador podría discrepar del que aplica el servidor al asignar.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  areasPendientesDelRol: AreaPersonal[];
   /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
   alertas: Alerta[];
 }
@@ -135,13 +181,18 @@ export function aJornadaResponse(
       responsable: seccion.responsable,
       acceso: seccion.acceso,
       totalOperativos: seccion.operativos.length,
-      filas: seccion.operativos.map(aFilaJornada),
+      filas: seccion.operativos.map((operativo) =>
+        aFilaJornada(operativo, seccion),
+      ),
       evidencia: seccion.evidencia,
     })),
   };
 }
 
-function aFilaJornada(operativo: OperativoDeJornada): FilaJornadaDto {
+function aFilaJornada(
+  operativo: OperativoDeJornada,
+  seccion: SeccionJornada,
+): FilaJornadaDto {
   return {
     id: operativo.id,
     identificador: operativo.identificador,
@@ -153,6 +204,7 @@ function aFilaJornada(operativo: OperativoDeJornada): FilaJornadaDto {
     personal: operativo.personal.map((fila) => ({
       funcionarioId: fila.funcionarioId,
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
+      telefono: fila.funcionario.telefono,
       esResponsable: fila.esResponsable,
     })),
     zonales: operativo.zonales.map((fila) => fila.zonal.nombre),
@@ -167,6 +219,39 @@ function aFilaJornada(operativo: OperativoDeJornada): FilaJornadaDto {
     observaciones: operativo.observaciones,
     estadoTransporte: operativo.estadoTransporte,
     esNocturno: operativo.esNocturno,
+    areasPendientesDelRol: areasPendientesDelRol(operativo, seccion),
     alertas: (operativo.alertas as unknown as Alerta[] | null) ?? [],
   };
+}
+
+/**
+ * Qué le falta a este operativo **de lo que quien consulta puede poner**.
+ *
+ * Se apoya en `estadoDeComposicion`, que es donde vive la definición de «área pendiente»
+ * (RN-31 y RN-32), y solo le recorta el alcance al rol. Escribir aquí un segundo recuento
+ * daría dos sitios que podrían discrepar el día que cambie qué cuenta como presente.
+ */
+function areasPendientesDelRol(
+  operativo: OperativoDeJornada,
+  seccion: SeccionJornada,
+): AreaPersonal[] {
+  if (seccion.areasDelRol.length === 0) return [];
+
+  const { formulario } = seccion;
+  const { areasPendientes } = estadoDeComposicion(
+    {
+      nombre: formulario.nombre,
+      rolDueno: formulario.rolDueno,
+      roles: formulario.roles,
+      esPatrulla: formulario.esPatrulla,
+      areas: formulario.areas,
+    },
+    operativo.personal.map((fila) => ({
+      funcionarioId: fila.funcionarioId,
+      area: fila.funcionario.area,
+      asignadoPorRol: fila.asignadoPorRol,
+    })),
+  );
+
+  return areasPendientes.filter((area) => seccion.areasDelRol.includes(area));
 }
