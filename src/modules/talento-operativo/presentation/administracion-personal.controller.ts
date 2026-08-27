@@ -55,6 +55,7 @@ import { AreaPersonal, RolDepartamental } from '@prisma/client';
 
 import { Roles } from '../../../common/auth/decorators/roles.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
+import { direccionesDeLosRoles } from '../domain/areas-del-rol';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { RolesGuard } from '../../../common/auth/guards/roles.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
@@ -97,14 +98,40 @@ export class AdministracionPersonalController {
 
   // ─────────────────────────── Personal ───────────────────────────
 
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CADA DEPARTAMENTO VE A SU GENTE. EL ADMINISTRADOR, A TODA. PER-09, 2026-08-27.
+   *
+   * EL FILTRO SALE DE QUIEN PREGUNTA, NO DE LO QUE MANDE. Hasta hoy `direccion` y
+   * `area` se tomaban del `query` tal cual y **nadie miraba al usuario**: los tres roles
+   * departamentales se descargaban el maestro entero —cédulas y teléfonos de toda la
+   * AMC— y la pantalla se limitaba a filtrar en memoria lo que ya tenía en el navegador.
+   * Un filtro de cliente no es una restricción: es una cortina.
+   *
+   * Por eso a un rol departamental **se le descarta el parámetro** en lugar de
+   * combinárselo. Combinarlo dejaría la puerta de que un `?direccion=` vacío o mal
+   * interpretado se leyera como «sin filtro», y ese es justo el descuido que este cambio
+   * viene a cerrar. Hay una prueba que manda la dirección de otro departamento a mano.
+   *
+   * `area` se le sigue admitiendo: es el desplegable de la pantalla, acota **dentro** de
+   * lo que ya puede ver y no puede ensanchar nada.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
   @Get()
   async listar(
+    @UsuarioActual() usuario: UsuarioAutenticado,
     @Query('direccion') direccion?: string,
     @Query('area') area?: string,
     @Query('incluirInactivos') incluirInactivos?: string,
   ): Promise<FuncionarioResponseDto[]> {
+    const esAdministrador = usuario.roles.includes(
+      RolDepartamental.ADMINISTRADOR,
+    );
+
     const personal = await this.funcionarios.listar({
-      direccion: interpretarEnumerado(direccion, RolDepartamental, 'dirección'),
+      direccion: esAdministrador
+        ? interpretarEnumerado(direccion, RolDepartamental, 'dirección')
+        : direccionesDeLosRoles(usuario.roles),
       area: interpretarEnumerado(area, AreaPersonal, 'área'),
       incluirInactivos: incluirInactivos === 'true',
     });

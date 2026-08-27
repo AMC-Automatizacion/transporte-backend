@@ -64,3 +64,40 @@ export function areasDeLosRoles(
     roles.includes(ROL_DEL_AREA[area]),
   );
 }
+
+/**
+ * Los tres departamentos que tienen personal propio.
+ *
+ * Se derivan de `ROL_DEL_AREA` y no se escriben a mano: es la misma pregunta —«quién
+ * tiene gente»— y dos listas separadas se desincronizarían el día que entre un área
+ * nueva. DAF, Dirección y Administrador no aparecen porque no tienen área propia.
+ */
+export const DIRECCIONES_CON_PERSONAL: readonly RolDepartamental[] = [
+  ...new Set(Object.values(ROL_DEL_AREA)),
+];
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * DE QUÉ DEPARTAMENTOS PUEDE VER EL MAESTRO QUIEN CONSULTA. PER-09, 2026-08-27.
+ *
+ * VA POR `func_direccion` Y NO POR `func_area`, y la diferencia importa aunque hoy los dos
+ * ejes coincidan en todas las fichas. `exigirSuDepartamento` ya decide **por dirección**
+ * quién puede anotarle una ausencia a quién. Si la lectura se acotara por área, una
+ * persona con `area = OPERATIVOS` y `direccion = DMIT_INSTRUCTOR` le aparecería a DMIP
+ * Operativos en la tabla y el servidor le rechazaría la ausencia al intentarlo. **Leer y
+ * escribir se acotan con la misma vara.**
+ *
+ * DEVUELVE VACÍO PARA QUIEN NO ES DEPARTAMENTAL, y quien llama debe tratarlo como «no ve
+ * a nadie», nunca como «no filtrar». El único perfil que ve el maestro entero es el
+ * Administrador, y eso se decide antes de llamar aquí: convertir «vacío» en «todos»
+ * dentro de esta función haría que un rol nuevo sin área abriera el maestro por omisión,
+ * que es exactamente la forma en que estas cosas se escapan.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function direccionesDeLosRoles(
+  roles: readonly RolDepartamental[],
+): RolDepartamental[] {
+  return DIRECCIONES_CON_PERSONAL.filter((direccion) =>
+    roles.includes(direccion),
+  );
+}

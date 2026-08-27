@@ -42,6 +42,7 @@ import { como } from './identidad-de-prueba';
 
 const ADMINISTRADOR = '6';
 const INSPECCIONES = '2';
+const OPERATIVOS = '1';
 const API = '/api/v1';
 const PREFIJO = 'PRUEBA_M10';
 
@@ -210,6 +211,91 @@ describe('Personal y disponibilidad · integración', () => {
       await request(servidor())
         .get(`${API}/administracion/personal`)
         .expect(401);
+    });
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CADA DEPARTAMENTO VE A SU GENTE. PER-09, 2026-08-27.
+   *
+   * Hasta este cambio los tres roles departamentales se descargaban el maestro entero
+   * —cédulas y teléfonos de toda la AMC— y la pantalla filtraba en memoria. Un filtro
+   * de cliente no restringe nada: basta con mirar la respuesta de red.
+   *
+   * La segunda prueba es la que discrimina. La primera pasaría con un filtro que se
+   * tomara del `query`, que es exactamente lo que había; solo la segunda distingue
+   * «filtrado por quién pregunta» de «filtrado por lo que pide».
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  describe('El maestro se acota al departamento de quien consulta', () => {
+    /** Dos fichas de departamentos distintos, para que haya algo que separar. */
+    beforeAll(async () => {
+      await prisma.funcionario.createMany({
+        data: [
+          {
+            cedula: '1713175146',
+            apellidos: `${PREFIJO}_DE_INSPECCIONES`,
+            nombres: 'PERSONA',
+            telefono: '98 514 4232',
+            area: AreaPersonal.GENERAL,
+            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            direccion: RolDepartamental.DMIP_INSPECCIONES,
+          },
+          {
+            cedula: '1717639543',
+            apellidos: `${PREFIJO}_DE_OPERATIVOS`,
+            nombres: 'PERSONA',
+            telefono: '98 514 4233',
+            area: AreaPersonal.OPERATIVOS,
+            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            direccion: RolDepartamental.DMIP_OPERATIVOS,
+          },
+        ],
+        skipDuplicates: true,
+      });
+    });
+
+    const apellidosQueVe = async (rol: string, consulta = '') => {
+      const respuesta = await request(servidor())
+        .get(`${API}/administracion/personal${consulta}`)
+        .set(como(rol))
+        .expect(200);
+
+      return (respuesta.body as FuncionarioRespuesta[]).map(
+        (ficha) => ficha.apellidos,
+      );
+    };
+
+    it('un rol departamental recibe solo el personal de su dirección', async () => {
+      const vistos = await apellidosQueVe(OPERATIVOS);
+
+      expect(vistos).toContain(`${PREFIJO}_DE_OPERATIVOS`);
+      expect(vistos).not.toContain(`${PREFIJO}_DE_INSPECCIONES`);
+    });
+
+    it('y pedir a mano la dirección de otro departamento no le ensancha la vista', async () => {
+      // ES LA QUE DISCRIMINA: el filtro sale de quién pregunta, no de lo que mande.
+      const vistos = await apellidosQueVe(
+        OPERATIVOS,
+        '?direccion=DMIP_INSPECCIONES',
+      );
+
+      expect(vistos).not.toContain(`${PREFIJO}_DE_INSPECCIONES`);
+      expect(vistos).toContain(`${PREFIJO}_DE_OPERATIVOS`);
+    });
+
+    it('cada departamento ve el suyo, y son distintos', async () => {
+      const vistos = await apellidosQueVe(INSPECCIONES);
+
+      expect(vistos).toContain(`${PREFIJO}_DE_INSPECCIONES`);
+      expect(vistos).not.toContain(`${PREFIJO}_DE_OPERATIVOS`);
+    });
+
+    it('el administrador sigue viendo el maestro entero', async () => {
+      const vistos = await apellidosQueVe(ADMINISTRADOR);
+
+      expect(vistos).toContain(`${PREFIJO}_DE_OPERATIVOS`);
+      expect(vistos).toContain(`${PREFIJO}_DE_INSPECCIONES`);
     });
   });
 
