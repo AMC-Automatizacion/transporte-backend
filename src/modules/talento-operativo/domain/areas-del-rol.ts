@@ -37,14 +37,30 @@ export const ROL_DEL_AREA: Record<AreaPersonal, RolDepartamental> = {
 };
 
 /**
- * Las áreas de las que dispone ese rol. Vacío si no le corresponde ninguna.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * RECIBE **TODOS** LOS ROLES DE LA PERSONA, NO UNO. Corregido el 2026-08-27.
  *
- * DEVUELVE VACÍO Y NO «TODAS» para los roles que no registran —DAF, Dirección,
- * Administrador—. Ninguno llama a esta consulta hoy, y si alguno llegara a hacerlo, una
- * lista vacía se ve y se pregunta; una lista completa pasaría por buena.
+ * Nació tomando un solo rol —`usuario.rol`, el que la cadena de guardas estrecha— y eso
+ * fue un defecto en producción: **`/personal/elegible` no declara `@Roles`**, así que
+ * `RolesGuard` sale por su `return true` sin estrechar nada y `usuario.rol` se queda en
+ * `sesion.roles[0]`, el primero que devolvió Auth y sin ningún criterio.
+ *
+ * A quien tiene DMIT Instrucción **y** Administrador le llegaba a veces el segundo, que no
+ * tiene área propia: la intersección salía vacía y **el selector de personal aparecía sin
+ * nadie**, sin decir por qué.
+ *
+ * La unión es además lo que este sistema hace con las personas de varios roles en todas
+ * partes: «ve la unión de lo que cada uno abre».
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * DEVUELVE VACÍO Y NO «TODAS» cuando ninguno de sus roles tiene área —DAF, Dirección,
+ * Administrador a secas—. Una lista vacía se ve y se pregunta; una lista completa pasaría
+ * por buena.
  */
-export function areasDelRol(rol: RolDepartamental): AreaPersonal[] {
-  return (Object.keys(ROL_DEL_AREA) as AreaPersonal[]).filter(
-    (area) => ROL_DEL_AREA[area] === rol,
+export function areasDeLosRoles(
+  roles: readonly RolDepartamental[],
+): AreaPersonal[] {
+  return (Object.keys(ROL_DEL_AREA) as AreaPersonal[]).filter((area) =>
+    roles.includes(ROL_DEL_AREA[area]),
   );
 }

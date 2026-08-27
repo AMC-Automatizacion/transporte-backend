@@ -218,7 +218,7 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     await servicio.consultar({
       ...CONSULTA,
-      rol: RolDepartamental.DMIP_OPERATIVOS,
+      roles: [RolDepartamental.DMIP_OPERATIVOS],
     });
 
     expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.OPERATIVOS]);
@@ -234,7 +234,7 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     await servicio.consultar({
       ...CONSULTA,
-      rol: RolDepartamental.DMIT_INSTRUCTOR,
+      roles: [RolDepartamental.DMIT_INSTRUCTOR],
     });
 
     expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.INSTRUCCION]);
@@ -247,7 +247,7 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     await servicio.consultar({
       ...CONSULTA,
-      rol: RolDepartamental.DMIP_INSPECCIONES,
+      roles: [RolDepartamental.DMIP_INSPECCIONES],
     });
 
     expect(listarPorAreas).toHaveBeenCalledWith([
@@ -266,10 +266,47 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     await servicio.consultar({
       ...CONSULTA,
-      rol: RolDepartamental.DMIT_INSTRUCTOR,
+      roles: [RolDepartamental.DMIT_INSTRUCTOR],
     });
 
     expect(listarPorAreas).toHaveBeenCalledWith(MIXTO);
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * ESTA PRUEBA EXISTE POR UN DEFECTO EN PRODUCCIÓN. 2026-08-27.
+   *
+   * El filtro nació tomando **un solo rol**, `usuario.rol`, que la cadena de guardas
+   * estrecha… salvo en este endpoint, que no declara `@Roles` y por tanto no lo estrecha
+   * nadie: se queda en el primero que devolvió Auth.
+   *
+   * A quien tiene DMIT Instrucción **y** Administrador le llegaba a veces el segundo, que
+   * no tiene área propia, y **el selector de personal aparecía vacío sin decir por qué**.
+   * Se reportó desde la pantalla, no desde una prueba.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('un rol sin área no anula a los que sí la tienen', async () => {
+    const { servicio, listarPorAreas } = armar({ areas: MIXTO });
+
+    await servicio.consultar({
+      ...CONSULTA,
+      roles: [RolDepartamental.ADMINISTRADOR, RolDepartamental.DMIT_INSTRUCTOR],
+    });
+
+    expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.INSTRUCCION]);
+  });
+
+  it('y da igual el orden en que Auth los devuelva', async () => {
+    // El orden de `sesion.roles` no lo decide este sistema. Si el filtro dependiera de
+    // él, fallaría de forma intermitente, que es como se manifestó.
+    const { servicio, listarPorAreas } = armar({ areas: MIXTO });
+
+    await servicio.consultar({
+      ...CONSULTA,
+      roles: [RolDepartamental.DMIT_INSTRUCTOR, RolDepartamental.ADMINISTRADOR],
+    });
+
+    expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.INSTRUCCION]);
   });
 
   it('sin rol no se acota, que es como se comportaba antes', async () => {
@@ -289,7 +326,7 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     const elegibles = await servicio.consultar({
       ...CONSULTA,
-      rol: RolDepartamental.DMIP_INSPECCIONES,
+      roles: [RolDepartamental.DMIP_INSPECCIONES],
     });
 
     expect(elegibles).toEqual([]);

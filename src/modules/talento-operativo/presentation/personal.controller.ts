@@ -49,11 +49,15 @@ export class PersonalController {
     @Query('horaInicio') horaInicio?: string,
     @Query('horaFin') horaFin?: string,
     /**
-     * EL ROL SALE DE LA SESIÓN, NUNCA DE LA PETICIÓN. Añadido el 2026-08-27.
+     * LOS ROLES SALEN DE LA SESIÓN, NUNCA DE LA PETICIÓN. Añadido el 2026-08-27.
      *
-     * Acota la lista al personal del que ese departamento dispone. Aceptarlo por
+     * Acotan la lista al personal del que esos departamentos disponen. Aceptarlos por
      * parámetro dejaría que cualquiera pidiera «la lista como Inspecciones», que es
      * justo el tipo de cabecera que se retiró el 2026-08-18.
+     *
+     * SE PASAN TODOS Y NO `usuario.rol`: este endpoint no declara `@Roles`, así que ese
+     * campo no lo estrecha nadie y se queda en el primero que devolvió Auth. Tomarlo
+     * dejaba sin personal a quien tuviera además un rol sin área.
      */
     @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<PersonaElegibleResponseDto[]> {
@@ -87,7 +91,7 @@ export class PersonalController {
       formularioCodigo: formulario,
       desde,
       hasta,
-      rol: usuario?.rol,
+      roles: usuario?.roles,
       horaInicio,
       horaFin,
     });
