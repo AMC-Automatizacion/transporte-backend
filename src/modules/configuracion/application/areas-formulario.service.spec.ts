@@ -114,7 +114,9 @@ describe('AreasFormularioService · un formulario no se queda sin áreas', () =>
     expect(fallo).toBeInstanceOf(ValidacionError);
     // El mensaje tiene que decir QUÉ pasa, no solo que no se puede: es el estado que no
     // parece un fallo.
-    expect((fallo as ValidacionError).message).toContain('selector de personal');
+    expect((fallo as ValidacionError).message).toContain(
+      'selector de personal',
+    );
     expect(igualarAreas).not.toHaveBeenCalled();
   });
 });
