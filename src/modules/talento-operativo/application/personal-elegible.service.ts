@@ -24,9 +24,10 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { AreaPersonal } from '@prisma/client';
+import type { AreaPersonal, RolDepartamental } from '@prisma/client';
 
 import { FormulariosService } from '../../configuracion/application/formularios.service';
+import { areasDelRol } from '../domain/areas-del-rol';
 import type { DatosParaSeleccion } from '../infrastructure/funcionarios.repository';
 import { DisponibilidadService } from './disponibilidad.service';
 import { ElegibilidadService } from './elegibilidad.service';
@@ -88,6 +89,17 @@ export interface ConsultaElegibles {
    */
   horaInicio?: string;
   horaFin?: string;
+  /**
+   * Rol bajo el que se consulta. **Lo pone el servidor, nunca la petición.**
+   *
+   * Acota la lista al personal del que ese departamento dispone. Añadido el 2026-08-27:
+   * hasta entonces esta consulta no sabía quién preguntaba, y en el 6 · REACN el DMIT
+   * veía inspectores que el servidor le rechazaba al asignarlos.
+   *
+   * Opcional en el tipo porque las pruebas de M-10 lo omiten y su comportamiento sigue
+   * siendo el de entonces: sin rol, no se acota.
+   */
+  rol?: RolDepartamental;
 }
 
 @Injectable()
@@ -112,7 +124,7 @@ export class PersonalElegibleService {
       consulta.formularioCodigo,
     );
 
-    const areas = formulario.areas.map((area) => area.area);
+    const areas = this.areasQueCorresponden(formulario, consulta.rol);
     if (areas.length === 0) return [];
 
     const candidatos = await this.funcionarios.listarPorAreas(areas);
@@ -170,6 +182,42 @@ export class PersonalElegibleService {
           : null,
       );
     });
+  }
+
+  /**
+   * Las áreas de las que se saca la lista: las del formulario, acotadas al rol.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * ES UNA INTERSECCIÓN, Y SOLO AFECTA A LO QUE SE OFRECE.
+   *
+   * Las reglas de escritura no cambian: `reglaAreaAdmitida` sigue aceptando cualquier
+   * área que el formulario admita, venga de quien venga. La lista pasa a ser un
+   * **subconjunto** de lo permitido, nunca al revés, así que nadie se encuentra un 403
+   * por algo que la pantalla le ofreció.
+   *
+   * EL FORMULARIO PUEDE PEDIR QUE NO SE ACOTE. El 7 · OPERATIVO DMIT es el de los
+   * eventuales: reúne gente de las cuatro áreas, y con el filtro su único departamento
+   * vería solo Instrucción. Lo dice el dato —`form_filtra_personal_por_rol`—, no un
+   * `if` con un código de formulario dentro: cambiarlo en otro es un UPDATE.
+   *
+   * SIN ROL NO SE ACOTA, que es como se comportaba antes del 2026-08-27. La consulta
+   * llega siempre con él desde el controlador; el hueco existe para las pruebas de
+   * M-10, que verifican el filtrado por área y no tienen por qué conocer los roles.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  private areasQueCorresponden(
+    formulario: {
+      areas: { area: AreaPersonal }[];
+      filtraPersonalPorRol: boolean;
+    },
+    rol?: RolDepartamental,
+  ): AreaPersonal[] {
+    const admitidas = formulario.areas.map((area) => area.area);
+
+    if (!rol || !formulario.filtraPersonalPorRol) return admitidas;
+
+    const suyas = areasDelRol(rol);
+    return admitidas.filter((area) => suyas.includes(area));
   }
 }
 

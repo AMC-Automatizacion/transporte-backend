@@ -54,12 +54,15 @@ const armar = (
     areas?: AreaPersonal[];
     candidatos?: Funcionario[];
     ausentes?: number[];
+    /** `form_filtra_personal_por_rol`. Falso solo en el formulario de eventuales. */
+    filtraPersonalPorRol?: boolean;
   } = {},
 ) => {
   const {
     areas = [AreaPersonal.GENERAL, AreaPersonal.TECNICO],
     candidatos = CANDIDATOS,
     ausentes = [],
+    filtraPersonalPorRol = true,
   } = opciones;
 
   const listarPorAreas = jest.fn().mockResolvedValue(candidatos);
@@ -69,6 +72,7 @@ const armar = (
       obtenerDefinicion: jest.fn().mockResolvedValue({
         id: 8,
         codigo: 'INSP',
+        filtraPersonalPorRol,
         areas: areas.map((area) => ({ area, esCompartida: false })),
       }),
     } as unknown as FormulariosService,
@@ -190,5 +194,105 @@ describe('PersonalElegibleService', () => {
     expect(candidatos).toHaveLength(3);
     expect(candidatos.every((persona) => !persona.elegible)).toBe(true);
     expect(candidatos.every((persona) => persona.motivo !== null)).toBe(true);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA LISTA SE ACOTA TAMBIÉN AL DEPARTAMENTO QUE PREGUNTA. 2026-08-27.
+ *
+ * Hasta hoy esta consulta no sabía quién la hacía, y eso dejaba un hueco que se veía en
+ * el 6 · REACN: el DMIT —que solo aporta personal de Instrucción— recibía en la lista a
+ * inspectores generales y técnicos que el servidor le rechazaba al asignarlos. Ofrecer
+ * lo que se va a rechazar es peor que no ofrecer nada: parece un fallo del sistema.
+ *
+ * SOLO SE ACOTA LA LISTA. Las reglas de escritura no cambian, así que lo ofrecido pasa a
+ * ser un subconjunto de lo permitido y nadie se encuentra un 403 por algo que vio.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('PersonalElegibleService · el rol acota la lista', () => {
+  const MIXTO = [AreaPersonal.INSTRUCCION, AreaPersonal.OPERATIVOS];
+
+  it('la Unidad de Operativos solo recibe personal de su área', async () => {
+    const { servicio, listarPorAreas } = armar({ areas: MIXTO });
+
+    await servicio.consultar({
+      ...CONSULTA,
+      rol: RolDepartamental.DMIP_OPERATIVOS,
+    });
+
+    expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.OPERATIVOS]);
+  });
+
+  /**
+   * ES LA QUE DISCRIMINA. La anterior pasaría con un filtro que devolviera siempre
+   * `OPERATIVOS`; esta exige que lo devuelto dependa de **quién pregunta**, sobre el
+   * mismo formulario y con las mismas áreas admitidas.
+   */
+  it('y el DMIT, sobre el mismo formulario, recibe la suya', async () => {
+    const { servicio, listarPorAreas } = armar({ areas: MIXTO });
+
+    await servicio.consultar({
+      ...CONSULTA,
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+    });
+
+    expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.INSTRUCCION]);
+  });
+
+  it('Inspecciones dispone de dos áreas, y recibe las dos', async () => {
+    // TECNICO y GENERAL son los dos cuerpos de inspectores de la DMIP: el mapa no es
+    // uno a uno, y un filtro que devolviera una sola área rompería aquí.
+    const { servicio, listarPorAreas } = armar();
+
+    await servicio.consultar({
+      ...CONSULTA,
+      rol: RolDepartamental.DMIP_INSPECCIONES,
+    });
+
+    expect(listarPorAreas).toHaveBeenCalledWith([
+      AreaPersonal.GENERAL,
+      AreaPersonal.TECNICO,
+    ]);
+  });
+
+  it('el formulario de eventuales no se acota, aunque venga el rol', async () => {
+    // 7 · OPERATIVO DMIT. Su razón de ser es reunir gente de donde haga falta, y lo dice
+    // el dato del formulario, no un código escrito en el servicio.
+    const { servicio, listarPorAreas } = armar({
+      areas: MIXTO,
+      filtraPersonalPorRol: false,
+    });
+
+    await servicio.consultar({
+      ...CONSULTA,
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+    });
+
+    expect(listarPorAreas).toHaveBeenCalledWith(MIXTO);
+  });
+
+  it('sin rol no se acota, que es como se comportaba antes', async () => {
+    const { servicio, listarPorAreas } = armar({ areas: MIXTO });
+
+    await servicio.consultar(CONSULTA);
+
+    expect(listarPorAreas).toHaveBeenCalledWith(MIXTO);
+  });
+
+  it('sin área en común la lista sale vacía, y no se consulta al maestro', async () => {
+    // Un formulario de solo Instrucción consultado por Inspecciones. La lista vacía se
+    // ve y se pregunta; devolver a todo el mundo pasaría por buena.
+    const { servicio, listarPorAreas } = armar({
+      areas: [AreaPersonal.INSTRUCCION],
+    });
+
+    const elegibles = await servicio.consultar({
+      ...CONSULTA,
+      rol: RolDepartamental.DMIP_INSPECCIONES,
+    });
+
+    expect(elegibles).toEqual([]);
+    expect(listarPorAreas).not.toHaveBeenCalled();
   });
 });

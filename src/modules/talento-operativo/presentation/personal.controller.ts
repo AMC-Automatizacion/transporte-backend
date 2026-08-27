@@ -18,8 +18,10 @@
 
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 
+import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { PersonalElegibleService } from '../application/personal-elegible.service';
 import { aFechaUtc } from '../application/reglas-personal';
@@ -46,6 +48,14 @@ export class PersonalController {
     @Query('fin') fin?: string,
     @Query('horaInicio') horaInicio?: string,
     @Query('horaFin') horaFin?: string,
+    /**
+     * EL ROL SALE DE LA SESIÓN, NUNCA DE LA PETICIÓN. Añadido el 2026-08-27.
+     *
+     * Acota la lista al personal del que ese departamento dispone. Aceptarlo por
+     * parámetro dejaría que cualquiera pidiera «la lista como Inspecciones», que es
+     * justo el tipo de cabecera que se retiró el 2026-08-18.
+     */
+    @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<PersonaElegibleResponseDto[]> {
     if (!formulario) {
       throw new ValidacionError(
@@ -77,6 +87,7 @@ export class PersonalController {
       formularioCodigo: formulario,
       desde,
       hasta,
+      rol: usuario?.rol,
       horaInicio,
       horaFin,
     });
