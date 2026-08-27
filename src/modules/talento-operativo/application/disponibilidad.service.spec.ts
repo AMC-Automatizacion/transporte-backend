@@ -11,12 +11,14 @@
 import {
   AccionAuditoria,
   EstadoDisponibilidad,
+  RolDepartamental,
   type Disponibilidad,
   type Funcionario,
 } from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
+  AutorizacionError,
   RecursoNoEncontradoError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
@@ -115,6 +117,14 @@ const armar = (existentes: Disponibilidad[] = []) => {
   return { servicio, crear, eliminar, registrar };
 };
 
+/**
+ * Con qué roles se hacen las llamadas de estas pruebas.
+ *
+ * Antes del 2026-08-27 el servicio no los recibía porque solo lo llamaba el administrador.
+ * Declararlo aquí hace explícito lo que entonces se daba por supuesto.
+ */
+const COMO_ADMIN = [RolDepartamental.ADMINISTRADOR] as const;
+
 const VACACIONES = {
   estado: EstadoDisponibilidad.VACACIONES,
   desde: dia('2026-08-01'),
@@ -126,7 +136,7 @@ describe('DisponibilidadService · registro', () => {
   it('registra la ausencia y la audita dentro de la transacción', async () => {
     const { servicio, registrar } = armar();
 
-    await servicio.registrar(1, VACACIONES, 6);
+    await servicio.registrar(1, VACACIONES, 6, COMO_ADMIN);
 
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -151,6 +161,7 @@ describe('DisponibilidadService · registro', () => {
         motivo: 'Cirugía programada',
       },
       6,
+      COMO_ADMIN,
     );
 
     const [datos] = registrar.mock.calls[0] as [unknown];
@@ -171,6 +182,7 @@ describe('DisponibilidadService · registro', () => {
           hasta: dia('2026-08-20'),
         },
         6,
+        COMO_ADMIN,
       )
       .catch((error: unknown) => error);
 
@@ -190,6 +202,7 @@ describe('DisponibilidadService · registro', () => {
         hasta: dia('2026-08-20'),
       },
       6,
+      COMO_ADMIN,
     );
 
     expect(crear).toHaveBeenCalled();
@@ -198,7 +211,7 @@ describe('DisponibilidadService · registro', () => {
   it('el solapamiento se comprueba por persona, no en general', async () => {
     const { servicio, crear } = armar([periodo({ funcionarioId: 2 })]);
 
-    await servicio.registrar(1, VACACIONES, 6);
+    await servicio.registrar(1, VACACIONES, 6, COMO_ADMIN);
 
     expect(crear).toHaveBeenCalled();
   });
@@ -215,6 +228,7 @@ describe('DisponibilidadService · registro', () => {
           hasta: dia('2026-08-01'),
         },
         6,
+        COMO_ADMIN,
       ),
     ).rejects.toBeInstanceOf(ValidacionError);
   });
@@ -230,6 +244,7 @@ describe('DisponibilidadService · registro', () => {
         hasta: dia('2026-08-05'),
       },
       6,
+      COMO_ADMIN,
     );
 
     expect(crear).toHaveBeenCalled();
@@ -247,6 +262,7 @@ describe('DisponibilidadService · registro', () => {
           hasta: dia('2026-08-05'),
         },
         6,
+        COMO_ADMIN,
       )
       .catch((error: unknown) => error);
 
@@ -257,7 +273,12 @@ describe('DisponibilidadService · registro', () => {
   it('el motivo vacío se guarda como nulo', async () => {
     const { servicio, crear } = armar();
 
-    await servicio.registrar(1, { ...VACACIONES, motivo: '   ' }, 6);
+    await servicio.registrar(
+      1,
+      { ...VACACIONES, motivo: '   ' },
+      6,
+      COMO_ADMIN,
+    );
 
     expect(crear).toHaveBeenCalledWith(
       expect.objectContaining({ motivo: null }),
@@ -307,7 +328,7 @@ describe('DisponibilidadService · retiro', () => {
   it('elimina el período y deja constancia de que existió', async () => {
     const { servicio, eliminar, registrar } = armar([periodo()]);
 
-    await servicio.retirar(1, 1, 6);
+    await servicio.retirar(1, 1, 6, COMO_ADMIN);
 
     expect(eliminar).toHaveBeenCalledWith(1, CLIENTE);
     expect(registrar).toHaveBeenCalledWith(
@@ -319,9 +340,9 @@ describe('DisponibilidadService · retiro', () => {
   it('un período inexistente produce 404', async () => {
     const { servicio } = armar();
 
-    await expect(servicio.retirar(1, 999, 6)).rejects.toBeInstanceOf(
-      RecursoNoEncontradoError,
-    );
+    await expect(
+      servicio.retirar(1, 999, 6, COMO_ADMIN),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
   });
 
   it('NO retira el período de otra persona, aunque el identificador exista', async () => {
@@ -330,7 +351,7 @@ describe('DisponibilidadService · retiro', () => {
     // decía nada del error.
     const { servicio, eliminar } = armar([periodo({ funcionarioId: 7 })]);
 
-    await expect(servicio.retirar(1, 1, 6)).rejects.toBeInstanceOf(
+    await expect(servicio.retirar(1, 1, 6, COMO_ADMIN)).rejects.toBeInstanceOf(
       RecursoNoEncontradoError,
     );
     expect(eliminar).not.toHaveBeenCalled();
@@ -339,8 +360,170 @@ describe('DisponibilidadService · retiro', () => {
   it('no retira un período que no es de una persona', async () => {
     const { servicio } = armar([periodo({ funcionarioId: null })]);
 
-    await expect(servicio.retirar(1, 1, 6)).rejects.toBeInstanceOf(
+    await expect(servicio.retirar(1, 1, 6, COMO_ADMIN)).rejects.toBeInstanceOf(
       RecursoNoEncontradoError,
     );
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * CADA DEPARTAMENTO ANOTA LAS AUSENCIAS DE SU GENTE. 2026-08-27.
+ *
+ * P-07 dejó de ser exclusiva del administrador: los tres roles departamentales entran a
+ * consultar, y lo único que escriben es la ausencia de **su** personal.
+ *
+ * LAS DOS PUERTAS SE PRUEBAN POR SEPARADO porque fallan distinto. Dejar pasar un
+ * departamento ajeno bloquea a alguien de otra dirección para todo el cuadro; dejar
+ * retirar una ausencia ajena permite que dos personas se deshagan el trabajo.
+ *
+ * BANCO PROPIO Y NO `armar()`: aquél recibe las ausencias existentes y fija un funcionario
+ * sin dirección, que es justo el dato del que dependen estas puertas. Ampliarlo habría
+ * obligado a tocar las dieciséis pruebas anteriores sin necesidad.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+const armarConDireccion = (opciones: {
+  direccion: RolDepartamental;
+  ausencia?: Partial<Disponibilidad>;
+}) => {
+  const existente = periodo(opciones.ausencia ?? {});
+  const crear = jest.fn().mockResolvedValue(existente);
+  const eliminar = jest.fn().mockResolvedValue(existente);
+
+  const servicio = new DisponibilidadService(
+    {
+      listarDeFuncionario: jest.fn().mockResolvedValue([]),
+      listarSolapados: jest.fn().mockResolvedValue([]),
+      funcionariosAusentesEntre: jest.fn().mockResolvedValue(new Set()),
+      buscarPorId: jest.fn().mockResolvedValue(existente),
+      crear,
+      eliminar,
+      ejecutarEnTransaccion: jest
+        .fn()
+        .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
+          operacion(CLIENTE),
+        ),
+    } as unknown as DisponibilidadRepository,
+    {
+      obtener: jest.fn().mockResolvedValue({
+        id: 1,
+        apellidos: 'SEGOVIA',
+        nombres: 'MARIA',
+        direccion: opciones.direccion,
+      } as Funcionario),
+    } as unknown as FuncionariosService,
+    { registrar: jest.fn() } as unknown as AuditoriaService,
+  );
+
+  return { servicio, crear, eliminar };
+};
+
+const capturar = async (promesa: Promise<unknown>): Promise<unknown> => {
+  try {
+    await promesa;
+    return null;
+  } catch (fallo) {
+    return fallo;
+  }
+};
+
+describe('DisponibilidadService · de quién se anota la ausencia', () => {
+  const COMO_OPERATIVOS = [RolDepartamental.DMIP_OPERATIVOS];
+  const COMO_DMIT = [RolDepartamental.DMIT_INSTRUCTOR];
+
+  it('un departamento anota la ausencia de su propia gente', async () => {
+    const { servicio, crear } = armarConDireccion({
+      direccion: RolDepartamental.DMIP_OPERATIVOS,
+    });
+
+    await servicio.registrar(1, VACACIONES, 6, COMO_OPERATIVOS);
+
+    expect(crear).toHaveBeenCalled();
+  });
+
+  /**
+   * ES LA QUE DISCRIMINA. La anterior pasaría con una puerta que no comprobara nada;
+   * esta exige que el rechazo dependa del departamento de la persona, y que lo diga.
+   */
+  it('y no la de otro departamento, diciendo a cuál pertenece', async () => {
+    const { servicio, crear } = armarConDireccion({
+      direccion: RolDepartamental.DMIP_OPERATIVOS,
+    });
+
+    const fallo = await capturar(
+      servicio.registrar(1, VACACIONES, 6, COMO_DMIT),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect((fallo as AutorizacionError).message).toContain('DMIP_OPERATIVOS');
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('el administrador anota la de cualquiera', async () => {
+    const { servicio, crear } = armarConDireccion({
+      direccion: RolDepartamental.DMIP_OPERATIVOS,
+    });
+
+    await servicio.registrar(1, VACACIONES, 6, [...COMO_ADMIN]);
+
+    expect(crear).toHaveBeenCalled();
+  });
+
+  /**
+   * `RolesGuard` estrecha `usuario.rol` al PRIMERO de la lista del decorador que la
+   * persona tenga, y `ADMINISTRADOR` va el primero. Si esta puerta mirara ese campo en
+   * lugar del conjunto, quien tuviera los dos roles pasaría siempre por administrador.
+   * Es el defecto que se corrigió el mismo día en el filtro de personal elegible.
+   */
+  it('con dos roles se miran los dos, no el primero', async () => {
+    const { servicio, crear } = armarConDireccion({
+      direccion: RolDepartamental.DMIT_INSTRUCTOR,
+    });
+
+    await servicio.registrar(1, VACACIONES, 6, [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    ]);
+
+    expect(crear).toHaveBeenCalled();
+  });
+});
+
+describe('DisponibilidadService · quién retira una ausencia', () => {
+  const COMO_OPERATIVOS = [RolDepartamental.DMIP_OPERATIVOS];
+
+  it('se retira la que uno mismo anotó', async () => {
+    const { servicio, eliminar } = armarConDireccion({
+      direccion: RolDepartamental.DMIP_OPERATIVOS,
+      ausencia: { registradoPor: 6 },
+    });
+
+    await servicio.retirar(1, 1, 6, COMO_OPERATIVOS);
+
+    expect(eliminar).toHaveBeenCalled();
+  });
+
+  it('no la que anotó otra persona, y se dice a quién pedirlo', async () => {
+    const { servicio, eliminar } = armarConDireccion({
+      direccion: RolDepartamental.DMIP_OPERATIVOS,
+      ausencia: { registradoPor: 99 },
+    });
+
+    const fallo = await capturar(servicio.retirar(1, 1, 6, COMO_OPERATIVOS));
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect((fallo as AutorizacionError).message).toContain('quien la anotó');
+    expect(eliminar).not.toHaveBeenCalled();
+  });
+
+  it('el administrador retira cualquiera', async () => {
+    const { servicio, eliminar } = armarConDireccion({
+      direccion: RolDepartamental.DMIP_OPERATIVOS,
+      ausencia: { registradoPor: 99 },
+    });
+
+    await servicio.retirar(1, 1, 6, [...COMO_ADMIN]);
+
+    expect(eliminar).toHaveBeenCalled();
   });
 });

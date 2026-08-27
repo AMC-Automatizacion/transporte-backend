@@ -7,10 +7,26 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
- * EXCLUSIVO DEL ADMINISTRADOR, y aquí eso pesa más que en los catálogos: es el único
- * endpoint del módulo que devuelve cédulas y teléfonos de personas reales. Un rol de
- * más en el decorador `@Roles()` sería una filtración de datos personales, no una
- * molestia de permisos.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * DEJÓ DE SER EXCLUSIVO DEL ADMINISTRADOR EL 2026-08-27, POR DECISIÓN DEL NEGOCIO.
+ *
+ * Hasta ese día la cabecera decía que un rol de más aquí sería «una filtración de datos
+ * personales, no una molestia de permisos», y **el argumento sigue siendo cierto**: es el
+ * único endpoint del módulo que devuelve cédulas, teléfonos y motivos de ausencia, y el
+ * motivo puede describir una condición de salud.
+ *
+ * El negocio pidió que los tres departamentos vieran a su personal desde la bandeja del
+ * Cuadro y lo confirmó con esa consecuencia delante. Queda dicho aquí porque quien lea
+ * este archivo mañana merece saber que la línea se movió a propósito y no por descuido.
+ *
+ * LO QUE **NO** SE ABRIÓ: el maestro sigue siendo del administrador. Dar de alta, editar
+ * una ficha y darla de baja llevan su propio `@Roles` a nivel de método. Editar toca el
+ * área —que decide en qué formularios aparece esa persona— y el tipo de contrato —que
+ * gobierna RN-26, quién puede salir de noche—.
+ *
+ * LO ÚNICO QUE ESCRIBEN es la ausencia de **su** gente, acotada en el servicio por
+ * `func_direccion`, y solo retiran la que ellos mismos anotaron.
+ * ═══════════════════════════════════════════════════════════════════════════════
  *
  * `DELETE` DA DE BAJA, NO BORRA. La ficha se conserva porque el histórico de quién
  * salió en cada operativo depende de ella, y porque la rotación del personal es
@@ -67,7 +83,12 @@ interface BajaPersonalResponseDto {
 
 @Controller('administracion/personal')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(
+  RolDepartamental.ADMINISTRADOR,
+  RolDepartamental.DMIP_OPERATIVOS,
+  RolDepartamental.DMIP_INSPECCIONES,
+  RolDepartamental.DMIT_INSTRUCTOR,
+)
 export class AdministracionPersonalController {
   constructor(
     private readonly funcionarios: FuncionariosService,
@@ -98,7 +119,9 @@ export class AdministracionPersonalController {
     return aFuncionarioResponse(await this.funcionarios.obtener(id));
   }
 
+  /** El alta del maestro sigue siendo del administrador. Ver la cabecera. */
   @Post()
+  @Roles(RolDepartamental.ADMINISTRADOR)
   async crear(
     @Body() dto: CrearFuncionarioDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -108,7 +131,13 @@ export class AdministracionPersonalController {
     );
   }
 
+  /**
+   * La edición sigue siendo del administrador, y no es una cautela genérica: aquí se
+   * cambian el **área** —que decide en qué formularios aparece esa persona— y el **tipo
+   * de contrato** —que gobierna RN-26, quién puede salir de noche—.
+   */
   @Put(':id')
+  @Roles(RolDepartamental.ADMINISTRADOR)
   async actualizar(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ActualizarFuncionarioDto,
@@ -119,7 +148,9 @@ export class AdministracionPersonalController {
     );
   }
 
+  /** La baja sigue siendo del administrador. Ver la cabecera. */
   @Delete(':id')
+  @Roles(RolDepartamental.ADMINISTRADOR)
   @HttpCode(HttpStatus.OK)
   async desactivar(
     @Param('id', ParseIntPipe) id: number,
@@ -160,6 +191,7 @@ export class AdministracionPersonalController {
         motivo: dto.motivo,
       },
       usuario.usuarioId,
+      usuario.roles,
     );
 
     return aDisponibilidadResponse(registrada);
@@ -172,7 +204,12 @@ export class AdministracionPersonalController {
     @Param('periodoId', ParseIntPipe) periodoId: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<void> {
-    await this.disponibilidad.retirar(id, periodoId, usuario.usuarioId);
+    await this.disponibilidad.retirar(
+      id,
+      periodoId,
+      usuario.usuarioId,
+      usuario.roles,
+    );
   }
 }
 
