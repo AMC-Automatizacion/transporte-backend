@@ -25,6 +25,7 @@ import { Module } from '@nestjs/common';
 
 import { CatalogosService } from './application/catalogos.service';
 import { RolesAuthService } from './application/roles-auth.service';
+import { AreasFormularioService } from './application/areas-formulario.service';
 import { FormulariosService } from './application/formularios.service';
 import { ParametroPoliticaService } from './application/parametro-politica.service';
 import { VentanaCargaService } from './application/ventana-carga.service';
@@ -33,6 +34,7 @@ import { RolesAuthRepository } from './infrastructure/roles-auth.repository';
 import { FormulariosRepository } from './infrastructure/formularios.repository';
 import { ParametroPoliticaRepository } from './infrastructure/parametro-politica.repository';
 import { VentanasRepository } from './infrastructure/ventanas.repository';
+import { AdministracionAreasController } from './presentation/administracion-areas.controller';
 import { AdministracionCatalogosController } from './presentation/administracion-catalogos.controller';
 import { AdministracionRolesAuthController } from './presentation/administracion-roles-auth.controller';
 import { AdministracionVentanasController } from './presentation/administracion-ventanas.controller';
@@ -47,6 +49,7 @@ import { ZonalesController } from './presentation/zonales.controller';
     FormulariosController,
     ZonalesController,
     VentanasController,
+    AdministracionAreasController,
     AdministracionCatalogosController,
     AdministracionVentanasController,
     AdministracionRolesAuthController,
@@ -56,6 +59,12 @@ import { ZonalesController } from './presentation/zonales.controller';
     ParametroPoliticaRepository,
     FormulariosService,
     FormulariosRepository,
+    /**
+     * `AreasFormularioService` NO se exporta: solo lo usa su controlador. Publicarlo
+     * invitaria a cambiar las areas admitidas desde otro submodulo saltandose el
+     * `@Roles(ADMINISTRADOR)` de la ruta, que es donde vive el control de acceso.
+     */
+    AreasFormularioService,
     CatalogosService,
     CatalogosRepository,
     VentanaCargaService,
