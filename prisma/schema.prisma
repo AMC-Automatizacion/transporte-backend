@@ -102,12 +102,16 @@ enum PoliticaVehiculo {
   @@map("e_politica_vehiculo")
 }
 
+/// Las cuatro areas del personal operativo.
+///
+/// `CCF` se retiro el 2026-08-27: ningun formulario la admitia y ninguna persona estaba
+/// en ella. NO viene de Auth: Auth entrega un tipo de inspector —`IG`, `IT`, `IS`, `IC`—
+/// que este sistema nunca convirtio en area; el area se captura a mano en P-07.
 enum AreaPersonal {
   GENERAL
   TECNICO
   INSTRUCCION
   OPERATIVOS
-  CCF
 
   @@map("e_area_personal")
 }

@@ -183,7 +183,7 @@ describe('Asignación de personal · integración', () => {
     inspectorTecnico = await crearFuncionario('0102', AreaPersonal.TECNICO);
     instructor = await crearFuncionario('0103', AreaPersonal.INSTRUCCION);
     otroInstructor = await crearFuncionario('0104', AreaPersonal.INSTRUCCION);
-    personaDeOtraArea = await crearFuncionario('0105', AreaPersonal.CCF);
+    personaDeOtraArea = await crearFuncionario('0105', AreaPersonal.OPERATIVOS);
     generalSinAsignar = await crearFuncionario('0107', AreaPersonal.GENERAL);
 
     await prisma.cuadroDiario.create({
