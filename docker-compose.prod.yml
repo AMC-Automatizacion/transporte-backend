@@ -76,9 +76,17 @@ services:
       # PostgreSQL 18+ NO admite el montaje en /var/lib/postgresql/data. Un nivel arriba.
       # Ver docker-library/postgres#1259. Instruccion documenta esta misma trampa.
       - transporte_pgdata:/var/lib/postgresql
-      # Solo corre con el volumen vacio. Sobre una base existente la extension se crea
-      # a mano, una vez; el manual de despliegue lo indica.
-      - ./prisma/init-db:/docker-entrypoint-initdb.d:ro
+      #
+      # AQUI NO SE MONTA `./prisma/init-db`, Y EL DE DESARROLLO SI LO HACE.
+      #
+      # Un montaje desde el host obligaria a copiar esa carpeta al servidor, y el
+      # paquete de entrega son TRES ARCHIVOS: el compose, el .env.prod y el .tar. Con
+      # la carpeta ausente, Docker la crearia vacia y la extension no se crearia:
+      # fallaria en silencio, que es la peor forma de fallar.
+      #
+      # `pg_stat_statements` se crea como PASO EXPLICITO del despliegue, con el mismo
+      # criterio que las migraciones. El guion viaja DENTRO de la imagen del backend
+      # (`prisma/init-db/01-extensiones.sql`), asi que no hace falta llevarlo aparte.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d transportedb"]
       interval: 10s
@@ -105,7 +113,16 @@ services:
     ports:
       - "3003:3003"
     volumes:
-      - ./uploads:/app/uploads       # persistencia de documentos emitidos
+      #
+      # VOLUMEN NOMBRADO, NO `./uploads`. El de desarrollo usa el enlace al host
+      # porque alli la carpeta existe en el repositorio y la crea el usuario.
+      #
+      # En un servidor limpio esa carpeta no existe: Docker la crearia como `root`, y
+      # el contenedor corre como `nestjs` (uid 1001). El primer documento que alguien
+      # emitiera fallaria con EACCES. Un volumen nombrado lo evita porque Docker lo
+      # inicializa con el dueño que tiene la carpeta DENTRO de la imagen, que ya es
+      # `nestjs:nodejs` (ver `Dockerfile`, RUN mkdir -p /app/uploads && chown).
+      - transporte_uploads:/app/uploads
     healthcheck:
       test:
         ["CMD-SHELL", "node -e \"require('node:http').get('http://127.0.0.1:3003/api/v1/estado', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
@@ -136,3 +153,4 @@ services:
 
 volumes:
   transporte_pgdata:
+  transporte_uploads:

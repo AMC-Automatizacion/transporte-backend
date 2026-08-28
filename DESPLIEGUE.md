@@ -334,27 +334,63 @@ docker save -o transporte-$(date +%Y%m%d).tar transporte-backend:latest transpor
 
 Se entrega junto al `.env.prod` **por canal seguro**: trae las cuatro claves.
 
-### 7.2. Instalar, en el servidor
+### 7.2. El paquete son TRES archivos
+
+```
+transporte_<fecha>/
+├── docker-compose.prod.yml         # versionado, se copia tal cual
+├── .env.prod                       # SECRETO, por canal seguro
+└── transporte-<fecha>.tar          # las dos imagenes
+```
+
+**Nada más.** El compose de producción no monta ninguna carpeta del host, a propósito: los
+guiones SQL viajan dentro de la imagen del backend y de ahí se sacan. Si hiciera falta copiar
+carpetas, la que faltara se crearía vacía y el paso fallaría **en silencio**.
+
+### 7.3. Instalar, en el servidor
 
 ```bash
+# 1 · Cargar las imagenes
 docker load -i transporte-<fecha>.tar
-cp .env.prod.example .env.prod                 # y completar los cuatro secretos
 
+# 2 · Configurar. Los cuatro secretos: DB_PASSWORD, APP_DB_PASSWORD,
+#     AUTH_JWT_SECRET y SESSION_JWT_SECRET. Las dos ultimas, DISTINTAS entre si.
+cp .env.prod.example .env.prod
+
+# 3 · Solo la base, y esperar a que este sana
 docker compose -f docker-compose.prod.yml up -d transportedb
+docker compose -f docker-compose.prod.yml ps        # transportedb -> healthy
+
+# 4 · La extension de medicion. Paso explicito: el guion sale de la imagen.
+docker run --rm --entrypoint sh transporte-backend:latest \
+  -c 'cat prisma/init-db/01-extensiones.sql' \
+  | docker exec -i transportedb psql -U postgres -d transportedb
+
+# 5 · Migraciones. NO se aplican al arrancar el contenedor, y es deliberado.
 docker compose -f docker-compose.prod.yml run --rm transporte-app npx prisma migrate deploy
-docker exec -i transportedb psql -U postgres -d transportedb < prisma/roles/crear-rol-aplicacion.sql
+
+# 6 · El rol de aplicacion. UNA vez por base, DESPUES de la primera migracion:
+#     los GRANT solo alcanzan a lo que ya existe. La clave es la de APP_DB_PASSWORD,
+#     y va entre comillas simples DENTRO de las dobles: psql espera un literal SQL.
+docker run --rm --entrypoint sh transporte-backend:latest \
+  -c 'cat prisma/roles/crear-rol-aplicacion.sql' \
+  | docker exec -i transportedb \
+      psql -U postgres -d transportedb -v ON_ERROR_STOP=1 -v clave="'<APP_DB_PASSWORD>'"
+
+# 7 · Levantar todo
 docker compose -f docker-compose.prod.yml up -d
 ```
 
 Y el primer administrador por SQL, como explica la sección 0.
 
-### 7.3. Tres diferencias con el compose de desarrollo
+### 7.4. Cuatro diferencias con el compose de desarrollo
 
 | | Desarrollo | Producción |
 |---|---|---|
 | Imágenes | `build:` en los tres | **`image:` solamente.** Nada se construye en el servidor |
 | Puerto de la base | `5434:5432` | **No se publica** |
 | Archivo de entorno | `.env` | `.env.prod` |
+| `uploads` | `./uploads` del repositorio | **Volumen nombrado.** En un servidor limpio, `./uploads` la crearía Docker como `root` y el contenedor corre como uid 1001: el primer documento emitido fallaría con `EACCES` |
 
 > **EL PUERTO DE LA BASE ES UN BLOQUEO REAL, NO UNA PREFERENCIA.** El compose de desarrollo
 > publica el `5434` con el comentario «evita chocar con Instrucción en 5433». Eso vale en una
@@ -365,7 +401,7 @@ Y el primer administrador por SQL, como explica la sección 0.
 > El motivo de fondo es mejor que la colisión: **la base no tiene por qué estar publicada**.
 > La aplicación la alcanza por la red interna. Para `psql` puntual, `docker exec`.
 
-### 7.4. Lo que NO se copia de Instrucción
+### 7.5. Lo que NO se copia de Instrucción
 
 Conviene que quede escrito, porque son tres decisiones nuestras que un despliegue apresurado
 podría deshacer «para parecerse más»:
