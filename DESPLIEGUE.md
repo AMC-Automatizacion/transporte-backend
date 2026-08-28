@@ -75,23 +75,39 @@ usuario de Auth.
 Se conserva el SQL de abajo para el **primer administrador**, que es el problema del huevo y la
 gallina: sin una cuenta con rol `ADMINISTRADOR` nadie puede abrir esa pantalla.
 
+> **CORREGIDO EL 2026-08-28, Y ESTABA MAL DESDE EL 19-AGO.** El SQL de aquí insertaba en una
+> columna `usua_rol` que **ya no existe**: los roles se movieron a `t_usuario_rol` cuando una
+> persona pasó a poder tener varios. Fallaba con `column "usua_rol" ... does not exist`,
+> justo en el paso que existe para que alguien pueda entrar por primera vez.
+>
+> Se descubrió ejecutando el despliegue completo en un ensayo. Son **dos inserciones**, y van
+> en una transacción: una cuenta sin rol no puede entrar y no avisa de por qué.
+
 ```sql
-INSERT INTO t_usuario (usua_correo, usua_nombre, usua_rol, usua_identificador_ad, func_id, usua_activo)
-VALUES ('nombre.apellido@quito.gob.ec', 'Apellidos Nombres', 'DMIP_OPERATIVOS', 'nusuario',
+BEGIN;
+
+INSERT INTO t_usuario (usua_correo, usua_nombre, usua_identificador_ad, func_id, usua_activo)
+VALUES ('nombre.apellido@quito.gob.ec', 'Apellidos Nombres', 'nusuario',
         (SELECT func_id FROM t_funcionario WHERE func_cedula = '0000000000'), true);
+
+INSERT INTO t_usuario_rol (usua_id, usro_rol)
+SELECT usua_id, 'ADMINISTRADOR'::e_rol_departamental
+  FROM t_usuario WHERE usua_identificador_ad = 'nusuario';
+
+COMMIT;
 ```
 
 Tres cosas que hay que acertar:
 
 - **`usua_identificador_ad`** es el usuario de Auth y es la llave del canje. Si no coincide, esa
   persona no entra.
-- **`usua_rol`** decide qué formularios ve. La correspondencia con los roles de Auth —53 a 58— es
-  la de la tabla de abajo.
+- **`usro_rol`** decide qué formularios ve, y va en `t_usuario_rol`. Se puede repetir la segunda
+  inserción para dar **varios roles**: valen todos a la vez y la persona ve la unión.
 - **`func_id`** enlaza con la ficha de personal. Sin él, P-06 «Mis órdenes» responde que no tiene
   ficha asociada. La subconsulta por cédula lo resuelve; si la persona no sale a operativos
-  —Dirección, administración— déjelo nulo.
+  —Dirección, administración— déjelo nulo. **Para el primer administrador, `NULL` sirve.**
 
-| Rol en Auth | `usua_rol` |
+| Rol en Auth | `usro_rol` |
 |---|---|
 | 53 · Transporte - Operativos | `DMIP_OPERATIVOS` |
 | 54 · Transporte - DMIP Inspeccion | `DMIP_INSPECCIONES` |
@@ -349,6 +365,17 @@ carpetas, la que faltara se crearía vacía y el paso fallaría **en silencio**.
 
 ### 7.3. Instalar, en el servidor
 
+> **TODOS LOS COMANDOS LLEVAN `--env-file .env.prod`, Y NO ES OPCIONAL.**
+>
+> `env_file:` dentro del compose entrega las variables **al contenedor**. La interpolación
+> `${DB_PASSWORD}` del propio archivo es otra cosa: Compose la resuelve contra el entorno del
+> intérprete o contra un archivo llamado **`.env`**, y nunca contra `.env.prod`. Sin la opción,
+> el primer `up` se detiene con «required variable DB_PASSWORD is missing a value».
+>
+> Se descubrió en el ensayo del 2026-08-28. Antes había pasado inadvertido porque en la
+> carpeta del repositorio hay un `.env` de desarrollo que rellenaba los huecos: en el servidor,
+> donde solo están los tres archivos de la entrega, no hay nada que los tape.
+
 ```bash
 # 1 · Cargar las imagenes
 docker load -i transporte-<fecha>.tar
@@ -358,8 +385,8 @@ docker load -i transporte-<fecha>.tar
 cp .env.prod.example .env.prod
 
 # 3 · Solo la base, y esperar a que este sana
-docker compose -f docker-compose.prod.yml up -d transportedb
-docker compose -f docker-compose.prod.yml ps        # transportedb -> healthy
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d transportedb
+docker compose --env-file .env.prod -f docker-compose.prod.yml ps   # transportedb -> healthy
 
 # 4 · La extension de medicion. Paso explicito: el guion sale de la imagen.
 docker run --rm --entrypoint sh transporte-backend:latest \
@@ -367,7 +394,8 @@ docker run --rm --entrypoint sh transporte-backend:latest \
   | docker exec -i transportedb psql -U postgres -d transportedb
 
 # 5 · Migraciones. NO se aplican al arrancar el contenedor, y es deliberado.
-docker compose -f docker-compose.prod.yml run --rm transporte-app npx prisma migrate deploy
+docker compose --env-file .env.prod -f docker-compose.prod.yml run --rm \
+  transporte-app npx prisma migrate deploy
 
 # 6 · El rol de aplicacion. UNA vez por base, DESPUES de la primera migracion:
 #     los GRANT solo alcanzan a lo que ya existe. La clave es la de APP_DB_PASSWORD,
@@ -378,7 +406,7 @@ docker run --rm --entrypoint sh transporte-backend:latest \
       psql -U postgres -d transportedb -v ON_ERROR_STOP=1 -v clave="'<APP_DB_PASSWORD>'"
 
 # 7 · Levantar todo
-docker compose -f docker-compose.prod.yml up -d
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 ```
 
 Y el primer administrador por SQL, como explica la sección 0.
