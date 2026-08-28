@@ -60,7 +60,11 @@ export interface DatosParaSeleccion {
 }
 
 export interface FiltroPersonal {
-  direccion?: RolDepartamental;
+  /**
+   * Una o varias. Plural desde el 2026-08-27, porque una persona puede tener más de un
+   * rol departamental y ve la unión de lo que cada uno abre, como en todo el sistema.
+   */
+  direccion?: RolDepartamental | RolDepartamental[];
   area?: AreaPersonal;
   /** Por omisión el maestro devuelve solo el personal vigente. */
   incluirInactivos?: boolean;
@@ -75,7 +79,9 @@ export class FuncionariosRepository extends RepositorioPrisma {
   async listar(filtro: FiltroPersonal = {}): Promise<Funcionario[]> {
     return this.prisma.funcionario.findMany({
       where: {
-        direccion: filtro.direccion,
+        direccion: Array.isArray(filtro.direccion)
+          ? { in: filtro.direccion }
+          : filtro.direccion,
         area: filtro.area,
         // `undefined` deja el filtro fuera de la consulta y devuelve ambos estados.
         activo: filtro.incluirInactivos ? undefined : true,

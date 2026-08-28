@@ -102,12 +102,16 @@ enum PoliticaVehiculo {
   @@map("e_politica_vehiculo")
 }
 
+/// Las cuatro areas del personal operativo.
+///
+/// `CCF` se retiro el 2026-08-27: ningun formulario la admitia y ninguna persona estaba
+/// en ella. NO viene de Auth: Auth entrega un tipo de inspector —`IG`, `IT`, `IS`, `IC`—
+/// que este sistema nunca convirtio en area; el area se captura a mano en P-07.
 enum AreaPersonal {
   GENERAL
   TECNICO
   INSTRUCCION
   OPERATIVOS
-  CCF
 
   @@map("e_area_personal")
 }
@@ -199,6 +203,14 @@ model Formulario {
   /// formulario del insumo, y la pantalla tampoco lo presenta como opcion.
   capturaLibrePunto Boolean           @default(false) @map("form_captura_libre_punto")
   capturaLibreTipo  Boolean           @default(false) @map("form_captura_libre_tipo")
+
+  /// Si la lista de personal elegible se acota ademas al area del rol que consulta.
+  ///
+  /// Falso solo en el 7 · OPERATIVO DMIT, el de eventuales: reune gente de las cuatro
+  /// areas, y con el filtro su unico departamento veria solo Instruccion. Es un dato y
+  /// no un `if` con un codigo dentro, por lo mismo que `admiteAdicionales`: cambiarlo en
+  /// otro formulario es un UPDATE, no un despliegue.
+  filtraPersonalPorRol Boolean        @default(true) @map("form_filtra_personal_por_rol")
   orden             Int               @map("form_orden")
   vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
   vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date

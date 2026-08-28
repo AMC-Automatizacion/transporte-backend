@@ -1123,7 +1123,7 @@ describe('OperativosService · asignación de personal (M-15)', () => {
   it('caso 3 del plan · un área no admitida se rechaza enumerando las que sí', async () => {
     const { servicio } = armar({
       existente: operativoGuardado(),
-      funcionario: { area: AreaPersonal.CCF },
+      funcionario: { area: AreaPersonal.OPERATIVOS },
     });
 
     const fallo = await capturar(

@@ -106,9 +106,9 @@ describe('INV-10 · nadie figura dos veces', () => {
 
   it('se comprueba antes que el área: el mensaje útil es el de la repetición', () => {
     const veredicto = verificarComposicion(
-      persona({ area: AreaPersonal.CCF }),
+      persona({ area: AreaPersonal.OPERATIVOS }),
       FORMULARIO,
-      [asignada(100, AreaPersonal.CCF)],
+      [asignada(100, AreaPersonal.OPERATIVOS)],
       DUENO,
     );
 
@@ -119,7 +119,7 @@ describe('INV-10 · nadie figura dos veces', () => {
 describe('VAL-10 e INV-09 · área admitida por el formulario', () => {
   it('caso 3 del plan · un área ajena se rechaza ENUMERANDO las admitidas', () => {
     const veredicto = verificarComposicion(
-      persona({ area: AreaPersonal.CCF }),
+      persona({ area: AreaPersonal.OPERATIVOS }),
       FORMULARIO,
       [],
       DUENO,

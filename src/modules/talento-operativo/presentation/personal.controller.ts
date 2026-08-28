@@ -18,8 +18,10 @@
 
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 
+import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { PersonalElegibleService } from '../application/personal-elegible.service';
 import { aFechaUtc } from '../application/reglas-personal';
@@ -46,6 +48,18 @@ export class PersonalController {
     @Query('fin') fin?: string,
     @Query('horaInicio') horaInicio?: string,
     @Query('horaFin') horaFin?: string,
+    /**
+     * LOS ROLES SALEN DE LA SESIÓN, NUNCA DE LA PETICIÓN. Añadido el 2026-08-27.
+     *
+     * Acotan la lista al personal del que esos departamentos disponen. Aceptarlos por
+     * parámetro dejaría que cualquiera pidiera «la lista como Inspecciones», que es
+     * justo el tipo de cabecera que se retiró el 2026-08-18.
+     *
+     * SE PASAN TODOS Y NO `usuario.rol`: este endpoint no declara `@Roles`, así que ese
+     * campo no lo estrecha nadie y se queda en el primero que devolvió Auth. Tomarlo
+     * dejaba sin personal a quien tuviera además un rol sin área.
+     */
+    @UsuarioActual() usuario?: UsuarioAutenticado,
   ): Promise<PersonaElegibleResponseDto[]> {
     if (!formulario) {
       throw new ValidacionError(
@@ -77,6 +91,7 @@ export class PersonalController {
       formularioCodigo: formulario,
       desde,
       hasta,
+      roles: usuario?.roles,
       horaInicio,
       horaFin,
     });

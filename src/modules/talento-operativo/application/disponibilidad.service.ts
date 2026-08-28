@@ -24,11 +24,15 @@ import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
   EstadoDisponibilidad,
+  RolDepartamental,
   type Disponibilidad,
+  type Funcionario,
 } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
+  AutorizacionError,
   RecursoNoEncontradoError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
@@ -93,9 +97,11 @@ export class DisponibilidadService {
     funcionarioId: number,
     datos: DatosAusencia,
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<Disponibilidad> {
     const funcionario = await this.funcionarios.obtener(funcionarioId);
 
+    this.exigirSuDepartamento(funcionario, roles);
     this.exigirEstadoDePersona(datos.estado);
     this.exigirRango(datos.desde, datos.hasta);
     await this.exigirSinSolape(funcionarioId, datos);
@@ -159,7 +165,9 @@ export class DisponibilidadService {
     funcionarioId: number,
     id: number,
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<void> {
+    const funcionario = await this.funcionarios.obtener(funcionarioId);
     const ausencia = await this.repositorio.buscarPorId(id);
 
     if (!ausencia || ausencia.funcionarioId !== funcionarioId) {
@@ -168,6 +176,9 @@ export class DisponibilidadService {
         { funcionarioId, id },
       );
     }
+
+    this.exigirSuDepartamento(funcionario, roles);
+    this.exigirAutoria(ausencia, usuarioId, roles);
 
     await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
       await this.repositorio.eliminar(id, cliente);
@@ -257,5 +268,58 @@ export class DisponibilidadService {
     hasta: Date,
   ): string {
     return `${estado} · funcionario ${funcionarioId} · ${comoFechaIso(desde)} a ${comoFechaIso(hasta)}`;
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CADA DEPARTAMENTO REGISTRA LAS AUSENCIAS DE SU GENTE. 2026-08-27.
+   *
+   * Desde hoy los tres roles departamentales entran a P-07, y pueden anotar que alguien
+   * suyo no está. **De su gente**: el departamento de la persona es `func_direccion`, y
+   * una ausencia ajena bloquearía a alguien de otra dirección para todo el cuadro.
+   *
+   * SE MIRAN TODOS LOS ROLES, NO `usuario.rol`. Ese campo lo estrecha `RolesGuard` al
+   * **primero** de la lista del decorador que la persona tenga, y como `ADMINISTRADOR` va
+   * el primero, quien tuviera además ese rol pasaría por administrador aquí sin serlo
+   * para este propósito. Es el mismo defecto que se corrigió el 2026-08-27 en el filtro
+   * de personal elegible, y por eso esta puerta recibe el conjunto.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  private exigirSuDepartamento(
+    funcionario: Funcionario,
+    roles: readonly RolDepartamental[],
+  ): void {
+    if (roles.includes(RolDepartamental.ADMINISTRADOR)) return;
+    if (roles.includes(funcionario.direccion)) return;
+
+    throw new AutorizacionError(
+      CODIGOS_ERROR.ROL_NO_AUTORIZADO,
+      `${funcionario.apellidos} ${funcionario.nombres} pertenece a ${funcionario.direccion}. Cada departamento registra las ausencias de su propio personal.`,
+      { funcionarioId: funcionario.id, direccion: funcionario.direccion },
+    );
+  }
+
+  /**
+   * Quien no es administrador solo retira **la ausencia que él mismo registró**.
+   *
+   * `registradoPor` se guardaba desde M-10 y no lo comprobaba nadie. Se comprueba ahora
+   * porque el retiro deja de ser exclusivo del administrador: sin esto, dos personas del
+   * mismo departamento podrían deshacerse el trabajo sin enterarse.
+   *
+   * Es el mismo criterio que `retirarPersonal` aplica con `asignadoPorRol`.
+   */
+  private exigirAutoria(
+    ausencia: Disponibilidad,
+    usuarioId: number,
+    roles: readonly RolDepartamental[],
+  ): void {
+    if (roles.includes(RolDepartamental.ADMINISTRADOR)) return;
+    if (ausencia.registradoPor === usuarioId) return;
+
+    throw new AutorizacionError(
+      CODIGOS_ERROR.ROL_NO_AUTORIZADO,
+      'Esa ausencia la registró otra persona: solicite el retiro a quien la anotó o al administrador.',
+      { ausenciaId: ausencia.id },
+    );
   }
 }

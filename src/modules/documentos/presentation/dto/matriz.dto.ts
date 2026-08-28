@@ -46,7 +46,31 @@ export interface FilaMatrizDto {
   /** Identificador del operativo del que nace. Nulo en un operativo ordinario. */
   origen: string | null;
   horario: string;
-  personal: { funcionarioId: number; nombre: string; esResponsable: boolean }[];
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CON TELÉFONO DESDE EL 2026-08-27, y no es un capricho de pantalla.
+   *
+   * `FASE2 §16.1` verifica contra la Hoja2 del Excel que la columna 3 del cuadro es
+   * **PERSONAL ASIGNADO / TELÉFONO**, y RF-015 lo pide con prioridad alta: «recuperar el
+   * teléfono desde el maestro sin permitir su edición». HU-07 explica para qué —a un
+   * funcionario lo llamaron un domingo por un operativo que no era el suyo—.
+   *
+   * NO CUESTA NI UNA CONSULTA: `matriz.repository` ya carga `funcionario: true` entero.
+   *
+   * SALE DEL MAESTRO EN CADA LECTURA, no de una copia guardada en la asignación. Es
+   * RN-34: un teléfono corregido en P-07 tiene que corregirse en el cuadro, y una copia
+   * en `t_asignacion_personal` dejaría el número viejo en la fila para siempre.
+   *
+   * `null` ES UN CASO REAL, no teórico: hay fichas del maestro sin teléfono. La pantalla
+   * lo dice con palabras; aquí viaja tal cual, sin inventar un guion.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  personal: {
+    funcionarioId: number;
+    nombre: string;
+    telefono: string | null;
+    esResponsable: boolean;
+  }[];
   zonales: string[];
   puntoEncuentro: string;
   tipoControl: string;
@@ -157,6 +181,7 @@ function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
     personal: operativo.personal.map((fila) => ({
       funcionarioId: fila.funcionarioId,
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
+      telefono: fila.funcionario.telefono,
       esResponsable: fila.esResponsable,
     })),
     zonales: operativo.zonales.map((fila) => fila.zonal.nombre),
