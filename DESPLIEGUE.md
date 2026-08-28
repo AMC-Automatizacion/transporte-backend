@@ -1,9 +1,19 @@
 # Despliegue · Módulo Transportes / Cuadro de Colores
 
-Agencia Metropolitana de Control · Actualizado el 2026-08-19 (integración con Auth central)
+Agencia Metropolitana de Control · Actualizado el **2026-08-28** (producción por `.tar`, como Instrucción)
 
 Este archivo es el procedimiento, no una explicación. Lo que hay detrás de cada decisión está
-comentado en `docker-compose.yml`, en los dos `Dockerfile` y en `M30_CONTENEDORES.md`.
+comentado en `docker-compose.yml`, en `docker-compose.prod.yml`, en los dos `Dockerfile` y en
+`M30_CONTENEDORES.md`.
+
+> **ES EL ÚNICO PROCEDIMIENTO.** `docs/final/08_Manual_Instalacion.md` y
+> `09_Manual_Despliegue.md` describían lo mismo con distinto detalle y ya divergían entre sí:
+> desde hoy remiten aquí y conservan solo lo que les es propio —requisitos, respaldo, reversión
+> y la lista de comprobación—. Tres documentos para un procedimiento es tres oportunidades de
+> que uno mienta.
+
+> **La sección 7 es la que se usa en el servidor.** Las secciones 1 a 6 construyen en la
+> máquina y sirven para desarrollo y para preparar el paquete.
 
 ---
 
@@ -151,6 +161,34 @@ docker compose build
 Construye las dos: `transporte-backend:latest` y `transporte-frontend:latest`. El cliente de Prisma
 se genera **dentro** de la imagen del backend; nunca se copia de la máquina de desarrollo.
 
+### 1.1. Lo que se hornea, y no se puede cambiar después
+
+> **Las variables `VITE_` se sustituyen en el paquete AL CONSTRUIR. No se leen al arrancar.**
+>
+> Ponerlas en el `.env` del servidor no hace nada: la imagen ya está construida. Si hay que
+> cambiar la dirección del portal de Auth, **se reconstruye la imagen**. No hay otra vía.
+
+| Variable | Por omisión | Cuándo se pasa |
+|---|---|---|
+| `VITE_API_BASE_URL` | vacía | **Nunca.** Vacía significa «al propio origen», y el nginx de la imagen hace de proxy |
+| `VITE_AUTH_PORTAL_URL` | vacía → respaldo del fuente | Cuando Auth central deje de estar en `172.20.136.127` |
+| `VITE_AUTH_LOGOUT_URL` | vacía → hereda del portal | Cuando Auth publique una pantalla de despedida |
+| `VITE_AUTH_MODULE_CODE` | vacía → `TRANSPORTE` | Nunca, salvo que cambie el código del módulo |
+
+```bash
+# Con Auth en otro servidor:
+VITE_AUTH_PORTAL_URL=http://<host>:10006/login docker compose build transporte-front
+```
+
+**Hoy no hace falta pasar ninguna**, porque producción y Auth central viven en la misma
+máquina y el respaldo de `src/config/env.ts` acierta. Existen para que ese día sea un
+argumento de construcción y no un cambio de código fuente.
+
+> **Cuidado al comprobarlo.** Buscar la dirección en el paquete **no prueba nada**: la
+> constante de respaldo queda como literal en el archivo aunque no se use, así que
+> `grep` la encuentra siempre. Lo que hay que comprobar es que aparezca **la que se quiso**,
+> y confirmarlo entrando de verdad por el portal.
+
 ---
 
 ## 2. Levantar la base de datos
@@ -265,15 +303,82 @@ curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5180/api/v1/estado    
 docker exec transporte-app id                            # uid=1001(nestjs) · NO root
 docker exec transporte-front id                          # uid=101(nginx)  · NO root
 docker exec transporte-app sh -c 'date'                  # debe decir -05
-docker logs transporte-app 2>&1 | grep -i PROVISIONAL    # en produccion: sin resultados
 ```
 
-**La última línea es la que importa en producción.** Si devuelve algo, la identidad se está tomando
-de una cabecera y el despliegue no es seguro.
+> **Se retiró de aquí `grep -i PROVISIONAL`.** Era la comprobación que cerraba esta lista,
+> y desde el 2026-08-18 **no puede devolver nada**: `MODO_IDENTIDAD_PROVISIONAL` se eliminó
+> con la etapa 5, junto a la cabecera `x-usuario-prueba`. Una comprobación que siempre pasa
+> es peor que ninguna: da por verificado algo que ya nadie mira.
 
 ---
 
-## 7. Actualizar una versión
+## 7. Producción · el servidor 172.20.136.127
+
+Las secciones 1 a 6 describen el despliegue **construyendo en la máquina**. En el servidor
+no se construye: se llevan las imágenes ya hechas, como hace el módulo de Instrucción.
+
+**Por qué.** Construir exige el código fuente completo, la cadena de Node y salida a la red
+para `npm ci`. Es más superficie, más cosas que pueden fallar el día de la entrega, y una
+imagen que nadie probó. Con el `.tar` se despliega **exactamente el binario que se verificó**.
+
+> **`172.20.136.127` es también donde vive Auth central**: la API en el `10004` y el portal
+> en el `10006`. Por eso el respaldo del frontend acierta sin pasar ningún argumento.
+
+### 7.1. Empaquetar, en la máquina de desarrollo
+
+```bash
+npm test && npm run lint && npm run build      # en los dos repositorios
+docker compose build
+docker save -o transporte-$(date +%Y%m%d).tar transporte-backend:latest transporte-frontend:latest
+```
+
+Se entrega junto al `.env.prod` **por canal seguro**: trae las cuatro claves.
+
+### 7.2. Instalar, en el servidor
+
+```bash
+docker load -i transporte-<fecha>.tar
+cp .env.prod.example .env.prod                 # y completar los cuatro secretos
+
+docker compose -f docker-compose.prod.yml up -d transportedb
+docker compose -f docker-compose.prod.yml run --rm transporte-app npx prisma migrate deploy
+docker exec -i transportedb psql -U postgres -d transportedb < prisma/roles/crear-rol-aplicacion.sql
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Y el primer administrador por SQL, como explica la sección 0.
+
+### 7.3. Tres diferencias con el compose de desarrollo
+
+| | Desarrollo | Producción |
+|---|---|---|
+| Imágenes | `build:` en los tres | **`image:` solamente.** Nada se construye en el servidor |
+| Puerto de la base | `5434:5432` | **No se publica** |
+| Archivo de entorno | `.env` | `.env.prod` |
+
+> **EL PUERTO DE LA BASE ES UN BLOQUEO REAL, NO UNA PREFERENCIA.** El compose de desarrollo
+> publica el `5434` con el comentario «evita chocar con Instrucción en 5433». Eso vale en una
+> máquina de desarrollo y **es falso en el servidor**: el procedimiento de Instrucción dice
+> que allí movieron su base al `5434`, justamente porque el `5433` ya estaba ocupado. En
+> `172.20.136.127` el `5434` es suyo, y `docker compose up` fallaría al enlazarlo.
+>
+> El motivo de fondo es mejor que la colisión: **la base no tiene por qué estar publicada**.
+> La aplicación la alcanza por la red interna. Para `psql` puntual, `docker exec`.
+
+### 7.4. Lo que NO se copia de Instrucción
+
+Conviene que quede escrito, porque son tres decisiones nuestras que un despliegue apresurado
+podría deshacer «para parecerse más»:
+
+| Instrucción | Aquí | Por qué no se cambia |
+|---|---|---|
+| La aplicación se conecta como `postgres`, superusuario | Rol `transporte_app` sin DDL | Sería una regresión de seguridad. Es el límite del daño de una inyección SQL |
+| La imagen de la base viaja con los datos dentro | `prisma migrate deploy` | Reproducible y con traza. Una imagen con datos no se puede auditar |
+| Sin comprobación de salud en aplicación ni frontend | Los tres la tienen | `depends_on` las usa para esperar de verdad |
+
+---
+
+## 8. Actualizar una versión
 
 ```bash
 git pull
@@ -288,7 +393,7 @@ no había nada en el registro que lo explicara.
 
 ---
 
-## 8. Lo que este despliegue todavía no cubre
+## 9. Lo que este despliegue todavía no cubre
 
 - **~~Identidad real (E12)~~ · RESUELTA el 2026-08-18.** El ingreso con Auth central está
   construido y probado de punta a punta contra el servidor de desarrollo. Lo que queda **no es

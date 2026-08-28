@@ -9,6 +9,9 @@ build/
 
 # Environment
 .env
+# El .env del SERVIDOR. Trae las claves de produccion y se entrega por canal seguro,
+# como hace Instruccion. La plantilla versionada es .env.prod.example.
+.env.prod
 .env.local
 .env.*.local
 
