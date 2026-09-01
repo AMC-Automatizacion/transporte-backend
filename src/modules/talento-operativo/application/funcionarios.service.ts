@@ -33,16 +33,20 @@ import {
   AuditoriaService,
   type CambioCampo,
 } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
+  AutorizacionError,
   RecursoNoEncontradoError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
+import { direccionesDeLosRoles } from '../domain/areas-del-rol';
 import {
   CambiosFuncionario,
   DatosParaSeleccion,
   FiltroPersonal,
   FuncionariosRepository,
 } from '../infrastructure/funcionarios.repository';
+import { RolDireccionRepository } from '../infrastructure/rol-direccion.repository';
 import { esCedulaValida, esTelefonoValido } from './reglas-personal';
 
 export interface DatosFuncionario {
@@ -78,8 +82,76 @@ const VALOR_OCULTO = '[dato personal]';
 export class FuncionariosService {
   constructor(
     private readonly repositorio: FuncionariosRepository,
+    private readonly rolesDireccion: RolDireccionRepository,
     private readonly auditoria: AuditoriaService,
   ) {}
+
+  // ─────────────────────────── Alcance ───────────────────────────
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DE QUÉ DIRECCIONES ALCANZA EL PERSONAL QUIEN TIENE ESTOS ROLES. 2026-09-01.
+   *
+   * Es la vara única de PER-09, y ahora suma dos orígenes: las direcciones que la persona
+   * **es** —un `DMIT_INSTRUCTOR` ve lo suyo por serlo— y las que **administra**, que salen
+   * de `t_rol_direccion`. `ADMINISTRADOR_DMIT` no es ninguna dirección y administra una.
+   *
+   * DEVUELVE VACÍO PARA QUIEN NO ALCANZA NADA, y quien llama debe tratarlo como «no ve a
+   * nadie». Es lo que ya prescribe `direccionesDeLosRoles` y no cambia aquí.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async direccionesAlAlcance(
+    roles: readonly RolDepartamental[],
+  ): Promise<RolDepartamental[]> {
+    const administradas = await this.direccionesQueAdministra(roles);
+
+    return direccionesDeLosRoles(roles, administradas);
+  }
+
+  /**
+   * Solo las direcciones que estos roles **administran**, sin las que son.
+   *
+   * ES LA FORMA DE PREGUNTAR «¿ES ADMINISTRADOR?» SIN NOMBRAR NINGÚN ROL. Un
+   * `DMIT_INSTRUCTOR` alcanza a su gente por pertenecer a ella y no administra nada;
+   * `ADMINISTRADOR_DMIT` administra `DMIT_INSTRUCTOR`. La diferencia decide potestades
+   * que la pertenencia no da —retirar la ausencia que anotó otro, por ejemplo—, y
+   * resolverla con la tabla evita volver a escribir un rol concreto en un `if`.
+   */
+  async direccionesQueAdministra(
+    roles: readonly RolDepartamental[],
+  ): Promise<RolDepartamental[]> {
+    return this.rolesDireccion.direccionesQueAdministran(roles);
+  }
+
+  /**
+   * Exige que esa dirección esté al alcance de quien pide.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * SE COMPRUEBA TAMBIÉN AL LEER UNA FICHA POR SU IDENTIFICADOR, y ese agujero llevaba
+   * abierto desde el 2026-08-27. El **listado** se acotó entonces con cuidado —PER-09—,
+   * pero `GET /administracion/personal/:id` heredaba el `@Roles` de la clase y no miraba
+   * la dirección: cualquiera de los tres roles departamentales podía recorrer
+   * identificadores y leer **cédula y teléfono** de toda la AMC, que es justo lo que
+   * `FuncionarioResponseDto` declara reservado.
+   *
+   * No basta con acotar la lista: quien conoce un identificador no pasa por ella.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async exigirEnSuAlcance(
+    direccion: RolDepartamental,
+    roles: readonly RolDepartamental[],
+    contexto: { funcionarioId?: number } = {},
+  ): Promise<void> {
+    const alcance = await this.direccionesAlAlcance(roles);
+
+    if (alcance.includes(direccion)) return;
+
+    throw new AutorizacionError(
+      CODIGOS_ERROR.ROL_NO_AUTORIZADO,
+      `Esa persona pertenece a ${direccion} y usted no administra esa dirección. Cada departamento gestiona su propio personal.`,
+      { ...contexto, direccion },
+    );
+  }
 
   // ─────────────────────────── Consulta ───────────────────────────
 
@@ -113,9 +185,14 @@ export class FuncionariosService {
   async crear(
     datos: DatosFuncionario,
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<Funcionario> {
     const limpio = this.normalizar(datos);
     this.exigirIdentidadValida(limpio.cedula, limpio.telefono);
+
+    // No se da de alta gente en una dirección ajena: sería colarla en el maestro de otro
+    // departamento, que después no podría ni corregirla.
+    await this.exigirEnSuAlcance(limpio.direccion, roles);
 
     // Caso 1 del plan. La base lo respalda con `uq_funcionario_cedula`; comprobarlo
     // antes permite decir de quién se trata en lugar de devolver un error del motor.
@@ -150,9 +227,30 @@ export class FuncionariosService {
     id: number,
     cambios: Partial<DatosFuncionario> & { activo?: boolean },
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<Funcionario> {
     const actual = await this.obtener(id);
     const propuesto = this.componer(actual, cambios);
+
+    /*
+     * SE COMPRUEBAN LAS DOS DIRECCIONES, LA DE ANTES Y LA DE DESPUÉS.
+     *
+     * La primera es evidente: no se edita una ficha ajena. La segunda no lo es tanto, y
+     * sin ella el control sería decorativo — quien administra Instrucción podría llevarse
+     * a los suyos a DMIP, o traerse a alguien ajeno cambiándole la dirección en dos pasos.
+     * Mover una persona entre departamentos exige alcanzar los dos.
+     */
+    await this.exigirEnSuAlcance(actual.direccion, roles, {
+      funcionarioId: id,
+    });
+
+    // Se mira `cambios` y no `propuesto`: aquí la pregunta es «¿la están moviendo?», y
+    // eso lo dice lo que pidió quien edita, no el resultado de fusionarlo con lo actual.
+    if (cambios.direccion && cambios.direccion !== actual.direccion) {
+      await this.exigirEnSuAlcance(cambios.direccion, roles, {
+        funcionarioId: id,
+      });
+    }
 
     this.exigirIdentidadValida(propuesto.cedula, propuesto.telefono);
 
@@ -190,8 +288,14 @@ export class FuncionariosService {
   async desactivar(
     id: number,
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<ResultadoBajaFuncionario> {
     const funcionario = await this.obtener(id);
+
+    await this.exigirEnSuAlcance(funcionario.direccion, roles, {
+      funcionarioId: id,
+    });
+
     const historicos = await this.repositorio.contarAsignaciones(id);
     const nombre = `${funcionario.apellidos} ${funcionario.nombres}`;
 

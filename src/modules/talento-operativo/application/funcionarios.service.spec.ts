@@ -21,10 +21,12 @@ import {
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
+  AutorizacionError,
   RecursoNoEncontradoError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { FuncionariosRepository } from '../infrastructure/funcionarios.repository';
+import type { RolDireccionRepository } from '../infrastructure/rol-direccion.repository';
 import { FuncionariosService } from './funcionarios.service';
 
 const CLIENTE = { marca: 'transaccion' };
@@ -48,10 +50,28 @@ const funcionario = (parcial: Partial<Funcionario> = {}): Funcionario =>
     ...parcial,
   }) as Funcionario;
 
+/**
+ * ROLES DE QUIEN OPERA. Casi todas las pruebas escriben sobre una ficha de
+ * `DMIP_INSPECCIONES`, así que por omisión se opera como su administrador.
+ */
+const COMO_DMIP: RolDepartamental[] = [RolDepartamental.ADMINISTRADOR_DMIP];
+
 const armar = (
-  opciones: { existentes?: Funcionario[]; asignaciones?: number } = {},
+  opciones: {
+    existentes?: Funcionario[];
+    asignaciones?: number;
+    /** Lo que `t_rol_direccion` devuelve para quien opera. */
+    administra?: RolDepartamental[];
+  } = {},
 ) => {
-  const { existentes = [], asignaciones = 0 } = opciones;
+  const {
+    existentes = [],
+    asignaciones = 0,
+    administra = [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIP_INSPECCIONES,
+    ],
+  } = opciones;
   const filas = [...existentes];
 
   const buscarPorId = jest
@@ -106,6 +126,9 @@ const armar = (
           operacion(CLIENTE),
         ),
     } as unknown as FuncionariosRepository,
+    {
+      direccionesQueAdministran: jest.fn().mockResolvedValue(administra),
+    } as unknown as RolDireccionRepository,
     { registrar, compararCambios } as unknown as AuditoriaService,
   );
 
@@ -129,7 +152,7 @@ describe('FuncionariosService · alta', () => {
     // matriz mezcle mayúsculas y minúsculas según quien haya digitado.
     const { servicio, crear } = armar();
 
-    return servicio.crear(NUEVO, 6).then(() => {
+    return servicio.crear(NUEVO, 6, COMO_DMIP).then(() => {
       expect(crear).toHaveBeenCalledWith(
         expect.objectContaining({
           apellidos: 'BENAVIDES',
@@ -144,7 +167,7 @@ describe('FuncionariosService · alta', () => {
     const { servicio, crear } = armar({ existentes: [funcionario()] });
 
     const fallo: unknown = await servicio
-      .crear(NUEVO, 6)
+      .crear(NUEVO, 6, COMO_DMIP)
       .catch((error: unknown) => error);
 
     expect(fallo).toBeInstanceOf(ValidacionError);
@@ -157,7 +180,7 @@ describe('FuncionariosService · alta', () => {
     const { servicio } = armar();
 
     await expect(
-      servicio.crear({ ...NUEVO, cedula: '1710034066' }, 6),
+      servicio.crear({ ...NUEVO, cedula: '1710034066' }, 6, COMO_DMIP),
     ).rejects.toBeInstanceOf(ValidacionError);
   });
 
@@ -165,14 +188,18 @@ describe('FuncionariosService · alta', () => {
     const { servicio } = armar();
 
     await expect(
-      servicio.crear({ ...NUEVO, telefono: 'llamar a la oficina' }, 6),
+      servicio.crear(
+        { ...NUEVO, telefono: 'llamar a la oficina' },
+        6,
+        COMO_DMIP,
+      ),
     ).rejects.toBeInstanceOf(ValidacionError);
   });
 
   it('el teléfono vacío se guarda como nulo, no como cadena vacía', async () => {
     const { servicio, crear } = armar();
 
-    await servicio.crear({ ...NUEVO, telefono: '   ' }, 6);
+    await servicio.crear({ ...NUEVO, telefono: '   ' }, 6, COMO_DMIP);
 
     expect(crear).toHaveBeenCalledWith(
       expect.objectContaining({ telefono: null }),
@@ -183,7 +210,7 @@ describe('FuncionariosService · alta', () => {
   it('audita el alta dentro de la transacción', async () => {
     const { servicio, registrar } = armar();
 
-    await servicio.crear(NUEVO, 6);
+    await servicio.crear(NUEVO, 6, COMO_DMIP);
 
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -203,7 +230,7 @@ describe('FuncionariosService · modificación', () => {
       existentes: [funcionario()],
     });
 
-    await servicio.actualizar(1, { cargo: 'Inspector' }, 6);
+    await servicio.actualizar(1, { cargo: 'Inspector' }, 6, COMO_DMIP);
 
     expect(actualizar).not.toHaveBeenCalled();
     expect(registrar).not.toHaveBeenCalled();
@@ -212,7 +239,7 @@ describe('FuncionariosService · modificación', () => {
   it('audita el cambio de cargo con su valor', async () => {
     const { servicio, registrar } = armar({ existentes: [funcionario()] });
 
-    await servicio.actualizar(1, { cargo: 'Inspector General' }, 6);
+    await servicio.actualizar(1, { cargo: 'Inspector General' }, 6, COMO_DMIP);
 
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -231,7 +258,7 @@ describe('FuncionariosService · modificación', () => {
   it('LA TRAZA NO GUARDA EL TELÉFONO NI LA CÉDULA, solo que cambiaron', async () => {
     const { servicio, registrar } = armar({ existentes: [funcionario()] });
 
-    await servicio.actualizar(1, { telefono: '99 111 2233' }, 6);
+    await servicio.actualizar(1, { telefono: '99 111 2233' }, 6, COMO_DMIP);
 
     const [datos] = registrar.mock.calls[0] as [{ cambios: unknown[] }];
     expect(datos.cambios).toEqual([
@@ -249,7 +276,7 @@ describe('FuncionariosService · modificación', () => {
     });
 
     await expect(
-      servicio.actualizar(1, { cedula: OTRA_CEDULA }, 6),
+      servicio.actualizar(1, { cedula: OTRA_CEDULA }, 6, COMO_DMIP),
     ).rejects.toBeInstanceOf(ValidacionError);
   });
 
@@ -257,7 +284,7 @@ describe('FuncionariosService · modificación', () => {
     const { servicio } = armar();
 
     await expect(
-      servicio.actualizar(999, { cargo: 'X' }, 6),
+      servicio.actualizar(999, { cargo: 'X' }, 6, COMO_DMIP),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
   });
 });
@@ -269,7 +296,7 @@ describe('FuncionariosService · baja lógica', () => {
       asignaciones: 14,
     });
 
-    const baja = await servicio.desactivar(1, 6);
+    const baja = await servicio.desactivar(1, 6, COMO_DMIP);
 
     expect(baja.funcionario.activo).toBe(false);
     expect(baja.operativosHistoricos).toBe(14);
@@ -283,7 +310,7 @@ describe('FuncionariosService · baja lógica', () => {
   it('sin histórico tampoco se elimina: la persona puede reingresar', async () => {
     const { servicio } = armar({ existentes: [funcionario()] });
 
-    const baja = await servicio.desactivar(1, 6);
+    const baja = await servicio.desactivar(1, 6, COMO_DMIP);
 
     expect(baja.funcionario.activo).toBe(false);
     expect(baja.mensaje).toContain('por si reingresa');
@@ -294,7 +321,7 @@ describe('FuncionariosService · baja lógica', () => {
       existentes: [funcionario({ activo: false })],
     });
 
-    const baja = await servicio.desactivar(1, 6);
+    const baja = await servicio.desactivar(1, 6, COMO_DMIP);
 
     expect(baja.mensaje).toContain('ya estaba fuera del maestro');
     expect(actualizar).not.toHaveBeenCalled();
@@ -318,5 +345,150 @@ describe('FuncionariosService · baja lógica', () => {
     await servicio.reactivar(1, 6);
 
     expect(actualizar).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * CADA ADMINISTRADOR ESCRIBE SOBRE SU GENTE. 2026-09-01.
+ *
+ * El maestro dejó de tener un solo administrador: Inspecciones, Instrucción y Vehículos
+ * manejan cada una su personal. El `@Roles` del controlador dice quién entra; estas
+ * pruebas cubren lo otro, que es **sobre quién**, y que hasta hoy no existía porque solo
+ * llegaba un rol y alcanzaba a todos.
+ *
+ * `administra` es lo que `t_rol_direccion` devuelve para quien opera. Con la lista vacía
+ * se representa a quien no administra nada.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('FuncionariosService · alcance por dirección', () => {
+  const COMO_DMIT: RolDepartamental[] = [RolDepartamental.ADMINISTRADOR_DMIT];
+  const SOLO_INSTRUCCION = [RolDepartamental.DMIT_INSTRUCTOR];
+
+  const deInstruccion = () =>
+    funcionario({ direccion: RolDepartamental.DMIT_INSTRUCTOR });
+
+  it('el de Instrucción da de alta en su dirección', async () => {
+    const { servicio, crear } = armar({ administra: SOLO_INSTRUCCION });
+
+    await servicio.crear(
+      { ...NUEVO, direccion: RolDepartamental.DMIT_INSTRUCTOR },
+      6,
+      COMO_DMIT,
+    );
+
+    expect(crear).toHaveBeenCalled();
+  });
+
+  /**
+   * ES LA QUE DISCRIMINA EN EL ALTA. La anterior pasaría con una puerta que no mirase
+   * nada; esta exige que el rechazo dependa de la dirección de la ficha, y que lo diga.
+   */
+  it('y no en la ajena, nombrando la dirección', async () => {
+    const { servicio, crear } = armar({ administra: SOLO_INSTRUCCION });
+
+    const fallo: unknown = await servicio
+      .crear(
+        { ...NUEVO, direccion: RolDepartamental.DMIP_OPERATIVOS },
+        6,
+        COMO_DMIT,
+      )
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect((fallo as AutorizacionError).message).toContain('DMIP_OPERATIVOS');
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('edita la ficha de los suyos', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [deInstruccion()],
+      administra: SOLO_INSTRUCCION,
+    });
+
+    await servicio.actualizar(1, { cargo: 'Instructor Jefe' }, 6, COMO_DMIT);
+
+    expect(actualizar).toHaveBeenCalled();
+  });
+
+  it('y no la de otro departamento', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [funcionario()],
+      administra: SOLO_INSTRUCCION,
+    });
+
+    await expect(
+      servicio.actualizar(1, { cargo: 'Inspector Jefe' }, 6, COMO_DMIT),
+    ).rejects.toBeInstanceOf(AutorizacionError);
+
+    expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * NO SE LLEVA A NADIE CAMBIÁNDOLE LA DIRECCIÓN.
+   *
+   * Sin esta comprobación el control sería decorativo: bastaría con editar la ficha
+   * propia poniéndole otra dirección para sacarla de su departamento, o al revés,
+   * traerse a alguien ajeno en dos pasos. Mover una persona exige alcanzar las dos.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('mover a alguien a una dirección que no administra se rechaza', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [deInstruccion()],
+      administra: SOLO_INSTRUCCION,
+    });
+
+    await expect(
+      servicio.actualizar(
+        1,
+        { direccion: RolDepartamental.DMIP_OPERATIVOS },
+        6,
+        COMO_DMIT,
+      ),
+    ).rejects.toBeInstanceOf(AutorizacionError);
+
+    expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  it('da de baja a los suyos y no a los ajenos', async () => {
+    const propio = armar({
+      existentes: [deInstruccion()],
+      administra: SOLO_INSTRUCCION,
+    });
+
+    await propio.servicio.desactivar(1, 6, COMO_DMIT);
+    expect(propio.actualizar).toHaveBeenCalled();
+
+    const ajeno = armar({
+      existentes: [funcionario()],
+      administra: SOLO_INSTRUCCION,
+    });
+
+    await expect(
+      ajeno.servicio.desactivar(1, 6, COMO_DMIT),
+    ).rejects.toBeInstanceOf(AutorizacionError);
+    expect(ajeno.actualizar).not.toHaveBeenCalled();
+  });
+
+  /**
+   * PERTENECER TAMBIÉN ALCANZA, y por eso PER-09 sigue en pie: un rol departamental ve y
+   * anota lo de su gente sin administrar nada. La diferencia entre pertenecer y
+   * administrar decide otras potestades, no ésta.
+   */
+  it('un rol departamental alcanza su propia dirección sin administrar nada', async () => {
+    const { servicio } = armar({ administra: [] });
+
+    await expect(
+      servicio.direccionesAlAlcance([RolDepartamental.DMIT_INSTRUCTOR]),
+    ).resolves.toEqual([RolDepartamental.DMIT_INSTRUCTOR]);
+  });
+
+  it('quien no pertenece ni administra no alcanza a nadie', async () => {
+    const { servicio } = armar({ administra: [] });
+
+    await expect(
+      servicio.direccionesAlAlcance([RolDepartamental.DIRECTOR]),
+    ).resolves.toEqual([]);
   });
 });

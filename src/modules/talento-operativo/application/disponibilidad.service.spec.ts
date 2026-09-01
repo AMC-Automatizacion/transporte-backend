@@ -23,6 +23,7 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { DisponibilidadRepository } from '../infrastructure/disponibilidad.repository';
+import { direccionesDeLosRoles } from '../domain/areas-del-rol';
 import { DisponibilidadService } from './disponibilidad.service';
 import type { FuncionariosService } from './funcionarios.service';
 import { aFechaUtc, seSolapan } from './reglas-personal';
@@ -44,6 +45,43 @@ const periodo = (parcial: Partial<Disponibilidad> = {}): Disponibilidad =>
     creadoEn: new Date(),
     ...parcial,
   }) as Disponibilidad;
+
+/**
+ * EL REPARTO DE t_rol_direccion, tal como lo siembra la migracion del 2026-09-01.
+ *
+ * Se copia aqui y no se inventa: si la tabla y esta constante se separaran, las pruebas
+ * seguirian en verde describiendo un reparto que no existe. La suite de integracion es la
+ * que comprueba que la base dice esto mismo.
+ */
+const REPARTO: Partial<Record<RolDepartamental, RolDepartamental[]>> = {
+  [RolDepartamental.ADMINISTRADOR_DMIP]: [
+    RolDepartamental.DMIP_OPERATIVOS,
+    RolDepartamental.DMIP_INSPECCIONES,
+  ],
+  [RolDepartamental.ADMINISTRADOR_DMIT]: [RolDepartamental.DMIT_INSTRUCTOR],
+  [RolDepartamental.ADMINISTRADOR_DAF]: [RolDepartamental.DAF],
+};
+
+const administradasPor = (roles: readonly RolDepartamental[]) => [
+  ...new Set(roles.flatMap((rol) => REPARTO[rol] ?? [])),
+];
+
+/**
+ * El alcance se calcula con la MISMA funcion que usa el servicio, no con una copia.
+ * Un doble que decidiera por su cuenta probaria su propio criterio.
+ */
+const alcanceDeLosRoles = {
+  direccionesAlAlcance: jest
+    .fn()
+    .mockImplementation((roles: readonly RolDepartamental[]) =>
+      Promise.resolve(direccionesDeLosRoles(roles, administradasPor(roles))),
+    ),
+  direccionesQueAdministra: jest
+    .fn()
+    .mockImplementation((roles: readonly RolDepartamental[]) =>
+      Promise.resolve(administradasPor(roles)),
+    ),
+};
 
 const armar = (existentes: Disponibilidad[] = []) => {
   const filas = [...existentes];
@@ -109,7 +147,13 @@ const armar = (existentes: Disponibilidad[] = []) => {
         ),
     } as unknown as DisponibilidadRepository,
     {
-      obtener: jest.fn().mockResolvedValue({ id: 1 } as Funcionario),
+      // La direccion dejo de ser opcional aqui el 2026-09-01: la puerta ya no tiene
+      // atajo para el administrador y decide siempre por el departamento de la ficha.
+      obtener: jest.fn().mockResolvedValue({
+        id: 1,
+        direccion: RolDepartamental.DMIP_OPERATIVOS,
+      } as Funcionario),
+      ...alcanceDeLosRoles,
     } as unknown as FuncionariosService,
     { registrar } as unknown as AuditoriaService,
   );
@@ -123,7 +167,7 @@ const armar = (existentes: Disponibilidad[] = []) => {
  * Antes del 2026-08-27 el servicio no los recibía porque solo lo llamaba el administrador.
  * Declararlo aquí hace explícito lo que entonces se daba por supuesto.
  */
-const COMO_ADMIN = [RolDepartamental.ADMINISTRADOR] as const;
+const COMO_ADMIN = [RolDepartamental.ADMINISTRADOR_DMIP] as const;
 
 const VACACIONES = {
   estado: EstadoDisponibilidad.VACACIONES,
@@ -411,6 +455,7 @@ const armarConDireccion = (opciones: {
         nombres: 'MARIA',
         direccion: opciones.direccion,
       } as Funcionario),
+      ...alcanceDeLosRoles,
     } as unknown as FuncionariosService,
     { registrar: jest.fn() } as unknown as AuditoriaService,
   );
@@ -471,7 +516,7 @@ describe('DisponibilidadService · de quién se anota la ausencia', () => {
 
   /**
    * `RolesGuard` estrecha `usuario.rol` al PRIMERO de la lista del decorador que la
-   * persona tenga, y `ADMINISTRADOR` va el primero. Si esta puerta mirara ese campo en
+   * persona tenga, y `ADMINISTRADOR_DMIP` va el primero. Si esta puerta mirara ese campo en
    * lugar del conjunto, quien tuviera los dos roles pasaría siempre por administrador.
    * Es el defecto que se corrigió el mismo día en el filtro de personal elegible.
    */
