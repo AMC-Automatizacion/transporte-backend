@@ -276,7 +276,7 @@ describe('Ventanas de carga · integración', () => {
 
       expect(trazas).toHaveLength(1);
       expect(trazas[0].usuario).toBe(6);
-      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR);
+      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR_DMIP);
       expect(trazas[0].campo).toMatch(/^vcar_/);
       expect(trazas[0].correlacion).not.toBeNull();
     });

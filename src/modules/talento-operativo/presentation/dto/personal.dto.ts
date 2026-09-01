@@ -10,7 +10,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  * DOS RESPUESTAS DISTINTAS PARA EL MISMO FUNCIONARIO, Y ES EL PUNTO DE ESTE ARCHIVO.
  *
- *   `FuncionarioResponseDto`   completo, con cédula y teléfono. Solo ADMINISTRADOR.
+ *   `FuncionarioResponseDto`   completo, con cédula y teléfono. Solo ADMINISTRADOR_DMIP.
  *   `PersonaElegibleResponseDto`  nombre, área y cargo. Es lo que ve quien arma el
  *                                 cuadro, y no necesita más para elegir.
  *
@@ -168,7 +168,7 @@ export class CrearDisponibilidadDto {
 
 // ─────────────────────────── Respuestas ───────────────────────────
 
-/** Ficha completa. **Solo la ve el ADMINISTRADOR.** */
+/** Ficha completa. **Solo la ve el ADMINISTRADOR_DMIP.** */
 export interface FuncionarioResponseDto {
   id: number;
   cedula: string;

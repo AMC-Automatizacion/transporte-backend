@@ -85,7 +85,7 @@ describe('RolesAuthService', () => {
     repositorio.buscarPorIdAuth.mockResolvedValue(fila());
 
     await expect(
-      servicio.crear(1, RolDepartamental.ADMINISTRADOR, {
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, {
         idAuth: 53,
         nombreAuth: 'Otro nombre',
         rol: RolDepartamental.DIRECTOR,
@@ -100,7 +100,7 @@ describe('RolesAuthService', () => {
     repositorio.buscarPorIdAuth.mockResolvedValue(null);
     repositorio.crear.mockResolvedValue(fila({ idAuth: 59 }));
 
-    await servicio.crear(7, RolDepartamental.ADMINISTRADOR, {
+    await servicio.crear(7, RolDepartamental.ADMINISTRADOR_DMIP, {
       idAuth: 59,
       nombreAuth: 'Transporte - Auditor',
       rol: RolDepartamental.DIRECTOR,
@@ -131,7 +131,7 @@ describe('RolesAuthService', () => {
 
     const { eraLaUnica } = await servicio.desactivar(
       1,
-      RolDepartamental.ADMINISTRADOR,
+      RolDepartamental.ADMINISTRADOR_DMIP,
       57,
     );
 
@@ -152,7 +152,7 @@ describe('RolesAuthService', () => {
 
     const { eraLaUnica } = await servicio.desactivar(
       1,
-      RolDepartamental.ADMINISTRADOR,
+      RolDepartamental.ADMINISTRADOR_DMIP,
       56,
     );
 
@@ -163,7 +163,7 @@ describe('RolesAuthService', () => {
     repositorio.buscarPorIdAuth.mockResolvedValue(null);
 
     await expect(
-      servicio.actualizar(1, RolDepartamental.ADMINISTRADOR, 99, {
+      servicio.actualizar(1, RolDepartamental.ADMINISTRADOR_DMIP, 99, {
         activo: false,
       }),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);

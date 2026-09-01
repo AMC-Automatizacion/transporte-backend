@@ -54,7 +54,7 @@ export type AccesoEnBase = 'ESCRITURA' | 'APORTA';
 const ROLES_TRANSVERSALES: RolDepartamental[] = [
   RolDepartamental.DAF,
   RolDepartamental.DIRECTOR,
-  RolDepartamental.ADMINISTRADOR,
+  RolDepartamental.ADMINISTRADOR_DMIP,
 ];
 
 /**

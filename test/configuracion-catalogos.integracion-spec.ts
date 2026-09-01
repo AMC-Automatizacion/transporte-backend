@@ -512,7 +512,7 @@ describe('Formularios y catálogos · integración', () => {
 
       expect(trazas.map((t) => t.accion)).toEqual(['CREAR', 'ELIMINAR']);
       expect(trazas[0].usuario).toBe(6);
-      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR);
+      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR_DMIP);
       expect(trazas[0].correlacion).not.toBeNull();
       // El campo de la traza es el nombre de la columna, uniforme en todo el módulo.
       expect(trazas[1].campo).toBe('tico_activo');

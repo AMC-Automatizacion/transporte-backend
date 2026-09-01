@@ -115,7 +115,7 @@ describe('leCorresponde', () => {
     for (const rol of [
       RolDepartamental.DAF,
       RolDepartamental.DIRECTOR,
-      RolDepartamental.ADMINISTRADOR,
+      RolDepartamental.ADMINISTRADOR_DMIP,
     ]) {
       expect(leCorresponde(FIJOS, rol)).toBe(true);
       expect(leCorresponde(REACCION_NOCTURNA, rol)).toBe(true);

@@ -1,0 +1,157 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Autorización
+ * Archivo: roles-administracion.spec.ts
+ * Responsabilidad: Fijar el reparto de la administración en tres roles.
+ * Desarrollador: Jose Sosa
+ * Fecha: 2026-09-01
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * UN ROL VACÍO NO SE LLENA SIN QUERER.
+ *
+ * Es fácil sumar un rol a un `@Roles` «ya que estamos». Esta prueba obliga a que ese día
+ * sea deliberado: hay que venir aquí y cambiar la lista, no solo tocar un controlador.
+ *
+ * YA HA SERVIDO DOS VECES, y en sentidos opuestos. Cuando `ADMINISTRADOR_DMIT` y
+ * `ADMINISTRADOR_DAF` recibieron el maestro de su dirección, cayó señalando el
+ * controlador y hubo que declararlo aquí. Y cuando `ADMINISTRADOR` se vació, entró en la
+ * lista para que nadie se lo devolviera.
+ *
+ * Hoy solo queda `ADMINISTRADOR`, y su caso es el que de verdad importa: los otros dos
+ * estaban vacíos por no tener trabajo todavía; a este **se le quitó**. Devolvérselo a un
+ * endpoint no rompería nada visible —nadie tiene ya ese rol— y dejaría una línea muerta
+ * que se convierte en agujero el día que alguien vuelva a asignarlo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * NO SUSTITUYE A LA AUTORIZACIÓN. Quien decide es `RolesGuard` contra el decorador de
+ * cada endpoint; esto es un inventario que se compara con el código.
+ */
+
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { RolDepartamental } from '@prisma/client';
+
+/** Los roles que hoy no abren ningún endpoint del módulo. */
+const SIN_ACCESOS: RolDepartamental[] = [
+  /*
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * `ADMINISTRADOR_DMIT` Y `ADMINISTRADOR_DAF` SALIERON Y VOLVIERON EL MISMO 2026-09-01.
+   *
+   * Nacieron vacíos. Por la mañana recibieron `administracion/personal` acotada a su
+   * dirección —el reparto existe porque Inspecciones, Instrucción y Vehículos manejan
+   * cada una su personal— y esta prueba cayó señalando ese controlador, obligando a
+   * declararlo aquí. Por la tarde el negocio, viendo la pantalla en marcha, decidió que
+   * P-07 la abre **solo** `ADMINISTRADOR_DMIP`, y volvieron a quedarse sin accesos.
+   *
+   * LAS DOS VECES LA PRUEBA HIZO SU TRABAJO: obligó a que el cambio fuera deliberado y a
+   * dejarlo escrito, en lugar de que un decorador se moviera en silencio. Su reparto
+   * sigue declarado en `t_rol_direccion`, así que devolverles trabajo es una ruta y una
+   * línea de esta lista.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  RolDepartamental.ADMINISTRADOR_DMIT,
+  RolDepartamental.ADMINISTRADOR_DAF,
+  /*
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * `ADMINISTRADOR` SE SUMÓ AQUÍ AL DESAPARECER EL ÚLTIMO `@Roles(ADMINISTRADOR)`.
+   *
+   * Los dos de arriba nunca tuvieron accesos. Este los tuvo TODOS hasta el 2026-09-01,
+   * y por eso su presencia en la lista protege algo distinto: no que no se le dé trabajo
+   * nuevo, sino que **no se le devuelva el viejo**.
+   *
+   * El riesgo es concreto. Sus cuentas ya pasaron a `ADMINISTRADOR_DMIP`, así que un
+   * `@Roles(..., ADMINISTRADOR)` que reapareciera —al resolver un conflicto de fusión con
+   * una rama anterior al reparto, o al copiar un controlador viejo como plantilla— no
+   * rompería nada visible: nadie tiene ya ese rol, el endpoint seguiría funcionando para
+   * el DMIP, y la línea muerta quedaría ahí hasta que alguien volviera a asignar el rol.
+   * Un fallo silencioso hoy, un agujero de autorización el día que deje de serlo.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  RolDepartamental.ADMINISTRADOR,
+];
+
+describe('el enumerado de roles', () => {
+  it('tiene los tres administradores departamentales', () => {
+    expect(RolDepartamental.ADMINISTRADOR_DMIP).toBe('ADMINISTRADOR_DMIP');
+    expect(RolDepartamental.ADMINISTRADOR_DMIT).toBe('ADMINISTRADOR_DMIT');
+    expect(RolDepartamental.ADMINISTRADOR_DAF).toBe('ADMINISTRADOR_DAF');
+  });
+
+  /**
+   * `ADMINISTRADOR` sigue existiendo a propósito. Si alguien lo retirara del esquema,
+   * Prisma generaría una migración destructiva sobre siete tablas.
+   */
+  it('conserva ADMINISTRADOR, vacío pero presente', () => {
+    expect(RolDepartamental.ADMINISTRADOR).toBe('ADMINISTRADOR');
+  });
+
+  it('son nueve en total, más el conservado', () => {
+    expect(Object.keys(RolDepartamental)).toHaveLength(10);
+  });
+});
+
+describe('los roles sin accesos', () => {
+  /**
+   * ES LA QUE DE VERDAD PROTEGE. Recorre el código de los controladores y comprueba que
+   * ninguno de los tres aparece en un decorador `@Roles`.
+   *
+   * Se lee el fuente en lugar de montar la aplicación porque lo que se quiere fijar es
+   * una **decisión declarada**, no un comportamiento en ejecución: el día que alguien
+   * escriba `@Roles(..., RolDepartamental.ADMINISTRADOR_DAF)` esta prueba cae, aunque el
+   * endpoint funcione perfectamente.
+   */
+  it('no aparecen en ningún decorador de los controladores', () => {
+    const controladores: string[] = [];
+
+    const recorrer = (carpeta: string): void => {
+      for (const entrada of readdirSync(carpeta)) {
+        const ruta = join(carpeta, entrada);
+        if (statSync(ruta).isDirectory()) {
+          recorrer(ruta);
+        } else if (entrada.endsWith('.controller.ts')) {
+          controladores.push(ruta);
+        }
+      }
+    };
+
+    recorrer(join(__dirname, '..', '..', 'modules'));
+
+    // Si esto fuera cero, la prueba pasaría sin comprobar nada.
+    expect(controladores.length).toBeGreaterThan(10);
+
+    const infractores: string[] = [];
+
+    for (const ruta of controladores) {
+      const fuente = readFileSync(ruta, 'utf8');
+
+      for (const rol of SIN_ACCESOS) {
+        // Se busca dentro de un `@Roles(...)`, no en cualquier sitio: un comentario que
+        // explique por qué ese rol no está no debe hacer caer la prueba.
+        const decoradores = fuente.match(/@Roles\([^)]*\)/g) ?? [];
+
+        /*
+         * ═══════════════════════════════════════════════════════════════════════════
+         * NO VALE `includes`, Y ESTA PRUEBA LO DEMOSTRÓ SOBRE SÍ MISMA.
+         *
+         * `ADMINISTRADOR` es prefijo de los otros tres, así que un `includes` daba por
+         * infractor a todo `@Roles(ADMINISTRADOR_DMIP)` —es decir, a los quince
+         * controladores que acababan de migrar correctamente—. Pasó desapercibido
+         * mientras la lista solo tenía los dos sufijados, que no son prefijo de nada.
+         *
+         * El `\b` final resuelve justo eso: el guion bajo es carácter de palabra, de
+         * modo que `ADMINISTRADOR\b` **no** casa dentro de `ADMINISTRADOR_DMIP`.
+         * ═══════════════════════════════════════════════════════════════════════════
+         */
+        const mencion = new RegExp(`RolDepartamental\\.${rol}\\b`);
+
+        if (decoradores.some((decorador) => mencion.test(decorador))) {
+          infractores.push(`${ruta}: ${rol}`);
+        }
+      }
+    }
+
+    expect(infractores).toEqual([]);
+  });
+});

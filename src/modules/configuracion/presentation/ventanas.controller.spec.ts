@@ -36,7 +36,7 @@ import { VentanasController } from './ventanas.controller';
 /** El orden es el del defecto: DMIP primero, DAF cuarta. */
 const LOS_SEIS = [
   RolDepartamental.DMIP_OPERATIVOS,
-  RolDepartamental.ADMINISTRADOR,
+  RolDepartamental.ADMINISTRADOR_DMIP,
   RolDepartamental.DIRECTOR,
   RolDepartamental.DAF,
   RolDepartamental.DMIT_INSTRUCTOR,

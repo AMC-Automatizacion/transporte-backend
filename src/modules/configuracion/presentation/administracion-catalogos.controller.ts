@@ -7,7 +7,7 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
- * PER · Exclusivo del ADMINISTRADOR. El catálogo es el marco dentro del cual los
+ * PER · Exclusivo del ADMINISTRADOR_DMIP. El catálogo es el marco dentro del cual los
  * departamentos registran: quien lo edita decide qué opciones existen para todos.
  *
  * SIN `VentanaCargaGuard`, por el mismo motivo que en M-06: la ventana gobierna la
@@ -65,7 +65,7 @@ interface BajaResponseDto {
 
 @Controller('administracion/catalogos')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
 export class AdministracionCatalogosController {
   constructor(private readonly catalogos: CatalogosService) {}
 

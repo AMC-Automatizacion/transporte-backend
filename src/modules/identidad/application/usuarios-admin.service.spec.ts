@@ -82,7 +82,7 @@ describe('UsuariosAdminService', () => {
     );
 
     await expect(
-      servicio.crear(1, RolDepartamental.ADMINISTRADOR, alta),
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, alta),
     ).rejects.toBeInstanceOf(ValidacionError);
 
     expect(repositorio.crear).not.toHaveBeenCalled();
@@ -92,7 +92,7 @@ describe('UsuariosAdminService', () => {
     repositorio.buscarPorCorreo.mockResolvedValue(cuenta({ id: 4 }));
 
     await expect(
-      servicio.crear(1, RolDepartamental.ADMINISTRADOR, alta),
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, alta),
     ).rejects.toBeInstanceOf(ValidacionError);
   });
 
@@ -100,7 +100,7 @@ describe('UsuariosAdminService', () => {
     repositorio.fichaPorCedula.mockResolvedValue(null);
 
     await expect(
-      servicio.crear(1, RolDepartamental.ADMINISTRADOR, {
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, {
         ...alta,
         funcionarioCedula: '0000000000',
       }),
@@ -121,7 +121,7 @@ describe('UsuariosAdminService', () => {
     });
 
     await expect(
-      servicio.crear(1, RolDepartamental.ADMINISTRADOR, {
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, {
         ...alta,
         funcionarioCedula: '1719446302',
       }),
@@ -130,7 +130,7 @@ describe('UsuariosAdminService', () => {
 
   /** Dirección y administración no salen a operativos: la ficha nula es correcta. */
   it('crea la cuenta sin ficha cuando no se indica cédula', async () => {
-    await servicio.crear(1, RolDepartamental.ADMINISTRADOR, {
+    await servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, {
       ...alta,
       roles: [RolDepartamental.DIRECTOR],
       funcionarioCedula: null,
@@ -150,7 +150,7 @@ describe('UsuariosAdminService', () => {
     });
     repositorio.cuentaConFicha.mockResolvedValue(null);
 
-    await servicio.crear(1, RolDepartamental.ADMINISTRADOR, {
+    await servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, {
       ...alta,
       funcionarioCedula: '1719446302',
     });
@@ -162,7 +162,7 @@ describe('UsuariosAdminService', () => {
   });
 
   it('audita el alta dentro de la transacción', async () => {
-    await servicio.crear(7, RolDepartamental.ADMINISTRADOR, alta);
+    await servicio.crear(7, RolDepartamental.ADMINISTRADOR_DMIP, alta);
 
     expect(auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -181,7 +181,7 @@ describe('UsuariosAdminService', () => {
     repositorio.actualizar.mockResolvedValue(cuenta({ id: 3 }));
 
     await expect(
-      servicio.actualizar(1, RolDepartamental.ADMINISTRADOR, 3, {
+      servicio.actualizar(1, RolDepartamental.ADMINISTRADOR_DMIP, 3, {
         identificadorAd: 'napellido',
       }),
     ).resolves.toBeDefined();

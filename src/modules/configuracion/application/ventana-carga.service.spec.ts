@@ -72,7 +72,7 @@ const SEMBRADAS = [
   }),
   ventana({
     id: 6,
-    rol: RolDepartamental.ADMINISTRADOR,
+    rol: RolDepartamental.ADMINISTRADOR_DMIP,
     horaCierre: null,
     activo: false,
     mensajeCierre: 'Sin restricción horaria.',
