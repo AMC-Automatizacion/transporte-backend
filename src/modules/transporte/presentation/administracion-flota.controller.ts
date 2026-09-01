@@ -57,9 +57,23 @@ interface BajaResponseDto<T> {
   mensaje: string;
 }
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA FLOTA PASA A `ADMINISTRADOR_DAF`, Y SOLO A ÉL. 2026-09-01.
+ *
+ * Es el primer trabajo real del reparto de la administración: los tres administradores se
+ * crearon esa mañana y dos quedaron vacíos. El negocio decidió que **Conductores y
+ * vehículos** y **Mantenimiento de vehículos** las vea únicamente el de Vehículos, que es
+ * quien conoce la flota.
+ *
+ * SALE `ADMINISTRADOR_DMIP`, y eso es lo que se pidió: «el único que podrá visualizar».
+ * Conviene saber la consecuencia — hasta hoy la flota la administraba el DMIP, así que
+ * **alguien tiene que tener el rol `ADMINISTRADOR_DAF` o estas rutas no las abre nadie**.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 @Controller('administracion')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DAF)
 export class AdministracionFlotaController {
   constructor(private readonly flota: FlotaService) {}
 
@@ -172,7 +186,25 @@ export class AdministracionFlotaController {
    * la reunión— y es la pregunta Q-01, sin responder. Lo carga el administrador cuando el
    * negocio confirme la lista; sembrarla habría convertido una suposición en dato maestro.
    */
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    LEERLO NO ES ADMINISTRARLO, Y ESTA LÍNEA REPARA UN 403 QUE YA EXISTÍA.
+
+    Este catálogo lo **usa la DAF operativa** en P-03: al declarar dónde queda cada
+    vehículo (RN-DAF-03) el desplegable sale de aquí. El controlador entero era de
+    `ADMINISTRADOR_DMIP`, así que la DAF recibía **403** al abrir la pantalla —comprobado
+    contra el servidor el 2026-09-01—, y como P-03 pide sus cuatro catálogos en un
+    `Promise.all`, el rechazo de uno vaciaba los cuatro: **conductores, vehículos, zonales
+    y destinos**. La pantalla de asignación quedaba en blanco sin decir por qué.
+
+    Es un defecto anterior a este cambio y se arregla aquí porque es aquí donde vive.
+
+    SOLO LA LECTURA. Crear y desactivar zonales siguen siendo del administrador de la
+    flota: la DAF elige de la lista, no la mantiene.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
   @Get('ubicaciones-flota')
+  @Roles(RolDepartamental.ADMINISTRADOR_DAF, RolDepartamental.DAF)
   async ubicaciones(
     @Query('incluirInactivas') incluirInactivas?: string,
   ): Promise<UbicacionResponseDto[]> {

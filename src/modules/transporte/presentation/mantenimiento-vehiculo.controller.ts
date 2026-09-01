@@ -57,9 +57,25 @@ import {
   type MantenimientoResponseDto,
 } from './dto/transporte.dto';
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL MANTENIMIENTO PASA A `ADMINISTRADOR_DAF`, Y SOLO A ÉL. 2026-09-01.
+ *
+ * Salen los dos que lo tenían. `ADMINISTRADOR_DMIP` porque la flota dejó de ser suya, y
+ * **`DAF` porque el negocio lo pidió explícitamente**: «el único que podrá visualizar».
+ *
+ * LA SEGUNDA SALIDA TIENE CONSECUENCIA Y CONVIENE NO ENTERRARLA: hasta hoy la analista de
+ * transporte podía parar un vehículo ella misma al recibir el aviso del taller. Desde
+ * ahora lo registra el administrador de la flota. La regla no cambia —RN-DAF-05 sigue
+ * excluyendo de la asignación al vehículo parado— y la DAF **sigue viéndolo**: el estado
+ * viaja en `GET /transporte/vehiculos`, que no es de este controlador.
+ *
+ * ES SOLO EL CAMINO DE ESCRITURA, no el dato.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 @Controller('transporte/vehiculos')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.DAF, RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DAF)
 export class MantenimientoVehiculoController {
   constructor(private readonly mantenimiento: MantenimientoVehiculoService) {}
 

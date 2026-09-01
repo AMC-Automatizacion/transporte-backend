@@ -49,10 +49,20 @@ const SIN_ACCESOS: RolDepartamental[] = [
    * dejarlo escrito, en lugar de que un decorador se moviera en silencio. Su reparto
    * sigue declarado en `t_rol_direccion`, así que devolverles trabajo es una ruta y una
    * línea de esta lista.
+   *
+   * ─────────────────────────────────────────────────────────────────────────────────
+   * Y `ADMINISTRADOR_DAF` SALIÓ DE LA LISTA ESA MISMA TARDE, esta vez para quedarse.
+   *
+   * El negocio le dio las dos pantallas de la flota —**Conductores y vehículos** y
+   * **Mantenimiento de vehículos**— como único rol que las ve. Es el primer trabajo real
+   * del reparto, y la prueba volvió a caer señalando los dos controladores: exactamente
+   * para lo que está.
+   *
+   * `ADMINISTRADOR_DMIT` sigue sin nada, y esa línea de abajo lo protege.
+   * ─────────────────────────────────────────────────────────────────────────────────
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   RolDepartamental.ADMINISTRADOR_DMIT,
-  RolDepartamental.ADMINISTRADOR_DAF,
   /*
    * ═══════════════════════════════════════════════════════════════════════════════
    * `ADMINISTRADOR` SE SUMÓ AQUÍ AL DESAPARECER EL ÚLTIMO `@Roles(ADMINISTRADOR)`.

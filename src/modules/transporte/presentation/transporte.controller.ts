@@ -95,9 +95,18 @@ export class TransporteController {
    * Lo consulta también el `DIRECTOR`, por el mismo criterio que los pendientes: revisa
    * lo que falta antes de cerrar la jornada, y saber que tres placas están en el taller
    * es parte de eso.
+   *
+   * Y `ADMINISTRADOR_DAF` DESDE EL 2026-09-01: es de aquí de donde la pantalla de
+   * mantenimiento saca la lista de vehículos sobre la que se elige cuál parar. Sin esta
+   * línea la pantalla se le abría vacía, sin decir por qué — lo dio la comprobación
+   * contra el servidor, no las pruebas: es un cruce entre dos controladores.
    */
   @Get('vehiculos')
-  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @Roles(
+    RolDepartamental.DAF,
+    RolDepartamental.DIRECTOR,
+    RolDepartamental.ADMINISTRADOR_DAF,
+  )
   async vehiculos(
     @Query('fecha') fecha: string,
   ): Promise<VehiculoDeLaFlotaDto[]> {
