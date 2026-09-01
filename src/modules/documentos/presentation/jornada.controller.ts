@@ -23,11 +23,25 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * ═══════════════════════════════════════════════════════════════════════════════
- * SOLO `DMIT_INSTRUCTOR`. Y la lista corta es la que se revisa de un vistazo.
+ * LOS TRES ROLES DEPARTAMENTALES DESDE EL 2026-09-01. FUE LA DECISIÓN QUE ESTO PEDÍA.
  *
- * El Director tiene la suya en `/matriz`, con el documento completo. Los otros dos roles
- * departamentales no lo pidieron: **abrirles esta ruta es un cambio de una línea, y
- * conviene que sea una decisión y no una inercia.**
+ * Aquí decía: «SOLO `DMIT_INSTRUCTOR`… los otros dos no lo pidieron: **abrirles esta ruta
+ * es un cambio de una línea, y conviene que sea una decisión y no una inercia**». El
+ * negocio la tomó: quien registra necesita una visión general del día para saber dónde
+ * encaja lo suyo.
+ *
+ * NO ES LA MISMA APERTURA QUE LA DEL DMIT. Aquella, del 2026-08-26, entregaba la jornada
+ * entera **con su personal**. Ésta va acompañada de un recorte que se aplica a los tres
+ * por igual: **en una sección que el rol solo lee, el personal no viaja**. Lo hace
+ * `sinPersonalAjeno`, en `jornada.service.ts`, contra `t_formulario_rol`.
+ *
+ * PER-02 pasa así de una excepción a tres, y el recorte es lo que lo hace defendible: se
+ * ve la rejilla del día —qué se carga, cuándo y dónde— y no quién va en lo ajeno. El
+ * aislamiento de la información es el requisito que originó este encargo, no una cautela
+ * genérica; ampliarlo sin recortar habría sido devolver el cuadro al WhatsApp con otro
+ * envoltorio.
+ *
+ * El Director sigue teniendo la suya en `/matriz`, con el documento completo.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * SIN `VentanaCargaGuard`. Es una consulta, y `VentanaCargaGuard` solo actúa sobre
@@ -49,7 +63,11 @@ import { aJornadaResponse, type JornadaResponseDto } from './dto/jornada.dto';
 
 @Controller('jornada')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.DMIT_INSTRUCTOR)
+@Roles(
+  RolDepartamental.DMIT_INSTRUCTOR,
+  RolDepartamental.DMIP_OPERATIVOS,
+  RolDepartamental.DMIP_INSPECCIONES,
+)
 export class JornadaController {
   constructor(private readonly jornada: JornadaService) {}
 

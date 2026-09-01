@@ -141,7 +141,7 @@ export class JornadaService {
         responsable: responsableDe(formulario),
         acceso,
         areasDelRol: areasQueLeTocanAlRol(formulario, acceso),
-        operativos: suyos,
+        operativos: sinPersonalAjeno(suyos, acceso),
         evidencia: await this.evidenciaDe(formulario, suyos.length > 0),
       });
     }
@@ -197,6 +197,42 @@ export class JornadaService {
 
     return componerEvidencia(responsableDe(formulario), ventana);
   }
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EN UNA SECCIÓN DE SOLO LECTURA NO VIAJA EL PERSONAL. 2026-09-01.
+ *
+ * La jornada se abrió ese día a los tres roles departamentales, y no solo al DMIT. Eso
+ * convierte a PER-02 —«la matriz no se renderiza para perfiles departamentales»— en una
+ * excepción de tres, y **el aislamiento de la información es el requisito que originó el
+ * encargo**: el cuadro circulaba por WhatsApp y los intervenidos se anticipaban.
+ *
+ * El recorte es lo que hace la apertura aceptable. Cada departamento ve la rejilla del
+ * día entera —qué formularios cargaron, con qué horario, en qué zonal y en qué punto— y
+ * **no ve quién va** en el operativo de los otros. Eso último es lo que más daño hace si
+ * se filtra, y es lo único que no se necesita para tener una visión general.
+ *
+ * LA REGLA ES `t_formulario_rol`, NO UNA LISTA DE ROLES. Sección donde participo —dueño o
+ * aportante—, veo su personal; sección que solo leo, no. Sale de `accesoDe`, ya calculada,
+ * y por eso se aplica igual a los tres sin que ningún rol aparezca escrito aquí.
+ *
+ * SE RECORTA EN EL SERVICIO Y NO EN EL DTO, siguiendo el criterio que `funcionarios
+ * .repository` dejó escrito: si el dato no sale de aquí, un descuido futuro en el mapeo no
+ * lo publica. Éste es el último punto donde el personal ajeno existe.
+ *
+ * LO QUE SIGUE VIAJANDO, y conviene saberlo: el **número** de operativos de cada
+ * formulario y los totales del día. Se ve el volumen ajeno, no las personas. Si el negocio
+ * decidiera que eso también sobra, es otro recorte y otra decisión.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function sinPersonalAjeno(
+  operativos: OperativoDeJornada[],
+  acceso: AccesoSeccion,
+): OperativoDeJornada[] {
+  if (acceso !== 'LECTURA') return operativos;
+
+  return operativos.map((operativo) => ({ ...operativo, personal: [] }));
 }
 
 /**

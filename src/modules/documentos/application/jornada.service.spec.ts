@@ -38,7 +38,7 @@ import type {
 } from '../infrastructure/jornada.repository';
 import { JornadaController } from '../presentation/jornada.controller';
 import { aJornadaResponse } from '../presentation/dto/jornada.dto';
-import { JornadaService } from './jornada.service';
+import { JornadaService, type SeccionJornada } from './jornada.service';
 
 const JORNADA = new Date(Date.UTC(2026, 7, 26));
 
@@ -480,5 +480,105 @@ describe('JornadaService · lo que la respuesta NO lleva', () => {
     ).filter((nombre) => nombre !== 'constructor');
 
     expect(metodos).toEqual(['consultar']);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EN UNA SECCIÓN DE SOLO LECTURA NO VIAJA EL PERSONAL. 2026-09-01.
+ *
+ * La jornada se abrió ese día a los tres roles departamentales. PER-02 pasó de una
+ * excepción a tres, y el recorte es lo que lo hace defendible: cada departamento ve la
+ * rejilla del día —qué se carga, cuándo y dónde— y **no ve quién va** en lo ajeno.
+ *
+ * Es la parte del cambio que protege el requisito que originó el encargo. Sin estas
+ * pruebas, un `map` mal escrito devolvería el cuadro entero a quien no debe verlo, y no
+ * fallaría nada: la pantalla se pintaría igual, solo que con nombres de más.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('JornadaService · el personal ajeno no viaja', () => {
+  const personalDe = (secciones: SeccionJornada[], numero: number): number =>
+    secciones
+      .filter((seccion) => seccion.formulario.numero === numero)
+      .flatMap((seccion) => seccion.operativos)
+      .flatMap((operativo) => operativo.personal).length;
+
+  it('la sección donde el rol escribe conserva su personal', async () => {
+    const { servicio } = armar({
+      operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
+    });
+
+    const jornada = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIP_OPERATIVOS,
+    );
+
+    expect(accesoPorNumero(jornada.secciones)[1]).toBe('ESCRITURA');
+    expect(personalDe(jornada.secciones, 1)).toBeGreaterThan(0);
+  });
+
+  /**
+   * ES LA QUE DISCRIMINA. La anterior pasaría con un recorte que no recortara nada, y
+   * también con uno que lo vaciara todo; esta exige que dependa del acceso.
+   */
+  it('y la sección que solo lee llega sin él', async () => {
+    const { servicio } = armar({
+      operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
+    });
+
+    const jornada = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+
+    expect(accesoPorNumero(jornada.secciones)[1]).toBe('LECTURA');
+    expect(personalDe(jornada.secciones, 1)).toBe(0);
+  });
+
+  /**
+   * ALCANZA TAMBIÉN AL DMIT, y es deliberado. El 27-AGO se le añadió el teléfono del
+   * personal ajeno «para que no viera una columna vacía en las secciones ajenas»; al
+   * abrir la jornada a los tres, esa columna vacía pasó a ser justamente lo que se
+   * quiere. La regla es una y no depende de qué rol pregunta.
+   */
+  it('el mismo operativo se entrega con personal a uno y sin él a otro', async () => {
+    const { servicio } = armar({
+      operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
+    });
+
+    const paraDueno = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIP_OPERATIVOS,
+    );
+    const paraAjeno = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIP_INSPECCIONES,
+    );
+
+    expect(personalDe(paraDueno.secciones, 1)).toBeGreaterThan(0);
+    expect(personalDe(paraAjeno.secciones, 1)).toBe(0);
+  });
+
+  /**
+   * LO QUE SÍ SIGUE VIAJANDO, y conviene que esté escrito para que nadie lo tome por un
+   * descuido: la fila ajena existe, con su horario y su punto. Se ve el volumen y la
+   * forma del día; no se ve quién va.
+   */
+  it('la fila ajena sigue estando: se recorta el personal, no el operativo', async () => {
+    const { servicio } = armar({
+      operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
+    });
+
+    const jornada = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+
+    const ajena = jornada.secciones.find(
+      (seccion) => seccion.formulario.numero === 1,
+    );
+
+    expect(ajena?.operativos).toHaveLength(1);
+    expect(ajena?.operativos[0].horaInicio).toBe('08:00');
   });
 });

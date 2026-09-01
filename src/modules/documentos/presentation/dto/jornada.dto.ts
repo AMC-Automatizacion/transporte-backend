@@ -68,6 +68,22 @@ export interface FilaJornadaDto {
    *
    * NO CUESTA NI UNA CONSULTA: `jornada.repository` ya carga `funcionario: true` entero.
    * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * Y DESDE EL 2026-09-01 ESTA LISTA LLEGA VACÍA EN LAS SECCIONES DE SOLO LECTURA.
+   *
+   * El razonamiento de arriba —«recortarlo aquí dejaría al DMIT mirando una columna vacía
+   * en las secciones ajenas»— se dio la vuelta al abrir la jornada a los tres roles
+   * departamentales: **esa columna vacía pasó a ser justamente lo que se quiere**.
+   *
+   * Alcanza también al DMIT, y es deliberado: la regla es una —participo, veo; solo leo,
+   * no— y hacerla depender de qué rol pregunta habría vuelto a meter un rol dentro de un
+   * `if`. El DMIT pierde con ello el teléfono ajeno que ganó el 27-AGO; conserva entero
+   * el de las secciones donde escribe o aporta, que es donde lo necesita.
+   *
+   * El vaciado NO ocurre aquí sino en `jornada.service.ts`: si el dato no sale del
+   * servicio, un descuido futuro en este mapeo no puede publicarlo.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
   personal: {
     funcionarioId: number;
