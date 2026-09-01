@@ -147,6 +147,20 @@ export interface SeccionJornadaDto {
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   acceso: AccesoSeccion;
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * SI ESTA PANTALLA OFRECE LA ACCIÓN DE PERSONAL. 2026-09-01.
+   *
+   * VIAJA APARTE DE `acceso` PORQUE NO SE DEDUCE DE ÉL. La pantalla lo daba por deducido
+   * —ofrecía la acción donde el acceso no era `LECTURA`— y por eso los dos departamentos
+   * a los que se abrió la jornada ese mismo día podían asignar desde aquí, cuando la
+   * decisión del negocio decía «solo en lectura».
+   *
+   * Sale de `t_formulario_rol`, igual que `acceso`, así que el cliente no comprueba
+   * ningún rol y conceder o retirar el camino es un `UPDATE`.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  puedeEditarPersonal: boolean;
   totalOperativos: number;
   filas: FilaJornadaDto[];
   /** RN-53 y RN-54. Presente solo si el formulario quedó vacío y su ventana venció. */
@@ -196,6 +210,7 @@ export function aJornadaResponse(
       colorNombre: seccion.formulario.colorNombre,
       responsable: seccion.responsable,
       acceso: seccion.acceso,
+      puedeEditarPersonal: seccion.puedeEditarPersonal,
       totalOperativos: seccion.operativos.length,
       filas: seccion.operativos.map((operativo) =>
         aFilaJornada(operativo, seccion),

@@ -298,6 +298,14 @@ model FormularioRol {
   /// Maximo de personas que puede asignar. Solo en `APORTA`; nulo en `ESCRITURA`, donde
   /// no hay tope. Lo respalda `ck_formulario_rol_cupo`.
   cupo         Int?              @map("frol_cupo") @db.SmallInt
+  /// Si este rol asigna personal a este formulario **desde la Jornada del Dia** (P-13).
+  ///
+  /// NO ES UN PERMISO, ES UN CAMINO. Quien lo tiene en `false` sigue asignando por P-01 y
+  /// P-02 si su `acceso` se lo permite; lo que no hace es actuar desde la rejilla del dia,
+  /// que para el es una consulta. Desde el 2026-09-01: P-13 se abrio a los tres
+  /// departamentos «solo en lectura», y sin esta columna la unica forma de cumplirlo era
+  /// escribir el nombre de un rol en el codigo.
+  editaDesdeJornada Boolean       @default(false) @map("frol_edita_desde_jornada")
 
   formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_rol_formulario")
 

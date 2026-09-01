@@ -72,6 +72,8 @@ interface FilaJornada {
 interface SeccionJornada {
   numero: number;
   acceso: string;
+  /** Si esta pantalla ofrece la acción de personal. Ver el bloque del final. */
+  puedeEditarPersonal: boolean;
   /** El contrato las llama FILAS, no operativos. */
   filas: FilaJornada[];
 }
@@ -360,6 +362,72 @@ describe('Jornada del día · integración', () => {
       expect(ajena?.acceso).toBe('LECTURA');
       expect(ajena?.filas).toHaveLength(1);
       expect(ajena?.filas[0].horario).toContain('08H00');
+    });
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LA OTRA MITAD DE LA DECISIÓN DEL 2026-09-01: «SOLO EN LECTURA».
+   *
+   * Al abrir esta rejilla a los tres departamentos, el negocio pidió dos cosas: sin el
+   * personal ajeno —lo que prueba el bloque de arriba— y **solo en lectura**. La segunda
+   * no se implementó ese día: la pantalla ofrecía la acción donde `acceso <> LECTURA`, y
+   * los dos roles nuevos tienen ESCRITURA en lo suyo.
+   *
+   * LO QUE ESTA SUITE APORTA, Y NO PUEDEN LAS UNITARIAS, es que el dato **llegue**. La
+   * lógica está fijada en `jornada.service.spec.ts`; aquí se comprueba el camino entero
+   * —columna de `t_formulario_rol`, servicio, DTO, respuesta HTTP—, que es donde se
+   * pierde un campo cuando alguien añade uno al servicio y olvida mapearlo.
+   *
+   * SE AFIRMA `toBe(false)` Y NO `toBeFalsy()`: un campo que no viajara llegaría como
+   * `undefined`, que es falso y pasaría la comprobación laxa dejando a la pantalla
+   * decidiendo con un valor que el servidor nunca envió.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  describe('quién puede asignar personal desde la jornada', () => {
+    it('ninguno de los tres, con la siembra de esta suite', async () => {
+      // Los formularios de la suite se crean sin conceder el camino, que es la postura
+      // por omisión de la columna: participar no lo concede.
+      for (const rol of [OPERATIVOS, INSPECCIONES, INSTRUCCION]) {
+        for (const seccion of await jornadaDe(rol)) {
+          expect(seccion.puedeEditarPersonal).toBe(false);
+        }
+      }
+    });
+
+    /**
+     * ES LA QUE DISCRIMINA. La anterior pasaría con un servidor que devolviera `false`
+     * siempre, e incluso con uno que no devolviera nada. Aquí se concede el camino en una
+     * sola fila y se exige que **esa** sección cambie y la otra no.
+     */
+    it('y con la columna puesta, solo la sección de esa fila', async () => {
+      await prisma.formularioRol.updateMany({
+        where: {
+          rol: RolDepartamental.DMIP_OPERATIVOS,
+          formulario: { codigo: `${PREFIJO}_OPE` },
+        },
+        data: { editaDesdeJornada: true },
+      });
+
+      try {
+        const secciones = await jornadaDe(OPERATIVOS);
+
+        expect(
+          secciones.find((seccion) => seccion.numero === 1)
+            ?.puedeEditarPersonal,
+        ).toBe(true);
+        expect(
+          secciones.find((seccion) => seccion.numero === 2)
+            ?.puedeEditarPersonal,
+        ).toBe(false);
+      } finally {
+        // Se devuelve el dato a como estaba: las suites comparten base y una fila
+        // alterada haría fallar a la anterior según el orden de ejecución.
+        await prisma.formularioRol.updateMany({
+          where: { formulario: { codigo: { startsWith: PREFIJO } } },
+          data: { editaDesdeJornada: false },
+        });
+      }
     });
   });
 });

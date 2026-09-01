@@ -60,7 +60,15 @@ const CUADRO = {
 const formulario = (
   numero: number,
   nombre: string,
-  roles: { rol: RolDepartamental; acceso: 'ESCRITURA' | 'APORTA' }[],
+  roles: {
+    rol: RolDepartamental;
+    acceso: 'ESCRITURA' | 'APORTA';
+    /**
+     * Si ese rol asigna personal DESDE P-13. Por omisión **no**, que es la postura de la
+     * columna en la base: participar en un formulario no concede este camino.
+     */
+    editaDesdeJornada?: boolean;
+  }[],
   areas: { area: AreaPersonal; esCompartida: boolean }[] = [],
 ): FormularioDeJornada =>
   ({
@@ -79,6 +87,7 @@ const formulario = (
       rol: fila.rol,
       acceso: fila.acceso,
       cupo: fila.acceso === 'APORTA' ? 1 : null,
+      editaDesdeJornada: fila.editaDesdeJornada ?? false,
     })),
     areas,
   }) as unknown as FormularioDeJornada;
@@ -117,15 +126,29 @@ const operativo = (
     tipoControl: null,
   }) as unknown as OperativoDeJornada;
 
-/** Los cuatro formularios en los que el DMIT participa hoy, y uno en el que no. */
+/**
+ * Los cuatro formularios en los que el DMIT participa hoy, y uno en el que no.
+ *
+ * `editaDesdeJornada` reproduce la siembra del 2026-09-01: la lleva el departamento que
+ * aporta en algún formulario, y en **todas** sus filas, no solo en las de aporte. Es lo
+ * que hace que P-13 siga siendo su pantalla del día y no lo sea del resto.
+ */
 const ECU = formulario(4, 'PATRULLA ECU DIURNA', [
   { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' },
-  { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'ESCRITURA' },
+  {
+    rol: RolDepartamental.DMIT_INSTRUCTOR,
+    acceso: 'ESCRITURA',
+    editaDesdeJornada: true,
+  },
 ]);
 
 const REACN = formulario(6, 'PATRULLA REACCIÓN NOCTURNA', [
   { rol: RolDepartamental.DMIP_INSPECCIONES, acceso: 'ESCRITURA' },
-  { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA' },
+  {
+    rol: RolDepartamental.DMIT_INSTRUCTOR,
+    acceso: 'APORTA',
+    editaDesdeJornada: true,
+  },
 ]);
 
 const FIJOS = formulario(1, 'OPERATIVOS DE CONTROL FIJOS', [
@@ -580,5 +603,77 @@ describe('JornadaService · el personal ajeno no viaja', () => {
 
     expect(ajena?.operativos).toHaveLength(1);
     expect(ajena?.operativos[0].horaInicio).toBe('08:00');
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * QUIÉN PUEDE ASIGNAR PERSONAL DESDE ESTA PANTALLA. 2026-09-01.
+ *
+ * EL DEFECTO QUE CIERRAN. P-13 se abrió esa mañana a los tres departamentos con la
+ * decisión «solo en lectura y sin el personal ajeno». Se implementó el recorte del
+ * personal y no la lectura: la pantalla ofrecía la acción donde `acceso <> LECTURA`, así
+ * que los dos roles nuevos podían asignar desde aquí sobre sus propios formularios.
+ *
+ * LO QUE FIJAN ES QUE LAS DOS PREGUNTAS SON DISTINTAS. Un rol con ESCRITURA que no tenga
+ * la columna mira y no toca; uno con APORTA que la tenga, toca. Si algún día alguien
+ * volviera a derivar esto de `acceso`, la primera prueba de aquí caería.
+ *
+ * Y NINGUNA NOMBRA UN ROL PARA DECIDIR: describen filas de `t_formulario_rol`. El rol
+ * aparece solo como sujeto de la consulta, que es lo que la petición lleva de verdad.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('JornadaService · quién asigna personal desde la jornada', () => {
+  const puedePorNumero = (secciones: SeccionJornada[]) =>
+    Object.fromEntries(
+      secciones.map((seccion) => [
+        seccion.formulario.numero,
+        seccion.puedeEditarPersonal,
+      ]),
+    );
+
+  it('con ESCRITURA pero sin la columna, la sección llega sin la acción', async () => {
+    const { servicio } = armar();
+
+    const jornada = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIP_OPERATIVOS,
+    );
+
+    // Registra el 1 y el 4, y en los dos tiene sus propias pantallas para hacerlo.
+    expect(accesoPorNumero(jornada.secciones)[1]).toBe('ESCRITURA');
+    expect(puedePorNumero(jornada.secciones)[1]).toBe(false);
+    expect(puedePorNumero(jornada.secciones)[4]).toBe(false);
+  });
+
+  it('con la columna, llega con la acción tanto donde escribe como donde aporta', async () => {
+    const { servicio } = armar();
+
+    const jornada = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+
+    expect(accesoPorNumero(jornada.secciones)[4]).toBe('ESCRITURA');
+    expect(puedePorNumero(jornada.secciones)[4]).toBe(true);
+
+    expect(accesoPorNumero(jornada.secciones)[6]).toBe('APORTA');
+    expect(puedePorNumero(jornada.secciones)[6]).toBe(true);
+  });
+
+  /**
+   * Sin fila no hay acción, por el mismo motivo por el que no hay acceso: la tabla es la
+   * única fuente. Sería el fallo de una implementación que devolviera `true` por omisión.
+   */
+  it('donde el rol no participa, no hay acción que ofrecer', async () => {
+    const { servicio } = armar();
+
+    const jornada = await servicio.componer(
+      JORNADA,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+
+    expect(accesoPorNumero(jornada.secciones)[1]).toBe('LECTURA');
+    expect(puedePorNumero(jornada.secciones)[1]).toBe(false);
   });
 });
