@@ -38,6 +38,7 @@ const PERSONA: FilaDirectorio = {
   roles: ['(Cuadro de Colores) Administrador'],
   inspector: null,
   ficha: null,
+  cuenta: null,
 };
 
 const conSesion = (tokenAuth: string | undefined): UsuarioAutenticado =>

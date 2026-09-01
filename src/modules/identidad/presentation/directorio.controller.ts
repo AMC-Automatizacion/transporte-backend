@@ -19,7 +19,7 @@
  * Una ruta que no puede colisionar cuesta lo mismo y no depende de un orden.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
- * SOLO EL `ADMINISTRADOR`, y conviene decir por qué se declara aquí aunque Auth no lo
+ * SOLO EL `ADMINISTRADOR_DMIP`, y conviene decir por qué se declara aquí aunque Auth no lo
  * exija: `GET /users` de Auth **no comprueba rol**, cualquier sesión de cualquier
  * subsistema puede listar al personal de la institución. Eso está reportado a ese equipo;
  * mientras tanto, **este** módulo no amplía el agujero. El directorio trae correo y cédula
@@ -44,7 +44,7 @@ import {
 
 @Controller('administracion/directorio')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
 export class DirectorioController {
   constructor(private readonly directorio: DirectorioAuthService) {}
 
