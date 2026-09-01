@@ -72,6 +72,18 @@ export class CrearFuncionarioDto {
   @IsOptional()
   telefono?: string | null;
 
+  /*
+    EL FORMATO LO COMPRUEBA EL SERVICIO, no este decorador. `esCorreoValido` vive en
+    `reglas-personal.ts` junto a la cédula y el teléfono, que es donde el proyecto guarda
+    las reglas del maestro; repartirlas entre el DTO y el dominio dejaría dos sitios que
+    corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
+    que es lo que la columna admite.
+  */
+  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
+  @IsString({ message: 'El correo debe ser texto.' })
+  @IsOptional()
+  correo?: string | null;
+
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
   @IsOptional()
@@ -131,6 +143,18 @@ export class ActualizarFuncionarioDto {
   @IsOptional()
   telefono?: string | null;
 
+  /*
+    EL FORMATO LO COMPRUEBA EL SERVICIO, no este decorador. `esCorreoValido` vive en
+    `reglas-personal.ts` junto a la cédula y el teléfono, que es donde el proyecto guarda
+    las reglas del maestro; repartirlas entre el DTO y el dominio dejaría dos sitios que
+    corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
+    que es lo que la columna admite.
+  */
+  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
+  @IsString({ message: 'El correo debe ser texto.' })
+  @IsOptional()
+  correo?: string | null;
+
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
   @IsOptional()
@@ -182,6 +206,14 @@ export interface FuncionarioResponseDto {
   apellidos: string;
   nombres: string;
   telefono: string | null;
+  /**
+   * Correo institucional. Añadido el 2026-09-01.
+   *
+   * VIAJA EN ESTE DTO Y NO EN `PersonaElegibleResponseDto`, por el mismo criterio que el
+   * teléfono: quien arma el cuadro elige personas, no las contacta. Un campo que no
+   * existe en aquel contrato no se filtra por descuido en una pantalla nueva.
+   */
+  correo: string | null;
   cargo: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
@@ -225,6 +257,7 @@ export function aFuncionarioResponse(
     apellidos: funcionario.apellidos,
     nombres: funcionario.nombres,
     telefono: funcionario.telefono,
+    correo: funcionario.correo,
     cargo: funcionario.cargo,
     area: funcionario.area,
     tipoContrato: funcionario.tipoContrato,

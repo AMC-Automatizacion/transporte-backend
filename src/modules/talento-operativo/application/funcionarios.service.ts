@@ -47,13 +47,19 @@ import {
   FuncionariosRepository,
 } from '../infrastructure/funcionarios.repository';
 import { RolDireccionRepository } from '../infrastructure/rol-direccion.repository';
-import { esCedulaValida, esTelefonoValido } from './reglas-personal';
+import {
+  esCedulaValida,
+  esCorreoValido,
+  esTelefonoValido,
+} from './reglas-personal';
 
 export interface DatosFuncionario {
   cedula: string;
   apellidos: string;
   nombres: string;
   telefono?: string | null;
+  /** Correo institucional. Opcional, como el teléfono. Añadido el 2026-09-01. */
+  correo?: string | null;
   cargo?: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
@@ -100,7 +106,7 @@ export interface ResultadoBajaFuncionario {
  * política de acceso y sin fecha de caducidad. El registro sigue siendo suficiente
  * para pedir cuentas, que es su finalidad.
  */
-const CAMPOS_PERSONALES = ['func_cedula', 'func_telefono'];
+const CAMPOS_PERSONALES = ['func_cedula', 'func_telefono', 'func_correo'];
 const VALOR_OCULTO = '[dato personal]';
 
 @Injectable()
@@ -213,7 +219,7 @@ export class FuncionariosService {
     roles: readonly RolDepartamental[],
   ): Promise<Funcionario> {
     const limpio = this.normalizar(datos);
-    this.exigirIdentidadValida(limpio.cedula, limpio.telefono);
+    this.exigirIdentidadValida(limpio.cedula, limpio.telefono, limpio.correo);
 
     /*
       LA DIRECCIÓN SALE DEL ÁREA, no de la petición. Ver `direccionDelArea`. El cliente
@@ -308,7 +314,11 @@ export class FuncionariosService {
       });
     }
 
-    this.exigirIdentidadValida(propuesto.cedula, propuesto.telefono);
+    this.exigirIdentidadValida(
+      propuesto.cedula,
+      propuesto.telefono,
+      propuesto.correo,
+    );
 
     if (propuesto.cedula !== actual.cedula) {
       const otro = await this.repositorio.buscarPorCedula(propuesto.cedula);
@@ -426,6 +436,14 @@ export class FuncionariosService {
   private normalizar(datos: DatosFuncionario): DatosFuncionario {
     const telefono = datos.telefono?.trim();
     const cargo = datos.cargo?.trim();
+    /*
+      EL CORREO BAJA A MINÚSCULAS, y los nombres suben a mayúsculas: no es incoherencia.
+      Los nombres se escriben así en el cuadro —es su formato— mientras que en un correo
+      la caja no significa nada: la parte del dominio es insensible por norma y ningún
+      servidor institucional distingue la del buzón. Guardarlo tal como se teclee dejaría
+      dos escrituras del mismo buzón que no se parecen, y al buscarlo fallaría una.
+    */
+    const correo = datos.correo?.trim().toLowerCase();
 
     return {
       ...datos,
@@ -433,6 +451,7 @@ export class FuncionariosService {
       apellidos: datos.apellidos.trim().toUpperCase(),
       nombres: datos.nombres.trim().toUpperCase(),
       telefono: telefono && telefono.length > 0 ? telefono : null,
+      correo: correo && correo.length > 0 ? correo : null,
       cargo: cargo && cargo.length > 0 ? cargo : null,
     };
   }
@@ -449,6 +468,10 @@ export class FuncionariosService {
       nombres: cambios.nombres ?? actual.nombres,
       telefono:
         cambios.telefono === undefined ? actual.telefono : cambios.telefono,
+      // `=== undefined` y no `??`, igual que el teléfono y el cargo: `null` es un valor
+      // que quien edita puede querer —borrar el correo— y `??` lo confundiría con «no lo
+      // mandó», dejando el anterior escrito para siempre.
+      correo: cambios.correo === undefined ? actual.correo : cambios.correo,
       cargo: cambios.cargo === undefined ? actual.cargo : cambios.cargo,
       area,
       tipoContrato: cambios.tipoContrato ?? actual.tipoContrato,
@@ -507,6 +530,7 @@ export class FuncionariosService {
   private exigirIdentidadValida(
     cedula: string,
     telefono: string | null | undefined,
+    correo?: string | null,
   ): void {
     if (!esCedulaValida(cedula)) {
       throw new ValidacionError(
@@ -518,6 +542,19 @@ export class FuncionariosService {
     if (telefono && !esTelefonoValido(telefono)) {
       throw new ValidacionError(
         'El teléfono debe contener entre siete y trece dígitos.',
+        {},
+      );
+    }
+
+    /*
+      EL MENSAJE NO REPITE EL CORREO. Los otros dos sí llevan la cédula en el texto porque
+      identifica a la persona; aquí el valor es el dato que está mal y quien lo escribió lo
+      tiene delante en el campo. Devolverlo dejaría un dato personal en la respuesta y en
+      cualquier registro que la copie, sin decir nada que el formulario no diga ya.
+    */
+    if (correo && !esCorreoValido(correo)) {
+      throw new ValidacionError(
+        'El correo no tiene un formato válido. Debe ser del estilo nombre@dominio.gob.ec.',
         {},
       );
     }

@@ -446,6 +446,12 @@ model Funcionario {
   nombres       String           @map("func_nombres") @db.VarChar(90)
   /// RN-34: unico origen del telefono. No se digita en el formulario de operativo.
   telefono      String?          @map("func_telefono") @db.VarChar(20)
+  /// Correo institucional. Opcional, igual que el telefono: el maestro se administra el
+  /// dia que la persona entra, no el dia que Sistemas le crea la cuenta.
+  ///
+  /// SIN INDICE UNICO A PROPOSITO. La identidad de la ficha es la cedula; un unico aqui
+  /// anadiria un modo de fallo -un buzon compartido por una unidad- sin anadir garantia.
+  correo        String?          @map("func_correo") @db.VarChar(160)
   cargo         String?          @map("func_cargo") @db.VarChar(90)
   /// Determina en que formularios puede participar.
   area          AreaPersonal     @map("func_area")

@@ -14,6 +14,7 @@ import {
   aFechaUtc,
   cubre,
   esCedulaValida,
+  esCorreoValido,
   esTelefonoValido,
   excluyeDelOperativo,
   seSolapan,
@@ -65,6 +66,36 @@ describe('esTelefonoValido', () => {
     expect(esTelefonoValido('123456')).toBe(false);
     expect(esTelefonoValido('98514423198514423')).toBe(false);
     expect(esTelefonoValido('llamar a la oficina')).toBe(false);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL CORREO DE LA FICHA. Añadido el 2026-09-01.
+ *
+ * LO QUE FIJA NO ES QUE VALIDE, SINO **CUÁNTO**. Es fácil «mejorar» esta comprobación
+ * hacia una expresión de RFC 5322 y romper direcciones legítimas, y es igual de fácil
+ * atarla al dominio institucional. Las dos pruebas de abajo dicen que ninguna de esas dos
+ * cosas debe pasar: la AMC trabaja con personal de otras instituciones —los operativos
+ * conjuntos son la mitad del cuadro— y quien decide si un buzón existe es el servidor de
+ * correo, no este archivo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('esCorreoValido', () => {
+  it('admite el correo institucional y también el de fuera', () => {
+    expect(esCorreoValido('jessica.yunda@quito.gob.ec')).toBe(true);
+    expect(esCorreoValido('j.perez@policia.gob.ec')).toBe(true);
+    // Con guion, con más de un punto y con dígitos: nada de eso es raro.
+    expect(esCorreoValido('maria-jose.campana2@amc.quito.gob.ec')).toBe(true);
+  });
+
+  it('rechaza lo que no puede ser un correo', () => {
+    expect(esCorreoValido('jessica.yunda')).toBe(false);
+    expect(esCorreoValido('@quito.gob.ec')).toBe(false);
+    expect(esCorreoValido('jessica@quito')).toBe(false);
+    expect(esCorreoValido('jessica yunda@quito.gob.ec')).toBe(false);
+    // El dedazo que esta comprobación existe para atrapar: el teléfono en su campo.
+    expect(esCorreoValido('0985144231')).toBe(false);
   });
 });
 
