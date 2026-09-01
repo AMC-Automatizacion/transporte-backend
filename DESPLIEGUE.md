@@ -73,7 +73,7 @@ rol elegido no tiene camino desde Auth, y señala las cuentas que no pueden entr
 usuario de Auth.
 
 Se conserva el SQL de abajo para el **primer administrador**, que es el problema del huevo y la
-gallina: sin una cuenta con rol `ADMINISTRADOR` nadie puede abrir esa pantalla.
+gallina: sin una cuenta con rol `ADMINISTRADOR_DMIP` nadie puede abrir esa pantalla.
 
 > **CORREGIDO EL 2026-08-28, Y ESTABA MAL DESDE EL 19-AGO.** El SQL de aquí insertaba en una
 > columna `usua_rol` que **ya no existe**: los roles se movieron a `t_usuario_rol` cuando una
@@ -91,7 +91,7 @@ VALUES ('nombre.apellido@quito.gob.ec', 'Apellidos Nombres', 'nusuario',
         (SELECT func_id FROM t_funcionario WHERE func_cedula = '0000000000'), true);
 
 INSERT INTO t_usuario_rol (usua_id, usro_rol)
-SELECT usua_id, 'ADMINISTRADOR'::e_rol_departamental
+SELECT usua_id, 'ADMINISTRADOR_DMIP'::e_rol_departamental
   FROM t_usuario WHERE usua_identificador_ad = 'nusuario';
 
 COMMIT;
@@ -114,7 +114,7 @@ Tres cosas que hay que acertar:
 | 55 · Transporte - DMIT Instructor | `DMIT_INSTRUCTOR` |
 | 56 · Transporte - DAF | `DAF` |
 | 57 · Transporte - Director | `DIRECTOR` |
-| 58 · Transporte - Administrador | `ADMINISTRADOR` |
+| 58 · Transporte - Administrador | `ADMINISTRADOR_DMIP` |
 | *(no existe todavía)* | `FUNCIONARIO` |
 
 > **Sigue sin haber pantalla de administración de usuarios.** Es el coste conocido de esta decisión,
@@ -246,6 +246,24 @@ Para ver el estado sin aplicar nada:
 docker compose run --rm transporte-app npx prisma migrate status
 ```
 
+> **Tres migraciones nuevas el 2026-08-31, de la implementación DAF.** Se aplican con el
+> mismo `migrate deploy` y **no exigen ningún paso extra**, pero conviene saber qué tocan
+> antes de ejecutarlas en producción:
+>
+> | Migración | Qué hace | Riesgo |
+> |---|---|---|
+> | `…090000_el_mantenimiento_del_vehiculo_lleva_taller_y_hora` | Dos columnas nulables en `t_disponibilidad` y dos `CHECK` | Ninguno: nada existente deja de valer |
+> | `…120000_el_vehiculo_tiene_destino_al_terminar_la_jornada` | Crea `t_ubicacion_flota` y `t_destino_vehiculo` | Ninguno: tablas nuevas y vacías |
+> | `…130000_el_conductor_tiene_sector_parqueadero_y_contrato` | Enumerado `e_sector_ciudad` y tres columnas en `t_conductor` | Ninguno: las tres nacen nulables o con defecto |
+>
+> **`t_ubicacion_flota` nace VACÍA a propósito**, y hasta que el Administrador la cargue la
+> DAF no podrá declarar dónde queda cada vehículo. La pantalla lo explica en palabras en
+> lugar de mostrar un desplegable vacío. El motivo es que la evidencia se contradice —cinco
+> zonales en la hoja de agosto, cuatro en la reunión— y es la pregunta **Q-01**.
+>
+> Después de aplicarlas, `npm run prisma:verificar` debe decir
+> **32 tablas, 13 enumerados, 28 restricciones y 11 índices parciales**.
+
 ---
 
 ## 4. Sembrar catálogos · solo la primera vez
@@ -280,13 +298,85 @@ Se prepara una vez:
 ```bash
 docker exec transportedb psql -U postgres -c "CREATE DATABASE transportedb_pruebas;"
 
+PRUEBAS="postgresql://postgres:CLAVE@localhost:5434/transportedb_pruebas?schema=public"
+
 # Migraciones y catálogos base sobre ella. La semilla detecta el nombre y NO siembra
 # los nueve formularios, a propósito.
-DATABASE_URL="postgresql://postgres:CLAVE@localhost:5434/transportedb_pruebas?schema=public" npx prisma migrate deploy
+DATABASE_URL="$PRUEBAS" DIRECT_DATABASE_URL="$PRUEBAS" npx prisma migrate deploy
 # Tampoco aquí. La migración detecta que es la base de pruebas y omite a propósito los
 # nueve formularios: `ck_formulario_numero` solo admite del 1 al 9 y las suites necesitan
 # esos casilleros libres.
 ```
+
+> ### ⚠ HAY QUE EXPORTAR LAS DOS VARIABLES, Y OMITIR LA SEGUNDA NO DA ERROR
+>
+> **Descubierto el 2026-08-31.** `migrate deploy` no abre la conexión por `DATABASE_URL`
+> sino por **`directUrl`**, que el esquema lee de `DIRECT_DATABASE_URL`. Exportando solo la
+> primera —como decía este apartado hasta hoy—, `DIRECT_DATABASE_URL` se resuelve desde
+> `.env` y el comando **migra la base de desarrollo**.
+>
+> Y lo hace en silencio. No falla, no avisa: responde `No pending migrations to apply.`,
+> porque desarrollo ya las tenía todas. Lo único que lo delata es una línea que se lee como
+> cabecera decorativa:
+>
+> ```
+> Datasource "db": PostgreSQL database "transportedb", schema "public" at "localhost:5434"
+> ```
+>
+> Conviene leerla siempre antes que el resultado: **es la que dice qué base se tocó de
+> verdad.** El bloque de `migrate resolve` de más abajo sí exportaba las dos desde el
+> principio; era este el que se contradecía con él.
+
+> ### ⚠ Cuatro migraciones NO se pueden aplicar a esta base, y hay que resolverlas a mano
+>
+> **Descubierto el 2026-08-31.** Las cuatro migraciones del 27-AGO terminan con un bloque
+> `DO $$` que verifica un resultado sobre **los nueve formularios institucionales**… que en
+> `transportedb_pruebas` no existen, precisamente porque la migración de agosto los omite a
+> propósito. El resultado es que `migrate deploy` falla con mensajes como
+> `El formulario DMIT quedó con 0 áreas y debía quedar con 4`.
+>
+> **Consecuencia real: las pruebas de integración llevaban sin poder ejecutarse desde el
+> 25-AGO**, y el fallo aparecía en el `beforeAll`, donde no se leía como lo que era.
+>
+> Sobre esta base las cuatro son **no operaciones legítimas** —no hay formularios a los que
+> aplicar nada—, así que se marcan como aplicadas:
+>
+> ```bash
+> PRUEBAS="postgresql://postgres:CLAVE@localhost:5434/transportedb_pruebas?schema=public"
+>
+> for M in 20260827090000_el_formulario_dmit_admite_las_cuatro_areas \
+>          20260827100000_retira_el_area_ccf \
+>          20260827140000_el_personal_ofrecido_se_filtra_por_rol \
+>          20260827160000_la_ecu_vuelve_a_ser_formulario_de_aporte; do
+>   DATABASE_URL="$PRUEBAS" DIRECT_DATABASE_URL="$PRUEBAS" npx prisma migrate resolve --applied "$M"
+> done
+> ```
+>
+> **Y una de ellas SÍ trae DDL, que hay que aplicar aparte.** `20260827140000` agrega una
+> columna antes de verificar; al fallar, la transacción la revierte, y marcarla como
+> aplicada no la crea. Sin esto, toda la suite falla con
+> `The column form_filtra_personal_por_rol does not exist`:
+>
+> ```bash
+> docker exec transportedb psql -U postgres -d transportedb_pruebas -c \
+>   "ALTER TABLE public.t_formulario ADD COLUMN IF NOT EXISTS form_filtra_personal_por_rol BOOLEAN NOT NULL DEFAULT true;"
+> ```
+>
+> Después, `migrate deploy` aplica el resto con normalidad.
+>
+> **Lo que hay que corregir para que esto no se repita:** toda migración cuyo bloque de
+> verificación dependa de datos sembrados debe llevar la guarda que ya usa la migración
+> `20260819210000`:
+>
+> ```sql
+> IF current_database() = 'transportedb_pruebas' THEN
+>   RAISE NOTICE 'Base de pruebas: se omite la comprobacion.';
+>   RETURN;
+> END IF;
+> ```
+>
+> Las tres migraciones del 31-AGO **sí la cumplen por construcción**: verifican objetos de
+> esquema —columnas y restricciones—, no filas sembradas, así que corren en cualquier base.
 
 Tras cada migración nueva hay que repetir el `migrate deploy` sobre esa base.
 

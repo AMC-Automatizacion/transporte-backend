@@ -58,7 +58,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 29 tablas, 11 enums, 24 CHECK, 8 índices parciales
+npm run prisma:verificar        # 32 tablas, 13 enums, 28 CHECK, 11 índices parciales
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
@@ -141,8 +141,24 @@ Seis departamentales, que escriben en el cuadro, y uno que no.
 | `DMIT_INSTRUCTOR` | Formularios 7, 9 y cupo de una persona en el 6 |
 | `DAF` | **Solo `conductorId` y `vehiculoId`**, en los nueve formularios |
 | `DIRECTOR` | Solo lectura. Único que ve la matriz, exporta el PDF y emite órdenes |
-| `ADMINISTRADOR` | Catálogos, personal y parámetros |
+| `ADMINISTRADOR_DMIP` | Catálogos, personal, ventanas, parámetros, cuentas y flota |
+| `ADMINISTRADOR_DMIT` | **Ninguna todavía** |
+| `ADMINISTRADOR_DAF` | **Ninguna todavía** |
+| `ADMINISTRADOR` | **Ninguna. Retirado el 2026-09-01**, y conservado vacío |
 | `FUNCIONARIO` | **Ninguna.** Solo `GET /ordenes-servicio/mias`, que no lleva `@Roles` porque ahí el filtro es la identidad, no el rol |
+
+> **La administración se repartió en tres el 2026-09-01.** `ADMINISTRADOR_DMIP` heredó todo lo
+> que abría el antiguo `ADMINISTRADOR`; los otros dos se crearon sin accesos, para no repetir la
+> migración del enumerado el día que se les dé trabajo.
+>
+> **`ADMINISTRADOR` no se puede escribir en un `@Roles` nuevo.** Sigue en el enumerado porque
+> PostgreSQL no admite retirar un valor sin recrear el tipo y las doce columnas que lo usan, pero
+> ya no lo tiene nadie: devolvérselo a un endpoint no rompería nada visible —el endpoint seguiría
+> funcionando para el DMIP— y dejaría una línea muerta que se convierte en agujero el día que
+> alguien vuelva a asignar el rol. Lo impiden dos pruebas, una por repositorio:
+> `src/common/auth/roles-administracion.spec.ts` y `src/config/rolesDeAdministracion.spec.ts`.
+>
+> **PER-09 no cambió**: los tres roles departamentales siguen viendo a su gente en P-07.
 
 `FUNCIONARIO` se agregó el 2026-08-17 y **exigió migración**, porque `RolDepartamental` es un
 enumerado de PostgreSQL. Sin él, P-06 «Mis órdenes» no funcionaba para nadie: el frontend ofrecía
@@ -208,6 +224,13 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
    `t_parametro_politica` y se leen con `ParametroPoliticaService`.
 3. **`ActualizarTransporteDto` tiene exactamente dos propiedades.** No le agregues ninguna:
    es la garantía de que la DAF no toque el resto del operativo.
+
+   > **Se puso a prueba el 2026-08-31 y se respetó.** La implementación DAF trajo dos datos
+   > nuevos que escribe la DAF —el **destino del vehículo** (RN-DAF-03) y la **desasignación**
+   > (P-07)—, y la tentación era sumarlos aquí. Cada uno recibió **su propio endpoint con su
+   > propio contrato**, que es lo que este mismo archivo prescribe. Además el destino no era
+   > del operativo: es **del vehículo y del día**, porque un conductor encadena varios
+   > operativos en un turno y el vehículo termina en un solo sitio.
 4. **Conductor y vehículo nacen nulos** al registrar. Solo la DAF los completa.
 5. **Toda escritura multitabla en `$transaction`**, con la auditoría dentro.
 6. **Los eventos se emiten después de confirmar la transacción**, nunca dentro.
