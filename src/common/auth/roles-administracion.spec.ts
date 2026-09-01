@@ -58,11 +58,20 @@ const SIN_ACCESOS: RolDepartamental[] = [
    * del reparto, y la prueba volvió a caer señalando los dos controladores: exactamente
    * para lo que está.
    *
-   * `ADMINISTRADOR_DMIT` sigue sin nada, y esa línea de abajo lo protege.
+   * ─────────────────────────────────────────────────────────────────────────────────
+   * Y `ADMINISTRADOR_DMIT` SALIÓ POCO DESPUÉS, con lo que la lista se queda sin ninguno
+   * de los dos.
+   *
+   * El negocio repartió el maestro de personal por áreas: el de la DMIP administra Unidad
+   * de Operativos, Inspector General e Inspector Técnico; **Personal de Instrucción es
+   * solo del DMIT**. P-07 vuelve a abrirse a dos roles, y esta prueba cayó por tercera vez
+   * en el día señalando el mismo controlador.
+   *
+   * LAS TRES VECES ERA LO QUE TENÍA QUE PASAR. Ninguno de esos tres movimientos fue un
+   * descuido: fueron decisiones, y esta lista obligó a que cada una quedara escrita.
    * ─────────────────────────────────────────────────────────────────────────────────
    * ═══════════════════════════════════════════════════════════════════════════════
    */
-  RolDepartamental.ADMINISTRADOR_DMIT,
   /*
    * ═══════════════════════════════════════════════════════════════════════════════
    * `ADMINISTRADOR` SE SUMÓ AQUÍ AL DESAPARECER EL ÚLTIMO `@Roles(ADMINISTRADOR)`.

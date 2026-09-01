@@ -541,3 +541,67 @@ describe('FuncionariosService · alcance por dirección', () => {
     ).resolves.toEqual([]);
   });
 });
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * QUÉ ÁREAS ALCANZA CADA ADMINISTRADOR. 2026-09-01, tarde.
+ *
+ * El negocio lo pidió con las etiquetas de pantalla —«Unidad de Operativos, Inspector
+ * General e Inspector Técnico» para la DMIP, «Personal de Instrucción» solo para el
+ * DMIT—, y son áreas: `OPERATIVOS`, `GENERAL`, `TECNICO` e `INSTRUCCION`.
+ *
+ * LO QUE ESTAS PRUEBAS FIJAN ES QUE LA RESPUESTA SE DERIVE, no que coincida hoy. Una lista
+ * escrita a mano en el servicio pasaría estas dos aserciones y se separaría del reparto en
+ * cuanto alguien moviera una fila de `t_rol_direccion`; por eso la tercera cambia el
+ * reparto y exige que las áreas cambien con él.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('FuncionariosService · qué áreas alcanza cada administrador', () => {
+  it('el de la DMIP alcanza sus tres áreas y no la de Instrucción', async () => {
+    const { servicio } = armar({
+      administra: [
+        RolDepartamental.DMIP_OPERATIVOS,
+        RolDepartamental.DMIP_INSPECCIONES,
+      ],
+    });
+
+    const areas = await servicio.areasAlAlcance([
+      RolDepartamental.ADMINISTRADOR_DMIP,
+    ]);
+
+    expect(areas).toContain(AreaPersonal.OPERATIVOS);
+    expect(areas).toContain(AreaPersonal.GENERAL);
+    expect(areas).toContain(AreaPersonal.TECNICO);
+    expect(areas).not.toContain(AreaPersonal.INSTRUCCION);
+  });
+
+  it('y el del DMIT alcanza únicamente la de Instrucción', async () => {
+    const { servicio } = armar({
+      administra: [RolDepartamental.DMIT_INSTRUCTOR],
+    });
+
+    const areas = await servicio.areasAlAlcance([
+      RolDepartamental.ADMINISTRADOR_DMIT,
+    ]);
+
+    expect(areas).toEqual([AreaPersonal.INSTRUCCION]);
+  });
+
+  /**
+   * ES LA QUE DISCRIMINA. Las dos anteriores pasarían con dos listas escritas a mano; ésta
+   * exige que la respuesta salga del reparto, que es lo que hace que mover un departamento
+   * sea una fila de la tabla y no un despliegue.
+   */
+  it('si el reparto cambia, las áreas cambian con él', async () => {
+    const { servicio } = armar({
+      administra: [RolDepartamental.DMIT_INSTRUCTOR],
+    });
+
+    // El mismo rol de siempre, administrando otra cosa: lo que decide es la tabla.
+    const areas = await servicio.areasAlAlcance([
+      RolDepartamental.ADMINISTRADOR_DMIP,
+    ]);
+
+    expect(areas).toEqual([AreaPersonal.INSTRUCCION]);
+  });
+});

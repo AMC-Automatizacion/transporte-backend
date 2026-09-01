@@ -140,6 +140,35 @@ export class FuncionariosService {
   }
 
   /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * QUÉ ÁREAS DE PERSONAL ALCANZA QUIEN TIENE ESTOS ROLES. 2026-09-01, tarde.
+   *
+   * Es la misma vara de PER-09 vista desde el otro lado. El negocio pidió que el
+   * administrador de la DMIP viera «Unidad de Operativos, Inspector General e Inspector
+   * Técnico» y que «Personal de Instrucción» fuera solo del DMIT: esas cuatro etiquetas son
+   * **áreas**, y cada área pertenece a una dirección desde que existe `ROL_DEL_AREA`.
+   *
+   * NO ES UN REPARTO NUEVO, ES EL MISMO TRADUCIDO. Se deriva de `direccionesAlAlcance`, así
+   * que no puede contradecirla: quien no alcanza una dirección no alcanza ninguna de sus
+   * áreas, y el día que el negocio mueva un departamento se mueve una fila de
+   * `t_rol_direccion` y las dos respuestas cambian juntas.
+   *
+   * PARA QUÉ SIRVE: para que el formulario de ficha ofrezca **solo** las áreas que quien
+   * mira puede crear. Sin esto, elegir un área ajena sería un 403 al pulsar Guardar, y ese
+   * es exactamente el defecto que se evitó al retirar el campo «Dirección» esta mañana.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async areasAlAlcance(
+    roles: readonly RolDepartamental[],
+  ): Promise<AreaPersonal[]> {
+    const alcance = await this.direccionesAlAlcance(roles);
+
+    return (Object.keys(ROL_DEL_AREA) as AreaPersonal[]).filter((area) =>
+      alcance.includes(ROL_DEL_AREA[area]),
+    );
+  }
+
+  /**
    * Solo las direcciones que estos roles **administran**, sin las que son.
    *
    * ES LA FORMA DE PREGUNTAR «¿ES ADMINISTRADOR?» SIN NOMBRAR NINGÚN ROL. Un

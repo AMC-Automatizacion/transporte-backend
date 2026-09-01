@@ -113,9 +113,34 @@ interface BajaPersonalResponseDto {
   mensaje: string;
 }
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * P-07 LA ABREN DOS ADMINISTRADORES, Y CADA UNO VE LO SUYO. 2026-09-01, tarde.
+ *
+ * El negocio lo fijó así: el de la DMIP administra «Unidad de Operativos, Inspector General
+ * e Inspector Técnico»; «Personal de Instrucción» es **solo** del DMIT.
+ *
+ * ES LA TERCERA VEZ QUE ESTE `@Roles` SE MUEVE EN UN DÍA, y conviene tener la historia
+ * entera para no deshacer una decisión creyendo que se corrige un descuido:
+ *
+ *   · Por la mañana admitía a los tres roles departamentales, que consultaban el maestro.
+ *   · Ese mismo día pasó a `ADMINISTRADOR_DMIP` a secas: «esta página solo debería verla
+ *     Administrador DMIP».
+ *   · Ahora entra `ADMINISTRADOR_DMIT`, porque el personal de Instrucción es suyo.
+ *
+ * LO QUE HACE ESTO SEGURO NO ES EL DECORADOR, ES EL ACOTE. Quién entra lo dice esta línea;
+ * **qué ve cada uno** lo decide `direccionesAlAlcance` contra `t_rol_direccion`, fila por
+ * fila, en el listado, en la ficha por identificador, en el alta, en la edición y en la
+ * baja. Abrir la puerta a un rol más no le enseña el personal de nadie.
+ *
+ * `ADMINISTRADOR_DAF` NO ENTRA, y es una ausencia deliberada: la DAF tiene gente pero no
+ * tiene área, así que no hay ficha suya que crear desde aquí. Si algún día se registra
+ * personal de la DAF habrá que decidir esto explícitamente.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 @Controller('administracion/personal')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR_DMIT)
 export class AdministracionPersonalController {
   constructor(
     private readonly funcionarios: FuncionariosService,
@@ -205,6 +230,32 @@ export class AdministracionPersonalController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<RolDepartamental[]> {
     return this.funcionarios.direccionesAlAlcance(usuario.roles);
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LAS ÁREAS QUE ESTA PERSONA PUEDE DAR DE ALTA. 2026-09-01, tarde.
+   *
+   * Lo pide el formulario de ficha para acotar su desplegable de «Área». Sin esto, el
+   * administrador de la DMIP podría elegir «Personal de Instrucción» y descubrir el 403
+   * al pulsar Guardar, que es el defecto que este módulo lleva evitando desde que el
+   * reparto existe: **no se ofrece un camino que el servidor va a cerrar**.
+   *
+   * SE PREGUNTA, NO SE DEDUCE EN EL NAVEGADOR. La correspondencia área → dirección vive en
+   * `ROL_DEL_AREA` y el reparto en `t_rol_direccion`; copiar cualquiera de las dos al
+   * frontend crearía una segunda fuente que se separaría de la primera el día que el
+   * negocio reorganice un departamento. Es la misma razón por la que `direcciones` se
+   * pregunta en vez de derivarse de `rolCodes`.
+   *
+   * VA ANTES DE `@Get(':id')`, por lo mismo que su vecina: Nest resuelve por orden de
+   * declaración y `:id` lleva `ParseIntPipe`.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  @Get('areas')
+  async areasQueGestiona(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<AreaPersonal[]> {
+    return this.funcionarios.areasAlAlcance(usuario.roles);
   }
 
   /**
