@@ -90,6 +90,22 @@ export const CODIGOS_ERROR = {
   AUTH_NO_DISPONIBLE: 'AUTH_NO_DISPONIBLE',
   /** Bloqueo optimista · la versión del operativo está desactualizada. */
   CONFLICTO_CONCURRENCIA: 'CONFLICTO_CONCURRENCIA',
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * 2026-08-28 · LA MISMA PLACA EN DOS OPERATIVOS QUE SE CRUZAN.
+   *
+   * Código VEINTIUNO. Va SEPARADO de `SOLAPAMIENTO_HORARIO`, que es su gemelo y no su
+   * igual: aquél dice que una PERSONA no puede estar en dos sitios, y se corrige
+   * cambiando de conductor; éste dice que un ACTIVO no puede, y se corrige cambiando de
+   * placa. Son dos desplegables distintos de la misma pantalla, y fundirlos obligaría a
+   * la DAF a leer el texto para saber cuál de los dos tiene que tocar.
+   *
+   * RN-DAF-01, del levantamiento con Planificación de Transporte del 2026-08-28.
+   * Pendiente de numeración definitiva en FASE2 §8: se cita con el identificador del
+   * análisis para que el origen no se pierda mientras tanto.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  VEHICULO_OCUPADO: 'VEHICULO_OCUPADO',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

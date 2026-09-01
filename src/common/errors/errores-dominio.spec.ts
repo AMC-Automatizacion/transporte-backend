@@ -69,7 +69,7 @@ describe('Jerarquía de errores', () => {
     });
   });
 
-  it('declara los quince códigos de la guía §11.3, más los cinco que se agregaron después', () => {
+  it('declara los quince códigos de la guía §11.3, más los seis que se agregaron después', () => {
     // La guía §11.3 enumera quince. `AREA_NO_ADMITIDA` es el decimosexto: el plan exige
     // responder 409 cuando la persona es de un área que el formulario no admite, y
     // ninguno de los quince describe ese rechazo. Ver M15_ASIGNACION_PERSONAL.md §4.
@@ -84,7 +84,13 @@ describe('Jerarquía de errores', () => {
     // que se cierra sin el personal que aporta el otro departamento. Es el ESPEJO de
     // `CUPO_COMPARTIDO_SUPERADO` —aquél sobra, éste falta— y por eso no se reutiliza:
     // uno se corrige quitando a alguien y el otro añadiéndolo.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(20);
+    // El veintiuno, `VEHICULO_OCUPADO`, es del 2026-08-28 y cierra RN-DAF-01: hasta esa
+    // fecha la misma placa podía servir a varios operativos cruzados sin ningún aviso.
+    // Es el ESPEJO de `SOLAPAMIENTO_HORARIO` sobre un activo en lugar de una persona, y
+    // se separa por lo mismo que los dos anteriores: uno se corrige cambiando de
+    // conductor y el otro cambiando de vehículo, que son dos desplegables distintos.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(21);
+    expect(CODIGOS_ERROR.VEHICULO_OCUPADO).toBe('VEHICULO_OCUPADO');
     expect(CODIGOS_ERROR.APORTE_COMPARTIDO_PENDIENTE).toBe(
       'APORTE_COMPARTIDO_PENDIENTE',
     );

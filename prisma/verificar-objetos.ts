@@ -35,7 +35,10 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_formulario_color_fondo',
   'ck_formulario_color_acento',
   'ck_formulario_vigencia',
-  'ck_formulario_compartido',
+  // `ck_formulario_compartido` estuvo aquí hasta hoy y la base ya no lo tiene: la
+  // migración `20260825160000_un_formulario_admite_varios_roles` lo eliminó junto con las
+  // columnas `form_rol_compartido` y `form_cupo_compartido` que verificaba. Este guion no
+  // se actualizó entonces, así que llevaba fallando desde el 25-AGO.
   'ck_cuadro_semana',
   'ck_cuadro_cierre',
   'ck_ventana_horas',
@@ -47,6 +50,17 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_parametro_rango',
   // 2026-08-20: un operativo no puede ser adicional de sí mismo.
   'ck_operativo_origen',
+  // 2026-08-31, del levantamiento con la DAF. Las tres protegen invariantes que Prisma no
+  // puede expresar, y las tres son de las que fallan en silencio si una migración futura
+  // regenerara la tabla: la base admitiría un taller en la vacación de un funcionario, o
+  // un destino que no dice a dónde va el vehículo.
+  'ck_disponibilidad_taller',
+  'ck_disponibilidad_hora',
+  'ck_destino_sujeto',
+  'ck_ubicacion_nombre',
+  // 2026-09-01. Un rol no se administra a si mismo: la fila seria redundante en el mejor
+  // caso y enganiosa en el peor, porque haria creer que es ella la que concede el acceso.
+  'ck_rol_direccion_distinta',
 ];
 
 /**
@@ -70,12 +84,24 @@ const INDICES_PARCIALES_ESPERADOS = [
   'uq_operativo_cuad_form_sec',
   'uq_operativo_cuad_form_sec_adic',
   'idx_operativo_origen',
+  // Solo el reparto vigente: se consulta al resolver el alcance de quien administra.
+  'idx_rol_direccion_rol',
 ];
 
-// 29 desde el 2026-08-19: se sumaron t_rol_auth -homologacion con Auth central- y
+// 33 desde el 2026-09-01, cuando entro t_rol_direccion -que direcciones administra cada
+// rol-. Antes 32, desde el 2026-08-31, y las tres de entonces no se contaron cuando toco:
+//
+//   · t_formulario_rol      (25-AGO) que puede hacer cada rol en cada formulario.
+//   · t_ubicacion_flota     (31-AGO) zonales donde puede quedar un vehiculo. RN-DAF-03.
+//   · t_destino_vehiculo    (31-AGO) donde queda cada vehiculo al terminar el dia.
+//
+// Antes fueron 29, desde el 19-AGO: t_rol_auth -homologacion con Auth central- y
 // t_usuario_rol -una persona puede tener varios roles-.
-const TABLAS_ESPERADAS = 29;
-const ENUMERADOS_ESPERADOS = 11;
+const TABLAS_ESPERADAS = 33;
+
+// 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
+// El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.
+const ENUMERADOS_ESPERADOS = 13;
 
 async function verificar(): Promise<void> {
   const fallos: string[] = [];

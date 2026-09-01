@@ -338,12 +338,18 @@ export class OperativosRepository extends RepositorioPrisma {
    */
   async listarPendientesDeTransporte(
     fecha: Date,
+    soloPendientes = true,
   ): Promise<OperativoCompleto[]> {
     return this.prisma.operativo.findMany({
       where: {
         activo: true,
         cuadro: { fecha },
-        estadoTransporte: EstadoTransporte.PENDIENTE,
+        // Con `soloPendientes` en falso viajan también los ya resueltos —asignados y por
+        // propios medios—, que es lo que la DAF necesita para CORREGIR: sin verlos, un
+        // error de asignación solo se arreglaba con una sentencia en la base.
+        estadoTransporte: soloPendientes
+          ? EstadoTransporte.PENDIENTE
+          : undefined,
         formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
       },
       include: RELACIONES,

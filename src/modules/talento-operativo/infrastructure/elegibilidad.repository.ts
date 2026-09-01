@@ -301,4 +301,54 @@ export class ElegibilidadRepository extends RepositorioPrisma {
 
     return operativo?.cuadro.fecha ?? null;
   }
+
+  /**
+   * RN-25 aplicada al conductor. Salidas nocturnas o de fin de semana en el período.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * SE CUENTA DESDE `t_operativo`, SIN PROYECCIÓN PERSISTIDA, Y ES DELIBERADO.
+   *
+   * El personal tiene `t_historial_jornada`, una proyección que se consolida al cerrar el
+   * cuadro y que guarda `hist_fue_nocturna` y `hist_fue_fin_semana`. La simetría invita a
+   * crear su gemela para conductores.
+   *
+   * No hace falta, y este mismo archivo ya lo decidió así: `ultimaPatrullaDeConductor`
+   * reconstruye RN-44 desde los operativos que condujo, «son pocas filas por conductor».
+   * Vale igual aquí —treinta y cuatro conductores frente a cientos de funcionarios— y
+   * evita una tabla, un servicio de consolidación y un enganche al cierre del cuadro que
+   * habría que mantener sincronizados con la fuente.
+   *
+   * LA CONTRAPARTIDA, ESCRITA PARA QUE NADIE LA DESCUBRA TARDE: contar en vivo incluye
+   * los operativos de un cuadro **todavía abierto**, mientras que la proyección del
+   * personal solo cuenta los cerrados. Para esta regla es lo correcto —la DAF planifica
+   * sobre el cuadro del día siguiente, que aún no está cerrado, y no contarlo dejaría el
+   * tope sin efecto justo cuando se está decidiendo—.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * El fin de semana se decide en memoria: PostgreSQL podría hacerlo con `EXTRACT(DOW)`,
+   * pero eso exigiría SQL crudo y `esFinDeSemana` ya existe, probada, en
+   * `reglas-historial.ts`. Dos versiones de «qué es fin de semana» es justo lo que no
+   * conviene tener.
+   */
+  async salidasPesadasDeConductor(
+    conductorId: number,
+    desde: Date,
+    hasta: Date,
+    excluirOperativoId?: number,
+  ): Promise<{ fecha: Date; esNocturno: boolean }[]> {
+    const filas = await this.prisma.operativo.findMany({
+      where: {
+        conductorId,
+        activo: true,
+        cuadro: { fecha: { gte: desde, lte: hasta } },
+        id: excluirOperativoId ? { not: excluirOperativoId } : undefined,
+      },
+      select: { esNocturno: true, cuadro: { select: { fecha: true } } },
+    });
+
+    return filas.map((fila) => ({
+      fecha: fila.cuadro.fecha,
+      esNocturno: fila.esNocturno,
+    }));
+  }
 }

@@ -1075,8 +1075,9 @@ export class OperativosService {
    */
   async consultarPendientesDeTransporte(
     fecha: Date,
+    soloPendientes = true,
   ): Promise<OperativoCompleto[]> {
-    return this.repositorio.listarPendientesDeTransporte(fecha);
+    return this.repositorio.listarPendientesDeTransporte(fecha, soloPendientes);
   }
 
   /**
@@ -1159,6 +1160,76 @@ export class OperativosService {
     );
 
     return actualizado;
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * Devuelve el operativo a `PENDIENTE`, sin conductor ni vehículo. 2026-08-31.
+   *
+   * ES UN MÉTODO APARTE Y NO UN PARÁMETRO MÁS DE `asignarTransporte`.
+   *
+   * Aquél ya admite `null` para declarar propios medios, y la tentación es reutilizarlo
+   * pasando algo que distinga los dos destinos. Sería un error: `PROPIOS_MEDIOS` es una
+   * DECISIÓN de la DAF —el operativo se cubre sin vehículo, y por eso retira las alertas—
+   * mientras que `PENDIENTE` es su contrario exacto: queda por resolver, y las alertas
+   * vuelven. Fundirlos en una firma con bandera haría que un booleano mal puesto
+   * convirtiera un trabajo pendiente en un trabajo dado por resuelto.
+   *
+   * Mantenerlos separados conserva además el cuarto nivel de la restricción de la DAF:
+   * las dos firmas siguen sin poder expresar ninguna columna que no sea conductor,
+   * vehículo y estado.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * `ck_operativo_transporte` exige que `PENDIENTE` lleve las dos referencias nulas. Se
+   * escriben en la misma sentencia que el estado, así que la fila nunca existe a medias.
+   */
+  async desasignarTransporte(
+    operativoId: number,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const actual = await this.exigirOperativo(operativoId);
+
+    const traza = this.auditoria.compararCambios(
+      {
+        cond_id: actual.conductorId,
+        vehi_id: actual.vehiculoId,
+        oper_estado_transporte: actual.estadoTransporte,
+      },
+      {
+        cond_id: null,
+        vehi_id: null,
+        oper_estado_transporte: EstadoTransporte.PENDIENTE,
+      },
+    );
+
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.actualizarTransporte(
+        operativoId,
+        {
+          conductorId: null,
+          vehiculoId: null,
+          estadoTransporte: EstadoTransporte.PENDIENTE,
+        },
+        cliente,
+      );
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_operativo',
+          entidadId: operativoId,
+          operativoId,
+          accion: AccionAuditoria.ACTUALIZAR,
+          cambios: traza,
+          usuario: autor.usuarioId,
+          rol: autor.rol,
+        },
+        cliente,
+      );
+
+      // POL-06. Al quedarse sin conductor, ALV-02, ALV-03 y ALV-04 vuelven a nacer si
+      // corresponden. El recálculo completo es el que lo garantiza.
+      return this.recalcularEn(operativoId, cliente);
+    });
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────

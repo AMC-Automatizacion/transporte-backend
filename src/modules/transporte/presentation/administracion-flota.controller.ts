@@ -7,7 +7,7 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
- * RF-056. **Solo el `ADMINISTRADOR`.** La DAF asigna la flota; quién la compone es
+ * RF-056. **Solo el `ADMINISTRADOR_DMIP`.** La DAF asigna la flota; quién la compone es
  * configuración institucional, igual que el maestro de personal (M-10).
  *
  * SIN `VentanaCargaGuard`, por el mismo motivo que en M-06 y M-10: la ventana gobierna
@@ -39,6 +39,10 @@ import {
   ActualizarConductorDto,
   ActualizarVehiculoDto,
   aConductorResponse,
+  aUbicacionResponse,
+  ActualizarUbicacionDto,
+  CrearUbicacionDto,
+  type UbicacionResponseDto,
   aVehiculoResponse,
   CrearConductorDto,
   CrearVehiculoDto,
@@ -55,7 +59,7 @@ interface BajaResponseDto<T> {
 
 @Controller('administracion')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
 export class AdministracionFlotaController {
   constructor(private readonly flota: FlotaService) {}
 
@@ -157,5 +161,52 @@ export class AdministracionFlotaController {
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
     };
+  }
+
+  // ─────────── Ubicaciones de reposo de la flota · RN-DAF-03 ───────────
+
+  /**
+   * El catálogo de zonales donde puede quedar un vehículo al terminar la jornada.
+   *
+   * NACE VACÍO. La evidencia se contradice —cinco zonales en la hoja de agosto, cuatro en
+   * la reunión— y es la pregunta Q-01, sin responder. Lo carga el administrador cuando el
+   * negocio confirme la lista; sembrarla habría convertido una suposición en dato maestro.
+   */
+  @Get('ubicaciones-flota')
+  async ubicaciones(
+    @Query('incluirInactivas') incluirInactivas?: string,
+  ): Promise<UbicacionResponseDto[]> {
+    const filas = await this.flota.listarUbicaciones(
+      incluirInactivas === 'true',
+    );
+    return filas.map(aUbicacionResponse);
+  }
+
+  @Post('ubicaciones-flota')
+  async crearUbicacion(
+    @Body() dto: CrearUbicacionDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<UbicacionResponseDto> {
+    return aUbicacionResponse(
+      await this.flota.crearUbicacion(dto.nombre, usuario.usuarioId),
+    );
+  }
+
+  /**
+   * La baja es lógica, igual que en el resto de la flota.
+   *
+   * `fk_destino_ubicacion` es `ON DELETE RESTRICT`: una zonal usada en un destino ya
+   * declarado no se puede borrar sin dejar sin sitio a ese vehículo. Se desactiva y deja
+   * de ofrecerse, conservando lo ya declarado.
+   */
+  @Patch('ubicaciones-flota/:id')
+  async actualizarUbicacion(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarUbicacionDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<UbicacionResponseDto> {
+    return aUbicacionResponse(
+      await this.flota.actualizarUbicacion(id, dto, usuario.usuarioId),
+    );
   }
 }

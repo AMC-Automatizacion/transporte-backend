@@ -49,6 +49,12 @@ datasource db {
 /// porque ahi el filtro no es el rol sino la identidad. Sin este valor, P-06 «Mis ordenes»
 /// no se puede usar, porque el frontend ofrece el perfil desde M-21 y el servidor lo
 /// rechazaba con 401.
+/// Los roles del modulo. NUEVE desde el 2026-09-01: la administracion se reparte.
+///
+/// `ADMINISTRADOR` SE CONSERVA Y YA NO SE USA. PostgreSQL no admite retirar un valor de
+/// un enumerado sin recrear el tipo entero -y con el, las columnas que lo usan-, asi que
+/// se deja vacio en lugar de arriesgar una migracion destructiva. Las cuentas que lo
+/// tenian pasaron a ADMINISTRADOR_DMIP.
 enum RolDepartamental {
   DMIP_OPERATIVOS
   DMIP_INSPECCIONES
@@ -57,6 +63,12 @@ enum RolDepartamental {
   DIRECTOR
   ADMINISTRADOR
   FUNCIONARIO
+  /// Hereda TODO lo que tenia ADMINISTRADOR. Es el unico de los tres que administra hoy.
+  ADMINISTRADOR_DMIP
+  /// Sin accesos todavia, por decision del negocio. Ver la prueba que lo fija.
+  ADMINISTRADOR_DMIT
+  /// Sin accesos todavia, por decision del negocio.
+  ADMINISTRADOR_DAF
 
   @@map("e_rol_departamental")
 }
@@ -121,6 +133,17 @@ enum TipoContrato {
   OCASIONAL
 
   @@map("e_tipo_contrato")
+}
+
+/// Zona de Quito donde vive el conductor. Los cuatro valores de la columna DOMICILIO de
+/// la hoja maestra de la DAF, contados sobre sus 34 conductores. No hay un quinto.
+enum SectorCiudad {
+  NORTE
+  SUR
+  CENTRO
+  VALLE
+
+  @@map("e_sector_ciudad")
 }
 
 enum EstadoDisponibilidad {
@@ -446,6 +469,14 @@ model Conductor {
   vehiculoHabitualId Int?    @map("vehi_id")
   activo             Boolean @default(true) @map("cond_activo")
 
+  /// Sector donde vive. Columna DOMICILIO de la hoja de la DAF.
+  sector SectorCiudad? @map("cond_sector")
+  /// RN-DAF-04. Si puede llevarse el vehiculo a casa.
+  /// NOT NULL con defecto falso: no saberlo y no tenerlo llevan a la MISMA decision.
+  parqueaderoAutorizado Boolean @default(false) @map("cond_parqueadero_autorizado")
+  /// RN-DAF-06. Nulable a proposito: sin contrato consta, la regla NO se aplica.
+  tipoContrato TipoContrato? @map("cond_tipo_contrato")
+
   vehiculoHabitual Vehiculo?        @relation(fields: [vehiculoHabitualId], references: [id], onDelete: SetNull, map: "fk_conductor_vehiculo")
   operativos       Operativo[]
   disponibilidades Disponibilidad[]
@@ -463,6 +494,7 @@ model Vehiculo {
   conductores      Conductor[]
   operativos       Operativo[]
   disponibilidades Disponibilidad[]
+  destinos         DestinoVehiculo[]
 
   @@map("t_vehiculo")
 }
@@ -470,6 +502,44 @@ model Vehiculo {
 /// RN-30 y RN-45: las ausencias excluyen a la persona, al conductor o al vehiculo.
 /// Las tres referencias son mutuamente excluyentes: exactamente una debe estar
 /// informada. Se protege con ck_disponibilidad_sujeto en la migracion 0002.
+/// RN-DAF-03. Zonales donde puede quedar un vehiculo al terminar la jornada.
+/// Nace VACIA: la evidencia se contradice -cinco en el Excel, cuatro en la reunion- y es
+/// la pregunta Q-01. La carga el ADMINISTRADOR, no una semilla.
+model UbicacionFlota {
+  id     Int     @id @default(autoincrement()) @map("ubic_id")
+  nombre String  @unique(map: "uq_ubicacion_nombre") @map("ubic_nombre") @db.VarChar(120)
+  activo Boolean @default(true) @map("ubic_activo")
+
+  destinos DestinoVehiculo[]
+
+  @@map("t_ubicacion_flota")
+}
+
+/// RN-DAF-03. Donde debe quedar el vehiculo al terminar el dia.
+///
+/// ES DEL VEHICULO Y DEL DIA, NO DEL OPERATIVO: en la hoja de la DAF la coordinacion se
+/// escribe una vez por turno, y un conductor encadena varios operativos dentro de el.
+/// `uq_destino_vehi_fecha` es lo que hace que la pregunta tenga UNA respuesta.
+model DestinoVehiculo {
+  id            Int      @id @default(autoincrement()) @map("dest_id")
+  vehiculoId    Int      @map("vehi_id")
+  fecha         DateTime @map("dest_fecha") @db.Date
+  ubicacionId   Int?     @map("ubic_id")
+  /// Se lo lleva el conductor a casa. Excluyente con `ubicacionId`, lo protege
+  /// ck_destino_sujeto, que Prisma no puede expresar.
+  domicilio     Boolean  @default(false) @map("dest_domicilio")
+  observacion   String?  @map("dest_observacion") @db.VarChar(220)
+  registradoPor Int      @map("dest_registrado_por")
+  creadoEn      DateTime @default(now()) @map("dest_creado_en") @db.Timestamptz(3)
+
+  vehiculo  Vehiculo        @relation(fields: [vehiculoId], references: [id], onDelete: Cascade, map: "fk_destino_vehiculo")
+  ubicacion UbicacionFlota? @relation(fields: [ubicacionId], references: [id], onDelete: Restrict, map: "fk_destino_ubicacion")
+
+  @@unique([vehiculoId, fecha], map: "uq_destino_vehi_fecha")
+  @@index([fecha], map: "idx_destino_fecha")
+  @@map("t_destino_vehiculo")
+}
+
 model Disponibilidad {
   id            Int                  @id @default(autoincrement()) @map("disp_id")
   funcionarioId Int?                 @map("func_id")
@@ -479,6 +549,12 @@ model Disponibilidad {
   desde         DateTime             @map("disp_desde") @db.Date
   hasta         DateTime             @map("disp_hasta") @db.Date
   motivo        String?              @map("disp_motivo") @db.VarChar(220)
+  /// RN-DAF-05. Solo en filas de MANTENIMIENTO de un vehiculo: lo ata
+  /// ck_disponibilidad_taller, que Prisma no puede expresar.
+  taller        String?              @map("disp_taller") @db.VarChar(120)
+  /// Hora de la cita, HH:MM. Texto por lo mismo que oper_hora_inicio: es una hora de
+  /// reloj, y convertirla a timestamp la desplazaria cinco horas en Quito.
+  hora          String?              @map("disp_hora") @db.VarChar(5)
   registradoPor Int                  @map("disp_registrado_por")
   creadoEn      DateTime             @default(now()) @map("disp_creado_en") @db.Timestamptz(3)
 
@@ -828,6 +904,29 @@ model RolAuth {
 
   @@index([rol], map: "idx_rol_auth_rol")
   @@map("t_rol_auth")
+}
+
+/// Que direcciones administra cada rol. 2026-09-01.
+///
+/// NO ES LO MISMO QUE `t_usuario_rol` NI QUE `t_rol_auth`. Aquella dice quien tiene que
+/// rol; esta, sobre que gente actua ese rol. Un `DMIP_INSPECCIONES` ve lo suyo porque **es**
+/// esa direccion; un `ADMINISTRADOR_DMIT` no es ninguna, **administra** una.
+///
+/// Es dato y no un mapa en el codigo porque cambia sin que cambie el sistema: una
+/// reorganizacion de la DMIP, o un administrador que cubre a otro mientras esta de
+/// vacaciones, son filas.
+model RolDireccion {
+  id        Int              @id @default(autoincrement()) @map("rodi_id")
+  /// El rol que administra.
+  rol       RolDepartamental @map("rodi_rol")
+  /// La direccion administrada, tal como aparece en `func_direccion`.
+  direccion RolDepartamental @map("rodi_direccion")
+  activo    Boolean          @default(true) @map("rodi_activo")
+  creadoEn  DateTime         @default(now()) @map("rodi_creado_en") @db.Timestamptz(3)
+
+  @@unique([rol, direccion], map: "uq_rol_direccion")
+  @@index([rol], map: "idx_rol_direccion_rol")
+  @@map("t_rol_direccion")
 }
 
 model Usuario {

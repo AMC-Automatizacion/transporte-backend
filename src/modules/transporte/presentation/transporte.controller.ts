@@ -25,6 +25,7 @@ import {
   Param,
   ParseIntPipe,
   Patch,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -38,32 +39,69 @@ import { VentanaCargaGuard } from '../../../common/auth/guards/ventana-carga.gua
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import type { Autor } from '../../operativos/application/operativos.service';
+import { DestinoVehiculoService } from '../application/destino-vehiculo.service';
+import {
+  JornadaConductoresService,
+  type JornadaDeConductor,
+} from '../application/jornada-conductores.service';
 import { TransporteService } from '../application/transporte.service';
 import {
   ActualizarTransporteDto,
+  aDestinoResponse,
   aPendienteResponse,
   aTransporteResponse,
   type ConductorDisponibleDto,
+  DeclararDestinoDto,
+  type DestinoResponseDto,
   type PendienteResponseDto,
   type TransporteResponseDto,
+  type VehiculoDeLaFlotaDto,
 } from './dto/transporte.dto';
 
 @Controller('transporte')
 @UseGuards(IdentidadGuard, RolesGuard, VentanaCargaGuard)
 export class TransporteController {
-  constructor(private readonly transporte: TransporteService) {}
+  constructor(
+    private readonly transporte: TransporteService,
+    private readonly destino: DestinoVehiculoService,
+    private readonly jornada: JornadaConductoresService,
+  ) {}
 
-  /** Lo que la DAF tiene por resolver ese día. Los nocturnos primero. */
+  /**
+   * Lo que la DAF tiene por resolver ese día. Los nocturnos primero.
+   *
+   * Con `?incluirResueltos=true` llegan también los ya asignados y los de propios medios,
+   * que es la vista desde la que se corrige. Va como parámetro y no como endpoint aparte
+   * porque es **la misma bandeja con más filas**: duplicar la ruta obligaría a mantener
+   * dos veces el orden, el filtro por política de vehículo y el mapeo de respuesta.
+   */
   @Get('pendientes/:fecha')
   @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
   async pendientes(
     @Param('fecha') fecha: string,
+    @Query('incluirResueltos') incluirResueltos?: string,
   ): Promise<PendienteResponseDto[]> {
     const operativos = await this.transporte.consultarPendientes(
       exigirFecha(fecha),
+      incluirResueltos === 'true',
     );
 
     return operativos.map(aPendienteResponse);
+  }
+
+  /**
+   * PV-33. La flota completa del día, con el motivo de la que no se puede usar.
+   *
+   * Lo consulta también el `DIRECTOR`, por el mismo criterio que los pendientes: revisa
+   * lo que falta antes de cerrar la jornada, y saber que tres placas están en el taller
+   * es parte de eso.
+   */
+  @Get('vehiculos')
+  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  async vehiculos(
+    @Query('fecha') fecha: string,
+  ): Promise<VehiculoDeLaFlotaDto[]> {
+    return this.transporte.vehiculosDeLaFlota(exigirFecha(fecha));
   }
 
   /**
@@ -78,6 +116,69 @@ export class TransporteController {
     @Query('fecha') fecha: string,
   ): Promise<ConductorDisponibleDto[]> {
     return this.transporte.conductoresDisponibles(exigirFecha(fecha));
+  }
+
+  /**
+   * P-14. La jornada de cada conductor del dia, con lo que ya lleva encadenado.
+   *
+   * Es una VISTA: no asigna nada. La asignacion sigue siendo un acto explicito por
+   * PATCH /transporte/operativos/:id, con todas sus reglas.
+   */
+  @Get('jornada-conductores/:fecha')
+  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  async jornadaConductores(
+    @Param('fecha') fecha: string,
+  ): Promise<JornadaDeConductor[]> {
+    return this.jornada.componer(exigirFecha(fecha));
+  }
+
+  /** RN-DAF-03. Lo declarado para esa fecha, con placa y zonal resueltas. */
+  @Get('destinos/:fecha')
+  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  async destinos(@Param('fecha') fecha: string): Promise<DestinoResponseDto[]> {
+    const filas = await this.destino.consultarDeLaFecha(exigirFecha(fecha));
+    return filas.map(aDestinoResponse);
+  }
+
+  /**
+   * RN-DAF-03. Dónde queda el vehículo al terminar la jornada.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════
+   * ES UN ENDPOINT APARTE, Y NO UN CAMPO MÁS EN `PATCH /transporte/operativos/:id`.
+   *
+   * El destino lo escribe la DAF, así que la tentación es sumarlo al contrato de la
+   * asignación. La regla 3 de CLAUDE.md lo prohíbe —ese DTO tiene exactamente dos
+   * propiedades— y su propio comentario dice qué hacer en su lugar: darle su propio
+   * endpoint con su propio contrato. Es esto.
+   *
+   * Y encaja mejor con el modelo: el destino **no es del operativo**, es del vehículo y
+   * del día. Un conductor encadena varios operativos en un turno y el vehículo termina
+   * en un solo sitio.
+   * ═══════════════════════════════════════════════════════════════════════════
+   *
+   * `PUT` y no `POST`: declarar dos veces deja el mismo resultado, y corregir es volver
+   * a declarar.
+   */
+  @Put('vehiculos/:id/destino/:fecha')
+  @Roles(RolDepartamental.DAF)
+  async declararDestino(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('fecha') fecha: string,
+    @Body() dto: DeclararDestinoDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ declarado: boolean }> {
+    await this.destino.declarar(
+      id,
+      exigirFecha(fecha),
+      {
+        ubicacionId: dto.ubicacionId ?? null,
+        domicilio: dto.domicilio ?? false,
+        observacion: dto.observacion,
+      },
+      usuario.usuarioId,
+    );
+
+    return { declarado: true };
   }
 
   /** RN-40. Los dos únicos campos que la DAF escribe. */
@@ -117,6 +218,23 @@ export class TransporteController {
       id,
       comoAutor(usuario),
     );
+
+    return aTransporteResponse(resultado.operativo, null, null);
+  }
+
+  /**
+   * Devuelve el operativo a `PENDIENTE`. P-07 del análisis del 2026-08-28.
+   *
+   * **Sin cuerpo**, igual que propios medios: no hay nada que enviar, y un cuerpo vacío
+   * es una superficie menos que vigilar.
+   */
+  @Patch('operativos/:id/desasignar')
+  @Roles(RolDepartamental.DAF)
+  async desasignar(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<TransporteResponseDto> {
+    const resultado = await this.transporte.desasignar(id, comoAutor(usuario));
 
     return aTransporteResponse(resultado.operativo, null, null);
   }
