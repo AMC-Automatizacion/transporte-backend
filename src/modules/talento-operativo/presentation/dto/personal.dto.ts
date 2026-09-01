@@ -92,11 +92,20 @@ export class CrearFuncionarioDto {
   })
   tipoContrato: TipoContrato;
 
-  @IsEnum(RolDepartamental, {
-    message: `La dirección admite estos valores: ${Object.values(RolDepartamental).join(', ')}.`,
-  })
-  @IsNotEmpty({ message: 'Indique a qué dirección pertenece el funcionario.' })
-  direccion: RolDepartamental;
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    LA DIRECCIÓN NO SE RECIBE. Retirada del contrato el 2026-09-01.
+
+    La deduce el servicio del área, con `ROL_DEL_AREA`. Aceptarla aquí —aunque fuera
+    opcional— dejaría abierto que un cliente enviara un área de un departamento y la
+    dirección de otro: la ficha acabaría en un maestro que no le corresponde, invisible
+    para quien tendría que administrarla.
+
+    Y admitía **cualquier** valor del enumerado, incluidos `DIRECTOR` y los tres
+    administradores, que no son direcciones con personal. Era un hueco de validación
+    que se cierra al dejar de preguntarla.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
 }
 
 /** Todo opcional: se modifica lo que llega y se conserva lo demás. */
@@ -135,9 +144,7 @@ export class ActualizarFuncionarioDto {
   @IsOptional()
   tipoContrato?: TipoContrato;
 
-  @IsEnum(RolDepartamental, { message: 'La dirección indicada no existe.' })
-  @IsOptional()
-  direccion?: RolDepartamental;
+  /* La dirección tampoco se recibe al editar: cambia con el área. Ver el alta. */
 
   @IsBoolean({ message: 'El estado del funcionario es verdadero o falso.' })
   @IsOptional()

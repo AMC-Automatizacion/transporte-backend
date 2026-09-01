@@ -143,7 +143,6 @@ const NUEVO = {
   cargo: 'Inspector',
   area: AreaPersonal.GENERAL,
   tipoContrato: TipoContrato.NOMBRAMIENTO,
-  direccion: RolDepartamental.DMIP_INSPECCIONES,
 };
 
 describe('FuncionariosService · alta', () => {
@@ -368,35 +367,54 @@ describe('FuncionariosService · alcance por dirección', () => {
   const deInstruccion = () =>
     funcionario({ direccion: RolDepartamental.DMIT_INSTRUCTOR });
 
-  it('el de Instrucción da de alta en su dirección', async () => {
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LA DIRECCIÓN LA PONE EL ÁREA. Reescritas el 2026-09-01, al retirar el campo.
+   *
+   * Hasta hoy estas tres pruebas pasaban `direccion` en la petición, porque el formulario
+   * la pedía. Ahora la deduce el servicio con `ROL_DEL_AREA` y **el contrato ya no la
+   * admite**: lo que cambia no es la regla —PER-09 sigue igual— sino por dónde entra el
+   * dato que la dispara.
+   *
+   * SE AFIRMA ADEMÁS QUÉ SE GUARDA, y no solo que se guardara. Sin comprobar la dirección
+   * escrita, una deducción equivocada —o ninguna— pasaría estas pruebas: bastaría con que
+   * el alta llegara al repositorio.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('el de Instrucción da de alta en su dirección, deducida del área', async () => {
     const { servicio, crear } = armar({ administra: SOLO_INSTRUCCION });
 
     await servicio.crear(
-      { ...NUEVO, direccion: RolDepartamental.DMIT_INSTRUCTOR },
+      { ...NUEVO, area: AreaPersonal.INSTRUCCION },
       6,
       COMO_DMIT,
     );
 
-    expect(crear).toHaveBeenCalled();
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        area: AreaPersonal.INSTRUCCION,
+        direccion: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+      expect.anything(),
+    );
   });
 
   /**
    * ES LA QUE DISCRIMINA EN EL ALTA. La anterior pasaría con una puerta que no mirase
    * nada; esta exige que el rechazo dependa de la dirección de la ficha, y que lo diga.
+   *
+   * `GENERAL` pertenece a DMIP Inspecciones, así que quien solo administra Instrucción no
+   * puede crearla. Es la misma frontera de antes, expresada por el área.
    */
   it('y no en la ajena, nombrando la dirección', async () => {
     const { servicio, crear } = armar({ administra: SOLO_INSTRUCCION });
 
     const fallo: unknown = await servicio
-      .crear(
-        { ...NUEVO, direccion: RolDepartamental.DMIP_OPERATIVOS },
-        6,
-        COMO_DMIT,
-      )
+      .crear({ ...NUEVO, area: AreaPersonal.GENERAL }, 6, COMO_DMIT)
       .catch((error: unknown) => error);
 
     expect(fallo).toBeInstanceOf(AutorizacionError);
-    expect((fallo as AutorizacionError).message).toContain('DMIP_OPERATIVOS');
+    expect((fallo as AutorizacionError).message).toContain('DMIP_INSPECCIONES');
     expect(crear).not.toHaveBeenCalled();
   });
 
@@ -426,29 +444,60 @@ describe('FuncionariosService · alcance por dirección', () => {
 
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
-   * NO SE LLEVA A NADIE CAMBIÁNDOLE LA DIRECCIÓN.
+   * NO SE LLEVA A NADIE CAMBIÁNDOLE EL ÁREA.
    *
-   * Sin esta comprobación el control sería decorativo: bastaría con editar la ficha
-   * propia poniéndole otra dirección para sacarla de su departamento, o al revés,
-   * traerse a alguien ajeno en dos pasos. Mover una persona exige alcanzar las dos.
+   * Sin esta comprobación el control sería decorativo: bastaría con editar la ficha propia
+   * poniéndole el área de otro departamento para sacarla del suyo, o al revés, traerse a
+   * alguien ajeno en dos pasos. Mover a una persona exige alcanzar las dos direcciones.
+   *
+   * ES LA MISMA REGLA DE ANTES Y ENTRA POR OTRA PUERTA, y por eso hay que fijarla otra
+   * vez. Hasta el 2026-09-01 se movía a alguien mandando `direccion`; ahora se le mueve
+   * cambiándole el área, que es un campo que **sí** se sigue pidiendo en la pantalla y que
+   * a primera vista no parece tener nada que ver con permisos.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
-  it('mover a alguien a una dirección que no administra se rechaza', async () => {
+  it('mover a alguien de área, si con ello cambia de departamento, se rechaza', async () => {
     const { servicio, actualizar } = armar({
       existentes: [deInstruccion()],
       administra: SOLO_INSTRUCCION,
     });
 
+    // OPERATIVOS es de DMIP, y quien edita solo administra Instrucción.
     await expect(
-      servicio.actualizar(
-        1,
-        { direccion: RolDepartamental.DMIP_OPERATIVOS },
-        6,
-        COMO_DMIT,
-      ),
+      servicio.actualizar(1, { area: AreaPersonal.OPERATIVOS }, 6, COMO_DMIT),
     ).rejects.toBeInstanceOf(AutorizacionError);
 
     expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Y EL CONTRASTE: cambiar de área dentro del mismo departamento no es moverse.
+   *
+   * Sin esta, la comprobación de arriba se cumpliría rechazando **todo** cambio de área,
+   * que dejaría a un administrador sin poder corregir una errata en la ficha de los suyos.
+   */
+  it('pero cambiar de área dentro del mismo departamento sí se admite', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [
+        funcionario({
+          direccion: RolDepartamental.DMIP_INSPECCIONES,
+          area: AreaPersonal.GENERAL,
+        }),
+      ],
+      administra: [RolDepartamental.DMIP_INSPECCIONES],
+    });
+
+    // GENERAL y TECNICO son dos áreas de la misma dirección.
+    await servicio.actualizar(1, { area: AreaPersonal.TECNICO }, 6, COMO_DMIT);
+
+    expect(actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        area: AreaPersonal.TECNICO,
+        direccion: RolDepartamental.DMIP_INSPECCIONES,
+      }),
+      expect.anything(),
+    );
   });
 
   it('da de baja a los suyos y no a los ajenos', async () => {

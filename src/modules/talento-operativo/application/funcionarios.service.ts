@@ -39,7 +39,7 @@ import {
   RecursoNoEncontradoError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
-import { direccionesDeLosRoles } from '../domain/areas-del-rol';
+import { direccionesDeLosRoles, ROL_DEL_AREA } from '../domain/areas-del-rol';
 import {
   CambiosFuncionario,
   DatosParaSeleccion,
@@ -57,7 +57,32 @@ export interface DatosFuncionario {
   cargo?: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
-  direccion: RolDepartamental;
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA DIRECCIÓN SE DEDUCE DEL ÁREA, Y DEJÓ DE PEDIRSE. 2026-09-01.
+ *
+ * `func_direccion` **sigue existiendo y sigue siendo la regla de aislamiento** —PER-09:
+ * de ella dependen qué fichas ve cada departamento, de quién puede registrar ausencias y
+ * quién puede retirarlas—. Lo que se retiró es el **campo del formulario**, no la columna.
+ *
+ * POR QUÉ SE PUEDE DEDUCIR: porque el sistema ya lo declaraba. `ROL_DEL_AREA` dice, desde
+ * que existe, «el departamento al que pertenece cada área de personal», y el formulario
+ * pedía las dos cosas por separado como si pudieran discrepar. Podían: nada impedía
+ * guardar a alguien del área OPERATIVOS bajo la dirección DMIT, y esa ficha habría quedado
+ * en un maestro que no le corresponde, invisible para quien debía administrarla. Pedir dos
+ * veces el mismo hecho no es una comprobación: es una oportunidad de contradecirse.
+ *
+ * QUÉ SE PIERDE, Y CONSTA: **una ficha con dirección DAF ya no se crea desde la pantalla**.
+ * La DAF tiene gente y no tiene área —lo explica `areas-del-rol.ts`—, así que no hay área
+ * de la que deducirla. No se pierde nada en uso: ese personal nunca fue convocable a un
+ * operativo, porque los formularios admiten gente por área y ninguna es suya. Las fichas
+ * DAF que ya existan siguen intactas y siguen administrándose igual.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function direccionDelArea(area: AreaPersonal): RolDepartamental {
+  return ROL_DEL_AREA[area];
 }
 
 /** Resultado de una baja, con lo que el administrador necesita saber. */
@@ -190,9 +215,19 @@ export class FuncionariosService {
     const limpio = this.normalizar(datos);
     this.exigirIdentidadValida(limpio.cedula, limpio.telefono);
 
+    /*
+      LA DIRECCIÓN SALE DEL ÁREA, no de la petición. Ver `direccionDelArea`. El cliente
+      dejó de enviarla el 2026-09-01, y aceptarla si llegara permitiría guardar a alguien
+      del área OPERATIVOS en el maestro del DMIT: una ficha invisible para quien tendría
+      que administrarla.
+    */
+    const direccion = direccionDelArea(limpio.area);
+
     // No se da de alta gente en una dirección ajena: sería colarla en el maestro de otro
-    // departamento, que después no podría ni corregirla.
-    await this.exigirEnSuAlcance(limpio.direccion, roles);
+    // departamento, que después no podría ni corregirla. Con la dirección deducida, esto
+    // sigue valiendo y además significa algo más claro: quien administra Instrucción no
+    // puede crear fichas del área OPERATIVOS, porque no es suya.
+    await this.exigirEnSuAlcance(direccion, roles);
 
     // Caso 1 del plan. La base lo respalda con `uq_funcionario_cedula`; comprobarlo
     // antes permite decir de quién se trata en lugar de devolver un error del motor.
@@ -205,7 +240,10 @@ export class FuncionariosService {
     }
 
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      const creado = await this.repositorio.crear(limpio, cliente);
+      const creado = await this.repositorio.crear(
+        { ...limpio, direccion },
+        cliente,
+      );
 
       await this.auditoria.registrar(
         {
@@ -244,10 +282,28 @@ export class FuncionariosService {
       funcionarioId: id,
     });
 
-    // Se mira `cambios` y no `propuesto`: aquí la pregunta es «¿la están moviendo?», y
-    // eso lo dice lo que pidió quien edita, no el resultado de fusionarlo con lo actual.
-    if (cambios.direccion && cambios.direccion !== actual.direccion) {
-      await this.exigirEnSuAlcance(cambios.direccion, roles, {
+    /*
+      ═══════════════════════════════════════════════════════════════════════════════
+      MOVER A ALGUIEN DE DEPARTAMENTO ES AHORA CAMBIARLE EL ÁREA. 2026-09-01.
+
+      Antes se miraba `cambios.direccion`, que llegaba en la petición. Desde que la
+      dirección se deduce del área —ver `direccionDelArea`— la petición ya no la trae, y
+      quien cambia el área **está moviendo la ficha de maestro** aunque no lo escriba así:
+      pasar a alguien de OPERATIVOS a INSTRUCCION lo saca del maestro del DMIP y lo mete
+      en el del DMIT.
+
+      SIN ESTA COMPROBACIÓN EL CONTROL SERÍA DECORATIVO, exactamente igual que antes: quien
+      administra Instrucción podría llevarse a los suyos a DMIP cambiándoles el área, o
+      traerse a alguien ajeno en dos pasos. Mover una persona entre departamentos sigue
+      exigiendo alcanzar los dos.
+      ═══════════════════════════════════════════════════════════════════════════════
+    */
+    const direccionPropuesta = cambios.area
+      ? direccionDelArea(cambios.area)
+      : null;
+
+    if (direccionPropuesta && direccionPropuesta !== actual.direccion) {
+      await this.exigirEnSuAlcance(direccionPropuesta, roles, {
         funcionarioId: id,
       });
     }
@@ -385,6 +441,8 @@ export class FuncionariosService {
     actual: Funcionario,
     cambios: Partial<DatosFuncionario> & { activo?: boolean },
   ): CambiosFuncionario & { cedula: string; telefono: string | null } {
+    const area = cambios.area ?? actual.area;
+
     const propuesto = this.normalizar({
       cedula: cambios.cedula ?? actual.cedula,
       apellidos: cambios.apellidos ?? actual.apellidos,
@@ -392,13 +450,20 @@ export class FuncionariosService {
       telefono:
         cambios.telefono === undefined ? actual.telefono : cambios.telefono,
       cargo: cambios.cargo === undefined ? actual.cargo : cambios.cargo,
-      area: cambios.area ?? actual.area,
+      area,
       tipoContrato: cambios.tipoContrato ?? actual.tipoContrato,
-      direccion: cambios.direccion ?? actual.direccion,
     });
 
     return {
       ...propuesto,
+      /*
+        LA DIRECCIÓN SE RECALCULA, no se arrastra. Si aquí se conservara `actual.direccion`
+        al cambiar el área, la ficha quedaría con un área de un departamento y el maestro
+        de otro: exactamente la contradicción que deducirla vino a cerrar. Y como sale de
+        `propuesto`, la traza de auditoría registra el movimiento entre maestros aunque
+        quien editó solo tocara el área.
+      */
+      direccion: direccionDelArea(area),
       telefono: propuesto.telefono ?? null,
       activo: cambios.activo ?? actual.activo,
     };
