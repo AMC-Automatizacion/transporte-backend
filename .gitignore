@@ -15,6 +15,18 @@ build/
 .env.local
 .env.*.local
 
+# Cualquier respaldo de un .env. El 2026-08-31 se encontro `.env.respaldo-camino-a`
+# VERSIONADO, con secretos dentro. Eran los de DESARROLLO y no los de produccion —el
+# AUTH_JWT_SECRET empieza por `dev_` y coincide con el .env local—, asi que no hubo
+# incidente. Pero un respaldo de .env dentro del repositorio es la puerta por la que el
+# siguiente entra con las claves de produccion.
+.env.respaldo*
+.env.bak
+
+# Imagenes exportadas para el despliegue. Pesan cientos de megas y se entregan por canal
+# aparte, nunca por git. Ver DESPLIEGUE.md seccion 7.
+*.tar
+
 # IDE
 .vscode/
 .idea/
