@@ -80,7 +80,7 @@ export class SolicitudesApoyoController {
     ...ROLES_DE_CARGA,
     RolDepartamental.DAF,
     RolDepartamental.DIRECTOR,
-    RolDepartamental.ADMINISTRADOR,
+    RolDepartamental.ADMINISTRADOR_DMIP,
   )
   async listarDeOperativo(
     @Param('id', ParseIntPipe) id: number,
@@ -104,7 +104,7 @@ export class SolicitudesApoyoController {
   @Roles(
     ...ROLES_DE_CARGA,
     RolDepartamental.DIRECTOR,
-    RolDepartamental.ADMINISTRADOR,
+    RolDepartamental.ADMINISTRADOR_DMIP,
   )
   async consultarBandeja(
     @Query() filtro: FiltroSolicitudesDto,
