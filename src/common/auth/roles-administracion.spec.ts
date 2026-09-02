@@ -174,3 +174,59 @@ describe('los roles sin accesos', () => {
     expect(infractores).toEqual([]);
   });
 });
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL ALTA DE PERSONAL EMPIEZA EN EL DIRECTORIO, ASÍ QUE LOS DOS TIENEN QUE ADMITIR LO
+ * MISMO. Añadida el 2026-09-02, después de que no lo hicieran.
+ *
+ * EL DEFECTO. El día anterior el maestro de personal se repartió y P-07 se abrió a
+ * `ADMINISTRADOR_DMIT`. El directorio de Auth **se quedó en `ADMINISTRADOR_DMIP`**, y como
+ * «Nuevo funcionario» abre el directorio, el primer clic del administrador de Instrucción
+ * recibía un 403 con el mensaje genérico «su rol no tiene permiso»: la pantalla que se le
+ * acababa de abrir era, en la práctica, de solo lectura.
+ *
+ * NINGUNA PRUEBA LO VIO, y por eso existe ésta. Las dos piezas estaban bien por separado
+ * —el controlador de personal admitía a los dos, el del directorio a uno— y lo que estaba
+ * roto era la **relación** entre ellas. Un cruce entre controladores no lo detecta una
+ * prueba que mira un controlador.
+ *
+ * SE COMPARAN CONJUNTOS, NO LISTAS: lo que importa es quién entra, no en qué orden se
+ * escribió. Y se lee el fuente, como sus vecinas, porque lo que se fija es una decisión
+ * declarada y no un comportamiento en ejecución.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('el directorio de Auth y el maestro de personal', () => {
+  const rolesDeclaradosEn = (ruta: string): Set<string> => {
+    const fuente = readFileSync(ruta, 'utf8');
+    const decorador = /@Roles\(([\s\S]*?)\)\s*(?:export\s+)?class/.exec(fuente);
+
+    if (!decorador) return new Set();
+
+    return new Set(
+      [...decorador[1].matchAll(/RolDepartamental\.(\w+)/g)].map(
+        (coincidencia) => coincidencia[1],
+      ),
+    );
+  };
+
+  it('admiten exactamente los mismos roles', () => {
+    const modulos = join(__dirname, '..', '..', 'modules');
+
+    const delDirectorio = rolesDeclaradosEn(
+      join(modulos, 'identidad', 'presentation', 'directorio.controller.ts'),
+    );
+    const delPersonal = rolesDeclaradosEn(
+      join(
+        modulos,
+        'talento-operativo',
+        'presentation',
+        'administracion-personal.controller.ts',
+      ),
+    );
+
+    // Si alguno saliera vacío, la comparación pasaría sin comprobar nada.
+    expect(delPersonal.size).toBeGreaterThan(0);
+    expect([...delDirectorio].sort()).toEqual([...delPersonal].sort());
+  });
+});

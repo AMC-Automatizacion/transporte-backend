@@ -19,11 +19,33 @@
  * Una ruta que no puede colisionar cuesta lo mismo y no depende de un orden.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
- * SOLO EL `ADMINISTRADOR_DMIP`, y conviene decir por qué se declara aquí aunque Auth no lo
- * exija: `GET /users` de Auth **no comprueba rol**, cualquier sesión de cualquier
- * subsistema puede listar al personal de la institución. Eso está reportado a ese equipo;
- * mientras tanto, **este** módulo no amplía el agujero. El directorio trae correo y cédula
- * de toda la institución, y es la misma clase de dato que P-07 ya restringe.
+ * SOLO LOS ADMINISTRADORES QUE DAN DE ALTA PERSONAL O CUENTAS, y conviene decir por qué se
+ * declara aquí aunque Auth no lo exija: `GET /users` de Auth **no comprueba rol**,
+ * cualquier sesión de cualquier subsistema puede listar al personal de la institución. Eso
+ * está reportado a ese equipo; mientras tanto, **este** módulo no amplía el agujero. El
+ * directorio trae correo y cédula de toda la institución, y es la misma clase de dato que
+ * P-07 ya restringe.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * ENTRA `ADMINISTRADOR_DMIT` EL 2026-09-02, Y ES UNA CORRECCIÓN, NO UNA AMPLIACIÓN.
+ *
+ * El día anterior el maestro de personal se repartió: el de Instrucción da de alta a su
+ * gente. Pero **el alta empieza aquí** —«Nuevo funcionario» abre el directorio de Auth— y
+ * este `@Roles` se quedó sin actualizar, así que su primer clic recibía un 403 con el
+ * mensaje genérico «su rol no tiene permiso», sin decir qué le faltaba. La pantalla que se
+ * le abrió el día anterior era, en la práctica, de solo lectura.
+ *
+ * QUÉ VE DE MÁS, DICHO SIN ADORNARLO. El directorio es la AMC entera —nombre, cédula y
+ * correo de toda persona activa en Auth— y, para quien ya tiene ficha en este módulo,
+ * también su área, su tipo de contrato y si está activa. Eso último **incluye fichas de
+ * otros departamentos**, y no se recorta por alcance a propósito: sin ese cruce el alta no
+ * podría avisar de que la persona ya está registrada, y se intentarían duplicados que el
+ * índice único de cédula rechazaría con un error mucho peor de entender.
+ *
+ * Es exactamente lo que el `ADMINISTRADOR_DMIP` ya veía. Si el negocio decide que el de
+ * Instrucción no deba ver el área ni el contrato de una ficha ajena, es otro recorte y
+ * otra decisión — el `ficha` del cruce es lo único que habría que acotar.
+ * ═══════════════════════════════════════════════════════════════════════════════
  */
 
 import { Controller, Get, UseGuards } from '@nestjs/common';
@@ -44,7 +66,7 @@ import {
 
 @Controller('administracion/directorio')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR_DMIT)
 export class DirectorioController {
   constructor(private readonly directorio: DirectorioAuthService) {}
 
