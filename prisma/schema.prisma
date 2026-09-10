@@ -234,6 +234,12 @@ model Formulario {
   /// no un `if` con un codigo dentro, por lo mismo que `admiteAdicionales`: cambiarlo en
   /// otro formulario es un UPDATE, no un despliegue.
   filtraPersonalPorRol Boolean        @default(true) @map("form_filtra_personal_por_rol")
+
+  /// Si el operativo admite VARIOS tipos de control a la vez (2026-09-07). Verdadero solo
+  /// en el 8 · INSPECCIONES: una inspeccion puede responder a varias razones. En los demas
+  /// es uno solo. Como `admiteAdicionales` o `capturaLibreTipo`: es un dato, no un `if` con
+  /// un codigo dentro; habilitarlo en otro formulario es un UPDATE, no un despliegue.
+  tipoControlMultiple Boolean         @default(false) @map("form_tipo_control_multiple")
   orden             Int               @map("form_orden")
   vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
   vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date
@@ -244,7 +250,7 @@ model Formulario {
   areas         FormularioArea[]
   roles         FormularioRol[]
   puntos        FormularioPunto[]
-  tiposControl  FormularioTipoControl[]
+  tiposControl  TipoControl[]
   instituciones FormularioInstitucion[]
   operativos    Operativo[]
 
@@ -254,7 +260,8 @@ model Formulario {
 }
 
 /// Normaliza el arreglo de prefijos del diseno preliminar: el prefijo del identificador
-/// depende del area del personal asignado. El formulario 8 usa IG o IT.
+/// depende del area del personal asignado. El formulario 8 (2026-09-08) elige por area:
+/// GENERAL -> IG (adicional IGA); TECNICO -> IT (adicional ITA). El PMO usa OCPMO/OCAPMO.
 model FormularioPrefijo {
   id               Int           @id @default(autoincrement()) @map("fpre_id")
   formularioId     Int           @map("form_id")
@@ -267,7 +274,10 @@ model FormularioPrefijo {
 
   formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_prefijo_formulario")
 
-  @@unique([formularioId, areaAplica], map: "uq_formulario_prefijo_area")
+  /// Único por (formulario, área, ordinario/adicional). Incluye `esAdicional` desde el
+  /// 2026-09-08: el formulario 8 tiene DOS prefijos por área —el ordinario (IG/IT) y el
+  /// adicional (IGA/ITA)—, y con solo (formulario, área) no podían coexistir.
+  @@unique([formularioId, areaAplica, esAdicional], map: "uq_formulario_prefijo_area")
   @@index([formularioId], map: "idx_formulario_prefijo_form")
   @@map("t_formulario_prefijo")
 }
@@ -344,14 +354,24 @@ model PuntoEncuentro {
   @@map("t_punto_encuentro")
 }
 
+/// Cada tipo de control PERTENECE A UN FORMULARIO (2026-09-07). Antes era un catalogo
+/// global con vinculos por formulario (`t_formulario_tipo_control`): un nombre era una sola
+/// fila compartida, y renombrarlo o darlo de baja alcanzaba a todos. El negocio pidio que
+/// cada formulario tenga su PROPIA copia —renombrar en el 1 no toca al 7—, asi que el nombre
+/// deja de ser unico global y pasa a serlo por (formulario, nombre).
 model TipoControl {
-  id     Int     @id @default(autoincrement()) @map("tico_id")
-  nombre String  @unique(map: "uq_tipo_control_nombre") @map("tico_nombre") @db.VarChar(200)
-  activo Boolean @default(true) @map("tico_activo")
+  id           Int     @id @default(autoincrement()) @map("tico_id")
+  formularioId Int     @map("form_id")
+  nombre       String  @map("tico_nombre") @db.VarChar(200)
+  activo       Boolean @default(true) @map("tico_activo")
 
-  formularios FormularioTipoControl[]
-  operativos  Operativo[]
+  formulario Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_tipo_control_formulario")
+  operativos Operativo[]
+  /// Los operativos que lo llevan cuando el formulario admite varios tipos (form 8).
+  operativosMultiples OperativoTipoControl[]
 
+  @@unique([formularioId, nombre], map: "uq_tipo_control_form_nombre")
+  @@index([formularioId], map: "idx_tipo_control_formulario")
   @@map("t_tipo_control")
 }
 
@@ -380,17 +400,6 @@ model FormularioPunto {
   @@id([formularioId, puntoId])
   @@index([formularioId], map: "idx_formulario_punto_form")
   @@map("t_formulario_punto")
-}
-
-model FormularioTipoControl {
-  formularioId Int @map("form_id")
-  tipoId       Int @map("tico_id")
-
-  formulario Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_form_tico_form")
-  tipo       TipoControl @relation(fields: [tipoId], references: [id], onDelete: Cascade, map: "fk_form_tico_tico")
-
-  @@id([formularioId, tipoId])
-  @@map("t_formulario_tipo_control")
 }
 
 model FormularioInstitucion {
@@ -666,7 +675,6 @@ model Operativo {
   vehiculoId       Int?             @map("vehi_id")
   asignadoEn       DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
 
-  observaciones String? @map("oper_observaciones") @db.Text
   /// Derivado: permite filtrar sin abrir el documento JSON.
   alertaActiva  Boolean @default(true) @map("oper_alerta_activa")
   alertas       Json?   @map("oper_alertas") @db.JsonB
@@ -700,9 +708,15 @@ model Operativo {
   zonales       OperativoZonal[]
   personal      AsignacionPersonal[]
   instituciones OperativoInstitucion[]
+  /// Tipos de control cuando el formulario admite varios (form 8). En los demas el tipo va
+  /// en `tipoControlId` (uno solo) o en `tipoLibre`.
+  tiposControl  OperativoTipoControl[]
   ordenes       OrdenServicio[]
   solicitudes   SolicitudApoyo[]
   auditoria     Auditoria[]
+  /// Notas del operativo (bitacora append-only, 2026-09-09). Sustituyen al antiguo campo
+  /// unico `oper_observaciones`.
+  observaciones OperativoObservacion[]
 
   @@unique([cuadroId, identificador], map: "uq_operativo_cuad_ident")
   // Tenia al lado un @@index sobre estas MISMAS tres columnas en el mismo orden. La
@@ -736,6 +750,13 @@ model AsignacionPersonal {
   /// PER-06: distingue al rol dueno del rol compartido en el formulario 6.
   asignadoPorRol RolDepartamental @map("aper_asignado_por_rol")
   esResponsable  Boolean          @default(false) @map("aper_es_responsable")
+  /// Ventana horaria PROPIA de la persona dentro del operativo (2026-09-08). OPCIONAL: si
+  /// es NULL, la persona cumple el horario del operativo (`oper_hora_inicio/fin`), que es el
+  /// caso de siempre. Se pobla cuando un operativo reune varios turnos —p. ej. una persona
+  /// de 07H00 a 16H00 y otra de 09H00 a 18H00 en el mismo operativo—. Los derivados
+  /// (nocturno, duracion) se calculan de esta ventana efectiva, no se guardan.
+  horaInicio     String?          @map("aper_hora_inicio") @db.VarChar(5)
+  horaFin        String?          @map("aper_hora_fin") @db.VarChar(5)
   creadoEn       DateTime         @default(now()) @map("aper_creado_en") @db.Timestamptz(3)
 
   operativo   Operativo   @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_asignacion_operativo")
@@ -775,6 +796,41 @@ model OperativoInstitucion {
   // desactivar una institucion recorre la tabla entera.
   @@index([institucionId], map: "idx_oper_inst_institucion")
   @@map("t_operativo_institucion")
+}
+
+/// Varios tipos de control por operativo, SOLO donde el formulario lo admite (form 8, flag
+/// `tipoControlMultiple`). Molde de `OperativoInstitucion`. En los demas formularios el tipo
+/// sigue viajando en `t_operativo.tico_id` (uno solo) y esta tabla queda vacia para ellos.
+model OperativoTipoControl {
+  operativoId Int @map("oper_id")
+  tipoId      Int @map("tico_id")
+
+  operativo Operativo   @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_oper_tico_operativo")
+  tipo      TipoControl @relation(fields: [tipoId], references: [id], onDelete: Restrict, map: "fk_oper_tico_tipo")
+
+  @@id([operativoId, tipoId])
+  @@index([tipoId], map: "idx_oper_tico_tipo")
+  @@map("t_operativo_tipo_control")
+}
+
+/// Nota (observacion) de un operativo. BITACORA APPEND-ONLY (2026-09-09): cada nota es una fila
+/// independiente, con quien la escribio y cuando. Sustituye al antiguo campo unico
+/// `oper_observaciones`. No se editan ni se borran una a una —quedan como constancia—; al
+/// registrar entran las capturadas y al editar se AGREGAN nuevas. RN-19 del cuadro: la matriz
+/// las pinta como notas separadas.
+model OperativoObservacion {
+  id           Int              @id @default(autoincrement()) @map("oobs_id")
+  operativoId  Int              @map("oper_id")
+  texto        String           @map("oobs_texto") @db.Text
+  /// Quien la escribio, para la bitacora. Mismo patron que `oper_creado_por(_rol)`.
+  creadoPorRol RolDepartamental @map("oobs_creado_por_rol")
+  creadoPor    Int              @map("oobs_creado_por")
+  creadoEn     DateTime         @default(now()) @map("oobs_creado_en") @db.Timestamptz(3)
+
+  operativo Operativo @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_observacion_operativo")
+
+  @@index([operativoId], map: "idx_observacion_operativo")
+  @@map("t_operativo_observacion")
 }
 
 /// PENDIENTE PV-12: se registra y se notifica; el flujo de aceptacion o rechazo

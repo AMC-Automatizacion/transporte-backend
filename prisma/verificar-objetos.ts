@@ -61,6 +61,14 @@ const RESTRICCIONES_ESPERADAS = [
   // 2026-09-01. Un rol no se administra a si mismo: la fila seria redundante en el mejor
   // caso y enganiosa en el peor, porque haria creer que es ella la que concede el acceso.
   'ck_rol_direccion_distinta',
+  // 2026-09-08. La ventana horaria propia de una persona en un operativo (override
+  // opcional): horas en :00/:30 (RN-07), las dos juntas o ambas NULL, e inicio distinto
+  // de fin. Protegen la ventana por persona igual que ck_operativo_hora_* protege la del
+  // operativo.
+  'ck_asignacion_hora_inicio',
+  'ck_asignacion_hora_fin',
+  'ck_asignacion_hora_par',
+  'ck_asignacion_hora_distinta',
 ];
 
 /**
@@ -97,7 +105,16 @@ const INDICES_PARCIALES_ESPERADOS = [
 //
 // Antes fueron 29, desde el 19-AGO: t_rol_auth -homologacion con Auth central- y
 // t_usuario_rol -una persona puede tener varios roles-.
-const TABLAS_ESPERADAS = 33;
+//
+// 32 desde el 2026-09-07: se retiro t_formulario_tipo_control al pasar los tipos de control
+// a pertenecer a UN formulario (el vinculo dejo de ser N:M y paso a FK directa).
+//
+// 33 el mismo dia: entro t_operativo_tipo_control -varios tipos por operativo, solo donde el
+// formulario lo admite (form 8)-.
+//
+// 34 desde el 2026-09-09: t_operativo_observacion -las observaciones pasaron de un campo unico
+// a NOTAS independientes (bitacora append-only), y el campo oper_observaciones se retiro-.
+const TABLAS_ESPERADAS = 34;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.
