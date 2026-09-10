@@ -22,6 +22,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -42,17 +43,23 @@ import {
   ActualizarInstitucionDto,
   ActualizarPuntoDto,
   ActualizarTipoControlDto,
+  ActualizarZonalDto,
   CrearInstitucionDto,
   CrearPuntoDto,
   CrearTipoControlDto,
+  CrearZonalDto,
 } from './dto/administrar-catalogos.dto';
 import {
+  aCatalogosResponse,
   aInstitucionResponse,
   aPuntoResponse,
   aTipoControlResponse,
+  aZonalResponse,
+  type CatalogosFormularioResponseDto,
   type InstitucionResponseDto,
   type PuntoResponseDto,
   type TipoControlResponseDto,
+  type ZonalResponseDto,
 } from './dto/catalogos-response.dto';
 
 /** Respuesta de una baja lógica: qué quedó y por qué no se eliminó. */
@@ -65,9 +72,66 @@ interface BajaResponseDto {
 
 @Controller('administracion/catalogos')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionCatalogosController {
   constructor(private readonly catalogos: CatalogosService) {}
+
+  /**
+   * PV-36. Los catálogos del formulario INCLUYENDO LOS DESACTIVADOS, para poder
+   * reactivarlos. El registro de operativos lee por `GET /formularios/:codigo/catalogos`,
+   * que solo devuelve lo vigente; este camino es exclusivo de la administración y por eso
+   * cuelga de este controlador, tras el mismo `@Roles`.
+   */
+  @Get(':codigo')
+  async catalogosParaAdministrar(
+    @Param('codigo') codigo: string,
+  ): Promise<CatalogosFormularioResponseDto> {
+    return aCatalogosResponse(
+      await this.catalogos.obtenerCatalogosAdmin(codigo),
+    );
+  }
+
+  // ─────────────────────────── Zonales ───────────────────────────
+  //
+  // La zonal dejó de ser un catálogo cerrado el 2026-09-04. El código no viaja en el
+  // cuerpo: se autogenera del nombre en el servicio. Al actualizar solo cambian el nombre
+  // y el estado; el código queda fijo tras crearse.
+
+  @Post('zonales')
+  async crearZonal(
+    @Body() dto: CrearZonalDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ZonalResponseDto> {
+    return aZonalResponse(
+      await this.catalogos.crearZonal(dto, usuario.usuarioId),
+    );
+  }
+
+  @Put('zonales/:id')
+  async actualizarZonal(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarZonalDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ZonalResponseDto> {
+    return aZonalResponse(
+      await this.catalogos.actualizarZonal(id, dto, usuario.usuarioId),
+    );
+  }
+
+  @Delete('zonales/:id')
+  @HttpCode(HttpStatus.OK)
+  async desactivarZonal(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<BajaResponseDto> {
+    const baja = await this.catalogos.desactivarZonal(id, usuario.usuarioId);
+    return {
+      id: baja.registro.id,
+      activo: baja.registro.activo,
+      usosHistoricos: baja.usosHistoricos,
+      mensaje: baja.mensaje,
+    };
+  }
 
   // ─────────────────────────── Puntos ───────────────────────────
 
