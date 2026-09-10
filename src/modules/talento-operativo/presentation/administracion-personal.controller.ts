@@ -140,7 +140,11 @@ interface BajaPersonalResponseDto {
  */
 @Controller('administracion/personal')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR_DMIT)
+@Roles(
+  RolDepartamental.ADMINISTRADOR_DMIP,
+  RolDepartamental.ADMINISTRADOR_DMIT,
+  RolDepartamental.ADMINISTRADOR,
+)
 export class AdministracionPersonalController {
   constructor(
     private readonly funcionarios: FuncionariosService,
@@ -350,6 +354,22 @@ export class AdministracionPersonalController {
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
     };
+  }
+
+  /**
+   * Reingreso. Es la vuelta de la baja: la ficha, que se conserva porque el histórico
+   * depende de ella, vuelve al maestro. `POST` y no `PUT` porque es una acción, no una
+   * edición de campos; y con su propia ruta, simétrica con el `DELETE` de la baja.
+   */
+  @Post(':id/reactivar')
+  @HttpCode(HttpStatus.OK)
+  async reactivar(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<FuncionarioResponseDto> {
+    return aFuncionarioResponse(
+      await this.funcionarios.reactivar(id, usuario.usuarioId, usuario.roles),
+    );
   }
 
   // ─────────────────────── Disponibilidad ───────────────────────

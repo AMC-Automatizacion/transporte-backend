@@ -27,6 +27,7 @@ import {
   type Funcionario,
 } from '@prisma/client';
 
+import { RangoHorario } from '../../operativos/domain/rango-horario';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
@@ -141,6 +142,11 @@ export class ElegibilidadRepository extends RepositorioPrisma {
       },
       select: {
         funcionarioId: true,
+        // Ventana PROPIA de la persona en ese operativo (2026-09-08). Si es NULL cumple la
+        // del operativo; si tiene una, las reglas de descanso (RN-28 solapamiento, RN-36
+        // jornada) se cuentan sobre su turno real, no sobre el del operativo entero.
+        horaInicio: true,
+        horaFin: true,
         operativo: {
           select: {
             id: true,
@@ -153,14 +159,25 @@ export class ElegibilidadRepository extends RepositorioPrisma {
       },
     });
 
-    return filas.map((fila) => ({
-      funcionarioId: fila.funcionarioId,
-      operativoId: fila.operativo.id,
-      identificador: fila.operativo.identificador,
-      horaInicio: fila.operativo.horaInicio,
-      horaFin: fila.operativo.horaFin,
-      horas: Number(fila.operativo.duracionHoras),
-    }));
+    return filas.map((fila) => {
+      const tienePropio = fila.horaInicio !== null && fila.horaFin !== null;
+      const horaInicio = fila.horaInicio ?? fila.operativo.horaInicio;
+      const horaFin = fila.horaFin ?? fila.operativo.horaFin;
+      // Con ventana propia las horas se recalculan sobre ella; sin ella se reutiliza la
+      // columna derivada del operativo para no recomponer el rango por gusto.
+      const horas = tienePropio
+        ? RangoHorario.de(horaInicio, horaFin).duracionHoras
+        : Number(fila.operativo.duracionHoras);
+
+      return {
+        funcionarioId: fila.funcionarioId,
+        operativoId: fila.operativo.id,
+        identificador: fila.operativo.identificador,
+        horaInicio,
+        horaFin,
+        horas,
+      };
+    });
   }
 
   /** RN-24. Última patrulla de cada persona, del historial consolidado. */

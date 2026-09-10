@@ -55,6 +55,9 @@ const funcionario = (parcial: Partial<Funcionario> = {}): Funcionario =>
  * `DMIP_INSPECCIONES`, así que por omisión se opera como su administrador.
  */
 const COMO_DMIP: RolDepartamental[] = [RolDepartamental.ADMINISTRADOR_DMIP];
+const SOLO_INSTRUCCION_GLOBAL: RolDepartamental[] = [
+  RolDepartamental.DMIT_INSTRUCTOR,
+];
 
 const armar = (
   opciones: {
@@ -332,7 +335,7 @@ describe('FuncionariosService · baja lógica', () => {
       existentes: [funcionario({ activo: false })],
     });
 
-    const reactivado = await servicio.reactivar(1, 6);
+    const reactivado = await servicio.reactivar(1, 6, COMO_DMIP);
 
     expect(reactivado.activo).toBe(true);
     expect(registrar).toHaveBeenCalled();
@@ -341,9 +344,26 @@ describe('FuncionariosService · baja lógica', () => {
   it('reactivar a quien ya está activo no escribe nada', async () => {
     const { servicio, actualizar } = armar({ existentes: [funcionario()] });
 
-    await servicio.reactivar(1, 6);
+    await servicio.reactivar(1, 6, COMO_DMIP);
 
     expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ES LA QUE PROTEGE EL REINGRESO. Sin la comprobación de alcance que se le añadió al
+   * exponerlo, el administrador de un departamento podría reactivar la ficha de otro.
+   */
+  it('no reactiva una ficha fuera del alcance del administrador', async () => {
+    const { servicio, registrar } = armar({
+      existentes: [funcionario({ activo: false })],
+      administra: SOLO_INSTRUCCION_GLOBAL,
+    });
+
+    // La ficha por omisión es de Inspecciones; quien solo administra Instrucción no la alcanza.
+    await expect(
+      servicio.reactivar(1, 6, SOLO_INSTRUCCION_GLOBAL),
+    ).rejects.toThrow();
+    expect(registrar).not.toHaveBeenCalled();
   });
 });
 

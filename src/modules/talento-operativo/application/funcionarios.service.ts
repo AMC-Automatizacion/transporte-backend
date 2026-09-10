@@ -417,9 +417,25 @@ export class FuncionariosService {
     };
   }
 
-  /** Reingreso: la ficha vuelve al maestro con su historial intacto. */
-  async reactivar(id: number, usuarioId: number): Promise<Funcionario> {
+  /**
+   * Reingreso: la ficha vuelve al maestro con su historial intacto.
+   *
+   * COMPRUEBA EL ALCANCE, igual que `desactivar` y `actualizar`. Sin `roles` no lo hacía,
+   * y exponerlo así habría dejado que el administrador de un departamento reactivara la
+   * ficha de otro —justo lo que PER-09 y `exigirEnSuAlcance` existen para impedir—. La
+   * dirección se conserva al dar de baja, de modo que sigue sirviendo para acotar.
+   */
+  async reactivar(
+    id: number,
+    usuarioId: number,
+    roles: readonly RolDepartamental[],
+  ): Promise<Funcionario> {
     const funcionario = await this.obtener(id);
+
+    await this.exigirEnSuAlcance(funcionario.direccion, roles, {
+      funcionarioId: id,
+    });
+
     if (funcionario.activo) return funcionario;
 
     return this.escribirConTraza(

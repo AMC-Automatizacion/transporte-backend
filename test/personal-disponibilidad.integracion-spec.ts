@@ -145,7 +145,8 @@ describe('Personal y disponibilidad · integración', () => {
     cargo: 'Inspector',
     area: AreaPersonal.GENERAL,
     tipoContrato: TipoContrato.NOMBRAMIENTO,
-    direccion: RolDepartamental.DMIP_INSPECCIONES,
+    // La dirección la deriva el servidor del `area` desde el 2026-08-27; el alta ya no la
+    // acepta en el cuerpo (respondería «no permite modificar direccion»).
   });
 
   describe('Alta de personal', () => {
@@ -562,18 +563,20 @@ describe('Personal y disponibilidad · integración', () => {
 
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
-   * LOS OTROS DOS ADMINISTRADORES NO ENTRAN A P-07. Decidido el 2026-09-01.
+   * QUIÉN ADMINISTRA EL MAESTRO DE PERSONAL. Corregido el 2026-09-02.
    *
-   * Este bloque afirmaba lo contrario esa misma mañana: que el de Instrucción veía su
-   * personal y el de la DAF el suyo. El negocio lo revirtió tras ver la pantalla en
-   * marcha, y se conserva el caso invertido para que conste que se retiró a propósito.
+   * `ADMINISTRADOR_DMIP` y `ADMINISTRADOR_DMIT` administran P-07, cada uno ACOTADO a las
+   * direcciones que declara `t_rol_direccion`: el DMIP alcanza las cuatro —incluida
+   * Instrucción, que si no quedaría huérfana—; el DMIT, solo la suya. `ADMINISTRADOR_DAF`
+   * se queda fuera: no está en el `@Roles` del controlador.
    *
-   * SU REPARTO SIGUE DECLARADO en `t_rol_direccion`, y por eso estas pruebas no lo
-   * borran: el día que se les devuelva la pantalla, el alcance ya está escrito y estas
-   * expectativas se dan la vuelta otra vez.
+   * La mañana del 2026-09-01 se probó lo contrario —que los dos administradores de área NO
+   * entraban— y esa misma tarde el negocio le devolvió al DMIT su personal de Instrucción
+   * («AHORA entra ADMINISTRADOR_DMIT», ver el `@Roles` de `administracion-personal.controller.ts`).
+   * El alcance vive en `t_rol_direccion`, y estas pruebas lo comprueban CONTRA LA BASE.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
-  describe('Los administradores de área no abren el maestro', () => {
+  describe('Quién administra el maestro de personal', () => {
     const CEDULA_DMIT = '1710034073';
 
     beforeAll(async () => {
@@ -593,26 +596,71 @@ describe('Personal y disponibilidad · integración', () => {
       });
     });
 
-    it('ni el de Instrucción ni el de la DAF llegan al listado', async () => {
-      for (const rol of [ADMIN_DMIT, ADMIN_DAF]) {
-        await request(servidor())
-          .get(`${API}/administracion/personal`)
-          .set(como(rol))
-          .expect(403);
-      }
+    it('el de Instrucción entra al listado, acotado a su personal', async () => {
+      const respuesta = await request(servidor())
+        .get(`${API}/administracion/personal`)
+        .set(como(ADMIN_DMIT))
+        .expect(200);
+
+      const apellidos = (respuesta.body as FuncionarioRespuesta[]).map(
+        (ficha) => ficha.apellidos,
+      );
+      // Ve a su personal de Instrucción...
+      expect(apellidos).toContain(`${PREFIJO}_DE_INSTRUCCION`);
+      // ...y no al de otras direcciones: `_UNO` es del área GENERAL, que no administra.
+      expect(apellidos).not.toContain(`${PREFIJO}_UNO`);
     });
 
-    it('tampoco dan de alta en su propia dirección', async () => {
+    it('el de la DAF no entra al maestro', async () => {
+      await request(servidor())
+        .get(`${API}/administracion/personal`)
+        .set(como(ADMIN_DAF))
+        .expect(403);
+    });
+
+    it('el de Instrucción da de alta en su propia dirección', async () => {
+      // La dirección la deriva el servidor del `area`; el cuerpo ya no la lleva.
+      const respuesta = await request(servidor())
+        .post(`${API}/administracion/personal`)
+        .set(como(ADMIN_DMIT))
+        .send({
+          cedula: CEDULA_DOS,
+          apellidos: `${PREFIJO}_ALTA_DMIT`,
+          nombres: 'PERSONA',
+          area: AreaPersonal.INSTRUCCION,
+          tipoContrato: TipoContrato.NOMBRAMIENTO,
+        })
+        .expect(201);
+
+      expect((respuesta.body as FuncionarioRespuesta).cedula).toBe(CEDULA_DOS);
+    });
+
+    it('pero no en un área que no administra (PER-09)', async () => {
+      // GENERAL pertenece a otra dirección; el alcance lo rechaza ANTES de la unicidad,
+      // así que la cédula puede ser una ya existente sin que cambie el resultado.
       await request(servidor())
         .post(`${API}/administracion/personal`)
         .set(como(ADMIN_DMIT))
         .send({
-          cedula: '0926687856',
-          apellidos: `${PREFIJO}_RECHAZADA`,
+          cedula: CEDULA_UNO,
+          apellidos: `${PREFIJO}_FUERA_DE_ALCANCE`,
+          nombres: 'PERSONA',
+          area: AreaPersonal.GENERAL,
+          tipoContrato: TipoContrato.NOMBRAMIENTO,
+        })
+        .expect(403);
+    });
+
+    it('y el de la DAF tampoco da de alta', async () => {
+      await request(servidor())
+        .post(`${API}/administracion/personal`)
+        .set(como(ADMIN_DAF))
+        .send({
+          cedula: CEDULA_DOS,
+          apellidos: `${PREFIJO}_ALTA_DAF`,
           nombres: 'PERSONA',
           area: AreaPersonal.INSTRUCCION,
           tipoContrato: TipoContrato.NOMBRAMIENTO,
-          direccion: RolDepartamental.DMIT_INSTRUCTOR,
         })
         .expect(403);
     });
