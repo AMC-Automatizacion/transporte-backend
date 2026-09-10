@@ -108,7 +108,7 @@ const operativo = (
     horaFin: '12:00',
     esNocturno: false,
     estadoTransporte: 'PENDIENTE',
-    observaciones: null,
+    observaciones: [],
     puntoLibre: null,
     tipoLibre: null,
     alertas: [],

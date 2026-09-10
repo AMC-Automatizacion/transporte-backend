@@ -182,8 +182,11 @@ export class OrdenServicioService {
 
     // POL-09. Cuatro valores sueltos: el constructor no recibe el operativo.
     const datoAislado = construirDatoAislado({
-      horaInicio: operativo.horaInicio,
-      horaFin: operativo.horaFin,
+      // 2026-09-08. El horario de la orden es el de ESTA persona: su ventana propia si la
+      // tiene, o la del operativo. La orden ya es por funcionario (RN-50), así que su hoja
+      // dice el turno que le toca a ella, no el del operativo entero.
+      horaInicio: asignacion.horaInicio ?? operativo.horaInicio,
+      horaFin: asignacion.horaFin ?? operativo.horaFin,
       nombreFuncionario: `${asignacion.funcionario.apellidos} ${asignacion.funcionario.nombres}`,
       nombreConductor: operativo.conductor?.nombreCompleto ?? null,
       telefonoConductor: operativo.conductor?.telefono ?? null,

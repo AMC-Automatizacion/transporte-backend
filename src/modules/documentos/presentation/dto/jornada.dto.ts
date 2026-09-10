@@ -37,6 +37,7 @@ import type {
 
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
 import { estadoDeComposicion } from '../../../operativos/application/politicas/composicion-personal';
+import { textoDeTipoControl } from '../../application/tipo-control-texto';
 import type {
   AccesoSeccion,
   JornadaCompuesta,
@@ -90,6 +91,12 @@ export interface FilaJornadaDto {
     nombre: string;
     telefono: string | null;
     esResponsable: boolean;
+    /**
+     * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
+     * operativo. Permite que la fila muestre turnos distintos para quienes comparten operativo.
+     */
+    horaInicio: string;
+    horaFin: string;
   }[];
   zonales: string[];
   puntoEncuentro: string;
@@ -97,7 +104,8 @@ export interface FilaJornadaDto {
   instituciones: string[];
   conductor: string | null;
   placa: string | null;
-  observaciones: string | null;
+  /** Notas del operativo (bitácora, 2026-09-09): los textos, en orden. */
+  observaciones: string[];
   estadoTransporte: EstadoTransporte;
   esNocturno: boolean;
   /**
@@ -237,17 +245,19 @@ function aFilaJornada(
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
       telefono: fila.funcionario.telefono,
       esResponsable: fila.esResponsable,
+      horaInicio: fila.horaInicio ?? operativo.horaInicio,
+      horaFin: fila.horaFin ?? operativo.horaFin,
     })),
     zonales: operativo.zonales.map((fila) => fila.zonal.nombre),
     puntoEncuentro:
       operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '',
-    tipoControl: operativo.tipoControl?.nombre ?? operativo.tipoLibre ?? '',
+    tipoControl: textoDeTipoControl(operativo),
     instituciones: operativo.instituciones.map(
       (fila) => fila.institucion.sigla,
     ),
     conductor: operativo.conductor?.nombreCompleto ?? null,
     placa: operativo.vehiculo?.placa ?? null,
-    observaciones: operativo.observaciones,
+    observaciones: operativo.observaciones.map((nota) => nota.texto),
     estadoTransporte: operativo.estadoTransporte,
     esNocturno: operativo.esNocturno,
     areasPendientesDelRol: areasPendientesDelRol(operativo, seccion),

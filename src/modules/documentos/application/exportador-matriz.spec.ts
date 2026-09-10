@@ -61,7 +61,7 @@ const operativo = (
     instituciones: [{ institucion: { sigla: 'AMC' } }],
     conductor: null,
     vehiculo: null,
-    observaciones: 'Sin novedad',
+    observaciones: [{ texto: 'Sin novedad' }],
     estadoTransporte: 'PROPIOS_MEDIOS',
   }) as unknown as MatrizCompuesta['secciones'][0]['operativos'][0];
 

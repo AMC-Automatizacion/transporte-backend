@@ -38,9 +38,11 @@ export type OperativoDeJornada = Prisma.OperativoGetPayload<{
     formulario: true;
     puntoEncuentro: { include: { zonal: true } };
     tipoControl: true;
+    tiposControl: { include: { tipo: true } };
     zonales: { include: { zonal: true } };
     instituciones: { include: { institucion: true } };
     personal: { include: { funcionario: true } };
+    observaciones: true;
     conductor: true;
     vehiculo: true;
     origen: { select: { identificador: true } };
@@ -64,12 +66,14 @@ const RELACIONES = {
   formulario: true,
   puntoEncuentro: { include: { zonal: true } },
   tipoControl: true,
+  tiposControl: { include: { tipo: true } },
   zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
   instituciones: { include: { institucion: true } },
   personal: {
     include: { funcionario: true },
     orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
   },
+  observaciones: { orderBy: { creadoEn: 'asc' } },
   conductor: true,
   vehiculo: true,
   /** Solo el identificador: el operativo del que nace ya tiene su fila en la sección. */
