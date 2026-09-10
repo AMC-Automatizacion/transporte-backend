@@ -32,6 +32,7 @@
 
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsArray,
   IsBoolean,
@@ -39,9 +40,12 @@ import {
   IsNotEmpty,
   IsOptional,
   IsPositive,
+  IsString,
   Matches,
+  Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 import type { PoliticaVehiculo } from '@prisma/client';
@@ -59,6 +63,28 @@ const MENSAJE_HORA_INICIO =
 const MENSAJE_HORA_FIN =
   'La hora de fin debe ser una hora en punto o y media, escrita como HH:MM.';
 
+/**
+ * Una persona asignada con su VENTANA HORARIA PROPIA, opcional (2026-09-08).
+ *
+ * `horaInicio`/`horaFin` van juntas —o las dos, o ninguna— y, si faltan, la persona cumple
+ * el horario del operativo (el caso de siempre). El servicio comprueba además que la ventana
+ * caiga DENTRO de la del operativo. Convive con `personalIds` por compatibilidad: cuando
+ * viaja `personal`, se usa esta lista; si no, `personalIds` (todos con el horario del operativo).
+ */
+export class PersonaConHorarioDto {
+  @IsPositive({ message: 'La persona seleccionada no es válida.' })
+  @IsInt({ message: 'La persona seleccionada no es válida.' })
+  funcionarioId: number;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
+  @IsOptional()
+  horaInicio?: string;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
+  @IsOptional()
+  horaFin?: string;
+}
+
 export class CrearOperativoDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: 'La fecha de la jornada se escribe como AAAA-MM-DD.',
@@ -72,13 +98,33 @@ export class CrearOperativoDto {
   })
   formularioCodigo: string;
 
+  /**
+   * Horario del operativo. **Opcional desde RN-66 (2026-09-08):** el operativo ya no tiene
+   * horario propio; lo TOMA de las ventanas de las personas (cada una obligatoria en
+   * `personal[]`). Se conserva por compatibilidad y para el modo clásico. El servicio exige
+   * que, si no viaja, cada persona traiga su ventana completa.
+   */
   @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
-  @IsNotEmpty({ message: 'Indique la hora de inicio del operativo.' })
-  horaInicio: string;
+  @IsOptional()
+  horaInicio?: string;
 
   @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
-  @IsNotEmpty({ message: 'Indique la hora de fin del operativo.' })
-  horaFin: string;
+  @IsOptional()
+  horaFin?: string;
+
+  /**
+   * Cuántos operativos IDÉNTICOS generar en un mismo registro (2026-09-09). Por defecto 1.
+   * Una persona puede atender varios en el mismo turno —p. ej. un Inspector General que cubre
+   * 14 inspecciones—; cada uno nace como un operativo propio, con su identificador
+   * consecutivo. Tope de 50, para no crear cientos por un error de tecleo.
+   */
+  @Max(50, {
+    message: 'No se pueden generar más de 50 operativos en un registro.',
+  })
+  @Min(1, { message: 'La cantidad de operativos debe ser al menos 1.' })
+  @IsInt({ message: 'La cantidad de operativos debe ser un número entero.' })
+  @IsOptional()
+  cantidad?: number;
 
   @IsInt({
     each: true,
@@ -104,6 +150,22 @@ export class CrearOperativoDto {
   @IsInt({ message: 'El tipo de control seleccionado no es válido.' })
   @IsOptional()
   tipoControlId?: number;
+
+  /**
+   * Varios tipos de control, SOLO en el formulario que lo admite (form 8). En los demás se
+   * envía `tipoControlId` (uno solo). El servidor valida la cardinalidad según el formulario.
+   */
+  @IsPositive({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsInt({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsArray()
+  @IsOptional()
+  tipoControlIds?: number[];
 
   @MaxLength(220, {
     message:
@@ -149,11 +211,29 @@ export class CrearOperativoDto {
   @IsOptional()
   personalIds?: number[];
 
-  @MaxLength(2000, {
-    message: 'Las observaciones no pueden superar los 2000 caracteres.',
-  })
+  /**
+   * Personal con su ventana horaria propia (2026-09-08). Si viaja, tiene prioridad sobre
+   * `personalIds`; cada persona sin `horaInicio/horaFin` cumple el horario del operativo.
+   */
+  @ValidateNested({ each: true })
+  @Type(() => PersonaConHorarioDto)
+  @IsArray({ message: 'El personal se indica como una lista.' })
   @IsOptional()
-  observaciones?: string;
+  personal?: PersonaConHorarioDto[];
+
+  /**
+   * Notas del operativo (bitácora, 2026-09-09). Cada una es una nota independiente; se guardan
+   * como filas propias con su autor y fecha. Antes era un solo campo de texto.
+   */
+  @MaxLength(2000, {
+    each: true,
+    message: 'Cada nota no puede superar los 2000 caracteres.',
+  })
+  @IsString({ each: true, message: 'Cada nota es un texto.' })
+  @ArrayMaxSize(50, { message: 'No se pueden registrar más de 50 notas.' })
+  @IsArray({ message: 'Las notas se indican como una lista.' })
+  @IsOptional()
+  observaciones?: string[];
 }
 
 /**
@@ -178,13 +258,14 @@ export class CrearOperativoDto {
  * que nace, no habría razón para crearlo.
  */
 export class CrearAdicionalDto {
+  /** Horario del adicional. Opcional desde RN-66: se toma de las personas. Ver `CrearOperativoDto`. */
   @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
-  @IsNotEmpty({ message: 'Indique la hora de inicio del operativo adicional.' })
-  horaInicio: string;
+  @IsOptional()
+  horaInicio?: string;
 
   @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
-  @IsNotEmpty({ message: 'Indique la hora de fin del operativo adicional.' })
-  horaFin: string;
+  @IsOptional()
+  horaFin?: string;
 
   @IsInt({
     each: true,
@@ -211,6 +292,22 @@ export class CrearAdicionalDto {
   @IsOptional()
   tipoControlId?: number;
 
+  /**
+   * Varios tipos de control, SOLO en el formulario que lo admite (form 8). En los demás se
+   * envía `tipoControlId` (uno solo). El servidor valida la cardinalidad según el formulario.
+   */
+  @IsPositive({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsInt({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsArray()
+  @IsOptional()
+  tipoControlIds?: number[];
+
   @MaxLength(220, {
     message:
       'El tipo de control adicional no puede superar los 220 caracteres.',
@@ -235,11 +332,29 @@ export class CrearAdicionalDto {
   @IsOptional()
   personalIds?: number[];
 
-  @MaxLength(2000, {
-    message: 'Las observaciones no pueden superar los 2000 caracteres.',
-  })
+  /**
+   * Personal con su ventana horaria propia (2026-09-08). Si viaja, tiene prioridad sobre
+   * `personalIds`; cada persona sin `horaInicio/horaFin` cumple el horario del operativo.
+   */
+  @ValidateNested({ each: true })
+  @Type(() => PersonaConHorarioDto)
+  @IsArray({ message: 'El personal se indica como una lista.' })
   @IsOptional()
-  observaciones?: string;
+  personal?: PersonaConHorarioDto[];
+
+  /**
+   * Notas del operativo (bitácora, 2026-09-09). Cada una es una nota independiente; se guardan
+   * como filas propias con su autor y fecha. Antes era un solo campo de texto.
+   */
+  @MaxLength(2000, {
+    each: true,
+    message: 'Cada nota no puede superar los 2000 caracteres.',
+  })
+  @IsString({ each: true, message: 'Cada nota es un texto.' })
+  @ArrayMaxSize(50, { message: 'No se pueden registrar más de 50 notas.' })
+  @IsArray({ message: 'Las notas se indican como una lista.' })
+  @IsOptional()
+  observaciones?: string[];
 }
 
 /**
@@ -291,6 +406,22 @@ export class ActualizarOperativoDto {
   @IsOptional()
   tipoControlId?: number;
 
+  /**
+   * Varios tipos de control, SOLO en el formulario que lo admite (form 8). En los demás se
+   * envía `tipoControlId` (uno solo). El servidor valida la cardinalidad según el formulario.
+   */
+  @IsPositive({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsInt({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsArray()
+  @IsOptional()
+  tipoControlIds?: number[];
+
   @MaxLength(220, {
     message:
       'El tipo de control adicional no puede superar los 220 caracteres.',
@@ -307,11 +438,21 @@ export class ActualizarOperativoDto {
   @IsOptional()
   institucionesIds?: number[];
 
+  /**
+   * Notas NUEVAS a agregar (bitácora append-only, 2026-09-09). Las ya escritas no se editan
+   * ni se borran: quedan como constancia. En la edición solo se añaden.
+   */
   @MaxLength(2000, {
-    message: 'Las observaciones no pueden superar los 2000 caracteres.',
+    each: true,
+    message: 'Cada nota no puede superar los 2000 caracteres.',
   })
+  @IsString({ each: true, message: 'Cada nota es un texto.' })
+  @ArrayMaxSize(50, {
+    message: 'No se pueden agregar más de 50 notas a la vez.',
+  })
+  @IsArray({ message: 'Las notas se indican como una lista.' })
   @IsOptional()
-  observaciones?: string;
+  observacionesNuevas?: string[];
 }
 
 /** Baja lógica. Exige la versión por el mismo motivo que la edición. */
@@ -344,6 +485,35 @@ export class AsignacionPersonalDto {
   })
   @IsOptional()
   esResponsable?: boolean;
+
+  /** Ventana horaria propia (opcional, 2026-09-08). Si falta, cumple la del operativo. */
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
+  @IsOptional()
+  horaInicio?: string;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
+  @IsOptional()
+  horaFin?: string;
+}
+
+/**
+ * Cambio del turno propio de una persona ya asignada (RN-66, 2026-09-09).
+ *
+ * LAS DOS HORAS SON OBLIGATORIAS: editar el horario es fijar una ventana completa, no dejarla
+ * a medias. A diferencia de `AsignacionPersonalDto` —donde el turno es opcional al asignar—,
+ * aquí el propósito ES el turno. El operativo re-deriva su ventana (envolvente) de los turnos
+ * de su gente, así que no se pide ni se admite un horario de operativo.
+ */
+export class ActualizarTurnoPersonalDto {
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
+  @IsNotEmpty({ message: 'Indique la hora de inicio del turno de la persona.' })
+  @IsString({ message: 'La hora de inicio del turno no es válida.' })
+  horaInicio: string;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
+  @IsNotEmpty({ message: 'Indique la hora de fin del turno de la persona.' })
+  @IsString({ message: 'La hora de fin del turno no es válida.' })
+  horaFin: string;
 }
 
 export class FiltroOperativosDto extends PaginacionDto {
@@ -435,6 +605,12 @@ export interface PersonaAsignadaDto {
   esResponsable: boolean;
   /** RF-063. Qué departamento la asignó, para el cupo compartido. */
   asignadoPorRol: string;
+  /**
+   * Ventana horaria EFECTIVA de la persona (2026-09-08): su ventana propia si la tiene, o
+   * la del operativo. Así la matriz, la orden y la pantalla la leen sin recalcular.
+   */
+  horaInicio: string;
+  horaFin: string;
 }
 
 /**
@@ -447,6 +623,17 @@ export interface PersonaAsignadaDto {
 export interface OrigenDelOperativoDto {
   id: number;
   identificador: string;
+}
+
+/**
+ * Una nota del operativo (bitácora append-only, 2026-09-09): su texto y quién la escribió y
+ * cuándo. `creadoPorRol` es el departamento, no la persona: es lo que el módulo conoce sin
+ * cruzar con el maestro de usuarios, y basta para la constancia.
+ */
+export interface ObservacionDto {
+  texto: string;
+  creadoPorRol: string;
+  creadoEn: string;
 }
 
 export interface OperativoResponseDto {
@@ -473,6 +660,8 @@ export interface OperativoResponseDto {
   puntoEncuentro: { id: number; nombre: string; zonalNombre: string } | null;
   puntoLibre: string | null;
   tipoControl: { id: number; nombre: string } | null;
+  /** Varios tipos, SOLO en el formulario que lo admite (form 8). Vacío en el resto. */
+  tiposControl: { id: number; nombre: string }[];
   tipoLibre: string | null;
   instituciones: { id: number; sigla: string; nombre: string }[];
   personal: PersonaAsignadaDto[];
@@ -486,7 +675,8 @@ export interface OperativoResponseDto {
   alertaActiva: boolean;
   /** POL-06. Derivadas por el servidor: el frontend no las calcula, las pinta. */
   alertas: Alerta[];
-  observaciones: string | null;
+  /** Notas del operativo (bitácora append-only, 2026-09-09), en el orden en que se escribieron. */
+  observaciones: ObservacionDto[];
   creadoPorRol: string;
   creadoPor: number;
   modificadoPorRol: string;
@@ -554,6 +744,10 @@ export function aOperativoResponse(
     tipoControl: operativo.tipoControl
       ? { id: operativo.tipoControl.id, nombre: operativo.tipoControl.nombre }
       : null,
+    tiposControl: operativo.tiposControl.map((fila) => ({
+      id: fila.tipo.id,
+      nombre: fila.tipo.nombre,
+    })),
     tipoLibre: operativo.tipoLibre,
     instituciones: operativo.instituciones.map((fila) => ({
       id: fila.institucion.id,
@@ -568,12 +762,19 @@ export function aOperativoResponse(
       telefono: fila.funcionario.telefono,
       esResponsable: fila.esResponsable,
       asignadoPorRol: fila.asignadoPorRol,
+      // Ventana efectiva: la propia si la tiene, o la del operativo (2026-09-08).
+      horaInicio: fila.horaInicio ?? operativo.horaInicio,
+      horaFin: fila.horaFin ?? operativo.horaFin,
     })),
     composicion: composicionDe(operativo),
     estadoTransporte: operativo.estadoTransporte,
     alertaActiva: operativo.alertaActiva,
     alertas: (operativo.alertas as Alerta[] | null) ?? [],
-    observaciones: operativo.observaciones,
+    observaciones: operativo.observaciones.map((nota) => ({
+      texto: nota.texto,
+      creadoPorRol: nota.creadoPorRol,
+      creadoEn: nota.creadoEn.toISOString(),
+    })),
     creadoPorRol: operativo.creadoPorRol,
     creadoPor: operativo.creadoPor,
     modificadoPorRol: operativo.modificadoPorRol,

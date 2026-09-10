@@ -218,3 +218,191 @@ describe('RangoHorario · comportamiento de objeto de valor', () => {
     expect(RangoHorario.de('18:00', '23:30').toString()).toBe('18H00 A 23H30');
   });
 });
+
+describe('RangoHorario · contención (horario por persona, 2026-09-08)', () => {
+  it('una ventana interior está contenida, y sus bordes también', () => {
+    const operativo = RangoHorario.de('07:00', '22:00');
+
+    expect(operativo.contiene(RangoHorario.de('09:00', '18:00'))).toBe(true);
+    expect(operativo.contiene(RangoHorario.de('07:00', '22:00'))).toBe(true);
+    expect(operativo.contiene(RangoHorario.de('07:00', '16:00'))).toBe(true);
+  });
+
+  it('una ventana que se sale por cualquier extremo no está contenida', () => {
+    const operativo = RangoHorario.de('09:00', '18:00');
+
+    expect(operativo.contiene(RangoHorario.de('07:00', '18:00'))).toBe(false);
+    expect(operativo.contiene(RangoHorario.de('09:00', '20:00'))).toBe(false);
+  });
+
+  it('respeta el cruce de medianoche del operativo', () => {
+    const operativo = RangoHorario.de('22:00', '06:00');
+
+    expect(operativo.contiene(RangoHorario.de('23:00', '02:00'))).toBe(true);
+    expect(operativo.contiene(RangoHorario.de('20:00', '02:00'))).toBe(false);
+  });
+});
+
+describe('RangoHorario · envolvente de varias personas (RN-66, 2026-09-08)', () => {
+  it('una sola persona: la envolvente es su propia ventana', () => {
+    const uno = RangoHorario.envolvente([RangoHorario.de('08:00', '16:00')]);
+    expect(uno.equivaleA(RangoHorario.de('08:00', '16:00'))).toBe(true);
+
+    // Y también si esa única ventana cruza la medianoche.
+    const cruza = RangoHorario.envolvente([RangoHorario.de('22:00', '02:00')]);
+    expect(cruza.equivaleA(RangoHorario.de('22:00', '02:00'))).toBe(true);
+  });
+
+  it('dos turnos encadenados: 06:00–14:00 y 14:00–22:00 → 06:00–22:00', () => {
+    const envolvente = RangoHorario.envolvente([
+      RangoHorario.de('06:00', '14:00'),
+      RangoHorario.de('14:00', '22:00'),
+    ]);
+    expect(envolvente.equivaleA(RangoHorario.de('06:00', '22:00'))).toBe(true);
+  });
+
+  it('ventanas solapadas: 08:00–16:00 y 14:00–22:00 → 08:00–22:00', () => {
+    const envolvente = RangoHorario.envolvente([
+      RangoHorario.de('08:00', '16:00'),
+      RangoHorario.de('14:00', '22:00'),
+    ]);
+    expect(envolvente.equivaleA(RangoHorario.de('08:00', '22:00'))).toBe(true);
+  });
+
+  it('el orden de las personas no altera la envolvente', () => {
+    const directo = RangoHorario.envolvente([
+      RangoHorario.de('06:00', '14:00'),
+      RangoHorario.de('14:00', '22:00'),
+    ]);
+    const inverso = RangoHorario.envolvente([
+      RangoHorario.de('14:00', '22:00'),
+      RangoHorario.de('06:00', '14:00'),
+    ]);
+    expect(directo.equivaleA(inverso)).toBe(true);
+  });
+
+  it('con cruce de medianoche: 20:00–23:00 y 22:00–02:00 → 20:00–02:00', () => {
+    const envolvente = RangoHorario.envolvente([
+      RangoHorario.de('20:00', '23:00'),
+      RangoHorario.de('22:00', '02:00'),
+    ]);
+    expect(envolvente.equivaleA(RangoHorario.de('20:00', '02:00'))).toBe(true);
+    expect(envolvente.cruzaMedianoche).toBe(true);
+  });
+
+  it('elige el arco corto: 22:00–23:00 y 01:00–02:00 cruzan, no cubren el día', () => {
+    // El hueco mayor es el día entero (02:00 a 22:00), así que la envolvente es la noche.
+    const envolvente = RangoHorario.envolvente([
+      RangoHorario.de('22:00', '23:00'),
+      RangoHorario.de('01:00', '02:00'),
+    ]);
+    expect(envolvente.equivaleA(RangoHorario.de('22:00', '02:00'))).toBe(true);
+  });
+
+  it('ventanas diurnas disjuntas: 08:00–10:00 y 16:00–18:00 → 08:00–18:00', () => {
+    // No forman un operativo continuo, pero la envolvente los cubre a ambos por el arco
+    // corto (el hueco mayor es la noche, no el mediodía).
+    const envolvente = RangoHorario.envolvente([
+      RangoHorario.de('08:00', '10:00'),
+      RangoHorario.de('16:00', '18:00'),
+    ]);
+    expect(envolvente.equivaleA(RangoHorario.de('08:00', '18:00'))).toBe(true);
+  });
+
+  it('la envolvente puede cubrir una madrugada donde NADIE trabaja', () => {
+    // 20:00–22:00 y 06:00–08:00: el hueco mayor es el día (08:00 a 20:00), así que la
+    // envolvente cruza la noche (20:00–08:00) AUNQUE ninguna persona sea nocturna. Por eso
+    // «es nocturno» se decide persona a persona (D2), no sobre este arco.
+    const envolvente = RangoHorario.envolvente([
+      RangoHorario.de('20:00', '22:00'),
+      RangoHorario.de('06:00', '08:00'),
+    ]);
+    expect(envolvente.equivaleA(RangoHorario.de('20:00', '08:00'))).toBe(true);
+  });
+
+  it('termina a medianoche: 20:00–00:00 se representa con fin 00:00', () => {
+    const envolvente = RangoHorario.envolvente([
+      RangoHorario.de('20:00', '00:00'),
+    ]);
+    expect(envolvente.equivaleA(RangoHorario.de('20:00', '00:00'))).toBe(true);
+    expect(envolvente.duracionHoras).toBe(4);
+  });
+
+  it('rechaza una lista vacía: no hay de dónde tomar la ventana', () => {
+    expect(() => RangoHorario.envolvente([])).toThrow(ValidacionError);
+  });
+
+  it('rechaza cubrir el día completo: eso no es un operativo', () => {
+    // Tres turnos que, juntos, no dejan hueco: 00:00–08:00, 08:00–16:00, 16:00–00:00.
+    expect(() =>
+      RangoHorario.envolvente([
+        RangoHorario.de('00:00', '08:00'),
+        RangoHorario.de('08:00', '16:00'),
+        RangoHorario.de('16:00', '00:00'),
+      ]),
+    ).toThrow(ValidacionError);
+  });
+});
+
+describe('RangoHorario · dividir en tramos (varios operativos, 2026-09-09)', () => {
+  it('reparte 08:00–16:30 en 4 tramos consecutivos, el sobrante al último', () => {
+    const tramos = RangoHorario.de('08:00', '16:30').dividir(4);
+
+    expect(tramos.map((t) => t.toString())).toEqual([
+      '08H00 A 10H00',
+      '10H00 A 12H00',
+      '12H00 A 14H00',
+      '14H00 A 16H30', // el último absorbe el bloque sobrante (2.5 h)
+    ]);
+  });
+
+  it('reparte exacto cuando la ventana divide sin sobrante', () => {
+    // 08:00–12:00 (4 h = 8 bloques) en 4 → 4 tramos de 1 h.
+    const tramos = RangoHorario.de('08:00', '12:00').dividir(4);
+    expect(tramos.map((t) => t.toString())).toEqual([
+      '08H00 A 09H00',
+      '09H00 A 10H00',
+      '10H00 A 11H00',
+      '11H00 A 12H00',
+    ]);
+  });
+
+  it('los tramos son consecutivos y no se solapan entre sí', () => {
+    const tramos = RangoHorario.de('08:00', '16:30').dividir(4);
+    for (let i = 0; i + 1 < tramos.length; i += 1) {
+      expect(tramos[i].seSolapaCon(tramos[i + 1])).toBe(false);
+    }
+  });
+
+  it('n = 1 devuelve la ventana entera', () => {
+    const tramos = RangoHorario.de('08:00', '16:30').dividir(1);
+    expect(tramos).toHaveLength(1);
+    expect(tramos[0].equivaleA(RangoHorario.de('08:00', '16:30'))).toBe(true);
+  });
+
+  it('divide bien un turno que cruza la medianoche', () => {
+    // 22:00–02:00 (4 h = 8 bloques) en 4 → 4 tramos de 1 h.
+    const tramos = RangoHorario.de('22:00', '02:00').dividir(4);
+    expect(tramos.map((t) => t.toString())).toEqual([
+      '22H00 A 23H00',
+      '23H00 A 00H00',
+      '00H00 A 01H00',
+      '01H00 A 02H00',
+    ]);
+  });
+
+  it('si la ventana es demasiado corta, cada tramo toma la ventana COMPLETA', () => {
+    // 08:00–09:00 (1 h = 2 bloques) no cabe en 4 tramos de media hora: los 4 toman 08:00–09:00.
+    const tramos = RangoHorario.de('08:00', '09:00').dividir(4);
+    expect(tramos).toHaveLength(4);
+    for (const tramo of tramos) {
+      expect(tramo.equivaleA(RangoHorario.de('08:00', '09:00'))).toBe(true);
+    }
+  });
+
+  it('rechaza una cantidad no entera o menor que 1', () => {
+    const rango = RangoHorario.de('08:00', '16:30');
+    expect(() => rango.dividir(0)).toThrow(ValidacionError);
+    expect(() => rango.dividir(2.5)).toThrow(ValidacionError);
+  });
+});

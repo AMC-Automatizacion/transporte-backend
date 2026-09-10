@@ -118,6 +118,67 @@ describe('ClasificacionControl.de · INV-08 y ck_operativo_tipo', () => {
   });
 });
 
+describe('ClasificacionControl · selección múltiple (form 8)', () => {
+  it('acepta varios tipos del catálogo a la vez', () => {
+    const clasificacion = ClasificacionControl.de({
+      tipoIds: [23, 24, 26],
+      permiteCapturaLibre: true,
+      permiteMultiple: true,
+    });
+
+    expect(clasificacion.tipoIds).toEqual([23, 24, 26]);
+    expect(clasificacion.tipoId).toBeNull();
+    expect(clasificacion.origen).toBe('CATALOGO');
+  });
+
+  it('admite el adicional JUNTO a los tipos del catálogo', () => {
+    const clasificacion = ClasificacionControl.de({
+      tipoIds: [23],
+      tipoLibre: 'Un motivo nuevo',
+      permiteCapturaLibre: true,
+      permiteMultiple: true,
+    });
+
+    expect(clasificacion.tipoIds).toEqual([23]);
+    expect(clasificacion.tipoLibre).toBe('Un motivo nuevo');
+  });
+
+  it('quita los identificadores repetidos', () => {
+    const clasificacion = ClasificacionControl.de({
+      tipoIds: [23, 23, 24],
+      permiteCapturaLibre: true,
+      permiteMultiple: true,
+    });
+
+    expect(clasificacion.tipoIds).toEqual([23, 24]);
+  });
+
+  it('exige al menos un tipo: ni lista ni adicional se rechaza', () => {
+    const fallo = intentar(() =>
+      ClasificacionControl.de({
+        tipoIds: [],
+        permiteCapturaLibre: true,
+        permiteMultiple: true,
+      }),
+    );
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('al menos un tipo');
+  });
+
+  it('con solo el adicional basta', () => {
+    const clasificacion = ClasificacionControl.de({
+      tipoIds: [],
+      tipoLibre: 'Solo un adicional',
+      permiteCapturaLibre: true,
+      permiteMultiple: true,
+    });
+
+    expect(clasificacion.tipoIds).toEqual([]);
+    expect(clasificacion.tipoLibre).toBe('Solo un adicional');
+  });
+});
+
 function intentar(operacion: () => unknown): unknown {
   try {
     operacion();

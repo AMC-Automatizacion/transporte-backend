@@ -71,7 +71,7 @@ export class CalculadorAlertasService {
       estadoTransporte: operativo.estadoTransporte,
       condicionanteNocturno: operativo.formulario.condicionanteNoct,
       esNocturno: operativo.esNocturno,
-      observaciones: operativo.observaciones,
+      observaciones: operativo.observaciones.map((nota) => nota.texto),
       puntoLibre: operativo.puntoLibre,
       tipoLibre: operativo.tipoLibre,
     });

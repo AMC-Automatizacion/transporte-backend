@@ -34,17 +34,17 @@ export class ClasificacionControl {
   private constructor(
     readonly tipoId: number | null,
     readonly tipoLibre: string | null,
+    /**
+     * Varios tipos del catálogo, SOLO donde el formulario admite selección múltiple
+     * (form 8). En el resto va vacío y el tipo único viaja en `tipoId`. Es la mitad de N:M
+     * que `t_operativo_tipo_control` guarda.
+     */
+    readonly tipoIds: number[] = [],
   ) {}
 
   /** Tipo elegido del catálogo delimitado del formulario. */
   static delCatalogo(tipoId: number): ClasificacionControl {
-    if (!Number.isInteger(tipoId) || tipoId <= 0) {
-      throw new ValidacionError(
-        'El tipo de control seleccionado no es válido.',
-        { tipoId },
-      );
-    }
-
+    ClasificacionControl.exigirIdValido(tipoId);
     return new ClasificacionControl(tipoId, null);
   }
 
@@ -57,43 +57,70 @@ export class ClasificacionControl {
     descripcion: string,
     permiteCapturaLibre: boolean,
   ): ClasificacionControl {
-    if (!permiteCapturaLibre) {
+    return new ClasificacionControl(
+      null,
+      ClasificacionControl.exigirLibreValido(descripcion, permiteCapturaLibre),
+    );
+  }
+
+  /**
+   * Varios tipos del catálogo a la vez, más —opcional— un adicional de texto libre. Solo
+   * donde el formulario lo admite (form 8). Exige AL MENOS UN tipo en total: la garantía
+   * que el CHECK ya no puede dar —los tipos viven en otra tabla— vive aquí.
+   */
+  static multiple(datos: {
+    tipoIds?: number[] | null;
+    tipoLibre?: string | null;
+    permiteCapturaLibre: boolean;
+  }): ClasificacionControl {
+    const ids = [
+      ...new Set(
+        (datos.tipoIds ?? []).filter(
+          (id): id is number => id !== null && id !== undefined,
+        ),
+      ),
+    ];
+    ids.forEach((id) => ClasificacionControl.exigirIdValido(id));
+
+    const tieneLibre =
+      datos.tipoLibre !== null &&
+      datos.tipoLibre !== undefined &&
+      datos.tipoLibre.trim().length > 0;
+    const libre = tieneLibre
+      ? ClasificacionControl.exigirLibreValido(
+          datos.tipoLibre as string,
+          datos.permiteCapturaLibre,
+        )
+      : null;
+
+    if (ids.length === 0 && libre === null) {
       throw new ValidacionError(
-        'Este formulario no ofrece la opción ADICIONALES: elija un tipo de control del catálogo.',
+        'Elija al menos un tipo de control del operativo.',
         {},
       );
     }
 
-    const texto = descripcion.trim();
-
-    if (texto.length === 0) {
-      throw new ValidacionError(
-        'Indique el tipo de control. Al elegir ADICIONALES hay que escribir cuál es.',
-        {},
-      );
-    }
-
-    if (texto.length > LARGO_MAXIMO_LIBRE) {
-      throw new ValidacionError(
-        `El tipo de control adicional no puede superar los ${LARGO_MAXIMO_LIBRE} caracteres.`,
-        { largo: texto.length },
-      );
-    }
-
-    return new ClasificacionControl(null, texto);
+    return new ClasificacionControl(null, libre, ids);
   }
 
   /**
    * Construye desde datos sueltos, como llegan de un DTO o de la base.
    *
-   * Es el punto donde se rechaza la combinación imposible: los dos informados, o
+   * Con `permiteMultiple` (form 8) admite varios tipos y un adicional a la vez. Sin él es
+   * el patrón de siempre: exactamente uno de catálogo o captura libre, nunca los dos ni
    * ninguno. Misma forma que `UbicacionOperativa.de`.
    */
   static de(datos: {
     tipoId?: number | null;
+    tipoIds?: number[] | null;
     tipoLibre?: string | null;
     permiteCapturaLibre: boolean;
+    permiteMultiple?: boolean;
   }): ClasificacionControl {
+    if (datos.permiteMultiple) {
+      return ClasificacionControl.multiple(datos);
+    }
+
     const tieneTipo = datos.tipoId !== null && datos.tipoId !== undefined;
     const tieneLibre =
       datos.tipoLibre !== null &&
@@ -122,11 +149,59 @@ export class ClasificacionControl {
         );
   }
 
+  private static exigirIdValido(tipoId: number): void {
+    if (!Number.isInteger(tipoId) || tipoId <= 0) {
+      throw new ValidacionError(
+        'El tipo de control seleccionado no es válido.',
+        { tipoId },
+      );
+    }
+  }
+
+  private static exigirLibreValido(
+    descripcion: string,
+    permiteCapturaLibre: boolean,
+  ): string {
+    if (!permiteCapturaLibre) {
+      throw new ValidacionError(
+        'Este formulario no ofrece la opción ADICIONALES: elija un tipo de control del catálogo.',
+        {},
+      );
+    }
+
+    const texto = descripcion.trim();
+
+    if (texto.length === 0) {
+      throw new ValidacionError(
+        'Indique el tipo de control. Al elegir ADICIONALES hay que escribir cuál es.',
+        {},
+      );
+    }
+
+    if (texto.length > LARGO_MAXIMO_LIBRE) {
+      throw new ValidacionError(
+        `El tipo de control adicional no puede superar los ${LARGO_MAXIMO_LIBRE} caracteres.`,
+        { largo: texto.length },
+      );
+    }
+
+    return texto;
+  }
+
   get origen(): OrigenTipoControl {
-    return this.tipoId !== null ? 'CATALOGO' : 'CAPTURA_LIBRE';
+    return this.tipoId !== null || this.tipoIds.length > 0
+      ? 'CATALOGO'
+      : 'CAPTURA_LIBRE';
   }
 
   equivaleA(otra: ClasificacionControl): boolean {
-    return this.tipoId === otra.tipoId && this.tipoLibre === otra.tipoLibre;
+    return (
+      this.tipoId === otra.tipoId &&
+      this.tipoLibre === otra.tipoLibre &&
+      this.tipoIds.length === otra.tipoIds.length &&
+      [...this.tipoIds]
+        .sort()
+        .every((id, i) => id === [...otra.tipoIds].sort()[i])
+    );
   }
 }

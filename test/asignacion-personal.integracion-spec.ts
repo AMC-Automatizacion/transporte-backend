@@ -23,6 +23,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
+  AccesoFormulario,
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
@@ -140,11 +141,24 @@ describe('Asignación de personal · integración', () => {
         colorAcento: '#000000',
         colorNombre: 'gris',
         rolDueno: RolDepartamental.DMIP_INSPECCIONES,
-        rolCompartido: RolDepartamental.DMIT_INSTRUCTOR,
-        cupoCompartido: 1,
         politicaVehiculo: PoliticaVehiculo.REQUERIDO,
         esPatrulla: true,
         orden: 5,
+        // Autorización en t_formulario_rol: Inspecciones registra (ESCRITURA), DMIT aporta
+        // una persona de Instrucción (APORTA, cupo 1).
+        roles: {
+          create: [
+            {
+              rol: RolDepartamental.DMIP_INSPECCIONES,
+              acceso: AccesoFormulario.ESCRITURA,
+            },
+            {
+              rol: RolDepartamental.DMIT_INSTRUCTOR,
+              acceso: AccesoFormulario.APORTA,
+              cupo: 1,
+            },
+          ],
+        },
         prefijos: { create: [{ prefijo: 'PAT', esPredeterminado: true }] },
         areas: {
           create: [
@@ -168,7 +182,7 @@ describe('Asignación de personal · integración', () => {
     const tipo = await prisma.tipoControl.create({
       data: {
         nombre: `${PREFIJO} CONTROL`,
-        formularios: { create: [{ formularioId: formularioPatrulla }] },
+        formularioId: formularioPatrulla,
       },
     });
     const entidad = await prisma.institucion.create({
@@ -549,7 +563,14 @@ describe('Asignación de personal · integración', () => {
           estadoTransporte: 'ASIGNADO',
           conductorId: conductor.id,
           vehiculoId: vehiculo.id,
-          observaciones: 'Coordinado con la AMT.',
+          // 2026-09-09: las observaciones son notas (bitácora). Una nota basta para ALV-05.
+          observaciones: {
+            create: {
+              texto: 'Coordinado con la AMT.',
+              creadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+              creadoPor: 2,
+            },
+          },
         },
       });
       await prisma.formulario.update({

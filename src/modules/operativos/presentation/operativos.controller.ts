@@ -61,6 +61,7 @@ import {
 } from '../application/operativos.service';
 import {
   ActualizarOperativoDto,
+  ActualizarTurnoPersonalDto,
   aOperativoResponse,
   AsignacionPersonalDto,
   CrearOperativoDto,
@@ -98,7 +99,9 @@ export class OperativosController {
         pagina,
         tamanio,
       },
-      comoAutor(usuario),
+      // PER-02 con varios roles: el listado muestra la UNIÓN de lo que el usuario ve. Se pasan
+      // TODOS sus roles, no `usuario.rol` (que la guarda estrechó al primero de la lista).
+      usuario.roles,
     );
 
     return componerPaginada(
@@ -116,7 +119,7 @@ export class OperativosController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
     return aOperativoResponse(
-      await this.operativos.obtener(id, comoAutor(usuario)),
+      await this.operativos.obtener(id, comoAutor(usuario), usuario.roles),
     );
   }
 
@@ -148,7 +151,7 @@ export class OperativosController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
     return aOperativoResponse(
-      await this.operativos.editar(id, dto, comoAutor(usuario)),
+      await this.operativos.editar(id, dto, comoAutor(usuario), usuario.roles),
     );
   }
 
@@ -167,7 +170,38 @@ export class OperativosController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
     return aOperativoResponse(
-      await this.operativos.asignarPersonal(id, dto, comoAutor(usuario)),
+      await this.operativos.asignarPersonal(
+        id,
+        dto,
+        comoAutor(usuario),
+        usuario.roles,
+      ),
+    );
+  }
+
+  /**
+   * RN-66. Cambia el horario (turno) de una persona ya asignada, al corregir un operativo.
+   *
+   * El operativo re-deriva su ventana de los turnos de su gente; la validación del descanso
+   * y del cruce de esa persona vive en la capa de aplicación, no en una guarda, porque
+   * depende de sus otras asignaciones del día.
+   */
+  @Patch(':id/personal/:funcionarioId')
+  @Roles(...ROLES_DE_CARGA)
+  async actualizarTurnoPersonal(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('funcionarioId', ParseIntPipe) funcionarioId: number,
+    @Body() dto: ActualizarTurnoPersonalDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto> {
+    return aOperativoResponse(
+      await this.operativos.actualizarTurnoPersonal(
+        id,
+        funcionarioId,
+        dto,
+        comoAutor(usuario),
+        usuario.roles,
+      ),
     );
   }
 
@@ -185,6 +219,7 @@ export class OperativosController {
         id,
         funcionarioId,
         comoAutor(usuario),
+        usuario.roles,
       ),
     );
   }
@@ -212,6 +247,7 @@ export class OperativosController {
       id,
       dto.version,
       comoAutor(usuario),
+      usuario.roles,
     );
 
     return {

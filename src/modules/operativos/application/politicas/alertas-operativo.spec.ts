@@ -19,7 +19,7 @@ const COMPLETO: EstadoParaAlertas = {
   estadoTransporte: EstadoTransporte.ASIGNADO,
   condicionanteNocturno: false,
   esNocturno: false,
-  observaciones: 'Coordinado con la AMT.',
+  observaciones: ['Coordinado con la AMT.'],
   puntoLibre: null,
   tipoLibre: null,
 };
@@ -142,13 +142,17 @@ describe('ALV-04 · conductor obligatorio no asignado', () => {
   });
 });
 
-describe('ALV-05 · observaciones vacías', () => {
-  it('se emite sin observaciones', () => {
-    expect(codigos({ ...COMPLETO, observaciones: null })).toContain('ALV-05');
+describe('ALV-05 · sin ninguna nota', () => {
+  it('se emite cuando no hay ninguna nota', () => {
+    expect(codigos({ ...COMPLETO, observaciones: [] })).toContain('ALV-05');
   });
 
-  it('un texto en blanco cuenta como vacío', () => {
-    expect(codigos({ ...COMPLETO, observaciones: '   ' })).toContain('ALV-05');
+  it('no se emite con al menos una nota', () => {
+    // Las notas en blanco se descartan antes de llegar aquí (bitácora): la alerta solo
+    // mira si hay alguna.
+    expect(codigos({ ...COMPLETO, observaciones: ['Algo'] })).not.toContain(
+      'ALV-05',
+    );
   });
 });
 
@@ -200,7 +204,7 @@ describe('el cálculo es completo, no incremental (RN-55)', () => {
       estadoTransporte: EstadoTransporte.PENDIENTE,
       condicionanteNocturno: false,
       esNocturno: false,
-      observaciones: null,
+      observaciones: [],
       puntoLibre: null,
       tipoLibre: null,
     };

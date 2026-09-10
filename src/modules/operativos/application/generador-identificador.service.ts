@@ -18,20 +18,28 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  * PV-27 · QUÉ PREFIJO SE ELIGE CUANDO EL FORMULARIO TIENE VARIOS.
  *
- * `t_formulario_prefijo` admite un prefijo por área —el formulario 8 usa `IG` o `IT`
- * según el área del personal— y **ninguna fuente define el criterio de selección**.
- * Tampoco podría aplicarse todavía: el personal se asigna en M-15, después de que el
- * operativo exista y ya tenga su identificador impreso.
+ * `t_formulario_prefijo` admite un prefijo por área. Dos criterios conviven, y cada uno se
+ * decide por el DATO de la fila, no por un `if` con el número del formulario:
  *
- * Por eso aquí se elige el marcado como predeterminado, y si no hay ninguno y existe un
- * solo prefijo, ese. Si hay varios y ninguno es predeterminado, **se detiene con un
- * mensaje que nombra el formulario**: elegir por orden alfabético produciría un código
- * institucional que no significa lo que aparenta. Ver PV-27.
+ *   · Si el prefijo trae `areaAplica` —el 8: `IG`/`IGA` para GENERAL, `IT`/`ITA` para TECNICO
+ *     (2026-09-08); el 5: `IGECU`/`ITECU`; y el 6: `IGNECU` (GENERAL), `ITNECU` (TECNICO) e
+ *     `INECU` (INSTRUCCION) (2026-09-09)— se elige por el ÁREA del personal asignado. Hoy el
+ *     personal se conoce ANTES de componer el identificador (se verifica en la misma
+ *     transacción del registro), así que el criterio ya se puede aplicar. Un operativo
+ *     corresponde a UNA sola área; si el personal mezcla varias, se detiene y lo dice.
+ *   · Si no la trae, rige lo anterior: el marcado como predeterminado (el PMO usa OCPMO), o
+ *     el único; y si hay varios y ninguno es predeterminado, se detiene nombrando el
+ *     formulario, porque elegir por orden alfabético daría un código que no significa lo
+ *     que aparenta.
  *
- * PV-27 SIGUE ABIERTO PARA LOS FORMULARIOS 5, 6, 7 Y 8, y conviene decirlo porque el
- * cambio del 2026-08-20 podría hacer creer lo contrario: allí los dos prefijos designan
- * ÁREAS del personal —`IG` frente a `IT`—, no la naturaleza del operativo, y ese criterio
- * sigue sin fuente. Lo que se resolvió es únicamente el PMO.
+ * En el 6, `INECU` (INSTRUCCION) queda MAPEADO PERO INERTE: la Instrucción es un cupo
+ * COMPARTIDO que DMIT añade a un operativo que registra DMIP (ya con `IGNECU`/`ITNECU`), y un
+ * operativo de SOLO Instrucción —que tomaría `INECU`— no se crea hoy porque DMIT no registra
+ * el 6, solo aporta. El mapeo queda completo para el día en que el negocio lo habilite.
+ *
+ * PV-27 SIGUE ABIERTO PARA EL FORMULARIO 7: su prefijo aún no trae `areaAplica` ni
+ * predeterminado, así que registrar en él se detiene con el aviso hasta que el negocio defina
+ * su criterio (como se hizo con el 8, el 5, el 6 y el PMO).
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -51,7 +59,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { FormularioPrefijo } from '@prisma/client';
+import type { AreaPersonal, FormularioPrefijo } from '@prisma/client';
 
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { FormulariosService } from '../../configuracion/application/formularios.service';
@@ -74,11 +82,12 @@ export class GeneradorIdentificadorService {
     secuencial: number,
     fechaJornada: Date,
     esAdicional = false,
+    areas: AreaPersonal[] = [],
   ): Promise<string> {
     const prefijos = await this.formularios.obtenerPrefijos(formulario.id);
     const prefijo = esAdicional
-      ? elegirPrefijoDeAdicional(prefijos, formulario.nombre)
-      : elegirPrefijo(prefijos, formulario.nombre);
+      ? elegirPrefijoDeAdicional(prefijos, formulario.nombre, areas)
+      : elegirPrefijo(prefijos, formulario.nombre, areas);
 
     return IdentificadorOperativo.componer(
       prefijo,
@@ -102,17 +111,27 @@ export class GeneradorIdentificadorService {
     id: number;
     nombre: string;
   }): Promise<void> {
-    elegirPrefijoDeAdicional(
+    // Solo comprueba que EXISTA un prefijo de adicional; todavía no elige entre ellos,
+    // porque el personal —y con él el área que decide entre IGA e ITA— no se conoce aún.
+    prefijosDeAdicional(
       await this.formularios.obtenerPrefijos(formulario.id),
       formulario.nombre,
     );
   }
 }
 
-/** PV-27. Ver la cabecera del archivo. */
+/**
+ * PV-27, RESUELTO para el 8 el 2026-09-08 y para el 5 y el 6 el 2026-09-09. Ver la cabecera.
+ *
+ * Cuando los prefijos ordinarios traen `areaAplica` —el 8 (IG/IT), el 5 (IGECU/ITECU) y el 6
+ * (IGNECU/ITNECU/INECU)— se elige por el ÁREA del personal asignado, que ya se conoce al
+ * componer el identificador. Cuando no la traen (el 7 y los demás), rige el criterio anterior:
+ * el predeterminado, el único, o el aviso de «varios y ninguno predeterminado».
+ */
 function elegirPrefijo(
   prefijos: FormularioPrefijo[],
   nombreFormulario: string,
+  areas: AreaPersonal[],
 ): string {
   // Los de adicional no compiten por el puesto de prefijo ordinario: sin apartarlos, el
   // PMO volvería a tener «varios y ninguno predeterminado» en cuanto se le quitara la
@@ -124,6 +143,10 @@ function elegirPrefijo(
       `El formulario ${nombreFormulario} no tiene configurado ningún prefijo de identificador. Comuníquelo al administrador del sistema.`,
       { nombreFormulario },
     );
+  }
+
+  if (ordinarios.some((prefijo) => prefijo.areaAplica !== null)) {
+    return elegirPorArea(ordinarios, nombreFormulario, areas);
   }
 
   const predeterminado = ordinarios.find((prefijo) => prefijo.esPredeterminado);
@@ -144,18 +167,19 @@ function elegirPrefijo(
  * lugar de reutilizar el ordinario: un adicional nombrado `OCPMO` sería indistinguible
  * de un operativo planificado en la matriz y en la orden de servicio, que es justo la
  * diferencia que el negocio pidió poder ver.
+ *
+ * Y ELIGE POR ÁREA cuando los prefijos de adicional la traen (el 8: IGA/ITA), igual que el
+ * ordinario. Cuando no (el PMO: OCAPMO), rige que haya exactamente uno.
  */
 function elegirPrefijoDeAdicional(
   prefijos: FormularioPrefijo[],
   nombreFormulario: string,
+  areas: AreaPersonal[],
 ): string {
-  const deAdicional = prefijos.filter((prefijo) => prefijo.esAdicional);
+  const deAdicional = prefijosDeAdicional(prefijos, nombreFormulario);
 
-  if (deAdicional.length === 0) {
-    throw new ValidacionError(
-      `El formulario ${nombreFormulario} no admite operativos adicionales: no tiene configurado un prefijo para ellos. Comuníquelo al administrador del sistema.`,
-      { nombreFormulario },
-    );
+  if (deAdicional.some((prefijo) => prefijo.areaAplica !== null)) {
+    return elegirPorArea(deAdicional, nombreFormulario, areas);
   }
 
   if (deAdicional.length > 1) {
@@ -166,6 +190,60 @@ function elegirPrefijoDeAdicional(
   }
 
   return deAdicional[0].prefijo;
+}
+
+/** Los prefijos de adicional del formulario, o un aviso si no tiene ninguno. */
+function prefijosDeAdicional(
+  prefijos: FormularioPrefijo[],
+  nombreFormulario: string,
+): FormularioPrefijo[] {
+  const deAdicional = prefijos.filter((prefijo) => prefijo.esAdicional);
+  if (deAdicional.length === 0) {
+    throw new ValidacionError(
+      `El formulario ${nombreFormulario} no admite operativos adicionales: no tiene configurado un prefijo para ellos. Comuníquelo al administrador del sistema.`,
+      { nombreFormulario },
+    );
+  }
+  return deAdicional;
+}
+
+/**
+ * Elige entre prefijos delimitados por área (el formulario 8) según el área del personal.
+ * Un operativo corresponde a UNA sola área: si el personal mezcla varias se detiene, porque
+ * el prefijo —IG frente a IT— nombra el tipo de inspector y uno mezclado no significaría nada.
+ */
+function elegirPorArea(
+  candidatos: FormularioPrefijo[],
+  nombreFormulario: string,
+  areas: AreaPersonal[],
+): string {
+  const distintas = [...new Set(areas)];
+
+  if (distintas.length === 0) {
+    throw new ValidacionError(
+      `El formulario ${nombreFormulario} elige el prefijo del identificador según el área del personal, y este operativo no tiene personal que la defina. Comuníquelo al administrador del sistema.`,
+      { nombreFormulario },
+    );
+  }
+
+  if (distintas.length > 1) {
+    throw new ValidacionError(
+      `El operativo del formulario ${nombreFormulario} mezcla personal de áreas distintas; registre un operativo por área.`,
+      { nombreFormulario, areas: distintas },
+    );
+  }
+
+  const elegido = candidatos.find(
+    (prefijo) => prefijo.areaAplica === distintas[0],
+  );
+  if (!elegido) {
+    throw new ValidacionError(
+      `El formulario ${nombreFormulario} no tiene un prefijo de identificador para el área del personal asignado. Comuníquelo al administrador del sistema.`,
+      { nombreFormulario, area: distintas[0] },
+    );
+  }
+
+  return elegido.prefijo;
 }
 
 /**

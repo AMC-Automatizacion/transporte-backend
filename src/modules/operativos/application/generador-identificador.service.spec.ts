@@ -32,11 +32,25 @@ const prefijo = (
   }) as FormularioPrefijo;
 
 /** El prefijo con el que se nombran los adicionales del formulario. 2026-08-20. */
-const prefijoDeAdicional = (texto: string): FormularioPrefijo =>
-  ({ ...prefijo(texto), esAdicional: true }) as FormularioPrefijo;
+const prefijoDeAdicional = (
+  texto: string,
+  areaAplica: AreaPersonal | null = null,
+): FormularioPrefijo =>
+  ({
+    ...prefijo(texto, false, areaAplica),
+    esAdicional: true,
+  }) as FormularioPrefijo;
 
 /** La configuración real del PMO tras la migración del 2026-08-20. */
 const PMO = [prefijo('OCPMO', true), prefijoDeAdicional('OCAPMO')];
+
+/** La configuración real del formulario 8 desde el 2026-09-08: prefijo por área. */
+const FORM8 = [
+  prefijo('IG', false, AreaPersonal.GENERAL),
+  prefijo('IT', false, AreaPersonal.TECNICO),
+  prefijoDeAdicional('IGA', AreaPersonal.GENERAL),
+  prefijoDeAdicional('ITA', AreaPersonal.TECNICO),
+];
 
 const armar = (prefijos: FormularioPrefijo[]) => {
   const obtenerPrefijos = jest.fn().mockResolvedValue(prefijos);
@@ -111,22 +125,16 @@ describe('GeneradorIdentificadorService · elección del prefijo (PV-27)', () =>
     expect(await servicio.generar(FORMULARIO, 1, JORNADA)).toContain('ICNECU-');
   });
 
-  it('con varios, usa el marcado como predeterminado', async () => {
-    const { servicio } = armar([
-      prefijo('IT', false, AreaPersonal.TECNICO),
-      prefijo('IG', true, AreaPersonal.GENERAL),
-    ]);
+  it('con varios SIN área y uno predeterminado, usa el predeterminado', async () => {
+    const { servicio } = armar([prefijo('A'), prefijo('B', true)]);
 
-    expect(await servicio.generar(FORMULARIO, 1, JORNADA)).toContain('IG-');
+    expect(await servicio.generar(FORMULARIO, 1, JORNADA)).toContain('B-');
   });
 
-  it('con varios y ninguno predeterminado, se DETIENE nombrando el formulario', async () => {
+  it('con varios SIN área y ninguno predeterminado, se DETIENE nombrando el formulario', async () => {
     // No se elige por orden alfabético: produciría un código institucional que no
-    // significa lo que aparenta. El criterio real es PV-27, y falta.
-    const { servicio } = armar([
-      prefijo('IT', false, AreaPersonal.TECNICO),
-      prefijo('IG', false, AreaPersonal.GENERAL),
-    ]);
+    // significa lo que aparenta. Es el caso de los formularios 5, 6 y 7 (PV-27 abierto).
+    const { servicio } = armar([prefijo('A'), prefijo('B')]);
 
     const fallo: unknown = await servicio
       .generar(FORMULARIO, 1, JORNADA)
@@ -157,20 +165,12 @@ describe('GeneradorIdentificadorService · elección del prefijo (PV-27)', () =>
   });
 
   /**
-   * PV-27 SIGUE ABIERTO PARA LOS FORMULARIOS 5, 6, 7 Y 8, y esta prueba existe para que
-   * no se dé por cerrado. El cambio del 2026-08-20 resolvió el PMO —dos prefijos, uno de
-   * ellos declarado como adicional— y podría hacer creer que resolvió el resto.
-   *
-   * No lo hizo: allí los dos prefijos designan ÁREAS del personal, `IG` frente a `IT`, y
-   * el criterio para elegir entre ellas sigue sin fuente. Además no podría aplicarse
-   * todavía, porque el personal se asigna después de que el identificador ya esté impreso.
+   * PV-27 SIGUE ABIERTO PARA LOS FORMULARIOS 5, 6 Y 7: sus prefijos aún no traen `areaAplica`
+   * ni predeterminado, así que registrar en ellos se detiene con el aviso. Esta prueba existe
+   * para que no se dé por cerrado mientras falte el criterio del negocio.
    */
-  it('la marca de adicional NO cierra PV-27 en los formularios que distinguen área', async () => {
-    const { servicio } = armar([
-      prefijo('IT', false, AreaPersonal.TECNICO),
-      prefijo('IG', false, AreaPersonal.GENERAL),
-      prefijoDeAdicional('AIG'),
-    ]);
+  it('un formulario con área SIN definir (5, 6, 7) sigue deteniéndose', async () => {
+    const { servicio } = armar([prefijo('A'), prefijo('B')]);
 
     const fallo: unknown = await servicio
       .generar(FORMULARIO, 1, JORNADA)
@@ -178,6 +178,89 @@ describe('GeneradorIdentificadorService · elección del prefijo (PV-27)', () =>
 
     expect(fallo).toBeInstanceOf(ValidacionError);
     expect((fallo as ValidacionError).message).toContain('predeterminado');
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * PV-27 RESUELTO PARA EL FORMULARIO 8 · 2026-09-08. El prefijo se elige por el ÁREA del
+ * personal asignado: GENERAL → IG (adicional IGA), TECNICO → IT (adicional ITA). Un
+ * operativo corresponde a UNA sola área; la mezcla se rechaza.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('GeneradorIdentificadorService · prefijo por área (formulario 8)', () => {
+  it('GENERAL usa el prefijo IG', async () => {
+    const { servicio } = armar(FORM8);
+
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.GENERAL,
+      ]),
+    ).toBe('IG-001-31-JUL-2026');
+  });
+
+  it('TECNICO usa el prefijo IT', async () => {
+    const { servicio } = armar(FORM8);
+
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.TECNICO,
+      ]),
+    ).toContain('IT-');
+  });
+
+  it('el adicional de GENERAL usa IGA y el de TECNICO, ITA', async () => {
+    const { servicio } = armar(FORM8);
+
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, true, [
+        AreaPersonal.GENERAL,
+      ]),
+    ).toContain('IGA-');
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, true, [
+        AreaPersonal.TECNICO,
+      ]),
+    ).toContain('ITA-');
+  });
+
+  it('varias personas de la MISMA área eligen igual', async () => {
+    const { servicio } = armar(FORM8);
+
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.GENERAL,
+        AreaPersonal.GENERAL,
+      ]),
+    ).toContain('IG-');
+  });
+
+  it('mezcla de áreas: se rechaza, no se adivina el prefijo', async () => {
+    const { servicio } = armar(FORM8);
+
+    const fallo: unknown = await servicio
+      .generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.GENERAL,
+        AreaPersonal.TECNICO,
+      ])
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('mezcla');
+  });
+
+  it('sin personal que defina el área, se detiene', async () => {
+    const { servicio } = armar(FORM8);
+
+    await expect(
+      servicio.generar(FORMULARIO, 1, JORNADA, false, []),
+    ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  it('exigirQueAdmitaAdicionales acepta al 8 aunque el adicional dependa del área', async () => {
+    await expect(
+      armar(FORM8).servicio.exigirQueAdmitaAdicionales(FORMULARIO),
+    ).resolves.toBeUndefined();
   });
 });
 
