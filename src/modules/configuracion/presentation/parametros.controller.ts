@@ -35,7 +35,7 @@ import { ActualizarParametroDto } from './dto/actualizar-parametro.dto';
 /** PER · La configuración de política es exclusiva del ADMINISTRADOR_DMIP. */
 @Controller('parametros')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class ParametrosController {
   constructor(private readonly servicio: ParametroPoliticaService) {}
 

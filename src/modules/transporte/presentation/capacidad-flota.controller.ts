@@ -55,7 +55,11 @@ export class CapacidadFlotaController {
 
   /** RF-057. La DAF declara cuántos vehículos y conductores tiene hábiles. */
   @Put(':fecha')
-  @Roles(RolDepartamental.DAF, RolDepartamental.ADMINISTRADOR_DMIP)
+  @Roles(
+    RolDepartamental.DAF,
+    RolDepartamental.ADMINISTRADOR_DMIP,
+    RolDepartamental.ADMINISTRADOR,
+  )
   async declarar(
     @Param('fecha') fecha: string,
     @Body() dto: DeclararCapacidadDto,

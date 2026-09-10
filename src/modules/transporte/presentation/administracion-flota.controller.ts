@@ -73,7 +73,11 @@ interface BajaResponseDto<T> {
  */
 @Controller('administracion')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DAF)
+@Roles(
+  RolDepartamental.ADMINISTRADOR_DAF,
+  RolDepartamental.DAF,
+  RolDepartamental.ADMINISTRADOR,
+)
 export class AdministracionFlotaController {
   constructor(private readonly flota: FlotaService) {}
 
@@ -204,7 +208,11 @@ export class AdministracionFlotaController {
     ═══════════════════════════════════════════════════════════════════════════════
   */
   @Get('ubicaciones-flota')
-  @Roles(RolDepartamental.ADMINISTRADOR_DAF, RolDepartamental.DAF)
+  @Roles(
+    RolDepartamental.ADMINISTRADOR_DAF,
+    RolDepartamental.DAF,
+    RolDepartamental.ADMINISTRADOR,
+  )
   async ubicaciones(
     @Query('incluirInactivas') incluirInactivas?: string,
   ): Promise<UbicacionResponseDto[]> {

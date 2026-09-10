@@ -44,7 +44,7 @@ interface AreasResponseDto {
 
 @Controller('administracion/formularios')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionAreasController {
   constructor(private readonly areas: AreasFormularioService) {}
 

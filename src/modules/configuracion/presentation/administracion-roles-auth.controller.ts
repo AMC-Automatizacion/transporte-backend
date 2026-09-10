@@ -88,7 +88,7 @@ const aResponse = (fila: {
 
 @Controller('administracion/roles-auth')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionRolesAuthController {
   constructor(private readonly servicio: RolesAuthService) {}
 

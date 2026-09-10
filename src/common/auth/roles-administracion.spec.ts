@@ -18,10 +18,10 @@
  * controlador y hubo que declararlo aquí. Y cuando `ADMINISTRADOR` se vació, entró en la
  * lista para que nadie se lo devolviera.
  *
- * Hoy solo queda `ADMINISTRADOR`, y su caso es el que de verdad importa: los otros dos
- * estaban vacíos por no tener trabajo todavía; a este **se le quitó**. Devolvérselo a un
- * endpoint no rompería nada visible —nadie tiene ya ese rol— y dejaría una línea muerta
- * que se convierte en agujero el día que alguien vuelva a asignarlo.
+ * Hoy solo queda `FUNCIONARIO`, retirado el 2026-09-10: el personal de campo dejó de
+ * iniciar sesión. Devolverle un endpoint no rompería nada visible —ya casi nadie tiene ese
+ * rol— y dejaría una puerta abierta a quien ya no debe entrar. `ADMINISTRADOR`, que estuvo
+ * aquí desde el 2026-09-01, salió ese mismo día al reactivarse como administrador general.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * NO SUSTITUYE A LA AUTORIZACIÓN. Quien decide es `RolesGuard` contra el decorador de
@@ -74,21 +74,19 @@ const SIN_ACCESOS: RolDepartamental[] = [
    */
   /*
    * ═══════════════════════════════════════════════════════════════════════════════
-   * `ADMINISTRADOR` SE SUMÓ AQUÍ AL DESAPARECER EL ÚLTIMO `@Roles(ADMINISTRADOR)`.
+   * `FUNCIONARIO` SE SUMÓ AQUÍ AL RETIRARSE, EL 2026-09-10.
    *
-   * Los dos de arriba nunca tuvieron accesos. Este los tuvo TODOS hasta el 2026-09-01,
-   * y por eso su presencia en la lista protege algo distinto: no que no se le dé trabajo
-   * nuevo, sino que **no se le devuelva el viejo**.
+   * El personal de campo dejó de iniciar sesión: sus órdenes se generan desde la Dirección
+   * (P-05) y se entregan por otro canal, así que ningún endpoint debe abrirse a este rol.
+   * Su presencia en la lista impide que un `@Roles(..., FUNCIONARIO)` reaparezca —al copiar
+   * un controlador viejo como plantilla o al resolver un conflicto de fusión— y deje una
+   * puerta abierta a un rol que ya no debe entrar a ninguna parte.
    *
-   * El riesgo es concreto. Sus cuentas ya pasaron a `ADMINISTRADOR_DMIP`, así que un
-   * `@Roles(..., ADMINISTRADOR)` que reapareciera —al resolver un conflicto de fusión con
-   * una rama anterior al reparto, o al copiar un controlador viejo como plantilla— no
-   * rompería nada visible: nadie tiene ya ese rol, el endpoint seguiría funcionando para
-   * el DMIP, y la línea muerta quedaría ahí hasta que alguien volviera a asignar el rol.
-   * Un fallo silencioso hoy, un agujero de autorización el día que deje de serlo.
+   * `ADMINISTRADOR` SALIÓ DE ESTA LISTA EL MISMO DÍA: vuelve a estar activo como
+   * administrador general del sistema, así que ahora sí aparece en los `@Roles` del módulo.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
-  RolDepartamental.ADMINISTRADOR,
+  RolDepartamental.FUNCIONARIO,
 ];
 
 describe('el enumerado de roles', () => {
@@ -99,14 +97,22 @@ describe('el enumerado de roles', () => {
   });
 
   /**
-   * `ADMINISTRADOR` sigue existiendo a propósito. Si alguien lo retirara del esquema,
-   * Prisma generaría una migración destructiva sobre siete tablas.
+   * `ADMINISTRADOR` volvió a estar ACTIVO el 2026-09-10 como administrador general. Sigue
+   * en el enumerado, como siempre; lo que cambió es que ahora sí abre endpoints.
    */
-  it('conserva ADMINISTRADOR, vacío pero presente', () => {
+  it('conserva ADMINISTRADOR, ahora activo', () => {
     expect(RolDepartamental.ADMINISTRADOR).toBe('ADMINISTRADOR');
   });
 
-  it('son nueve en total, más el conservado', () => {
+  /**
+   * `FUNCIONARIO` se retiró el 2026-09-10 pero se conserva en el enumerado: retirarlo
+   * obligaría a una migración destructiva sobre las columnas que lo referencian.
+   */
+  it('conserva FUNCIONARIO, retirado pero presente', () => {
+    expect(RolDepartamental.FUNCIONARIO).toBe('FUNCIONARIO');
+  });
+
+  it('son diez en total, con los dos conservados', () => {
     expect(Object.keys(RolDepartamental)).toHaveLength(10);
   });
 });

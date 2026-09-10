@@ -54,7 +54,9 @@ const API = '/api/v1';
 const OPERATIVOS_ROL = '1';
 const DAF = '4';
 const DIRECTOR = '5';
-const ADMINISTRADOR = '6';
+// La flota (conductores y vehículos) la administra el ADMINISTRADOR_DAF (identidad '9')
+// desde el reparto del 2026-09-01; ya no el antiguo ADMINISTRADOR (hoy ADMINISTRADOR_DMIP).
+const ADMINISTRADOR = '9';
 
 const FECHA = '2026-12-02';
 
@@ -154,16 +156,13 @@ describe('Asignación de transporte · integración', () => {
         },
       },
     });
-    const tipo = await prisma.tipoControl.create({
-      data: {
-        nombre: `${PREFIJO} CONTROL`,
-        formularios: {
-          create: [
-            { formularioId: formularioNormal },
-            { formularioId: formularioPropiosMedios },
-          ],
-        },
-      },
+    // Cada tipo pertenece a UN formulario: uno por cada formulario de la prueba, con el
+    // mismo nombre (el unico es (formulario, nombre)).
+    const tipoNormal = await prisma.tipoControl.create({
+      data: { nombre: `${PREFIJO} CONTROL`, formularioId: formularioNormal },
+    });
+    const tipoPropios = await prisma.tipoControl.create({
+      data: { nombre: `${PREFIJO} CONTROL`, formularioId: formularioPropiosMedios },
     });
     const entidad = await prisma.institucion.create({
       data: {
@@ -248,7 +247,8 @@ describe('Asignación de transporte · integración', () => {
           horaFin,
           zonalesIds: [zonal?.id],
           puntoEncuentroId: punto.id,
-          tipoControlId: tipo.id,
+          tipoControlId:
+            formularioCodigo === `${PREFIJO}_PMO` ? tipoNormal.id : tipoPropios.id,
           institucionesIds: [entidad.id],
         })
         .expect(201);
@@ -580,7 +580,7 @@ describe('Asignación de transporte · integración', () => {
           ).id,
           tipoControlId: (
             await prisma.tipoControl.findFirstOrThrow({
-              where: { nombre: { startsWith: PREFIJO } },
+              where: { nombre: { startsWith: PREFIJO }, formularioId: formularioNormal },
             })
           ).id,
           institucionesIds: [
@@ -885,11 +885,18 @@ describe('Asignación de transporte · integración', () => {
   });
 
   describe('administración de la flota', () => {
-    it('solo el ADMINISTRADOR administra conductores', async () => {
+    it('la flota la administran la DAF y su administrador; un rol de operativos no', async () => {
+      // Desde el 2026-09-10 la DAF también ve Conductores/Vehículos y Mantenimiento (antes
+      // eran solo de ADMINISTRADOR_DAF). Un rol de carga de operativos sigue sin acceso.
+      await request(servidor())
+        .get(`${API}/administracion/conductores`)
+        .set(como(OPERATIVOS_ROL))
+        .expect(403);
+
       await request(servidor())
         .get(`${API}/administracion/conductores`)
         .set(como(DAF))
-        .expect(403);
+        .expect(200);
 
       await request(servidor())
         .get(`${API}/administracion/conductores`)

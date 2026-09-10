@@ -134,7 +134,7 @@ export class TransporteController {
    * PATCH /transporte/operativos/:id, con todas sus reglas.
    */
   @Get('jornada-conductores/:fecha')
-  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @Roles(RolDepartamental.DAF)
   async jornadaConductores(
     @Param('fecha') fecha: string,
   ): Promise<JornadaDeConductor[]> {

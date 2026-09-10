@@ -53,7 +53,7 @@ export class CuadrosController {
 
   /** RN-05. Un solo cuadro por fecha. */
   @Post()
-  @Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+  @Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
   async abrir(
     @Body() dto: CrearCuadroDto,
     @UsuarioActual() usuario: UsuarioAutenticado,

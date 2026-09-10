@@ -78,7 +78,7 @@ const aResponse = (cuenta: CuentaAdministrada): UsuarioResponseDto => ({
 
 @Controller('administracion/usuarios')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionUsuariosController {
   constructor(private readonly servicio: UsuariosAdminService) {}
 

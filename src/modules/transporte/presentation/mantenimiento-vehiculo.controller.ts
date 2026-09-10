@@ -75,7 +75,11 @@ import {
  */
 @Controller('transporte/vehiculos')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DAF)
+@Roles(
+  RolDepartamental.ADMINISTRADOR_DAF,
+  RolDepartamental.DAF,
+  RolDepartamental.ADMINISTRADOR,
+)
 export class MantenimientoVehiculoController {
   constructor(private readonly mantenimiento: MantenimientoVehiculoService) {}
 

@@ -43,7 +43,7 @@ interface VentanaActualizadaResponseDto {
 
 @Controller('administracion/ventanas')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionVentanasController {
   constructor(private readonly ventanas: VentanaCargaService) {}
 

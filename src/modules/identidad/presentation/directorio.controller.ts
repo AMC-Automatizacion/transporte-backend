@@ -66,7 +66,11 @@ import {
 
 @Controller('administracion/directorio')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR_DMIT)
+@Roles(
+  RolDepartamental.ADMINISTRADOR_DMIP,
+  RolDepartamental.ADMINISTRADOR_DMIT,
+  RolDepartamental.ADMINISTRADOR,
+)
 export class DirectorioController {
   constructor(private readonly directorio: DirectorioAuthService) {}
 

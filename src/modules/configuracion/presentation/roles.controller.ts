@@ -42,7 +42,7 @@ import {
  * «Cuentas del cuadro» y «Roles de Auth central»— son suyas. Abrirlo a más roles sería
  * ensanchar el contrato antes de que nadie lo necesite.
  */
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class RolesController {
   /**
    * El catálogo de roles del módulo.

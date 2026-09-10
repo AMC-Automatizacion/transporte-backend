@@ -111,7 +111,7 @@ services:
       DIRECT_DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
       TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
     ports:
-      - "3003:3003"
+      - "3005:3003"
     volumes:
       #
       # VOLUMEN NOMBRADO, NO `./uploads`. El de desarrollo usa el enlace al host

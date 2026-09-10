@@ -48,12 +48,13 @@ describe('el catálogo de roles', () => {
    * ═══════════════════════════════════════════════════════════════════════════════
    * ES LA QUE DISCRIMINA: SE NOMBRA TODO, NO SE ASIGNA TODO.
    *
-   * `ADMINISTRADOR` quedó vacío el 2026-09-01. Se sigue nombrando porque 687 filas de
-   * auditoría lo llevan; ofrecerlo dejaría crear cuentas que entran y no pueden hacer
-   * nada, y eso no se ve al guardarlas sino días después.
+   * `FUNCIONARIO` se retiró el 2026-09-10: el personal de campo ya no inicia sesión. Se
+   * sigue nombrando porque hay filas de histórico que lo llevan; ofrecerlo dejaría crear
+   * cuentas que entran y no pueden hacer nada, y eso no se ve al guardarlas sino días
+   * después.
    *
-   * Los otros dos administradores **sí** se ofrecen: están vacíos por no tener trabajo
-   * todavía, no por habérselo quitado.
+   * `ADMINISTRADOR` **vuelve a ofrecerse** el mismo día: es el administrador general del
+   * sistema. Los administradores departamentales siguen ofreciéndose.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   it('el rol retirado se nombra pero no se ofrece', () => {
@@ -61,9 +62,10 @@ describe('el catálogo de roles', () => {
       .filter((rol) => rol.asignable)
       .map((rol) => rol.codigo);
 
-    expect(NOMBRE_ROL[RolDepartamental.ADMINISTRADOR]).toBeTruthy();
-    expect(asignables).not.toContain(RolDepartamental.ADMINISTRADOR);
+    expect(NOMBRE_ROL[RolDepartamental.FUNCIONARIO]).toBeTruthy();
+    expect(asignables).not.toContain(RolDepartamental.FUNCIONARIO);
 
+    expect(asignables).toContain(RolDepartamental.ADMINISTRADOR);
     expect(asignables).toContain(RolDepartamental.ADMINISTRADOR_DMIT);
     expect(asignables).toContain(RolDepartamental.ADMINISTRADOR_DAF);
   });

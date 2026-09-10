@@ -36,30 +36,30 @@ export const NOMBRE_ROL: Record<RolDepartamental, string> = {
   DMIT_INSTRUCTOR: 'DMIT · Instrucción',
   DAF: 'DAF · Transportes',
   DIRECTOR: 'Dirección',
-  FUNCIONARIO: 'Funcionario',
+  FUNCIONARIO: 'Funcionario (rol retirado)',
   ADMINISTRADOR_DMIP: 'Administración · DMIP',
   ADMINISTRADOR_DMIT: 'Administración · DMIT',
   ADMINISTRADOR_DAF: 'Administración · DAF',
-  ADMINISTRADOR: 'Administración del sistema (rol retirado)',
+  ADMINISTRADOR: 'Administración del sistema',
 };
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  * SE PUEDE NOMBRAR TODO; NO SE PUEDE ASIGNAR TODO.
  *
- * `ADMINISTRADOR` quedó vacío el 2026-09-01: sus cuentas pasaron a `ADMINISTRADOR_DMIP` y
- * el valor sobrevive solo porque PostgreSQL no admite retirar un valor de un enumerado.
- * Ofrecerlo en «Cuentas del cuadro» dejaría crear cuentas que entran y **no pueden hacer
- * nada**, y el fallo no se vería al guardarlas sino días después.
+ * `FUNCIONARIO` se retiró el 2026-09-10: el personal de campo ya no inicia sesión —sus
+ * órdenes se generan para él desde la Dirección (P-05) y se entregan por otro canal—, así
+ * que ofrecerlo en «Cuentas del cuadro» dejaría crear cuentas que entran y **no pueden
+ * hacer nada** (además nunca tuvo rol en Auth: la incidencia F-01). El valor sobrevive en
+ * el enumerado solo porque PostgreSQL no admite retirar un valor sin recrear el tipo.
  *
- * Se sigue **nombrando** porque hay 687 filas de auditoría que lo llevan, y un rol que no
- * se sepa nombrar sale en crudo en pantalla.
- *
- * `ADMINISTRADOR_DMIT` y `ADMINISTRADOR_DAF` **sí** se ofrecen aunque hoy abran poco:
- * están así porque todavía no se les ha dado más trabajo, no porque se les haya quitado.
+ * Se sigue **nombrando** porque hay filas de auditoría e histórico que lo llevan, y un rol
+ * que no se sepa nombrar sale en crudo en pantalla. Es el mismo trato que ya recibía el
+ * retirado `ADMINISTRADOR`, que desde el 2026-09-10 **vuelve a estar activo** como
+ * administrador general del sistema y por eso ya no está aquí.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
-const NO_ASIGNABLES: RolDepartamental[] = [RolDepartamental.ADMINISTRADOR];
+const NO_ASIGNABLES: RolDepartamental[] = [RolDepartamental.FUNCIONARIO];
 
 /** Un rol del módulo, tal como lo consume una pantalla. */
 export interface RolDelCatalogo {
