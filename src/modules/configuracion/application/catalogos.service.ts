@@ -57,6 +57,8 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   capturaLibreTipo: boolean;
   /** Si el formulario admite VARIOS tipos de control a la vez (form 8). */
   tipoControlMultiple: boolean;
+  /** Si cada persona asignada genera sus propios operativos por su cantidad (form 8). */
+  variosPorPersona: boolean;
 }
 
 /** Resultado de una baja lógica, con el motivo que se le muestra al administrador. */
@@ -101,6 +103,7 @@ export class CatalogosService {
       capturaLibrePunto: formulario.capturaLibrePunto,
       capturaLibreTipo: formulario.capturaLibreTipo,
       tipoControlMultiple: formulario.tipoControlMultiple,
+      variosPorPersona: formulario.variosPorPersona,
     };
   }
 
@@ -123,6 +126,7 @@ export class CatalogosService {
       capturaLibrePunto: formulario.capturaLibrePunto,
       capturaLibreTipo: formulario.capturaLibreTipo,
       tipoControlMultiple: formulario.tipoControlMultiple,
+      variosPorPersona: formulario.variosPorPersona,
     };
   }
 

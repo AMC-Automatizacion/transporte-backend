@@ -92,6 +92,11 @@ export interface CatalogosFormularioResponseDto {
    * al navegador y el 8 se quedaba en selección única.
    */
   tipoControlMultiple: boolean;
+  /**
+   * Si cada persona asignada genera SUS PROPIOS operativos según su cantidad (form 8). El
+   * registro pinta una columna «Cantidad de operativos» por persona cuando es true.
+   */
+  variosPorPersona: boolean;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -170,5 +175,6 @@ export function aCatalogosResponse(
     capturaLibrePunto: catalogos.capturaLibrePunto,
     capturaLibreTipo: catalogos.capturaLibreTipo,
     tipoControlMultiple: catalogos.tipoControlMultiple,
+    variosPorPersona: catalogos.variosPorPersona,
   };
 }
