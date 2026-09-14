@@ -240,6 +240,10 @@ model Formulario {
   /// es uno solo. Como `admiteAdicionales` o `capturaLibreTipo`: es un dato, no un `if` con
   /// un codigo dentro; habilitarlo en otro formulario es un UPDATE, no un despliegue.
   tipoControlMultiple Boolean         @default(false) @map("form_tipo_control_multiple")
+  /// Si cada persona asignada genera SUS PROPIOS operativos (uno por unidad de su cantidad),
+  /// dividiendo su horario. Hoy solo el formulario 8. Es un dato, no un `if` con un codigo
+  /// dentro: habilitarlo en otro formulario es un UPDATE, no un despliegue (como los de arriba).
+  variosPorPersona    Boolean         @default(false) @map("form_varios_por_persona")
   orden             Int               @map("form_orden")
   vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
   vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date
