@@ -275,6 +275,16 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
    > descanso/cruce de esa persona (misma política que `asignarPersonal`, excluyendo su propia
    > asignación por `operativoId`) y recalcula las alertas. Es un flujo inmediato, hermano de
    > asignar y retirar; `OperativosRepository.actualizarVentana` toca solo las columnas de ventana.
+   >
+   > **VARIOS OPERATIVOS POR PERSONA (2026-09-10).** La `cantidad` de operativos es **por
+   > persona** (`personal[].cantidad`), no del registro, y solo la admiten los formularios con
+   > `form_varios_por_persona` (hoy el 8). En ellos, **cada persona genera sus propios operativos
+   > de UNA sola persona** —uno por unidad de su cantidad—, dividiendo SU horario con
+   > `RangoHorario.dividir`; los identificadores salen consecutivos. En el 8, un registro con dos
+   > inspectores (General y Técnico) produce un operativo por cada uno (y por cada unidad de su
+   > cantidad): el 8 **no** tiene operativos multipersona. En los demás formularios, una
+   > `cantidad > 1` se rechaza. Lo arma `componerOperativosDelRegistro`; lo valida
+   > `exigirVariosPorPersona`. Tope de 50 por persona (DTO), sin tope total.
 2. **Los umbrales son parámetros, nunca constantes.** Ocho valores viven en
    `t_parametro_politica` y se leen con `ParametroPoliticaService`.
 3. **`ActualizarTransporteDto` tiene exactamente dos propiedades.** No le agregues ninguna:
