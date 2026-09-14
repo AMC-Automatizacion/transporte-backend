@@ -116,12 +116,6 @@ export interface DatosRegistro {
   personal?: AsignacionSolicitada[];
   /** Notas del operativo (bitácora, 2026-09-09). Cada una entra como una fila propia. */
   observaciones?: string[];
-  /**
-   * Cuántos operativos IDÉNTICOS generar (2026-09-09). Por defecto 1. Con más, se crean N
-   * copias con identificadores consecutivos, exentas del cruce y la jornada ENTRE SÍ (son el
-   * mismo turno de una persona registrado N veces). El personal se verifica UNA vez.
-   */
-  cantidad?: number;
 }
 
 /**
@@ -399,26 +393,21 @@ export class OperativosService {
       autor,
     );
 
-    // Generar varios operativos solo se admite con UNA sola persona de un área que lo permita
-    // (2026-09-09): es un turno de una persona repartido en N operativos. Es la misma regla que
-    // la pantalla deshabilita; se comprueba también aquí porque el navegador no es el control.
-    const cantidad = datos.cantidad ?? 1;
-    this.exigirCantidadPorPersona(cantidad, personal);
+    // VARIOS OPERATIVOS POR PERSONA (2026-09-10). Solo en los formularios con `variosPorPersona`
+    // (hoy el 8): cada persona genera SUS propios operativos —uno por unidad de su cantidad—,
+    // dividiendo su horario. En el resto, una cantidad > 1 se rechaza. Se comprueba también aquí
+    // porque el navegador no es el control.
+    this.exigirVariosPorPersona(personal, catalogos.variosPorPersona);
 
-    // VARIOS OPERATIVOS = REPARTIR EL HORARIO (2026-09-09). Con cantidad > 1 la ventana de la
-    // persona se DIVIDE en `cantidad` tramos consecutivos e iguales (bloques de 30 min, sobrante
-    // al último): el operativo i toma el tramo i, y ese es también el horario de la persona en
-    // él. Antes eran N copias idénticas; ahora es el turno partido. El descanso/cruce ya se
-    // verificó UNA vez sobre la ventana completa —que cubre todos los tramos—, así que los
-    // tramos (disjuntos) no chocan entre sí. Si la ventana es demasiado corta, `dividir` rechaza.
-    const franjaNocturna = cantidad > 1 ? await this.franjaNocturna() : null;
-    const tramos =
-      cantidad > 1 && franjaNocturna
-        ? rango.dividir(cantidad).map((tramo) => ({
-            rango: tramo,
-            esNocturno: tramo.esNocturno(franjaNocturna),
-          }))
-        : undefined;
+    // La lista de operativos a crear, ya resuelta: uno por persona×tramo en el 8; uno solo con
+    // todo el personal en los demás. El descanso/cruce ya se verificó UNA vez sobre la ventana
+    // completa de cada persona, así que sus tramos (disjuntos) no chocan entre sí (RN-28).
+    const operativos = await this.componerOperativosDelRegistro(
+      personal,
+      rango,
+      esNocturno,
+      catalogos.variosPorPersona,
+    );
 
     const operativo = await this.registrarConSecuencial(
       {
@@ -434,8 +423,7 @@ export class OperativosService {
         personal,
       },
       autor,
-      cantidad,
-      tramos,
+      operativos,
     );
 
     // Evento `OperativoRegistrado`, después de confirmar (regla 6 de CLAUDE.md). Las
@@ -1761,6 +1749,7 @@ export class OperativosService {
         asignadoPorRol: autor.rol,
         horaInicio: tienePropio ? asignacion.horaInicio! : null,
         horaFin: tienePropio ? asignacion.horaFin! : null,
+        cantidad: asignacion.cantidad ?? 1,
       });
     }
 
@@ -1839,55 +1828,81 @@ export class OperativosService {
   }
 
   /**
-   * Áreas cuyo personal puede atender VARIOS operativos en el mismo turno (2026-09-09).
-   *
-   * Inspector General, Inspector Técnico y Unidad de Operativos. Instrucción queda fuera por
-   * decisión del negocio: su gente no multiplica el operativo. Es la lista que la pantalla usa
-   * para habilitar el contador; vive aquí porque el servidor es el control, no el navegador.
+   * RN 2026-09-10. La cantidad de operativos es POR PERSONA y solo la admiten los formularios
+   * con `variosPorPersona` (hoy el 8): cada persona genera sus propios operativos según su
+   * cantidad. En los demás, cualquier persona con cantidad > 1 se rechaza. Cantidad 1 no
+   * comprueba nada. El tope por persona (≤ 50) lo garantiza el DTO; no hay tope total.
    */
-  private static readonly AREAS_QUE_MULTIPLICAN: ReadonlySet<AreaPersonal> =
-    new Set([
-      AreaPersonal.GENERAL,
-      AreaPersonal.TECNICO,
-      AreaPersonal.OPERATIVOS,
-    ]);
+  private exigirVariosPorPersona(
+    personal: readonly { cantidad: number }[],
+    variosPorPersona: boolean,
+  ): void {
+    if (variosPorPersona) return;
+
+    if (personal.some((persona) => persona.cantidad > 1)) {
+      throw new ValidacionError(
+        'Este formulario no permite generar varios operativos por persona.',
+      );
+    }
+  }
 
   /**
-   * RN, 2026-09-09. Generar más de un operativo en el registro exige UNA sola persona, y de un
-   * área que lo permita. Con varias personas —o una de Instrucción— se genera uno solo.
+   * La lista de operativos a crear en un registro (2026-09-10).
    *
-   * `cantidad === 1` no comprueba nada: es el caso de siempre y no depende del personal.
+   *   · Formulario con `variosPorPersona` (el 8): cada persona genera sus propios operativos
+   *     de UNA sola persona —uno por unidad de su cantidad—, dividiendo SU horario propio en
+   *     tramos consecutivos (`RangoHorario.dividir`). Con cantidad 1, un operativo con su
+   *     ventana completa. Los identificadores salen consecutivos en el orden en que se listan.
+   *   · Los demás: UN operativo con todo el personal, cada persona con su horario propio.
+   *
+   * El descanso/cruce de cada persona ya se verificó UNA vez sobre su ventana completa, así que
+   * los tramos (disjuntos) no chocan entre sí (RN-28).
    */
-  private exigirCantidadPorPersona(
-    cantidad: number,
-    personal: readonly { area: AreaPersonal }[],
-  ): void {
-    if (cantidad <= 1) return;
-
-    if (personal.length !== 1) {
-      throw new ValidacionError(
-        'Solo se pueden generar varios operativos cuando hay una sola persona asignada.',
-        { personas: personal.length },
-      );
+  private async componerOperativosDelRegistro(
+    personal: PersonaVerificada[],
+    rango: RangoHorario,
+    esNocturno: boolean,
+    variosPorPersona: boolean,
+  ): Promise<OperativoACrear[]> {
+    if (!variosPorPersona) {
+      return [
+        {
+          rango,
+          esNocturno,
+          asignaciones: personal.map((persona) => ({
+            persona,
+            horaInicio: persona.horaInicio,
+            horaFin: persona.horaFin,
+          })),
+        },
+      ];
     }
 
-    if (!OperativosService.AREAS_QUE_MULTIPLICAN.has(personal[0].area)) {
-      throw new ValidacionError(
-        'Esta persona no puede atender varios operativos: solo el Inspector General, el Inspector Técnico o la Unidad de Operativos.',
-        { area: personal[0].area },
+    const franja = await this.franjaNocturna();
+    return personal.flatMap((persona) => {
+      // La ventana PROPIA de la persona (RN-66); si no la trajo, la del operativo.
+      const ventana = RangoHorario.de(
+        persona.horaInicio ?? rango.horaInicio,
+        persona.horaFin ?? rango.horaFin,
       );
-    }
+      const tramos =
+        persona.cantidad > 1 ? ventana.dividir(persona.cantidad) : [ventana];
+      return tramos.map((tramo) => ({
+        rango: tramo,
+        esNocturno: tramo.esNocturno(franja),
+        asignaciones: [
+          { persona, horaInicio: tramo.horaInicio, horaFin: tramo.horaFin },
+        ],
+      }));
+    });
   }
 
   private async registrarConSecuencial(
     contexto: ContextoRegistro,
     autor: Autor,
-    // Cuántos operativos crear (2026-09-09). Por defecto 1 —el adicional y el caso de siempre—.
-    cantidad = 1,
-    // Los TRAMOS en que se reparte el horario de la persona, uno por operativo (2026-09-09).
-    // Cuando llega (cantidad > 1), el operativo i y su persona toman `tramos[i]`; sin él, todas
-    // las copias usan la ventana del contexto y el horario propio de cada persona.
-    tramos?: { rango: RangoHorario; esNocturno: boolean }[],
+    // Los operativos a crear, ya resueltos (2026-09-10). Si no llegan —el adicional—, se crea
+    // UNO con la ventana del contexto y todo su personal (cada persona con su horario propio).
+    operativos?: OperativoACrear[],
   ): Promise<OperativoCompleto> {
     let ultimoFallo: unknown;
 
@@ -1906,25 +1921,34 @@ export class OperativosService {
             cliente,
           );
 
-          // El área del personal decide el prefijo cuando el formulario lo delimita por
-          // área (el 8: IG/IT según Inspector General o Técnico). El generador exige que
-          // sea UNA sola —rechaza la mezcla— y en los demás formularios la ignora.
-          const areas = contexto.personal.map((persona) => persona.area);
+          // La lista de operativos a crear. Si no llegó (el adicional y el caso de siempre), UNO
+          // con la ventana del contexto y todo el personal, cada persona con su horario propio.
+          const ops: OperativoACrear[] = operativos ?? [
+            {
+              rango: contexto.rango,
+              esNocturno: contexto.esNocturno,
+              asignaciones: contexto.personal.map((persona) => ({
+                persona,
+                horaInicio: persona.horaInicio,
+                horaFin: persona.horaFin,
+              })),
+            },
+          ];
 
-          // N OPERATIVOS con secuenciales CONSECUTIVOS, en la MISMA transacción: o entran los N
-          // o ninguno. El personal ya se verificó UNA vez arriba sobre la ventana completa, así
-          // que los tramos (disjuntos) no chocan entre sí (RN-28): son el turno de una persona
-          // repartido en varios operativos, no N dobles-reservas.
+          // OPERATIVOS con secuenciales CONSECUTIVOS, en la MISMA transacción: o entran todos o
+          // ninguno. Cada persona ya se verificó UNA vez sobre su ventana completa, así que sus
+          // tramos (disjuntos) no chocan entre sí (RN-28).
           const creados: OperativoCompleto[] = [];
 
-          for (let copia = 0; copia < cantidad; copia += 1) {
-            const secuencial = registrados + 1 + copia;
+          for (let indice = 0; indice < ops.length; indice += 1) {
+            const op = ops[indice];
+            const secuencial = registrados + 1 + indice;
 
-            // El tramo de este operativo: si el horario se repartió (cantidad > 1), el suyo; si
-            // no, la ventana del contexto. La persona toma el MISMO tramo (ver más abajo).
-            const ventana = tramos
-              ? tramos[copia]
-              : { rango: contexto.rango, esNocturno: contexto.esNocturno };
+            // El área decide el prefijo cuando el formulario lo delimita por área (el 8: IG/IT).
+            // Cada operativo lleva las áreas de SU personal (en el 8, una sola persona).
+            const areas = op.asignaciones.map(
+              (asignacion) => asignacion.persona.area,
+            );
 
             const identificador = await this.generador.generar(
               contexto.formulario,
@@ -1940,11 +1964,11 @@ export class OperativosService {
                 formularioId: contexto.formulario.id,
                 identificador,
                 secuencial,
-                horaInicio: ventana.rango.horaInicio,
-                horaFin: ventana.rango.horaFin,
-                esNocturno: ventana.esNocturno,
-                cruzaMedianoche: ventana.rango.cruzaMedianoche,
-                duracionHoras: ventana.rango.duracionHoras,
+                horaInicio: op.rango.horaInicio,
+                horaFin: op.rango.horaFin,
+                esNocturno: op.esNocturno,
+                cruzaMedianoche: op.rango.cruzaMedianoche,
+                duracionHoras: op.rango.duracionHoras,
                 puntoEncuentroId: contexto.ubicacion.puntoId,
                 puntoLibre: contexto.ubicacion.puntoLibre,
                 tipoControlId: contexto.clasificacion.tipoId,
@@ -1992,20 +2016,17 @@ export class OperativosService {
             // EL PERSONAL ENTRA EN LA MISMA TRANSACCIÓN, con su asiento por asignación.
             // Ya viene verificado: aquí solo se escribe. Si algo fallara, el operativo se
             // deshace con él y no queda un registro vacío, que es el defecto que esto vino a
-            // corregir. Cuando el horario se repartió (`tramos`), la persona toma el tramo de
-            // ESTE operativo; si no, conserva su horario propio (varias personas, cada una el
-            // suyo).
-            for (const persona of contexto.personal) {
+            // corregir. Cada asignación trae ya resuelto su horario (el tramo de ESTE operativo
+            // en el 8; el horario propio de la persona en el resto).
+            for (const { persona, horaInicio, horaFin } of op.asignaciones) {
               const asignacion = await this.personal.crear(
                 {
                   operativoId: creado.id,
                   funcionarioId: persona.id,
                   asignadoPorRol: persona.asignadoPorRol,
                   esResponsable: false,
-                  horaInicio: tramos
-                    ? ventana.rango.horaInicio
-                    : persona.horaInicio,
-                  horaFin: tramos ? ventana.rango.horaFin : persona.horaFin,
+                  horaInicio,
+                  horaFin,
                 },
                 cliente,
               );
@@ -2023,10 +2044,10 @@ export class OperativosService {
               );
             }
 
-            // POL-06. Las alertas se derivan AL FINAL de cada copia, ya con el personal
+            // POL-06. Las alertas se derivan AL FINAL de cada operativo, ya con el personal
             // dentro: ALV-01 —«sin personal asignado»— no debe quedar activa en un operativo
             // que nació con su gente. Sin personal el resultado es el mismo de siempre.
-            if (contexto.personal.length === 0) {
+            if (op.asignaciones.length === 0) {
               await this.alertas.recalcular(creado, cliente);
               creados.push(creado);
             } else {
@@ -2219,6 +2240,21 @@ export class OperativosService {
   }
 }
 
+/**
+ * Un operativo a crear, ya resuelto (2026-09-10): su ventana, si es nocturno, y sus
+ * asignaciones con el horario que le toca a cada persona en ESTE operativo. `componer`
+ * arma la lista; `registrarConSecuencial` la escribe con secuenciales consecutivos.
+ */
+interface OperativoACrear {
+  rango: RangoHorario;
+  esNocturno: boolean;
+  asignaciones: {
+    persona: PersonaVerificada;
+    horaInicio: string | null;
+    horaFin: string | null;
+  }[];
+}
+
 /** Lo que `registrarConSecuencial` necesita, ya resuelto y validado. */
 interface ContextoRegistro {
   cuadroId: number;
@@ -2286,6 +2322,8 @@ interface PersonaVerificada {
   /** Ventana horaria PROPIA (2026-09-08). NULL: cumple el horario del operativo. */
   horaInicio: string | null;
   horaFin: string | null;
+  /** Cuántos operativos genera esta persona (2026-09-10). Por defecto 1; solo aplica en el 8. */
+  cantidad: number;
 }
 
 /** Una persona a asignar, con su ventana horaria opcional (override del operativo). */
@@ -2293,6 +2331,11 @@ interface AsignacionSolicitada {
   funcionarioId: number;
   horaInicio?: string;
   horaFin?: string;
+  /**
+   * Cuántos operativos genera ESTA persona (2026-09-10). Por defecto 1. Solo surte efecto en
+   * los formularios con `variosPorPersona` (hoy el 8). Ver `componerOperativosDelRegistro`.
+   */
+  cantidad?: number;
 }
 
 /**

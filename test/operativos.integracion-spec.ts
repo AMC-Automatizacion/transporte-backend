@@ -1492,6 +1492,13 @@ describe('Operativos · integración', () => {
           },
         ],
       });
+
+      // El formulario IAREA habilita «varios por persona» (como el 8 en producción): cada
+      // persona genera sus propios operativos según su cantidad (2026-09-10).
+      await prisma.formulario.updateMany({
+        where: { codigo: `${PREFIJO}_IAREA` },
+        data: { variosPorPersona: true },
+      });
     });
 
     it('crea N operativos repartiendo el horario de la persona en tramos consecutivos', async () => {
@@ -1503,9 +1510,13 @@ describe('Operativos · integración', () => {
         tipoControlId: tipoControlPorArea,
         institucionesIds: [institucion],
         // Una persona reparte su turno 08:00–12:00 (4 h = 8 bloques) en 3 operativos: 2+2+4.
-        cantidad: 3,
         personal: [
-          { funcionarioId: inspectorGeneralA, horaInicio: '08:00', horaFin: '12:00' },
+          {
+            funcionarioId: inspectorGeneralA,
+            horaInicio: '08:00',
+            horaFin: '12:00',
+            cantidad: 3,
+          },
         ],
       }).expect(201);
 
@@ -1549,9 +1560,13 @@ describe('Operativos · integración', () => {
         puntoEncuentroId: puntoDeA,
         tipoControlId: tipoControlPorArea,
         institucionesIds: [institucion],
-        cantidad: 4,
         personal: [
-          { funcionarioId: inspectorTecnicoA, horaInicio: '08:00', horaFin: '09:00' },
+          {
+            funcionarioId: inspectorTecnicoA,
+            horaInicio: '08:00',
+            horaFin: '09:00',
+            cantidad: 4,
+          },
         ],
       }).expect(201);
 
@@ -1575,32 +1590,54 @@ describe('Operativos · integración', () => {
       }
     });
 
-    it('rechaza cantidad>1 cuando hay más de una persona asignada', async () => {
-      // Dos personas de la misma área, ambas sin asignaciones previas: generar varios solo se
-      // admite con UNA sola persona (2026-09-09), así que responde 400 (no 409 del personal).
-      const respuesta = await registrar(INSPECCIONES, {
+    it('cada persona genera SUS propios operativos, con distinta cantidad', async () => {
+      // Dos inspectores en el mismo registro: A (08:00–12:00, cantidad 2) y B (08:00–12:00,
+      // cantidad 3), ambos sin asignaciones previas. Cada uno genera sus propios operativos de
+      // UNA sola persona: 2 de A + 3 de B = 5 en total.
+      await registrar(INSPECCIONES, {
         cuadroFecha: FECHA_VARIOS2,
         formularioCodigo: `${PREFIJO}_IAREA`,
         zonalesIds: [zonalA],
         puntoEncuentroId: puntoDeA,
         tipoControlId: tipoControlPorArea,
         institucionesIds: [institucion],
-        cantidad: 2,
         personal: [
-          { funcionarioId: inspectorGeneralA, horaInicio: '08:00', horaFin: '12:00' },
-          { funcionarioId: inspectorGeneralB, horaInicio: '08:00', horaFin: '12:00' },
+          {
+            funcionarioId: inspectorGeneralA,
+            horaInicio: '08:00',
+            horaFin: '12:00',
+            cantidad: 2,
+          },
+          {
+            funcionarioId: inspectorGeneralB,
+            horaInicio: '08:00',
+            horaFin: '12:00',
+            cantidad: 3,
+          },
         ],
-      });
+      }).expect(201);
 
-      expect(respuesta.status).toBe(400);
-      // Y no se creó ningún operativo en esa fecha: la copia con dos personas no entró.
       const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
         where: { fecha: comoFecha(FECHA_VARIOS2) },
       });
-      const operativos = await prisma.operativo.count({
+      const operativos = await prisma.operativo.findMany({
         where: { cuadroId: cuadro.id },
+        include: { personal: true },
       });
-      expect(operativos).toBe(0);
+
+      // Cinco operativos, cada uno de UNA sola persona.
+      expect(operativos).toHaveLength(5);
+      for (const operativo of operativos) {
+        expect(operativo.personal).toHaveLength(1);
+      }
+      const deA = operativos.filter(
+        (o) => o.personal[0].funcionarioId === inspectorGeneralA,
+      );
+      const deB = operativos.filter(
+        (o) => o.personal[0].funcionarioId === inspectorGeneralB,
+      );
+      expect(deA).toHaveLength(2);
+      expect(deB).toHaveLength(3);
     });
   });
 });
