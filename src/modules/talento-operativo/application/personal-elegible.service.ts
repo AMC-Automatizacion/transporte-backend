@@ -75,6 +75,13 @@ export interface PersonaElegible {
 const motivoDeAusencia = (nombre: string): string =>
   `${nombre} no está disponible en la fecha del operativo por una ausencia registrada.`;
 
+/**
+ * DESCANSO de la cobertura por turnos (Instrucción). Es disponibilidad por día, no una
+ * ausencia de `t_disponibilidad`, así que se dice sin horario igual que la ausencia.
+ */
+const motivoDeDescanso = (nombre: string): string =>
+  `${nombre} tiene turno de descanso ese día en la cobertura por turnos de Instrucción.`;
+
 export interface ConsultaElegibles {
   formularioCodigo: string;
   /** Jornada del operativo. Se admite un rango para la planificación de varios días. */
@@ -142,14 +149,25 @@ export class PersonalElegibleService {
       consulta.hasta,
     );
 
-    // SIN HORARIO solo se puede saber de las ausencias: las seis reglas de descanso
-    // necesitan el rango para decidir si el turno es nocturno, si se solapa con otro o
-    // cuántas horas sumaría. Quien esté ausente ya se dice; el resto se ofrece.
+    // El DESCANSO de la cobertura es disponibilidad por día: no necesita horario, así que
+    // se sabe también sin él. Solo el personal de Instrucción tiene cobertura; para el
+    // resto el conjunto sale vacío.
+    const enDescanso = await this.elegibilidad.descansosEnFecha(
+      candidatos.map((candidato) => candidato.id),
+      consulta.desde,
+    );
+
+    // SIN HORARIO solo se puede saber de las ausencias y del descanso: las seis reglas de
+    // descanso necesitan el rango para decidir si el turno es nocturno, si se solapa con
+    // otro o cuántas horas sumaría. Quien esté ausente o en descanso ya se dice; el resto
+    // se ofrece.
     if (!consulta.horaInicio || !consulta.horaFin) {
       return candidatos.map((candidato) =>
         ausentes.has(candidato.id)
           ? conVeredicto(candidato, motivoDeAusencia(nombreDe(candidato)))
-          : conVeredicto(candidato, null),
+          : enDescanso.has(candidato.id)
+            ? conVeredicto(candidato, motivoDeDescanso(nombreDe(candidato)))
+            : conVeredicto(candidato, null),
       );
     }
 

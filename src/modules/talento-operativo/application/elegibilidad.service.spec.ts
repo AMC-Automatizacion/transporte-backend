@@ -8,7 +8,7 @@
  * Fecha: 2026-08-06
  */
 
-import { TipoContrato, type Funcionario } from '@prisma/client';
+import { EstadoTurno, TipoContrato, type Funcionario } from '@prisma/client';
 
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
@@ -29,6 +29,10 @@ const PARAMETROS: Record<string, string> = {
   FRANJA_NOCTURNA_INICIO: '20:00',
   FRANJA_NOCTURNA_FIN: '05:00',
   PERIODO_COMPUTO_SALIDAS: 'MENSUAL',
+  HORA_TURNO_DIURNO_INICIO: '08:00',
+  HORA_TURNO_DIURNO_FIN: '16:30',
+  HORA_TURNO_NOCTURNO_INICIO: '17:30',
+  HORA_TURNO_NOCTURNO_FIN: '02:00',
 };
 
 const funcionario = (
@@ -59,6 +63,7 @@ const armar = (
     asignaciones?: AsignacionDelDia[];
     patrullas?: Map<number, Date>;
     salidas?: Map<number, number>;
+    turnos?: Map<number, EstadoTurno>;
     conductor?: { id: number; nombreCompleto: string } | null;
     ultimaPatrullaConductor?: Date | null;
     conduccionesDelDia?: AsignacionDelDia[];
@@ -86,6 +91,9 @@ const armar = (
   const ultimasPatrullas = jest
     .fn()
     .mockResolvedValue(opciones.patrullas ?? new Map());
+  const turnosEnFecha = jest
+    .fn()
+    .mockResolvedValue(opciones.turnos ?? new Map());
 
   const repositorio = {
     buscarFuncionarios,
@@ -93,6 +101,7 @@ const armar = (
     asignacionesDelDia,
     ultimasPatrullas,
     salidasPesadasEnPeriodo,
+    turnosEnFecha,
     buscarConductor: jest
       .fn()
       .mockResolvedValue(
@@ -139,6 +148,7 @@ const armar = (
     asignacionesDelDia,
     ultimasPatrullas,
     salidasPesadasEnPeriodo,
+    turnosEnFecha,
   };
 };
 
@@ -243,6 +253,86 @@ describe('ElegibilidadService · veredicto', () => {
     await expect(
       servicio.verificar(1, { ...CONTEXTO, horaInicio: '08:15' }),
     ).rejects.toThrow();
+  });
+
+  it('el turno DESCANSO de la cobertura excluye a la persona ese día', async () => {
+    const { servicio } = armar({
+      turnos: new Map([[1, EstadoTurno.DESCANSO]]),
+    });
+
+    const veredicto = await servicio.verificar(1, CONTEXTO);
+
+    expect(veredicto.elegible).toBe(false);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.PERSONA_EN_DESCANSO);
+    expect(veredicto.motivo).toContain('descanso');
+  });
+
+  it('sin turno en la cobertura, la persona sigue siendo elegible', async () => {
+    // Quien no es de Instrucción no tiene cobertura: el mapa llega vacío.
+    const { servicio } = armar({ turnos: new Map() });
+
+    expect((await servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
+  });
+
+  it('la ausencia manda sobre el descanso: su mensaje trae la fecha de retorno', async () => {
+    const { servicio } = armar({
+      ausencias: new Map([
+        [1, { estado: 'VACACIONES', hasta: dia('2026-08-20') }],
+      ]),
+      turnos: new Map([[1, EstadoTurno.DESCANSO]]),
+    });
+
+    const veredicto = await servicio.verificar(1, CONTEXTO);
+
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.PERSONA_NO_DISPONIBLE);
+  });
+
+  it('turno DIURNO: un operativo dentro de la ventana (08:00–16:30) es elegible', async () => {
+    const { servicio } = armar({ turnos: new Map([[1, EstadoTurno.DIURNO]]) });
+
+    // CONTEXTO es 08:00–16:00, dentro de la ventana diurna.
+    expect((await servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
+  });
+
+  it('turno DIURNO: un operativo fuera de la ventana se rechaza', async () => {
+    const { servicio } = armar({ turnos: new Map([[1, EstadoTurno.DIURNO]]) });
+
+    const veredicto = await servicio.verificar(1, {
+      ...CONTEXTO,
+      horaInicio: '17:00',
+      horaFin: '19:00',
+    });
+
+    expect(veredicto.elegible).toBe(false);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.TURNO_FUERA_DE_RANGO);
+    expect(veredicto.motivo).toContain('diurno');
+  });
+
+  it('turno NOCTURNO: un operativo que cruza la medianoche dentro de 17:30–02:00 es elegible', async () => {
+    const { servicio } = armar({
+      personas: [funcionario(1, { tipoContrato: TipoContrato.OCASIONAL })],
+      turnos: new Map([[1, EstadoTurno.NOCTURNO]]),
+    });
+
+    const veredicto = await servicio.verificar(1, {
+      ...CONTEXTO,
+      horaInicio: '22:00',
+      horaFin: '01:00',
+    });
+
+    expect(veredicto.elegible).toBe(true);
+  });
+
+  it('turno NOCTURNO: un operativo diurno queda fuera de la ventana', async () => {
+    const { servicio } = armar({
+      turnos: new Map([[1, EstadoTurno.NOCTURNO]]),
+    });
+
+    // 08:00–16:00 no cae en 17:30–02:00.
+    const veredicto = await servicio.verificar(1, CONTEXTO);
+
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.TURNO_FUERA_DE_RANGO);
+    expect(veredicto.motivo).toContain('nocturno');
   });
 });
 

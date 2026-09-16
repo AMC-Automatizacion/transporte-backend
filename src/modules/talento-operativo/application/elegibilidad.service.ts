@@ -23,6 +23,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
+import { EstadoTurno } from '@prisma/client';
 
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
 import { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
@@ -116,6 +117,25 @@ export class ElegibilidadService {
   }
 
   /**
+   * Quiénes están en DESCANSO en la cobertura de Instrucción para esa fecha.
+   *
+   * Lo usa la lista de elegibles cuando se pide SIN horario: el descanso es
+   * disponibilidad por día y se puede decir sin él, a diferencia de las reglas que
+   * dependen del rango. Con horario, `verificar`/`verificarVarios` ya lo incluyen.
+   */
+  async descansosEnFecha(
+    funcionarioIds: number[],
+    fecha: Date,
+  ): Promise<Set<number>> {
+    const turnos = await this.repositorio.turnosEnFecha(funcionarioIds, fecha);
+    const enDescanso = new Set<number>();
+    for (const [id, turno] of turnos) {
+      if (turno === EstadoTurno.DESCANSO) enDescanso.add(id);
+    }
+    return enDescanso;
+  }
+
+  /**
    * POL-02. Veredicto para un conductor. Lo aplicará M-17 al asignar transporte.
    */
   async verificarConductor(
@@ -189,14 +209,32 @@ export class ElegibilidadService {
   // ─────────────────────────── Apoyo ───────────────────────────
 
   private async umbrales(): Promise<UmbralesDescanso> {
-    const [diasDescansoPatrulla, topeSalidasPesadas, jornadaMaximaHoras] =
-      await Promise.all([
-        this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
-        this.parametros.obtenerEntero('TOPE_SALIDAS_PESADAS'),
-        this.parametros.obtenerDecimal('JORNADA_MAXIMA_HORAS'),
-      ]);
+    const [
+      diasDescansoPatrulla,
+      topeSalidasPesadas,
+      jornadaMaximaHoras,
+      diurnoInicio,
+      diurnoFin,
+      nocturnoInicio,
+      nocturnoFin,
+    ] = await Promise.all([
+      this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
+      this.parametros.obtenerEntero('TOPE_SALIDAS_PESADAS'),
+      this.parametros.obtenerDecimal('JORNADA_MAXIMA_HORAS'),
+      this.parametros.obtenerTexto('HORA_TURNO_DIURNO_INICIO'),
+      this.parametros.obtenerTexto('HORA_TURNO_DIURNO_FIN'),
+      this.parametros.obtenerTexto('HORA_TURNO_NOCTURNO_INICIO'),
+      this.parametros.obtenerTexto('HORA_TURNO_NOCTURNO_FIN'),
+    ]);
 
-    return { diasDescansoPatrulla, topeSalidasPesadas, jornadaMaximaHoras };
+    return {
+      diasDescansoPatrulla,
+      topeSalidasPesadas,
+      jornadaMaximaHoras,
+      // Ventanas de los turnos de la cobertura de Instrucción (RN de cobertura).
+      ventanaDiurna: { inicio: diurnoInicio, fin: diurnoFin },
+      ventanaNocturna: { inicio: nocturnoInicio, fin: nocturnoFin },
+    };
   }
 
   /**
@@ -230,7 +268,7 @@ export class ElegibilidadService {
   ): Promise<Map<number, AntecedentesPersona>> {
     const periodo = await this.periodoDeComputo(contexto.fecha);
 
-    const [personas, ausencias, asignaciones, patrullas, salidas] =
+    const [personas, ausencias, asignaciones, patrullas, salidas, turnos] =
       await Promise.all([
         this.repositorio.buscarFuncionarios(funcionarioIds),
         this.repositorio.ausenciasEnFecha(funcionarioIds, contexto.fecha),
@@ -245,6 +283,7 @@ export class ElegibilidadService {
           periodo.desde,
           periodo.hasta,
         ),
+        this.repositorio.turnosEnFecha(funcionarioIds, contexto.fecha),
       ]);
 
     const porPersona = new Map<number, AsignacionDelDia[]>();
@@ -261,6 +300,7 @@ export class ElegibilidadService {
           nombre: `${persona.apellidos} ${persona.nombres}`,
           tipoContrato: persona.tipoContrato,
           ausencia: ausencias.get(persona.id),
+          turnoCobertura: turnos.get(persona.id),
           ultimaPatrulla: patrullas.get(persona.id) ?? null,
           salidasPesadas: salidas.get(persona.id) ?? 0,
           asignacionesDelDia: (porPersona.get(persona.id) ?? []).map(

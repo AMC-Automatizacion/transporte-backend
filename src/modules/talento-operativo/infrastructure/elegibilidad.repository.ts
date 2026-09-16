@@ -23,6 +23,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   EstadoDisponibilidad,
+  EstadoTurno,
   type Conductor,
   type Funcionario,
 } from '@prisma/client';
@@ -102,6 +103,37 @@ export class ElegibilidadRepository extends RepositorioPrisma {
       }
     }
     return porPersona;
+  }
+
+  /**
+   * El turno de la cobertura de Instrucción (DIURNO/NOCTURNO/DESCANSO) de cada persona en
+   * esa fecha, si lo tiene.
+   *
+   * Solo el personal de Instrucción tiene filas en `t_cobertura_turno`; para el resto el
+   * mapa sale vacío y ni el descanso ni la ventana de turno les afecta. Una celda vacía
+   * (persona sin turno ese día) simplemente no aparece en el mapa.
+   */
+  async turnosEnFecha(
+    funcionarioIds: number[],
+    fecha: Date,
+  ): Promise<Map<number, EstadoTurno>> {
+    if (funcionarioIds.length === 0) return new Map();
+
+    // `cob_fecha` es `@db.Date` (medianoche UTC); se normaliza la fecha al día para
+    // igualar sin arrastrar la hora del contexto del operativo.
+    const dia = new Date(
+      Date.UTC(fecha.getUTCFullYear(), fecha.getUTCMonth(), fecha.getUTCDate()),
+    );
+
+    const filas = await this.prisma.coberturaTurno.findMany({
+      where: {
+        funcionarioId: { in: funcionarioIds },
+        fecha: dia,
+      },
+      select: { funcionarioId: true, estado: true },
+    });
+
+    return new Map(filas.map((fila) => [fila.funcionarioId, fila.estado]));
   }
 
   /**

@@ -17,6 +17,7 @@ import {
 
 import type { FormulariosService } from '../../configuracion/application/formularios.service';
 import type { DisponibilidadService } from './disponibilidad.service';
+import type { ElegibilidadService } from './elegibilidad.service';
 import type { FuncionariosService } from './funcionarios.service';
 import { PersonalElegibleService } from './personal-elegible.service';
 import { aFechaUtc } from './reglas-personal';
@@ -54,6 +55,8 @@ const armar = (
     areas?: AreaPersonal[];
     candidatos?: Funcionario[];
     ausentes?: number[];
+    /** Identificadores en DESCANSO en la cobertura de Instrucción para la fecha. */
+    enDescanso?: number[];
     /** `form_filtra_personal_por_rol`. Falso solo en el formulario de eventuales. */
     filtraPersonalPorRol?: boolean;
   } = {},
@@ -62,6 +65,7 @@ const armar = (
     areas = [AreaPersonal.GENERAL, AreaPersonal.TECNICO],
     candidatos = CANDIDATOS,
     ausentes = [],
+    enDescanso = [],
     filtraPersonalPorRol = true,
   } = opciones;
 
@@ -80,6 +84,9 @@ const armar = (
     {
       ausentesEntre: jest.fn().mockResolvedValue(new Set(ausentes)),
     } as unknown as DisponibilidadService,
+    {
+      descansosEnFecha: jest.fn().mockResolvedValue(new Set(enDescanso)),
+    } as unknown as ElegibilidadService,
   );
 
   return { servicio, listarPorAreas };
@@ -140,6 +147,17 @@ describe('PersonalElegibleService', () => {
     ]) {
       expect(ausente?.motivo).not.toContain(estado);
     }
+  });
+
+  it('quien tiene descanso en la cobertura aparece, marcado y con motivo, sin horario', async () => {
+    // El descanso es disponibilidad por día: se dice aunque la consulta no traiga horario.
+    const { servicio } = armar({ enDescanso: [3] });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const enDescanso = candidatos.find((persona) => persona.id === 3);
+
+    expect(enDescanso?.elegible).toBe(false);
+    expect(enDescanso?.motivo).toContain('descanso');
   });
 
   it('quien sí puede llega sin motivo, no con uno vacío', async () => {

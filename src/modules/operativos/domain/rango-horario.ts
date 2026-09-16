@@ -205,55 +205,28 @@ export class RangoHorario {
   }
 
   /**
-   * Divide la ventana en `n` tramos CONSECUTIVOS e iguales, en bloques de 30 min (RN-07) y sin
-   * huecos (2026-09-09). El sobrante —cuando no divide exacto— va al ÚLTIMO tramo. Sirve para
-   * «varios operativos» de una persona: reparte su turno, un tramo por operativo. Ejemplo:
-   * 08:00–16:30 en 4 → 08:00–10:00, 10:00–12:00, 12:00–14:00, 14:00–16:30.
+   * Si ESTE rango cae ENTERO dentro de la ventana dada (2026-09-16). Lo usa la cobertura
+   * por turnos de Instrucción: al asignar a alguien con turno diurno o nocturno, el horario
+   * del operativo debe estar contenido en la ventana de ese turno.
    *
-   * SI LA VENTANA ES DEMASIADO CORTA para dar media hora a cada uno, NO se rechaza: cada
-   * operativo toma la ventana COMPLETA (el horario general seleccionado). 2026-09-09. Así,
-   * pedir más tramos de los que caben no bloquea el registro; simplemente todos comparten el
-   * horario, editable después.
-   *
-   * RESPETA EL CRUCE DE MEDIANOCHE: los cortes caminan sobre el círculo de minutos, igual que
-   * el resto del archivo, así que un turno de noche también se divide bien.
-   *
-   * @throws ValidacionError si `n` no es un entero ≥ 1.
+   * Es el espejo de `esNocturno` —misma aritmética de intervalos y mismo cruce de
+   * medianoche del turno nocturno (17H30 a 02H00)— pero exige CONTENCIÓN total en vez de
+   * mera intersección. La ventana llega de parámetros con su minuto libre, así que no se le
+   * pide la granularidad de media hora que sí cumple el horario del operativo.
    */
-  dividir(n: number): RangoHorario[] {
-    if (!Number.isInteger(n) || n < 1) {
-      throw new ValidacionError(
-        `No se puede dividir el horario en ${n} tramos: indique un número entero de operativos.`,
-        { cantidad: n },
-      );
-    }
-    if (n === 1) return [this];
+  estaDentroDe(ventana: FranjaNocturna): boolean {
+    exigirFormatoDeVentana(ventana);
 
-    const PASO = 30;
-    const totalMinutos = Math.round(this.duracionHoras * MINUTOS_POR_HORA);
-    const bloques = Math.round(totalMinutos / PASO);
+    const intervalosVentana = descomponer(
+      aMinutos(ventana.inicio),
+      aMinutos(ventana.fin),
+    );
 
-    // Demasiado corta para partirla en `n` tramos de media hora: cada operativo toma la ventana
-    // entera (el objeto es inmutable, así que compartir la misma referencia es seguro).
-    if (bloques < n) {
-      return Array.from({ length: n }, () => this);
-    }
-
-    const base = Math.floor(bloques / n);
-    const sobrante = bloques % n;
-    const inicioMinutos = aMinutos(this.horaInicio);
-
-    const tramos: RangoHorario[] = [];
-    let acumulados = 0;
-    for (let i = 0; i < n; i += 1) {
-      // El sobrante entero va al ÚLTIMO tramo, que queda un poco más largo.
-      const bloquesDelTramo = base + (i === n - 1 ? sobrante : 0);
-      const desde = (inicioMinutos + acumulados * PASO) % MINUTOS_POR_DIA;
-      acumulados += bloquesDelTramo;
-      const hasta = (inicioMinutos + acumulados * PASO) % MINUTOS_POR_DIA;
-      tramos.push(RangoHorario.de(aHora(desde), aHora(hasta)));
-    }
-    return tramos;
+    return this.intervalos.every((propio) =>
+      intervalosVentana.some(
+        (tramo) => propio.desde >= tramo.desde && propio.hasta <= tramo.hasta,
+      ),
+    );
   }
 
   /** Representación institucional: `18H00 A 23H30`. */
@@ -366,6 +339,21 @@ function exigirFormatoDeFranja(franja: FranjaNocturna): void {
     throw new ValidacionError(
       'La franja nocturna configurada no tiene un horario válido. Revise los parámetros FRANJA_NOCTURNA_INICIO y FRANJA_NOCTURNA_FIN.',
       { franja },
+    );
+  }
+}
+
+/**
+ * La ventana de un turno de la cobertura llega de parámetros, ya validados al guardarse.
+ * Se comprueba igual: si llegara mal, la asignación de Instrucción fallaría en silencio.
+ */
+function exigirFormatoDeVentana(ventana: FranjaNocturna): void {
+  const patronLibre = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+  if (!patronLibre.test(ventana.inicio) || !patronLibre.test(ventana.fin)) {
+    throw new ValidacionError(
+      'El horario de un turno de la cobertura no es válido. Revise los parámetros HORA_TURNO_DIURNO_INICIO/FIN y HORA_TURNO_NOCTURNO_INICIO/FIN.',
+      { ventana },
     );
   }
 }

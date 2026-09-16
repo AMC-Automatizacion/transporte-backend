@@ -24,6 +24,10 @@ export const CODIGOS_ERROR = {
   CAMPOS_NO_PERMITIDOS: 'CAMPOS_NO_PERMITIDOS',
   /** RN-30 · La persona registra una ausencia vigente. */
   PERSONA_NO_DISPONIBLE: 'PERSONA_NO_DISPONIBLE',
+  /** La persona tiene turno DESCANSO ese día en la cobertura de Instrucción. */
+  PERSONA_EN_DESCANSO: 'PERSONA_EN_DESCANSO',
+  /** El horario del operativo no cae dentro de la ventana del turno (diurno/nocturno). */
+  TURNO_FUERA_DE_RANGO: 'TURNO_FUERA_DE_RANGO',
   /** RN-26 y RN-33 · Personal de nombramiento en turno nocturno o de fin de semana. */
   CONTRATO_NO_ADMITE_TURNO: 'CONTRATO_NO_ADMITE_TURNO',
   /** RN-24 · Salió en patrulla el día anterior. */
