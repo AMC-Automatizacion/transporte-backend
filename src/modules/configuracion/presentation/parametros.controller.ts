@@ -25,28 +25,47 @@ import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.de
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { RolesGuard } from '../../../common/auth/guards/roles.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
+import { AutorizacionError } from '../../../common/errors/errores-dominio';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { ParametroPoliticaService } from '../application/parametro-politica.service';
+import { puedeVerParametro } from '../application/alcance-parametro';
 import {
   aParametroResponse,
   type ParametroResponseDto,
 } from './dto/parametro-response.dto';
 import { ActualizarParametroDto } from './dto/actualizar-parametro.dto';
 
-/** PER · La configuración de política es exclusiva del ADMINISTRADOR_DMIP. */
+/**
+ * PER · La configuración de política la administran el ADMINISTRADOR_DMIP y el
+ * ADMINISTRADOR general, salvo las ventanas de los turnos de la cobertura, que son del
+ * ADMINISTRADOR_DMIT. Cada rol ve solo lo suyo (ver `alcance-parametro.ts`).
+ */
 @Controller('parametros')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
+@Roles(
+  RolDepartamental.ADMINISTRADOR_DMIP,
+  RolDepartamental.ADMINISTRADOR,
+  RolDepartamental.ADMINISTRADOR_DMIT,
+)
 export class ParametrosController {
   constructor(private readonly servicio: ParametroPoliticaService) {}
 
   @Get()
-  async listar(): Promise<ParametroResponseDto[]> {
+  async listar(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ParametroResponseDto[]> {
     const parametros = await this.servicio.listar();
-    return parametros.map(aParametroResponse);
+    return parametros
+      .filter((parametro) => puedeVerParametro(parametro.clave, usuario.roles))
+      .map(aParametroResponse);
   }
 
   @Get(':clave')
-  async obtener(@Param('clave') clave: string): Promise<ParametroResponseDto> {
+  async obtener(
+    @Param('clave') clave: string,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ParametroResponseDto> {
+    this.exigirAlcance(clave, usuario);
     return aParametroResponse(await this.servicio.obtener(clave));
   }
 
@@ -56,11 +75,23 @@ export class ParametrosController {
     @Body() dto: ActualizarParametroDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<ParametroResponseDto> {
+    this.exigirAlcance(clave, usuario);
     const actualizado = await this.servicio.actualizar(
       clave,
       dto.valor,
       usuario.usuarioId,
     );
     return aParametroResponse(actualizado);
+  }
+
+  /** El rol pasó la guarda del controlador, pero este parámetro no es de su alcance. */
+  private exigirAlcance(clave: string, usuario: UsuarioAutenticado): void {
+    if (!puedeVerParametro(clave, usuario.roles)) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.ROL_NO_AUTORIZADO,
+        `Su rol no administra el parámetro ${clave}.`,
+        { clave },
+      );
+    }
   }
 }
