@@ -394,13 +394,13 @@ export class OperativosService {
     );
 
     // VARIOS OPERATIVOS POR PERSONA (2026-09-10). Solo en los formularios con `variosPorPersona`
-    // (hoy el 8): cada persona genera SUS propios operativos —uno por unidad de su cantidad—,
-    // dividiendo su horario. En el resto, una cantidad > 1 se rechaza. Se comprueba también aquí
+    // (el 8 y, desde 2026-09-14, el 5): cada persona genera SUS propios operativos —uno por unidad
+    // de su cantidad—, dividiendo su horario. En el resto, una cantidad > 1 se rechaza. Se comprueba también aquí
     // porque el navegador no es el control.
-    this.exigirVariosPorPersona(personal, catalogos.variosPorPersona);
+    this.exigirCantidadPorPersona(personal, catalogos.cantidadPorPersona);
 
-    // La lista de operativos a crear, ya resuelta: uno por persona×tramo en el 8; uno solo con
-    // todo el personal en los demás. El descanso/cruce ya se verificó UNA vez sobre la ventana
+    // La lista de operativos a crear, ya resuelta: uno por persona×tramo en el 5 y el 8; uno solo
+    // con todo el personal en los demás. El descanso/cruce ya se verificó UNA vez sobre la ventana
     // completa de cada persona, así que sus tramos (disjuntos) no chocan entre sí (RN-28).
     const operativos = await this.componerOperativosDelRegistro(
       personal,
@@ -1828,35 +1828,35 @@ export class OperativosService {
   }
 
   /**
-   * RN 2026-09-10. La cantidad de operativos es POR PERSONA y solo la admiten los formularios
-   * con `variosPorPersona` (hoy el 8): cada persona genera sus propios operativos según su
-   * cantidad. En los demás, cualquier persona con cantidad > 1 se rechaza. Cantidad 1 no
-   * comprueba nada. El tope por persona (≤ 50) lo garantiza el DTO; no hay tope total.
+   * RN 2026-09-10, precisada 2026-09-14. Fijar la cantidad de operativos por persona (> 1) solo
+   * lo OFRECEN los formularios con `cantidadPorPersona` (hoy el 8). En los demás —incluido el 5,
+   * que divide por persona pero no ofrece la cantidad—, una persona con cantidad > 1 se rechaza.
+   * Cantidad 1 no comprueba nada. El tope por persona (≤ 50) lo garantiza el DTO; sin tope total.
    */
-  private exigirVariosPorPersona(
+  private exigirCantidadPorPersona(
     personal: readonly { cantidad: number }[],
-    variosPorPersona: boolean,
+    cantidadPorPersona: boolean,
   ): void {
-    if (variosPorPersona) return;
+    if (cantidadPorPersona) return;
 
     if (personal.some((persona) => persona.cantidad > 1)) {
       throw new ValidacionError(
-        'Este formulario no permite generar varios operativos por persona.',
+        'Este formulario no permite indicar una cantidad de operativos por persona.',
       );
     }
   }
 
   /**
-   * La lista de operativos a crear en un registro (2026-09-10).
+   * La lista de operativos a crear en un registro (2026-09-10; horario sin segmentar 2026-09-14).
    *
-   *   · Formulario con `variosPorPersona` (el 8): cada persona genera sus propios operativos
-   *     de UNA sola persona —uno por unidad de su cantidad—, dividiendo SU horario propio en
-   *     tramos consecutivos (`RangoHorario.dividir`). Con cantidad 1, un operativo con su
-   *     ventana completa. Los identificadores salen consecutivos en el orden en que se listan.
+   *   · Formulario con `variosPorPersona` (el 8 y el 5): cada persona genera sus propios operativos
+   *     de UNA sola persona —uno por unidad de su cantidad—, TODOS con SU misma ventana completa.
+   *     Ya NO se segmenta el horario en tramos: el negocio pidió una sola hora general (ini/fin)
+   *     para los N. Los identificadores salen consecutivos en el orden en que se listan.
    *   · Los demás: UN operativo con todo el personal, cada persona con su horario propio.
    *
-   * El descanso/cruce de cada persona ya se verificó UNA vez sobre su ventana completa, así que
-   * los tramos (disjuntos) no chocan entre sí (RN-28).
+   * El descanso/cruce de cada persona ya se verificó UNA vez sobre su ventana completa (RN-28);
+   * los N operativos de una persona comparten esa misma ventana (antes eran tramos disjuntos).
    */
   private async componerOperativosDelRegistro(
     personal: PersonaVerificada[],
@@ -1885,13 +1885,14 @@ export class OperativosService {
         persona.horaInicio ?? rango.horaInicio,
         persona.horaFin ?? rango.horaFin,
       );
-      const tramos =
-        persona.cantidad > 1 ? ventana.dividir(persona.cantidad) : [ventana];
-      return tramos.map((tramo) => ({
-        rango: tramo,
-        esNocturno: tramo.esNocturno(franja),
+      // N operativos con la MISMA ventana completa (2026-09-14): el horario ya NO se reparte en
+      // tramos; el negocio pidió una sola hora general (ini/fin) para todos.
+      const nocturnoVentana = ventana.esNocturno(franja);
+      return Array.from({ length: persona.cantidad }, () => ({
+        rango: ventana,
+        esNocturno: nocturnoVentana,
         asignaciones: [
-          { persona, horaInicio: tramo.horaInicio, horaFin: tramo.horaFin },
+          { persona, horaInicio: ventana.horaInicio, horaFin: ventana.horaFin },
         ],
       }));
     });
@@ -2333,7 +2334,7 @@ interface AsignacionSolicitada {
   horaFin?: string;
   /**
    * Cuántos operativos genera ESTA persona (2026-09-10). Por defecto 1. Solo surte efecto en
-   * los formularios con `variosPorPersona` (hoy el 8). Ver `componerOperativosDelRegistro`.
+   * los formularios con `variosPorPersona` (el 8 y el 5). Ver `componerOperativosDelRegistro`.
    */
   cantidad?: number;
 }

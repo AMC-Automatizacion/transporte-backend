@@ -717,12 +717,12 @@ describe('OperativosService · registro', () => {
     expect(enviados[0].observaciones).toEqual(['Uno', 'Dos']);
   });
 
-  it('en un formulario por-persona, cada persona genera N operativos repartiendo SU horario (2026-09-10)', async () => {
-    // Solo con el flag `variosPorPersona` (el 8). La persona (id 100, horario 08:00–12:00)
-    // con cantidad 3 genera 3 operativos de una sola persona: esas 4 h (8 bloques de 30 min)
-    // se reparten 2+2+4 → 08–09, 09–10, 10–12.
+  it('en un formulario por-persona, cada persona genera N operativos con la MISMA hora general (2026-09-14, sin segmentar)', async () => {
+    // El 8 divide por persona (`variosPorPersona`) Y ofrece la cantidad (`cantidadPorPersona`).
+    // La persona (id 100, horario 08:00–12:00) con cantidad 3 genera 3 operativos de una sola
+    // persona: el horario YA NO se reparte en tramos, los tres llevan la ventana COMPLETA.
     const { servicio, crear } = armar({
-      catalogos: { variosPorPersona: true },
+      catalogos: { variosPorPersona: true, cantidadPorPersona: true },
     });
 
     await servicio.registrar(
@@ -730,7 +730,7 @@ describe('OperativosService · registro', () => {
       AUTOR,
     );
 
-    // Tres operativos, con secuenciales 1, 2 y 3 (una transacción), cada uno con SU tramo.
+    // Tres operativos, con secuenciales 1, 2 y 3 (una transacción), todos con 08:00–12:00.
     expect(crear).toHaveBeenCalledTimes(3);
     const llamadas = crear.mock.calls as Array<[DatosOperativo, ...unknown[]]>;
     expect(
@@ -740,9 +740,9 @@ describe('OperativosService · registro', () => {
         horaFin: llamada[0].horaFin,
       })),
     ).toEqual([
-      { secuencial: 1, horaInicio: '08:00', horaFin: '09:00' },
-      { secuencial: 2, horaInicio: '09:00', horaFin: '10:00' },
-      { secuencial: 3, horaInicio: '10:00', horaFin: '12:00' },
+      { secuencial: 1, horaInicio: '08:00', horaFin: '12:00' },
+      { secuencial: 2, horaInicio: '08:00', horaFin: '12:00' },
+      { secuencial: 3, horaInicio: '08:00', horaFin: '12:00' },
     ]);
   });
 
@@ -755,9 +755,25 @@ describe('OperativosService · registro', () => {
   });
 
   it('una cantidad>1 por persona se rechaza en un formulario que no lo permite (2026-09-10)', async () => {
-    const { servicio, crear } = armar(); // sin `variosPorPersona`
+    const { servicio, crear } = armar(); // sin flags
 
-    // El formulario no habilita varios por persona: una cantidad > 1 se rechaza.
+    // El formulario no ofrece la cantidad por persona: una cantidad > 1 se rechaza.
+    await expect(
+      servicio.registrar(
+        { ...REGISTRO_VALIDO, personal: [{ funcionarioId: 100, cantidad: 2 }] },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('el split y la cantidad están DESACOPLADOS: el 5 divide por persona pero rechaza cantidad>1 (2026-09-14)', async () => {
+    // Form 5: `variosPorPersona` (divide por persona, para que cada área lleve su código) pero
+    // SIN `cantidadPorPersona` (no ofrece elegir cantidad). Una cantidad > 1 se sigue rechazando.
+    const { servicio, crear } = armar({
+      catalogos: { variosPorPersona: true },
+    });
+
     await expect(
       servicio.registrar(
         { ...REGISTRO_VALIDO, personal: [{ funcionarioId: 100, cantidad: 2 }] },

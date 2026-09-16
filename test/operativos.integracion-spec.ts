@@ -1493,15 +1493,16 @@ describe('Operativos · integración', () => {
         ],
       });
 
-      // El formulario IAREA habilita «varios por persona» (como el 8 en producción): cada
-      // persona genera sus propios operativos según su cantidad (2026-09-10).
+      // El formulario IAREA habilita el split por persona Y la cantidad por persona (como el 8
+      // en producción): cada persona genera sus propios operativos según su cantidad. Los dos
+      // flags están desacoplados desde 2026-09-14 (el 5 tiene solo el primero).
       await prisma.formulario.updateMany({
         where: { codigo: `${PREFIJO}_IAREA` },
-        data: { variosPorPersona: true },
+        data: { variosPorPersona: true, cantidadPorPersona: true },
       });
     });
 
-    it('crea N operativos repartiendo el horario de la persona en tramos consecutivos', async () => {
+    it('crea N operativos con la MISMA hora general de la persona (2026-09-14, sin segmentar)', async () => {
       const respuesta = await registrar(INSPECCIONES, {
         cuadroFecha: FECHA_VARIOS,
         formularioCodigo: `${PREFIJO}_IAREA`,
@@ -1509,7 +1510,7 @@ describe('Operativos · integración', () => {
         puntoEncuentroId: puntoDeA,
         tipoControlId: tipoControlPorArea,
         institucionesIds: [institucion],
-        // Una persona reparte su turno 08:00–12:00 (4 h = 8 bloques) en 3 operativos: 2+2+4.
+        // Una persona con cantidad 3 genera 3 operativos, TODOS con su turno completo 08:00–12:00.
         personal: [
           {
             funcionarioId: inspectorGeneralA,
@@ -1529,21 +1530,20 @@ describe('Operativos · integración', () => {
         include: { personal: true },
       });
 
-      // Tres operativos con secuenciales consecutivos, cada uno con SU tramo del turno.
+      // Tres operativos con secuenciales consecutivos, todos con la ventana completa 08:00–12:00.
       expect(operativos).toHaveLength(3);
       expect(
         operativos.map((o) => [o.secuencial, o.horaInicio, o.horaFin]),
       ).toEqual([
-        [1, '08:00', '09:00'],
-        [2, '09:00', '10:00'],
-        [3, '10:00', '12:00'],
+        [1, '08:00', '12:00'],
+        [2, '08:00', '12:00'],
+        [3, '08:00', '12:00'],
       ]);
       for (const operativo of operativos) {
-        // La MISMA persona en cada uno (no la rechazó el cruce: los tramos son disjuntos)…
+        // La MISMA persona en cada uno, con su misma hora general (ya no hay tramos).
         expect(operativo.personal.map((p) => p.funcionarioId)).toEqual([
           inspectorGeneralA,
         ]);
-        // …y su horario es el tramo de ESE operativo.
         expect(operativo.personal[0].horaInicio).toBe(operativo.horaInicio);
         expect(operativo.personal[0].horaFin).toBe(operativo.horaFin);
       }
@@ -1551,8 +1551,8 @@ describe('Operativos · integración', () => {
       expect((respuesta.body as OperativoRespuesta).secuencial).toBe(1);
     });
 
-    it('si el horario es demasiado corto para dividir, los N toman la ventana completa', async () => {
-      // 08:00–09:00 (1 h = 2 bloques) no cabe en 4 tramos de media hora: los 4 toman 08:00–09:00.
+    it('la cantidad genera N operativos, todos con la misma ventana general (2026-09-14)', async () => {
+      // 08:00–09:00 con cantidad 4 → 4 operativos, todos 08:00–09:00: el horario ya no se segmenta.
       await registrar(INSPECCIONES, {
         cuadroFecha: FECHA_VARIOS3,
         formularioCodigo: `${PREFIJO}_IAREA`,

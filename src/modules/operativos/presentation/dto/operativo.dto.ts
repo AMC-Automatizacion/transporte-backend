@@ -86,7 +86,7 @@ export class PersonaConHorarioDto {
 
   /**
    * Cuántos operativos genera ESTA persona (2026-09-10). Por defecto 1. Solo tiene efecto en
-   * los formularios con `form_varios_por_persona` (hoy el 8): la persona genera N operativos
+   * los formularios con `form_varios_por_persona` (el 8 y el 5): la persona genera N operativos
    * de una sola persona, con su horario dividido en N tramos consecutivos. En los demás
    * formularios, una cantidad > 1 se rechaza. Tope de 50 por persona (sin tope total).
    */

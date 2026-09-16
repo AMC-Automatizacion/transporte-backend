@@ -311,13 +311,9 @@ describe('Asignación de personal · integración', () => {
 
       const operativo = respuesta.body as OperativoRespuesta;
 
-      // Sin personal, sin conductor y sin observaciones.
-      expect(codigosDeAlerta(operativo)).toEqual([
-        'ALV-01',
-        'ALV-02',
-        'ALV-03',
-        'ALV-05',
-      ]);
+      // Sin personal y sin conductor. La ausencia de notas ya no emite alerta (ALV-05 se
+      // retiró el 2026-09-14 por ruido: sin notas la celda queda vacía).
+      expect(codigosDeAlerta(operativo)).toEqual(['ALV-01', 'ALV-02', 'ALV-03']);
       expect(operativo.alertaActiva).toBe(true);
       expect(operativo.personal).toHaveLength(0);
     });
@@ -563,7 +559,8 @@ describe('Asignación de personal · integración', () => {
           estadoTransporte: 'ASIGNADO',
           conductorId: conductor.id,
           vehiculoId: vehiculo.id,
-          // 2026-09-09: las observaciones son notas (bitácora). Una nota basta para ALV-05.
+          // Una nota de escenario (bitácora, 2026-09-09). La ausencia de notas ya no emite
+          // alerta (ALV-05 se retiró el 2026-09-14), así que esto es solo dato del caso.
           observaciones: {
             create: {
               texto: 'Coordinado con la AMT.',
@@ -617,8 +614,6 @@ describe('Asignación de personal · integración', () => {
 
       expect(critica).toBeDefined();
       expect(critica?.critica).toBe(true);
-      // ALV-05 ya no está: las observaciones se completaron. Nada residual.
-      expect(alertas.map((alerta) => alerta.codigo)).not.toContain('ALV-05');
     });
 
     it('las alertas quedan guardadas en la base, no solo en la respuesta', async () => {
