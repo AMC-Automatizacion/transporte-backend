@@ -50,6 +50,19 @@ export const TINTA = {
   apoyo: '#5a6d99',
   /** Fondo de las cajas de aviso. Tenue, nunca a sangre (regla del manual). */
   reposo: '#eef2f8',
+  /*
+    NEUTROS DE TRAMOYA DEL DOCUMENTO. 2026-09-15.
+
+    No son colores de MARCA —no se reflejan en `src/index.css`—: son los grises de
+    filetes, cebra y rejilla de las tablas del PDF. Antes vivían sueltos en cada
+    exportador (`#dddddd`, `#eeeeee`, `#e9e9e9`, `#d2d9e7`), y un día se corregía uno
+    y no el otro. Se centralizan aquí, junto a la paleta, por el mismo motivo que el
+    resto: un solo sitio.
+  */
+  /** Hairline de filetes y separadores de celda. */
+  filete: '#d2d9e7',
+  /** Fondo de las filas alternas (cebra). Muy tenue, derivado del reposo. */
+  cebra: '#f5f7fb',
 } as const;
 
 /**

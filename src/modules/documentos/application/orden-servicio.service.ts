@@ -43,6 +43,55 @@ import {
   type OperativoParaOrden,
   type OrdenConOperativo,
 } from '../infrastructure/orden-servicio.repository';
+import {
+  APARTADOS_POR_DEFECTO,
+  exportarOrdenMemorando,
+  HUECO,
+  type Apartado,
+  type DatosOrdenMemorando,
+} from './exportador-orden-memorando';
+import { comoHoraInstitucional, enLenguajeNatural } from './reglas-matriz';
+
+/**
+ * Los HUECOS que el editor por-orden completa. Todos opcionales: lo que no venga conserva
+ * el hueco `XXXX`. Los TEXTOS LEGALES ya no están aquí: viven en la PLANTILLA (compartida),
+ * que se edita aparte. Los operativos y el nombre se re-derivan del servidor (RN-51).
+ */
+export interface EditablesMemorando {
+  numeroMemorando?: string;
+  numeroOrden?: string;
+  nut?: string;
+  paraCargo?: string;
+  paraDependencia?: string;
+  direccionResponsable?: string;
+  firmanteNombre?: string;
+  firmanteCargo?: string;
+  firmanteDependencia?: string;
+  elaboradoPor?: string;
+  siglasUnidad?: string;
+}
+
+/** Sustituye los tokens `{{clave}}` de un texto por sus valores. Lo desconocido queda igual. */
+function resolverTokens(texto: string, tokens: Record<string, string>): string {
+  return texto.replace(/\{\{\s*(\w+)\s*\}\}/g, (coincidencia, clave: string) =>
+    clave in tokens ? tokens[clave] : coincidencia,
+  );
+}
+
+/** Los apartados guardados deben ser una lista con la forma esperada; si no, se usa la de omisión. */
+function apartadosValidos(valor: unknown): valor is Apartado[] {
+  return (
+    Array.isArray(valor) &&
+    valor.every(
+      (a) =>
+        a !== null &&
+        typeof a === 'object' &&
+        typeof (a as Apartado).titulo === 'string' &&
+        typeof (a as Apartado).tipo === 'string' &&
+        typeof (a as Apartado).contenido === 'string',
+    )
+  );
+}
 
 /** Quién emite. Lo resuelve `IdentidadGuard`, nunca el cuerpo. */
 export interface Emisor {
@@ -56,6 +105,140 @@ export class OrdenServicioService {
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
   ) {}
+
+  /**
+   * El memorando de una orden: sus operativos en la jornada, en el formato oficial.
+   *
+   * A DIFERENCIA DE LA TARJETA CORTA, aquí sí se enumeran los operativos de la persona
+   * (sigue siendo solo de ESA persona, RN-51). Lo que el sistema no conoce —número de
+   * memorando, firmante, NUT…— sale como hueco `XXXX` para completarse después. MEMORANDO
+   * U OFICIO y MOTIVO quedan en blanco (decisión del negocio, 2026-09-15).
+   */
+  async componerMemorando(
+    codigo: string,
+    editables?: EditablesMemorando,
+  ): Promise<Buffer> {
+    return exportarOrdenMemorando(
+      await this.datosDeMemorando(codigo, editables),
+    );
+  }
+
+  /**
+   * Los datos base del memorando: lo que el sistema conoce + los valores por omisión.
+   *
+   * Es lo que el editor de la Dirección precarga para completar. Los operativos y el nombre
+   * salen del servidor y no se aceptan del cliente.
+   */
+  async datosDeMemorando(
+    codigo: string,
+    editables: EditablesMemorando = {},
+  ): Promise<DatosOrdenMemorando> {
+    const orden = await this.repositorio.buscarPorCodigo(codigo);
+
+    if (!orden) {
+      throw new RecursoNoEncontradoError(
+        `No existe una orden de servicio con el código ${codigo}.`,
+        { codigo },
+      );
+    }
+
+    const fecha = orden.operativo.cuadro.fecha;
+    const asignaciones = await this.repositorio.operativosDeFuncionarioEnFecha(
+      orden.funcionarioId,
+      fecha,
+    );
+
+    // `@db.Date` no tiene hora ni huso: los diez primeros caracteres del ISO son el día.
+    const [anio, mes, dia] = fecha.toISOString().slice(0, 10).split('-');
+    const con = (valor: string | undefined): string =>
+      valor !== undefined && valor.trim() !== '' ? valor.trim() : HUECO;
+
+    const nombre = `${orden.funcionario.apellidos} ${orden.funcionario.nombres}`;
+    const ciudadFecha = `Quito, D.M., ${enLenguajeNatural(fecha)}`;
+    const fechaEmision = `${dia}/${mes}/${anio}`;
+
+    // La tramoya del documento, con lo que el editor por-orden haya completado.
+    const chrome = {
+      numeroMemorando: con(editables.numeroMemorando),
+      numeroOrden: con(editables.numeroOrden),
+      nut: con(editables.nut),
+      direccionResponsable: con(editables.direccionResponsable),
+      elaboradoPor: con(editables.elaboradoPor),
+      siglasUnidad: con(editables.siglasUnidad),
+      para: {
+        // El nombre NO se toma del cliente: se re-deriva del servidor (RN-51).
+        nombre,
+        cargo: editables.paraCargo?.trim() || orden.funcionario.cargo || HUECO,
+        dependencia: con(editables.paraDependencia),
+      },
+      firmante: {
+        nombre: con(editables.firmanteNombre),
+        cargo: con(editables.firmanteCargo),
+        dependencia: con(editables.firmanteDependencia),
+      },
+    };
+
+    const tokens: Record<string, string> = {
+      nombre,
+      cargo: chrome.para.cargo,
+      dependencia: chrome.para.dependencia,
+      fechaEmision,
+      ciudadFecha,
+      direccionResponsable: chrome.direccionResponsable,
+      numeroMemorando: chrome.numeroMemorando,
+      numeroOrden: chrome.numeroOrden,
+      nut: chrome.nut,
+      firmante: chrome.firmante.nombre,
+      elaboradoPor: chrome.elaboradoPor,
+      siglasUnidad: chrome.siglasUnidad,
+    };
+
+    // La PLANTILLA (compartida) da el cuerpo; aquí se sustituyen sus tokens.
+    const plantilla = await this.obtenerPlantilla();
+    const apartados = plantilla.map((apartado) => ({
+      ...apartado,
+      titulo: resolverTokens(apartado.titulo, tokens),
+      contenido: resolverTokens(apartado.contenido, tokens),
+    }));
+
+    return {
+      ...chrome,
+      ciudadFecha,
+      fechaEmision,
+      operativos: asignaciones.map((asignacion) => ({
+        identificador: asignacion.operativo.identificador,
+        horario: `${comoHoraInstitucional(
+          asignacion.horaInicio ?? asignacion.operativo.horaInicio,
+        )} A ${comoHoraInstitucional(
+          asignacion.horaFin ?? asignacion.operativo.horaFin,
+        )}`,
+        zonal:
+          asignacion.operativo.zonales
+            .map((fila) => fila.zonal.nombre)
+            .join(', ') || '—',
+      })),
+      apartados,
+    };
+  }
+
+  /** La plantilla global. Si aún no se ha guardado ninguna, la de omisión. */
+  async obtenerPlantilla(): Promise<Apartado[]> {
+    const guardada = await this.repositorio.obtenerApartadosPlantilla();
+    return apartadosValidos(guardada) ? guardada : APARTADOS_POR_DEFECTO;
+  }
+
+  /** Guarda la plantilla global. Solo la Dirección (lo hace cumplir el controlador). */
+  async guardarPlantilla(
+    apartados: Apartado[],
+    usuarioId: number,
+  ): Promise<Apartado[]> {
+    await this.repositorio.guardarApartadosPlantilla(
+      apartados as unknown as Prisma.InputJsonValue,
+      usuarioId,
+    );
+
+    return apartados;
+  }
 
   /**
    * RF-045. Emite una orden por cada funcionario asignado.

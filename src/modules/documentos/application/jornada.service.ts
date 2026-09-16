@@ -14,16 +14,16 @@
  * jornada. Esto es la rejilla del día de los departamentos: los nueve formularios en
  * pantalla, y **ni exportación ni cierre**.
  *
- * DESDE EL 2026-09-01 LA MIRAN TRES, Y SOLO UNO ACTÚA EN ELLA. Se abrió a los otros dos
- * departamentos «solo en lectura y sin el personal ajeno». Las dos mitades de esa decisión
- * son dos campos distintos de la sección: `puedeEditarPersonal` y el recorte que hace
- * `sinPersonalAjeno`. Quien tenga la primera en `false` usa P-01 y P-02 para lo suyo.
+ * CADA ROL VE SOLO SUS FORMULARIOS (2026-09-15). La jornada muestra a quien la consulta
+ * únicamente los formularios que **escribe o aporta** (por `t_formulario_rol`); el resto no
+ * aparece. `componer` descarta las secciones `LECTURA`, y los totales cuentan solo lo visible.
  *
- * Se decidió el 2026-08-26 con el conflicto sobre la mesa: PER-02 dice que la vista
- * consolidada no se sirve a perfiles departamentales, y RN-48 explica por qué —el cuadro
- * circulaba por WhatsApp y los intervenidos se anticipaban al operativo—. El negocio
- * amplió el alcance de lectura del DMIT de cuatro formularios a nueve con esa información
- * delante. Queda dicho aquí porque es donde lo vería quien mañana toque este archivo.
+ * ES UN GIRO RESPECTO DE 2026-08-26/09-01. Entonces se abrió la jornada a los tres roles
+ * departamentales mostrando los NUEVE formularios «solo en lectura y sin el personal ajeno»,
+ * para darles visibilidad del día. El 2026-09-15 el negocio revirtió esa apertura: pesa más el
+ * aislamiento (RN-48 —el cuadro circulaba por WhatsApp y los intervenidos se anticipaban—) que
+ * ver el volumen ajeno. Ya no hay «personal ajeno» que recortar porque la sección ajena no viaja.
+ * `puedeEditarPersonal` sigue diciendo si P-13 es donde el rol asigna, o si usa P-01/P-02.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -137,7 +137,7 @@ export class JornadaService {
    */
   async componer(
     fecha: Date,
-    rol: RolDepartamental,
+    roles: readonly RolDepartamental[],
   ): Promise<JornadaCompuesta> {
     const inicio = Date.now();
     const cuadro = await this.cuadros.obtenerPorFecha(fecha);
@@ -153,26 +153,42 @@ export class JornadaService {
     for (const formulario of formularios) {
       const suyos = porFormulario.get(formulario.id) ?? [];
 
-      const acceso = accesoDe(formulario, rol);
+      const acceso = accesoDe(formulario, roles);
+
+      // SOLO LOS FORMULARIOS A LOS QUE EL ROL TIENE ACCESO (2026-09-15). Hasta ahora la jornada
+      // mostraba los NUEVE en solo lectura —para dar visibilidad del día completo—, y el personal
+      // ajeno se recortaba. El negocio revirtió esa apertura: cada rol ve ÚNICAMENTE los
+      // formularios que escribe o aporta (por `t_formulario_rol`); el resto ni siquiera aparece.
+      // Es más aislamiento (RN-48), a costa de ver el volumen ajeno.
+      if (acceso === 'LECTURA') continue;
 
       secciones.push({
         formulario,
         responsable: responsableDe(formulario),
         acceso,
         areasDelRol: areasQueLeTocanAlRol(formulario, acceso),
-        puedeEditarPersonal: puedeEditarPersonalDesdeLaJornada(formulario, rol),
-        operativos: sinPersonalAjeno(suyos, acceso),
+        puedeEditarPersonal: puedeEditarPersonalDesdeLaJornada(
+          formulario,
+          roles,
+        ),
+        operativos: suyos,
         evidencia: await this.evidenciaDe(formulario, suyos.length > 0),
       });
     }
+
+    // Los totales cuentan SOLO lo visible (los formularios del rol), no el día entero: ver un
+    // conteo que incluyera lo ajeno filtraría por la puerta de atrás lo que la sección oculta.
+    const operativosVisibles = secciones.flatMap(
+      (seccion) => seccion.operativos,
+    );
 
     const jornada: JornadaCompuesta = {
       cuadro,
       fechaNatural: enLenguajeNatural(cuadro.fecha),
       secciones,
       totales: {
-        operativos: operativos.length,
-        alertas: contarAlertas(operativos),
+        operativos: operativosVisibles.length,
+        alertas: contarAlertas(operativosVisibles),
         formulariosSinCarga: secciones.filter(
           (seccion) => seccion.evidencia !== null,
         ).length,
@@ -181,7 +197,7 @@ export class JornadaService {
 
     this.logger.log('Jornada del día compuesta', {
       fecha: comoFecha(fecha),
-      rol,
+      roles,
       operativos: jornada.totales.operativos,
       // CUENTA LO QUE LA PANTALLA OFRECE, no lo que el rol podría hacer en otro sitio.
       // Contaba `acceso !== 'LECTURA'`, que desde el 2026-09-01 es otra cosa: hay roles
@@ -223,57 +239,30 @@ export class JornadaService {
 }
 
 /**
- * ═══════════════════════════════════════════════════════════════════════════════
- * EN UNA SECCIÓN DE SOLO LECTURA NO VIAJA EL PERSONAL. 2026-09-01.
+ * Qué acceso tienen los roles del usuario sobre ese formulario, según `t_formulario_rol`.
  *
- * La jornada se abrió ese día a los tres roles departamentales, y no solo al DMIT. Eso
- * convierte a PER-02 —«la matriz no se renderiza para perfiles departamentales»— en una
- * excepción de tres, y **el aislamiento de la información es el requisito que originó el
- * encargo**: el cuadro circulaba por WhatsApp y los intervenidos se anticipaban.
+ * Se calcula sobre la UNIÓN de sus roles (2026-09-14), igual que P-01 y P-02 (que leen y
+ * escriben con `usuario.roles`): un usuario con varios roles tiene, en cada formulario, el
+ * acceso MÁS FUERTE de todos ellos —`ESCRITURA` gana a `APORTA`, y cualquiera a `LECTURA`—.
+ * Antes se usaba un solo rol (`usuario.rol`, el primero que estrecha `RolesGuard`), y quien
+ * tenía varios veía «No se publica» en los formularios que escriben sus OTROS roles.
  *
- * El recorte es lo que hace la apertura aceptable. Cada departamento ve la rejilla del
- * día entera —qué formularios cargaron, con qué horario, en qué zonal y en qué punto— y
- * **no ve quién va** en el operativo de los otros. Eso último es lo que más daño hace si
- * se filtra, y es lo único que no se necesita para tener una visión general.
- *
- * LA REGLA ES `t_formulario_rol`, NO UNA LISTA DE ROLES. Sección donde participo —dueño o
- * aportante—, veo su personal; sección que solo leo, no. Sale de `accesoDe`, ya calculada,
- * y por eso se aplica igual a los tres sin que ningún rol aparezca escrito aquí.
- *
- * SE RECORTA EN EL SERVICIO Y NO EN EL DTO, siguiendo el criterio que `funcionarios
- * .repository` dejó escrito: si el dato no sale de aquí, un descuido futuro en el mapeo no
- * lo publica. Éste es el último punto donde el personal ajeno existe.
- *
- * LO QUE SIGUE VIAJANDO, y conviene saberlo: el **número** de operativos de cada
- * formulario y los totales del día. Se ve el volumen ajeno, no las personas. Si el negocio
- * decidiera que eso también sobra, es otro recorte y otra decisión.
- * ═══════════════════════════════════════════════════════════════════════════════
- */
-function sinPersonalAjeno(
-  operativos: OperativoDeJornada[],
-  acceso: AccesoSeccion,
-): OperativoDeJornada[] {
-  if (acceso !== 'LECTURA') return operativos;
-
-  return operativos.map((operativo) => ({ ...operativo, personal: [] }));
-}
-
-/**
- * Qué acceso tiene ese rol sobre ese formulario, según `t_formulario_rol`.
- *
- * Sin fila, `LECTURA`: es el caso de los cinco formularios que el DMIT no toca. La tabla
- * es la única fuente; no se deduce del `rolDueno`, que desde el 2026-08-25 ya no decide
- * la autorización.
+ * Sin ninguna fila para esos roles, `LECTURA`: es el caso de los formularios que el usuario no
+ * toca, y de la Dirección/DAF «puras». La tabla es la única fuente; no se deduce del `rolDueno`.
  */
 function accesoDe(
   formulario: FormularioDeJornada,
-  rol: RolDepartamental,
+  roles: readonly RolDepartamental[],
 ): AccesoSeccion {
-  const participacion = formulario.roles.find((fila) => fila.rol === rol);
+  const participaciones = formulario.roles.filter((fila) =>
+    roles.includes(fila.rol),
+  );
 
-  if (!participacion) return 'LECTURA';
+  if (participaciones.length === 0) return 'LECTURA';
 
-  return participacion.acceso === 'ESCRITURA' ? 'ESCRITURA' : 'APORTA';
+  return participaciones.some((fila) => fila.acceso === 'ESCRITURA')
+    ? 'ESCRITURA'
+    : 'APORTA';
 }
 
 /**
@@ -294,11 +283,12 @@ function accesoDe(
  */
 function puedeEditarPersonalDesdeLaJornada(
   formulario: FormularioDeJornada,
-  rol: RolDepartamental,
+  roles: readonly RolDepartamental[],
 ): boolean {
-  const participacion = formulario.roles.find((fila) => fila.rol === rol);
-
-  return participacion?.editaDesdeJornada ?? false;
+  // Con varios roles, basta con que ALGUNO tenga el camino concedido (unión, 2026-09-14).
+  return formulario.roles.some(
+    (fila) => roles.includes(fila.rol) && fila.editaDesdeJornada,
+  );
 }
 
 /**

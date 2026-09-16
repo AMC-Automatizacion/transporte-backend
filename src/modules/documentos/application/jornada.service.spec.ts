@@ -201,10 +201,9 @@ describe('JornadaService · qué puede tocar quien consulta', () => {
   it('donde el rol registra, la sección llega como ESCRITURA', async () => {
     const { servicio } = armar();
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
 
     expect(accesoPorNumero(jornada.secciones)[4]).toBe('ESCRITURA');
   });
@@ -214,73 +213,88 @@ describe('JornadaService · qué puede tocar quien consulta', () => {
     // lo aplica al asignar. Perder la distinción perdería el motivo del rechazo.
     const { servicio } = armar();
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
 
     expect(accesoPorNumero(jornada.secciones)[6]).toBe('APORTA');
   });
 
-  it('sin fila en el formulario, la sección llega como LECTURA', async () => {
+  it('un formulario que el rol solo lee ya NO aparece en la jornada (2026-09-15)', async () => {
     const { servicio } = armar();
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
 
-    expect(accesoPorNumero(jornada.secciones)[1]).toBe('LECTURA');
+    // form 1 (FIJOS) es de OPERATIVOS; el DMIT no participa, así que su sección no viaja.
+    expect(accesoPorNumero(jornada.secciones)[1]).toBeUndefined();
   });
 
   /**
-   * ES LA PRUEBA QUE DISCRIMINA. Las tres anteriores pasarían si `acceso` devolviera
-   * siempre lo mismo para un formulario dado; esta exige que dependa de **quién pregunta**.
+   * ES LA PRUEBA QUE DISCRIMINA. Las anteriores pasarían si la jornada trajera siempre lo
+   * mismo; esta exige que qué formularios aparecen dependa de **quién pregunta**.
    */
-  it('el rol decide, no el formulario: la misma jornada se marca distinto', async () => {
+  it('el rol decide qué formularios ve: la misma jornada trae secciones distintas', async () => {
     const { servicio } = armar();
 
-    const paraDmit = await servicio.componer(
-      JORNADA,
+    const paraDmit = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
-    const paraOperativos = await servicio.componer(
-      JORNADA,
+    ]);
+    const paraOperativos = await servicio.componer(JORNADA, [
       RolDepartamental.DMIP_OPERATIVOS,
-    );
+    ]);
 
-    expect(accesoPorNumero(paraDmit.secciones)[1]).toBe('LECTURA');
+    // form 1: OPERATIVOS lo escribe (aparece); el DMIT no participa (ausente).
     expect(accesoPorNumero(paraOperativos.secciones)[1]).toBe('ESCRITURA');
+    expect(accesoPorNumero(paraDmit.secciones)[1]).toBeUndefined();
 
+    // form 6: el DMIT aporta (aparece); OPERATIVOS no participa (ausente).
     expect(accesoPorNumero(paraDmit.secciones)[6]).toBe('APORTA');
-    expect(accesoPorNumero(paraOperativos.secciones)[6]).toBe('LECTURA');
+    expect(accesoPorNumero(paraOperativos.secciones)[6]).toBeUndefined();
   });
 
-  it('los operativos de los formularios ajenos sí se entregan', async () => {
-    // Es la decisión de negocio del 2026-08-26, y conviene que esté escrita: el DMIT ve
-    // la jornada completa. Si alguien volviera a filtrar por rol en la consulta, esta
-    // prueba lo diría.
+  it('con VARIOS roles, el acceso de cada sección es el MÁS FUERTE de todos (unión, 2026-09-14)', async () => {
+    // Un usuario con todos sus roles. Antes se usaba uno solo y veía «No se publica» en los
+    // formularios que escriben sus OTROS roles; ahora el acceso es la unión, como P-01/P-02.
+    const { servicio } = armar();
+
+    const jornada = await servicio.componer(JORNADA, [
+      RolDepartamental.DMIT_INSTRUCTOR,
+      RolDepartamental.DMIP_OPERATIVOS,
+    ]);
+    const acceso = accesoPorNumero(jornada.secciones);
+
+    // form 1: el DMIT solo lee, pero OPERATIVOS escribe → ESCRITURA (antes salía LECTURA).
+    expect(acceso[1]).toBe('ESCRITURA');
+    // form 6: el DMIT aporta y OPERATIVOS lee → gana APORTA.
+    expect(acceso[6]).toBe('APORTA');
+    // form 4: el DMIT escribe → ESCRITURA.
+    expect(acceso[4]).toBe('ESCRITURA');
+  });
+
+  it('los formularios ajenos ya NO se entregan (2026-09-15): ni la sección ni sus totales', async () => {
+    // Giro respecto de 2026-08-26: el rol ya no ve el volumen ajeno. La sección del formulario
+    // que solo leería no viaja, y sus operativos no cuentan en los totales.
     const { servicio } = armar({ operativos: [operativo(11, 1)] });
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
     const ajena = jornada.secciones.find(
       (seccion) => seccion.formulario.numero === 1,
     );
 
-    expect(ajena?.acceso).toBe('LECTURA');
-    expect(ajena?.operativos).toHaveLength(1);
+    expect(ajena).toBeUndefined();
+    expect(jornada.totales.operativos).toBe(0);
   });
 
   it('nombra a los dos departamentos que responden por la ECU', async () => {
     const { servicio } = armar();
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
     const ecu = jornada.secciones.find(
       (seccion) => seccion.formulario.numero === 4,
     );
@@ -294,10 +308,10 @@ describe('JornadaService · qué puede tocar quien consulta', () => {
       ventana: { activo: true, abierta: false, horaCierre: '15:00' },
     });
 
-    const jornada = await servicio.componer(
-      JORNADA,
-      RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    // El rol debe PARTICIPAR en el formulario para verlo (2026-09-15); FIJOS es de OPERATIVOS.
+    const jornada = await servicio.componer(JORNADA, [
+      RolDepartamental.DMIP_OPERATIVOS,
+    ]);
 
     expect(jornada.secciones[0].evidencia).not.toBeNull();
     expect(jornada.totales.formulariosSinCarga).toBe(1);
@@ -309,7 +323,7 @@ describe('JornadaService · qué puede tocar quien consulta', () => {
     });
 
     await expect(
-      servicio.componer(JORNADA, RolDepartamental.DMIT_INSTRUCTOR),
+      servicio.componer(JORNADA, [RolDepartamental.DMIT_INSTRUCTOR]),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
   });
 });
@@ -373,7 +387,7 @@ describe('JornadaService · qué personal se espera de quien consulta', () => {
     const { servicio } = armar({ formularios, operativos });
 
     return aJornadaResponse(
-      await servicio.componer(JORNADA, RolDepartamental.DMIT_INSTRUCTOR),
+      await servicio.componer(JORNADA, [RolDepartamental.DMIT_INSTRUCTOR]),
     );
   };
 
@@ -417,11 +431,14 @@ describe('JornadaService · qué personal se espera de quien consulta', () => {
     expect(pendientesDe(respuesta, 6)).toEqual([AreaPersonal.INSTRUCCION]);
   });
 
-  it('de un formulario ajeno no reclama nada, aunque esté vacío', async () => {
-    // Ve la sección entera —el negocio lo decidió el 2026-08-26— pero no es su trabajo.
+  it('un formulario ajeno ya no aparece: no está para reclamar nada (2026-09-15)', async () => {
+    // Giro respecto de 2026-08-26: el rol ya no ve la sección ajena, así que no hay dónde
+    // reclamarle —ni dejar de reclamarle— nada.
     const respuesta = await jornadaDelDmit([FIJOS_AJENO], [operativo(1, 1)]);
 
-    expect(pendientesDe(respuesta, 1)).toEqual([]);
+    expect(
+      respuesta.secciones.find((seccion) => seccion.numero === 1),
+    ).toBeUndefined();
   });
 
   /**
@@ -476,7 +493,7 @@ describe('JornadaService · lo que la respuesta NO lleva', () => {
     const { servicio } = armar();
 
     const respuesta = aJornadaResponse(
-      await servicio.componer(JORNADA, RolDepartamental.DMIT_INSTRUCTOR),
+      await servicio.componer(JORNADA, [RolDepartamental.DMIT_INSTRUCTOR]),
     );
 
     expect(respuesta.cabecera).not.toHaveProperty('flota');
@@ -486,7 +503,7 @@ describe('JornadaService · lo que la respuesta NO lleva', () => {
     const { servicio } = armar();
 
     const respuesta = aJornadaResponse(
-      await servicio.componer(JORNADA, RolDepartamental.DMIT_INSTRUCTOR),
+      await servicio.componer(JORNADA, [RolDepartamental.DMIT_INSTRUCTOR]),
     );
 
     expect(respuesta.secciones[0]).not.toHaveProperty('admiteAdicionales');
@@ -508,18 +525,15 @@ describe('JornadaService · lo que la respuesta NO lleva', () => {
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
- * EN UNA SECCIÓN DE SOLO LECTURA NO VIAJA EL PERSONAL. 2026-09-01.
+ * LA SECCIÓN AJENA NO VIAJA. 2026-09-15 (antes: viajaba sin el personal, 2026-09-01).
  *
- * La jornada se abrió ese día a los tres roles departamentales. PER-02 pasó de una
- * excepción a tres, y el recorte es lo que lo hace defendible: cada departamento ve la
- * rejilla del día —qué se carga, cuándo y dónde— y **no ve quién va** en lo ajeno.
- *
- * Es la parte del cambio que protege el requisito que originó el encargo. Sin estas
- * pruebas, un `map` mal escrito devolvería el cuadro entero a quien no debe verlo, y no
- * fallaría nada: la pantalla se pintaría igual, solo que con nombres de más.
+ * El rol ve la jornada SOLO de los formularios que escribe o aporta; el resto ni siquiera
+ * aparece. Es la parte del cambio que protege el requisito que originó el encargo —el cuadro
+ * circulaba por WhatsApp—: sin estas pruebas, un filtro mal escrito devolvería secciones
+ * ajenas a quien no debe verlas, y no fallaría nada visible.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
-describe('JornadaService · el personal ajeno no viaja', () => {
+describe('JornadaService · la sección ajena no viaja', () => {
   const personalDe = (secciones: SeccionJornada[], numero: number): number =>
     secciones
       .filter((seccion) => seccion.formulario.numero === numero)
@@ -531,30 +545,29 @@ describe('JornadaService · el personal ajeno no viaja', () => {
       operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
     });
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIP_OPERATIVOS,
-    );
+    ]);
 
     expect(accesoPorNumero(jornada.secciones)[1]).toBe('ESCRITURA');
     expect(personalDe(jornada.secciones, 1)).toBeGreaterThan(0);
   });
 
   /**
-   * ES LA QUE DISCRIMINA. La anterior pasaría con un recorte que no recortara nada, y
-   * también con uno que lo vaciara todo; esta exige que dependa del acceso.
+   * ES LA QUE DISCRIMINA. La anterior pasaría con un filtro que no filtrara nada; esta exige
+   * que la sección del formulario ajeno NO aparezca —y con ella, su personal—.
    */
-  it('y la sección que solo lee llega sin él', async () => {
+  it('y la sección que el rol solo leería ya no aparece (2026-09-15)', async () => {
     const { servicio } = armar({
       operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
     });
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
 
-    expect(accesoPorNumero(jornada.secciones)[1]).toBe('LECTURA');
+    // form 1 (FIJOS) es de OPERATIVOS; el DMIT no participa → ni la sección ni su personal.
+    expect(accesoPorNumero(jornada.secciones)[1]).toBeUndefined();
     expect(personalDe(jornada.secciones, 1)).toBe(0);
   });
 
@@ -569,40 +582,15 @@ describe('JornadaService · el personal ajeno no viaja', () => {
       operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
     });
 
-    const paraDueno = await servicio.componer(
-      JORNADA,
+    const paraDueno = await servicio.componer(JORNADA, [
       RolDepartamental.DMIP_OPERATIVOS,
-    );
-    const paraAjeno = await servicio.componer(
-      JORNADA,
+    ]);
+    const paraAjeno = await servicio.componer(JORNADA, [
       RolDepartamental.DMIP_INSPECCIONES,
-    );
+    ]);
 
     expect(personalDe(paraDueno.secciones, 1)).toBeGreaterThan(0);
     expect(personalDe(paraAjeno.secciones, 1)).toBe(0);
-  });
-
-  /**
-   * LO QUE SÍ SIGUE VIAJANDO, y conviene que esté escrito para que nadie lo tome por un
-   * descuido: la fila ajena existe, con su horario y su punto. Se ve el volumen y la
-   * forma del día; no se ve quién va.
-   */
-  it('la fila ajena sigue estando: se recorta el personal, no el operativo', async () => {
-    const { servicio } = armar({
-      operativos: [operativo(11, 1, [AreaPersonal.OPERATIVOS])],
-    });
-
-    const jornada = await servicio.componer(
-      JORNADA,
-      RolDepartamental.DMIT_INSTRUCTOR,
-    );
-
-    const ajena = jornada.secciones.find(
-      (seccion) => seccion.formulario.numero === 1,
-    );
-
-    expect(ajena?.operativos).toHaveLength(1);
-    expect(ajena?.operativos[0].horaInicio).toBe('08:00');
   });
 });
 
@@ -635,10 +623,9 @@ describe('JornadaService · quién asigna personal desde la jornada', () => {
   it('con ESCRITURA pero sin la columna, la sección llega sin la acción', async () => {
     const { servicio } = armar();
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIP_OPERATIVOS,
-    );
+    ]);
 
     // Registra el 1 y el 4, y en los dos tiene sus propias pantallas para hacerlo.
     expect(accesoPorNumero(jornada.secciones)[1]).toBe('ESCRITURA');
@@ -649,10 +636,9 @@ describe('JornadaService · quién asigna personal desde la jornada', () => {
   it('con la columna, llega con la acción tanto donde escribe como donde aporta', async () => {
     const { servicio } = armar();
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
 
     expect(accesoPorNumero(jornada.secciones)[4]).toBe('ESCRITURA');
     expect(puedePorNumero(jornada.secciones)[4]).toBe(true);
@@ -662,18 +648,17 @@ describe('JornadaService · quién asigna personal desde la jornada', () => {
   });
 
   /**
-   * Sin fila no hay acción, por el mismo motivo por el que no hay acceso: la tabla es la
-   * única fuente. Sería el fallo de una implementación que devolviera `true` por omisión.
+   * Sin fila no hay ni sección ni acción: la tabla es la única fuente. Desde 2026-09-15 el
+   * formulario ajeno ni siquiera aparece, así que la acción no existe por partida doble.
    */
-  it('donde el rol no participa, no hay acción que ofrecer', async () => {
+  it('donde el rol no participa, no hay sección (ni acción) que ofrecer', async () => {
     const { servicio } = armar();
 
-    const jornada = await servicio.componer(
-      JORNADA,
+    const jornada = await servicio.componer(JORNADA, [
       RolDepartamental.DMIT_INSTRUCTOR,
-    );
+    ]);
 
-    expect(accesoPorNumero(jornada.secciones)[1]).toBe('LECTURA');
-    expect(puedePorNumero(jornada.secciones)[1]).toBe(false);
+    expect(accesoPorNumero(jornada.secciones)[1]).toBeUndefined();
+    expect(puedePorNumero(jornada.secciones)[1]).toBeUndefined();
   });
 });

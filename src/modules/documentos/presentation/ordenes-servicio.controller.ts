@@ -22,12 +22,14 @@
  */
 
 import {
+  Body,
   Controller,
   Get,
   Header,
   Param,
   ParseIntPipe,
   Post,
+  Put,
   Query,
   Res,
   StreamableFile,
@@ -43,7 +45,13 @@ import { RolesGuard } from '../../../common/auth/guards/roles.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { exportarOrden } from '../application/exportador-orden';
+import type {
+  Apartado,
+  DatosOrdenMemorando,
+} from '../application/exportador-orden-memorando';
 import { OrdenServicioService } from '../application/orden-servicio.service';
+import { EditarMemorandoDto } from './dto/editar-memorando.dto';
+import { GuardarPlantillaDto } from './dto/guardar-plantilla.dto';
 import { enLenguajeNatural } from '../application/reglas-matriz';
 import { esDatoAisladoValido } from '../domain/dato-aislado';
 import {
@@ -150,6 +158,93 @@ export class OrdenesServicioController {
     );
 
     return new StreamableFile(contenido);
+  }
+
+  /**
+   * El memorando de una orden emitida, para que la Dirección lo vea desde P-05.
+   *
+   * A DIFERENCIA DE `/documento` (que es del destinatario), este es de la **Dirección**:
+   * enumera los operativos de esa persona en su jornada, en el formato oficial. Reintroduce
+   * la vista del PDF que la app había retirado el 2026-09-10, ahora en formato memorando y
+   * solo para quien emite. Sigue siendo de ESA persona (RN-51): no menciona a las demás.
+   */
+  @Get('ordenes-servicio/:codigo/memorando')
+  @Roles(RolDepartamental.DIRECTOR)
+  @Header('Content-Type', 'application/pdf')
+  async memorando(
+    @Param('codigo') codigo: string,
+    @Res({ passthrough: true }) respuesta: Response,
+  ): Promise<StreamableFile> {
+    const contenido = await this.ordenes.componerMemorando(codigo);
+
+    respuesta.setHeader(
+      'Content-Disposition',
+      `attachment; filename="orden-memorando-${codigo}.pdf"`,
+    );
+
+    return new StreamableFile(contenido);
+  }
+
+  /**
+   * Los datos base del memorando, para que el editor de la Dirección los precargue.
+   *
+   * Lleva lo que el sistema conoce (nombre, operativos, fecha) y los valores por omisión
+   * (huecos `XXXX`, textos legales). El editor cambia lo editable y lo devuelve por POST.
+   */
+  @Get('ordenes-servicio/:codigo/memorando/datos')
+  @Roles(RolDepartamental.DIRECTOR)
+  async datosMemorando(
+    @Param('codigo') codigo: string,
+  ): Promise<DatosOrdenMemorando> {
+    return this.ordenes.datosDeMemorando(codigo);
+  }
+
+  /**
+   * El memorando con lo que la Dirección completó en el editor.
+   *
+   * El cuerpo solo trae los campos editables; los operativos y el nombre se re-derivan del
+   * código, así que editar el documento no permite inventar la asignación (RN-51).
+   */
+  @Post('ordenes-servicio/:codigo/memorando')
+  @Roles(RolDepartamental.DIRECTOR)
+  @Header('Content-Type', 'application/pdf')
+  async memorandoEditado(
+    @Param('codigo') codigo: string,
+    @Body() editables: EditarMemorandoDto,
+    @Res({ passthrough: true }) respuesta: Response,
+  ): Promise<StreamableFile> {
+    const contenido = await this.ordenes.componerMemorando(codigo, editables);
+
+    respuesta.setHeader(
+      'Content-Disposition',
+      `attachment; filename="orden-memorando-${codigo}.pdf"`,
+    );
+
+    return new StreamableFile(contenido);
+  }
+
+  /**
+   * La plantilla editable de la orden de servicio, compartida por todas. Solo Dirección.
+   *
+   * Es la lista de apartados con sus tokens `{{...}}`; el editor la carga, la modifica y la
+   * guarda con `PUT`. Se aplica a TODAS las órdenes que se generen después.
+   */
+  @Get('plantilla-orden')
+  @Roles(RolDepartamental.DIRECTOR)
+  async obtenerPlantilla(): Promise<Apartado[]> {
+    return this.ordenes.obtenerPlantilla();
+  }
+
+  @Put('plantilla-orden')
+  @Roles(RolDepartamental.DIRECTOR)
+  async guardarPlantilla(
+    @Body() dto: GuardarPlantillaDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<Apartado[]> {
+    return this.ordenes.guardarPlantilla(
+      dto.apartados as Apartado[],
+      usuario.usuarioId,
+    );
   }
 }
 
