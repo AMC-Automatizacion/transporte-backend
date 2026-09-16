@@ -276,15 +276,18 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
    > asignación por `operativoId`) y recalcula las alertas. Es un flujo inmediato, hermano de
    > asignar y retirar; `OperativosRepository.actualizarVentana` toca solo las columnas de ventana.
    >
-   > **VARIOS OPERATIVOS POR PERSONA (2026-09-10).** La `cantidad` de operativos es **por
-   > persona** (`personal[].cantidad`), no del registro, y solo la admiten los formularios con
-   > `form_varios_por_persona` (hoy el 8). En ellos, **cada persona genera sus propios operativos
-   > de UNA sola persona** —uno por unidad de su cantidad—, dividiendo SU horario con
-   > `RangoHorario.dividir`; los identificadores salen consecutivos. En el 8, un registro con dos
-   > inspectores (General y Técnico) produce un operativo por cada uno (y por cada unidad de su
-   > cantidad): el 8 **no** tiene operativos multipersona. En los demás formularios, una
-   > `cantidad > 1` se rechaza. Lo arma `componerOperativosDelRegistro`; lo valida
-   > `exigirVariosPorPersona`. Tope de 50 por persona (DTO), sin tope total.
+   > **VARIOS OPERATIVOS POR PERSONA (2026-09-10; horario sin segmentar 2026-09-14).** Dos flags
+   > por formulario, **desacoplados desde 2026-09-14**: **`form_varios_por_persona`** —el *split*:
+   > cada persona genera sus propios operativos de UNA sola persona, uno por unidad de su
+   > cantidad— lo tienen el **8 y el 5** (en el 5, para que cada área salga con su prefijo
+   > IGECU/ITECU sin mezclar); y **`form_cantidad_por_persona`** —OFRECER fijar la cantidad
+   > (>1)— solo el **8**. Los N operativos de una persona llevan **todos SU MISMA hora general**:
+   > el horario **ya NO se segmenta en tramos** (`RangoHorario.dividir` se eliminó). Los
+   > identificadores salen consecutivos. En el 8, un registro con dos inspectores (General y
+   > Técnico) produce un operativo por cada uno (y por cada unidad de su cantidad): el 8 **no**
+   > tiene operativos multipersona. Una `cantidad > 1` en un formulario sin
+   > `form_cantidad_por_persona` se rechaza. Lo arma `componerOperativosDelRegistro`; lo valida
+   > `exigirCantidadPorPersona`. Tope de 50 por persona (DTO), sin tope total.
 2. **Los umbrales son parámetros, nunca constantes.** Ocho valores viven en
    `t_parametro_politica` y se leen con `ParametroPoliticaService`.
 3. **`ActualizarTransporteDto` tiene exactamente dos propiedades.** No le agregues ninguna:
