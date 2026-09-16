@@ -92,9 +92,15 @@ import { RolesGuard } from '../../../common/auth/guards/roles.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { interpretarEnumerado } from '../../../common/utilidades/enumerado';
+import { CoberturaTurnosService } from '../application/cobertura-turnos.service';
+import type { MatrizCobertura } from '../application/cobertura-turnos.service';
 import { DisponibilidadService } from '../application/disponibilidad.service';
 import { FuncionariosService } from '../application/funcionarios.service';
 import { aFechaUtc } from '../application/reglas-personal';
+import {
+  DatosInstruccionDto,
+  EditarCeldaCoberturaDto,
+} from './dto/cobertura-turno.dto';
 import {
   ActualizarFuncionarioDto,
   CrearDisponibilidadDto,
@@ -149,7 +155,56 @@ export class AdministracionPersonalController {
   constructor(
     private readonly funcionarios: FuncionariosService,
     private readonly disponibilidad: DisponibilidadService,
+    private readonly cobertura: CoberturaTurnosService,
   ) {}
+
+  // ─────────────────────── Cobertura por turnos (Instrucción) ───────────────────────
+
+  /**
+   * La matriz mensual de turnos del personal de Instrucción a su alcance. Solo para quien
+   * gestiona esa dirección; el resto la recibe vacía (mismo acote PER-09 que el maestro).
+   *
+   * VA ANTES DE `@Get(':id')`, como `direcciones` y `areas`: Nest resuelve por orden y `:id`
+   * lleva `ParseIntPipe`, así que declarado después «cobertura» se leería como identificador.
+   */
+  @Get('cobertura')
+  async matrizCobertura(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Query('mes') mes: string,
+  ): Promise<MatrizCobertura> {
+    return this.cobertura.matriz(usuario, mes);
+  }
+
+  /** Fija el turno de una persona en un día (DIURNO/NOCTURNO/DESCANSO). Acotado a Instrucción. */
+  @Put('cobertura')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async editarCobertura(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Body() dto: EditarCeldaCoberturaDto,
+  ): Promise<void> {
+    await this.cobertura.editarCelda(
+      usuario,
+      dto.funcionarioId,
+      dto.fecha,
+      dto.estado,
+    );
+  }
+
+  /** Fija la zona y denominación de una persona de Instrucción (para agruparla en la matriz). */
+  @Put(':id/instruccion')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async fijarInstruccion(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Body() dto: DatosInstruccionDto,
+  ): Promise<void> {
+    await this.cobertura.fijarDatosInstruccion(
+      usuario,
+      id,
+      dto.zonalId,
+      dto.denominacion,
+    );
+  }
 
   // ─────────────────────────── Personal ───────────────────────────
 

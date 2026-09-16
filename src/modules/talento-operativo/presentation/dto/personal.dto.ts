@@ -28,6 +28,7 @@
 
 import {
   AreaPersonal,
+  DenominacionInstruccion,
   EstadoDisponibilidad,
   RolDepartamental,
   TipoContrato,
@@ -218,6 +219,9 @@ export interface FuncionarioResponseDto {
   area: AreaPersonal;
   tipoContrato: TipoContrato;
   direccion: RolDepartamental;
+  /** Zona y denominación de Instrucción (nulos para el resto del personal). */
+  zonalId: number | null;
+  denominacion: DenominacionInstruccion | null;
   activo: boolean;
 }
 
@@ -262,6 +266,8 @@ export function aFuncionarioResponse(
     area: funcionario.area,
     tipoContrato: funcionario.tipoContrato,
     direccion: funcionario.direccion,
+    zonalId: funcionario.zonalId,
+    denominacion: funcionario.denominacion,
     activo: funcionario.activo,
   };
 }

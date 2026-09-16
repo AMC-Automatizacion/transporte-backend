@@ -26,6 +26,7 @@
 import { Module } from '@nestjs/common';
 
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
+import { CoberturaTurnosService } from './application/cobertura-turnos.service';
 import { DisponibilidadService } from './application/disponibilidad.service';
 import { ElegibilidadService } from './application/elegibilidad.service';
 import { FuncionariosService } from './application/funcionarios.service';
@@ -33,6 +34,7 @@ import { HistorialJornadaService } from './application/historial-jornada.service
 import { PersonalElegibleService } from './application/personal-elegible.service';
 import { DisponibilidadRepository } from './infrastructure/disponibilidad.repository';
 import { ElegibilidadRepository } from './infrastructure/elegibilidad.repository';
+import { CoberturaTurnosRepository } from './infrastructure/cobertura-turnos.repository';
 import { FuncionariosRepository } from './infrastructure/funcionarios.repository';
 import { HistorialJornadaRepository } from './infrastructure/historial-jornada.repository';
 import { RolDireccionRepository } from './infrastructure/rol-direccion.repository';
@@ -51,6 +53,8 @@ import { PersonalController } from './presentation/personal.controller';
     FuncionariosService,
     FuncionariosRepository,
     RolDireccionRepository,
+    CoberturaTurnosService,
+    CoberturaTurnosRepository,
     DisponibilidadService,
     DisponibilidadRepository,
     PersonalElegibleService,
