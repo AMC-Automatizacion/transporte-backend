@@ -94,9 +94,18 @@ services:
       # Las MIGRACIONES si necesitan DDL y van por aqui: Prisma usa `directUrl` para
       # `migrate deploy` y `url` para el cliente. Son un paso explicito del despliegue.
       DIRECT_DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
-      # Los dos origenes: por localhost desde la propia maquina, por IP desde otra.
-      # El navegador los considera distintos y la cookie no viajaria.
-      CORS_ORIGINS: "http://localhost:5180,http://172.20.136.73:5180"
+      # ORIGENES DEL FRONTEND. SALE DE .env, Y NO SE FIJA AQUI.
+      #
+      # Estaba escrito a mano con `172.20.136.73`, que NO es el servidor de despliegue
+      # -es el .127-. Y como este bloque `environment:` gana sobre `env_file: .env`,
+      # corregirlo en el .env no habria servido de nada: el compose lo pisaba.
+      #
+      # El fallo que produce es de los que no dejan rastro: con el origen fuera de la
+      # lista y `credentials: true`, el navegador DESCARTA la respuesta sin error. La
+      # pantalla queda en blanco y no hay nada que seguir en el registro del servidor.
+      #
+      # Cambia por ambiente, como las URL de Auth, asi que vive donde ellas.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5180}
       TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
       #
       # ---- Sesion con Auth central ----
@@ -157,6 +166,18 @@ services:
     # el registro que lo explicara. Detectado al cerrar M-30.
     build:
       context: ../transporte-frontend
+      # LAS VARIABLES VITE_ SE HORNEAN AL CONSTRUIR, no se leen al arrancar. Si alguien
+      # las cambia en el .env del servidor, la imagen ya construida no se entera: hay que
+      # reconstruir. Se pasan aqui para que la direccion del portal de Auth deje de estar
+      # escrita en el fuente y sea un dato del despliegue.
+      #
+      # VACIAS POR OMISION, y src/config/env.ts resuelve su respaldo. Ese respaldo hoy
+      # acierta porque produccion y Auth central viven en la misma maquina; el dia que
+      # Auth se mueva, esto es lo que evita tener que tocar codigo fuente.
+      args:
+        VITE_AUTH_PORTAL_URL: "${VITE_AUTH_PORTAL_URL:-}"
+        VITE_AUTH_LOGOUT_URL: "${VITE_AUTH_LOGOUT_URL:-}"
+        VITE_AUTH_MODULE_CODE: "${VITE_AUTH_MODULE_CODE:-}"
     container_name: transporte-front
     restart: unless-stopped
     depends_on:

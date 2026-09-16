@@ -28,6 +28,7 @@ import {
   type AuthUsuariosClient,
   type UsuarioDeAuth,
 } from '../infrastructure/auth-usuarios.client';
+import { UsuariosAdminService } from './usuarios-admin.service';
 import { DirectorioAuthService, partirNombre } from './directorio-auth.service';
 
 const TOKEN = 'token-de-auth';
@@ -62,20 +63,37 @@ const ficha = (parcial: Record<string, unknown> = {}) =>
     ...parcial,
   }) as never;
 
+/** Una cuenta del cuadro, tal como la devuelve UsuariosAdminService.listar. */
+const cuenta = (parcial: Record<string, unknown> = {}) =>
+  ({
+    id: 9,
+    correo: 'quien.sea@quito.gob.ec',
+    nombre: 'QUIEN SEA',
+    identificadorAd: 'qsea',
+    activo: true,
+    roles: [{ rol: 'DMIP_OPERATIVOS' }],
+    funcionario: null,
+    ...parcial,
+  }) as never;
+
 const armar = (
   usuarios: UsuarioDeAuth[],
   fichas: ReturnType<typeof ficha>[] = [],
+  cuentas: ReturnType<typeof cuenta>[] = [],
 ) => {
   const listarAuth = jest.fn().mockResolvedValue(usuarios);
   const listarFichas = jest.fn().mockResolvedValue(fichas);
+  const listarCuentas = jest.fn().mockResolvedValue(cuentas);
 
   return {
     servicio: new DirectorioAuthService(
       { listar: listarAuth } as unknown as AuthUsuariosClient,
       { listar: listarFichas } as unknown as FuncionariosService,
+      { listar: listarCuentas } as unknown as UsuariosAdminService,
     ),
     listarAuth,
     listarFichas,
+    listarCuentas,
   };
 };
 
@@ -171,6 +189,7 @@ describe('DirectorioAuthService · el cruce', () => {
     const conFallo = new DirectorioAuthService(
       { listar: jest.fn().mockRejectedValue(caido) } as never,
       { listar: jest.fn().mockResolvedValue([]) } as never,
+      { listar: jest.fn().mockResolvedValue([]) } as never,
     );
 
     await expect(conFallo.consultar(TOKEN)).rejects.toBe(caido);
@@ -229,5 +248,91 @@ describe('partirNombre', () => {
       apellidos: 'DE LA',
       nombres: 'TORRE PEREZ JUAN',
     });
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL CRUCE CON LAS CUENTAS. 2026-09-01.
+ *
+ * P-11 empieza el alta eligiendo del directorio, igual que P-07 desde el 24-AGO. Para
+ * eso necesita saber quién **ya tiene cuenta**, que no es lo mismo que quién tiene ficha:
+ * un inspector sale a operativos y nunca entra al cuadro; quien administra entra y no
+ * sale a ninguno.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('DirectorioAuthService · el cruce con las cuentas', () => {
+  it('marca sin cuenta a quien todavía no la tiene', async () => {
+    const { servicio } = armar([deAuth()], [], []);
+
+    const [fila] = await servicio.consultar(TOKEN);
+
+    expect(fila.cuenta).toBeNull();
+  });
+
+  /**
+   * ES LA QUE DISCRIMINA. La anterior pasaría con un cruce que devolviera `null` siempre;
+   * ésta exige que encuentre la cuenta, y **por el usuario de Auth**: es la llave del
+   * canje y lo único que garantiza que hablamos de la misma persona.
+   */
+  it('enlaza la cuenta por el usuario de Auth, con sus roles', async () => {
+    const { servicio } = armar(
+      [deAuth({ usuario: 'jlsosa' })],
+      [],
+      [cuenta({ identificadorAd: 'jlsosa', roles: [{ rol: 'DIRECTOR' }] })],
+    );
+
+    const [fila] = await servicio.consultar(TOKEN);
+
+    expect(fila.cuenta?.id).toBe(9);
+    expect(fila.cuenta?.roles).toEqual(['DIRECTOR']);
+  });
+
+  /**
+   * NO SE CRUZA POR CÉDULA, y esta prueba lo fija. Una cuenta puede no tener ficha —quien
+   * administra no sale a operativos— y entonces no hay cédula por la que cruzar. Cruzar
+   * por ella dejaría a esos administradores apareciendo como «sin cuenta» para siempre.
+   */
+  it('no confunde a dos personas por compartir cédula vacía', async () => {
+    const { servicio } = armar(
+      [deAuth({ usuario: 'otra', cedula: '' })],
+      [],
+      [cuenta({ identificadorAd: 'jlsosa' })],
+    );
+
+    const [fila] = await servicio.consultar(TOKEN);
+
+    expect(fila.cuenta).toBeNull();
+  });
+
+  /**
+   * LAS CUENTAS DESACTIVADAS TAMBIÉN CUENTAN, por el mismo motivo que las fichas
+   * inactivas: quien reingresa conserva la suya, y presentarlo como «sin cuenta» llevaría
+   * a crear una segunda que chocaría contra el índice único del correo.
+   */
+  it('la cuenta desactivada se entrega, diciendo que lo está', async () => {
+    const { servicio } = armar(
+      [deAuth({ usuario: 'jlsosa' })],
+      [],
+      [cuenta({ identificadorAd: 'jlsosa', activo: false })],
+    );
+
+    const [fila] = await servicio.consultar(TOKEN);
+
+    expect(fila.cuenta).not.toBeNull();
+    expect(fila.cuenta?.activo).toBe(false);
+  });
+
+  /** Una cuenta sin usuario de Auth no puede cruzarse con nadie, y no debe estorbar. */
+  it('una cuenta sin usuario de Auth no se enlaza a ciegas', async () => {
+    const { servicio } = armar(
+      [deAuth({ usuario: 'jlsosa' })],
+      [],
+      [cuenta({ identificadorAd: null })],
+    );
+
+    const [fila] = await servicio.consultar(TOKEN);
+
+    expect(fila.cuenta).toBeNull();
   });
 });

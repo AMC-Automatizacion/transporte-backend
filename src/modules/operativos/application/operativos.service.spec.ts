@@ -142,7 +142,7 @@ const operativoGuardado = (
     puntoLibre: null,
     tipoControlId: 30,
     tipoLibre: null,
-    observaciones: null,
+    observaciones: [],
     // Adicional del día · 2026-08-20. Un operativo ordinario no nace de ninguno y no
     // tiene ninguno colgando: es el caso por defecto en casi todas las pruebas.
     origenId: null,
@@ -171,6 +171,7 @@ const operativoGuardado = (
       zonal: { nombre: 'La Delicia' },
     },
     tipoControl: { id: 30, nombre: 'CONTROL DE VENTAS' },
+    tiposControl: [],
     zonales: [{ zonal: { id: 1, codigo: 'Z1', nombre: 'La Delicia' } }],
     instituciones: [
       {
@@ -275,6 +276,8 @@ const armar = (
   const actualizar = jest
     .fn()
     .mockResolvedValue(versionDesactualizada ? null : operativoGuardado());
+  // RN-66 (2026-09-09): re-derivar la ventana del operativo al editar un turno.
+  const actualizarVentana = jest.fn().mockResolvedValue(undefined);
   const desactivar = jest
     .fn()
     .mockResolvedValue(
@@ -344,6 +347,8 @@ const armar = (
     );
   const retirarResponsabilidad = jest.fn().mockResolvedValue(undefined);
   const eliminarAsignacion = jest.fn().mockResolvedValue(true);
+  // RN-66 (2026-09-09): cambiar el turno de una asignación existente.
+  const actualizarTurnoAsignacion = jest.fn().mockResolvedValue(undefined);
   const recalcular = jest.fn().mockResolvedValue([]);
   const obtenerFuncionario = jest
     .fn()
@@ -381,11 +386,13 @@ const armar = (
         .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
           operacion(CLIENTE),
         ),
+      actualizarVentana,
     } as unknown as OperativosRepository,
     {
       crear: crearAsignacion,
       retirarResponsabilidad,
       eliminar: eliminarAsignacion,
+      actualizarTurno: actualizarTurnoAsignacion,
     } as unknown as AsignacionPersonalRepository,
     {
       exigirEscritura,
@@ -436,6 +443,8 @@ const armar = (
     crearAsignacion,
     retirarResponsabilidad,
     eliminarAsignacion,
+    actualizarTurnoAsignacion,
+    actualizarVentana,
     recalcular,
     verificar,
     verificarConductor,
@@ -633,6 +642,125 @@ describe('OperativosService · registro', () => {
     );
   });
 
+  it('RN-66 · sin horario de operativo, toma la ventana de la persona asignada', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        horaInicio: undefined,
+        horaFin: undefined,
+        personal: [
+          { funcionarioId: 100, horaInicio: '06:00', horaFin: '11:00' },
+        ],
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        horaInicio: '06:00',
+        horaFin: '11:00',
+        duracionHoras: 5,
+        esNocturno: false,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('RN-66 · es nocturno si la persona lo es, aunque el operativo no traiga horario', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        horaInicio: undefined,
+        horaFin: undefined,
+        personal: [
+          { funcionarioId: 100, horaInicio: '20:00', horaFin: '23:00' },
+        ],
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ esNocturno: true }),
+      CLIENTE,
+    );
+  });
+
+  it('RN-66 · sin horario de operativo, exige que cada persona traiga el suyo', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.registrar(
+        {
+          ...REGISTRO_VALIDO,
+          horaInicio: undefined,
+          horaFin: undefined,
+          personal: [{ funcionarioId: 100 }],
+        },
+        AUTOR,
+      ),
+    ).rejects.toThrow(ValidacionError);
+  });
+
+  it('las observaciones entran como notas, recortadas y sin las vacías (RN, 2026-09-09)', async () => {
+    const { servicio, enviados } = armar();
+
+    await servicio.registrar(
+      { ...REGISTRO_VALIDO, observaciones: ['Uno', '  Dos  ', '   '] },
+      AUTOR,
+    );
+
+    // El repositorio las recibe ya limpias, como lista de textos: cada una será una fila.
+    expect(enviados[0].observaciones).toEqual(['Uno', 'Dos']);
+  });
+
+  it('genera N operativos repartiendo el horario en tramos consecutivos (2026-09-09)', async () => {
+    const { servicio, crear } = armar();
+
+    // Una sola persona GENERAL (FUNCIONARIO), horario del operativo 08:00–12:00 (REGISTRO_VALIDO).
+    // Con cantidad 3, esas 4 h (8 bloques de 30 min) se reparten 2+2+4: 08–09, 09–10, 10–12.
+    await servicio.registrar(
+      { ...REGISTRO_VALIDO, cantidad: 3, personalIds: [100] },
+      AUTOR,
+    );
+
+    // Tres operativos, con secuenciales 1, 2 y 3 (una transacción), cada uno con SU tramo.
+    expect(crear).toHaveBeenCalledTimes(3);
+    const llamadas = crear.mock.calls as Array<[DatosOperativo, ...unknown[]]>;
+    expect(
+      llamadas.map((llamada) => ({
+        secuencial: llamada[0].secuencial,
+        horaInicio: llamada[0].horaInicio,
+        horaFin: llamada[0].horaFin,
+      })),
+    ).toEqual([
+      { secuencial: 1, horaInicio: '08:00', horaFin: '09:00' },
+      { secuencial: 2, horaInicio: '09:00', horaFin: '10:00' },
+      { secuencial: 3, horaInicio: '10:00', horaFin: '12:00' },
+    ]);
+  });
+
+  it('sin cantidad, crea un solo operativo (por defecto 1)', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+
+    expect(crear).toHaveBeenCalledTimes(1);
+  });
+
+  it('cantidad>1 se rechaza sin una sola persona asignada (2026-09-09)', async () => {
+    const { servicio, crear } = armar();
+
+    // Sin personal: no hay «una sola persona» que pueda atender varios operativos.
+    await expect(
+      servicio.registrar({ ...REGISTRO_VALIDO, cantidad: 2 }, AUTOR),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
   it('el secuencial continúa la numeración del formulario en esa jornada', async () => {
     const { servicio, crear, generar } = armar({ conteoInicial: 4 });
 
@@ -645,6 +773,9 @@ describe('OperativosService · registro', () => {
       // `false` desde el 2026-08-20: el cuarto argumento dice si el operativo nace como
       // adicional, y de él dependen la serie del secuencial y el prefijo.
       false,
+      // Las áreas del personal (5.º argumento, 2026-09-08): solo el 8 las usa; aquí, sin
+      // personal en el registro de prueba, llega vacío.
+      [],
     );
     expect(crear).toHaveBeenCalledWith(
       expect.objectContaining({ secuencial: 5 }),
@@ -843,6 +974,28 @@ describe('OperativosService · edición', () => {
       }),
       AUTOR,
       CLIENTE,
+      // Sin notas nuevas en esta edición (bitácora append-only, 2026-09-09).
+      [],
+    );
+  });
+
+  it('al editar se AGREGAN las notas nuevas, limpias (bitácora, 2026-09-09)', async () => {
+    const { servicio, actualizar } = armar({ existente: operativoGuardado() });
+
+    await servicio.editar(
+      500,
+      { version: 1, observacionesNuevas: ['Nueva', '   ', ' Otra '] },
+      AUTOR,
+    );
+
+    // El 6.º argumento son las notas nuevas, recortadas y sin las vacías.
+    expect(actualizar).toHaveBeenCalledWith(
+      500,
+      1,
+      expect.any(Object),
+      AUTOR,
+      CLIENTE,
+      ['Nueva', 'Otra'],
     );
   });
 
@@ -907,6 +1060,7 @@ describe('OperativosService · edición', () => {
       }),
       AUTOR,
       CLIENTE,
+      [],
     );
   });
 
@@ -1065,10 +1219,62 @@ describe('OperativosService · asignación de personal (M-15)', () => {
         funcionarioId: 100,
         asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
         esResponsable: false,
+        horaInicio: null,
+        horaFin: null,
       },
       CLIENTE,
     );
     expect(recalcular).toHaveBeenCalledTimes(1);
+  });
+
+  it('con ventana propia dentro del operativo · verifica y persiste ese turno (2026-09-08)', async () => {
+    const { servicio, crearAsignacion, verificar } = armar({
+      existente: operativoGuardado(),
+    });
+
+    await servicio.asignarPersonal(
+      500,
+      { funcionarioId: 100, horaInicio: '09:00', horaFin: '11:00' },
+      AUTOR,
+    );
+
+    // El descanso se comprueba sobre el turno de la persona, no sobre el del operativo.
+    expect(verificar).toHaveBeenCalledWith(100, {
+      fecha: JORNADA,
+      horaInicio: '09:00',
+      horaFin: '11:00',
+      esPatrulla: false,
+      operativoId: 500,
+    });
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      {
+        operativoId: 500,
+        funcionarioId: 100,
+        asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+        esResponsable: false,
+        horaInicio: '09:00',
+        horaFin: '11:00',
+      },
+      CLIENTE,
+    );
+  });
+
+  it('una ventana propia fuera del operativo se rechaza sin tocar la base (2026-09-08)', async () => {
+    const { servicio, crearAsignacion, verificar } = armar({
+      existente: operativoGuardado(),
+    });
+
+    const fallo = await capturar(
+      servicio.asignarPersonal(
+        500,
+        { funcionarioId: 100, horaInicio: '07:00', horaFin: '14:00' },
+        AUTOR,
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect(verificar).not.toHaveBeenCalled();
+    expect(crearAsignacion).not.toHaveBeenCalled();
   });
 
   it('consulta el descanso a `talento-operativo`, excluyendo este operativo', async () => {
@@ -1374,6 +1580,111 @@ describe('OperativosService · retiro de personal (M-15)', () => {
   });
 });
 
+describe('OperativosService · editar el turno de una persona (RN-66, 2026-09-09)', () => {
+  // Un operativo con dos personas, cada una con su turno: la envolvente inicial es 08:00–14:00.
+  const conDosPersonas = () =>
+    operativoGuardado({
+      horaInicio: '08:00',
+      horaFin: '14:00',
+      personal: [
+        { ...conPersonal(100), horaInicio: '08:00', horaFin: '12:00' },
+        { ...conPersonal(200), horaInicio: '10:00', horaFin: '14:00' },
+      ],
+    } as Partial<OperativoCompleto>);
+
+  it('cambia el turno de la asignación y re-deriva la ventana del operativo', async () => {
+    const {
+      servicio,
+      actualizarTurnoAsignacion,
+      actualizarVentana,
+      verificar,
+    } = armar({ existente: conDosPersonas() });
+
+    // Se adelanta el inicio de la persona 100 a 06:00: la envolvente pasa a 06:00–14:00.
+    await servicio.actualizarTurnoPersonal(
+      500,
+      100,
+      { horaInicio: '06:00', horaFin: '12:00' },
+      AUTOR,
+    );
+
+    // El turno de la asignación se escribe…
+    expect(actualizarTurnoAsignacion).toHaveBeenCalledWith(
+      500,
+      100,
+      '06:00',
+      '12:00',
+      CLIENTE,
+    );
+    // …y la ventana del operativo se re-deriva de los turnos (envolvente 06:00–14:00).
+    expect(actualizarVentana).toHaveBeenCalledWith(
+      500,
+      expect.objectContaining({ horaInicio: '06:00', horaFin: '14:00' }),
+      expect.anything(),
+      CLIENTE,
+    );
+    // Y se revalidó el descanso/cruce de esa persona con su NUEVO turno.
+    expect(verificar).toHaveBeenCalledWith(
+      100,
+      expect.objectContaining({ horaInicio: '06:00', horaFin: '12:00' }),
+    );
+  });
+
+  it('quien no figura en el operativo produce 404', async () => {
+    const { servicio } = armar({ existente: conDosPersonas() });
+
+    await expect(
+      servicio.actualizarTurnoPersonal(
+        500,
+        999,
+        { horaInicio: '06:00', horaFin: '12:00' },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+
+  it('si la persona no puede cumplir el turno, se rechaza y no se escribe nada', async () => {
+    const { servicio, actualizarTurnoAsignacion, actualizarVentana } = armar({
+      existente: conDosPersonas(),
+      veredictoDescanso: {
+        elegible: false,
+        codigo: 'SOLAPAMIENTO_HORARIO',
+        motivo: 'La persona ya tiene un operativo a esa hora.',
+      },
+    });
+
+    await expect(
+      servicio.actualizarTurnoPersonal(
+        500,
+        100,
+        { horaInicio: '06:00', horaFin: '12:00' },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ReglaNegocioError);
+
+    expect(actualizarTurnoAsignacion).not.toHaveBeenCalled();
+    expect(actualizarVentana).not.toHaveBeenCalled();
+  });
+
+  it('el rol compartido NO edita el turno de lo que asignó el dueño', async () => {
+    const { servicio, actualizarTurnoAsignacion } = armar({
+      existente: conDosPersonas(),
+    });
+
+    const fallo = await capturar(
+      servicio.actualizarTurnoPersonal(
+        500,
+        100,
+        { horaInicio: '06:00', horaFin: '12:00' },
+        { usuarioId: 3, rol: RolDepartamental.DMIT_INSTRUCTOR },
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(actualizarTurnoAsignacion).not.toHaveBeenCalled();
+  });
+});
+
 describe('OperativosService · las alertas se recalculan en cada cambio', () => {
   it('al registrar', async () => {
     const { servicio, recalcular } = armar();
@@ -1400,15 +1711,101 @@ describe('OperativosService · las alertas se recalculan en cada cambio', () => 
   });
 });
 
+describe('OperativosService · escritura con varios roles (2026-09-09)', () => {
+  // El operativo lo creó DMIP_INSPECCIONES (por defecto). El usuario tiene DMIP Operativos
+  // (que la guarda elige primero) e Inspecciones: debe poder editar/retirar, y la traza queda
+  // a nombre de Inspecciones —el sombrero con el que es dueño—, no de Operativos.
+  const MULTI = {
+    usuarioId: 9,
+    rol: RolDepartamental.DMIP_OPERATIVOS,
+  };
+  const ROLES_MULTI = [
+    RolDepartamental.DMIP_OPERATIVOS,
+    RolDepartamental.DMIP_INSPECCIONES,
+  ];
+
+  it('retira un operativo de OTRO de sus roles, y la traza queda a nombre del creador', async () => {
+    const { servicio, eliminar, registrar } = armar({
+      existente: operativoGuardado(),
+    });
+
+    await servicio.retirar(500, 1, MULTI, ROLES_MULTI);
+
+    expect(eliminar).toHaveBeenCalled();
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_operativo',
+        accion: AccionAuditoria.ELIMINAR,
+        rol: RolDepartamental.DMIP_INSPECCIONES,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('sin el rol que lo creó, no lo retira', async () => {
+    const { servicio, eliminar } = armar({ existente: operativoGuardado() });
+
+    const fallo = await capturar(
+      // Solo Operativos: no es dueño del operativo de Inspecciones.
+      servicio.retirar(500, 1, MULTI, [RolDepartamental.DMIP_OPERATIVOS]),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(eliminar).not.toHaveBeenCalled();
+  });
+
+  it('edita un operativo de otro de sus roles, con la traza a nombre del creador', async () => {
+    const { servicio, registrar } = armar({ existente: operativoGuardado() });
+
+    await servicio.editar(
+      500,
+      { version: 1, horaFin: '13:00' },
+      MULTI,
+      ROLES_MULTI,
+    );
+
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_operativo',
+        accion: AccionAuditoria.ACTUALIZAR,
+        rol: RolDepartamental.DMIP_INSPECCIONES,
+      }),
+      CLIENTE,
+    );
+  });
+});
+
 describe('OperativosService · consulta (PER-02)', () => {
   it('caso 12 del plan · un rol departamental consulta filtrado', async () => {
     const { servicio, listar } = armar();
 
-    await servicio.consultar({ pagina: 1, tamanio: 25 }, AUTOR);
+    await servicio.consultar({ pagina: 1, tamanio: 25 }, [
+      RolDepartamental.DMIP_INSPECCIONES,
+    ]);
 
     expect(listar).toHaveBeenCalledWith(
       expect.objectContaining({
-        visiblesPara: RolDepartamental.DMIP_INSPECCIONES,
+        visiblesPara: [RolDepartamental.DMIP_INSPECCIONES],
+      }),
+    );
+  });
+
+  it('un usuario con varios roles ve la UNIÓN de lo suyo (2026-09-09)', async () => {
+    const { servicio, listar } = armar();
+
+    // Quien tiene DMIP Operativos e Inspecciones ve los formularios de AMBOS: era el defecto
+    // por el que el formulario 8 no aparecía si el rol de partida era Operativos.
+    await servicio.consultar({ pagina: 1, tamanio: 25 }, [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIP_INSPECCIONES,
+    ]);
+
+    expect(listar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        visiblesPara: [
+          RolDepartamental.DMIP_OPERATIVOS,
+          RolDepartamental.DMIP_INSPECCIONES,
+        ],
       }),
     );
   });
@@ -1417,15 +1814,45 @@ describe('OperativosService · consulta (PER-02)', () => {
     for (const rol of [RolDepartamental.DIRECTOR, RolDepartamental.DAF]) {
       const { servicio, listar } = armar();
 
-      await servicio.consultar(
-        { pagina: 1, tamanio: 25 },
-        { usuarioId: 5, rol },
-      );
+      await servicio.consultar({ pagina: 1, tamanio: 25 }, [rol]);
 
       expect(listar).toHaveBeenCalledWith(
         expect.objectContaining({ visiblesPara: null }),
       );
     }
+  });
+
+  it('un rol de lectura total NO amplía lo departamental: con DMIP + Dirección, ve SOLO lo de DMIP (Camino B, 2026-09-10)', async () => {
+    // Antes, tener DIRECTOR entre los roles ponía `visiblesPara: null` (veía todo) aunque el
+    // usuario actuara como departamento en P-01/P-02. El negocio lo corrigió: un rol de lectura
+    // total no expande las pantallas departamentales; ahí se ve lo del rol departamental.
+    const { servicio, listar } = armar();
+
+    await servicio.consultar({ pagina: 1, tamanio: 25 }, [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DIRECTOR,
+    ]);
+
+    expect(listar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        visiblesPara: [RolDepartamental.DMIP_OPERATIVOS],
+      }),
+    );
+  });
+
+  it('la Dirección con un rol NO departamental (admin) sigue viendo todo: no hay departamento que acotar', async () => {
+    // El «ve todo» se conserva para quien es de lectura total y no tiene ámbito departamental
+    // propio. Un administrador no aporta ese ámbito, así que la Dirección sigue viendo la jornada.
+    const { servicio, listar } = armar();
+
+    await servicio.consultar({ pagina: 1, tamanio: 25 }, [
+      RolDepartamental.DIRECTOR,
+      RolDepartamental.ADMINISTRADOR_DMIP,
+    ]);
+
+    expect(listar).toHaveBeenCalledWith(
+      expect.objectContaining({ visiblesPara: null }),
+    );
   });
 
   /**
@@ -1613,6 +2040,7 @@ describe('OperativosService · adicional del día', () => {
         1,
         JORNADA,
         true,
+        [],
       );
       expect(adicional.identificador).toBe('AINSP-001-05-AGO-2026');
     });

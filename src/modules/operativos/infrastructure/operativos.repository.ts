@@ -48,9 +48,11 @@ export type OperativoCompleto = Prisma.OperativoGetPayload<{
     cuadro: true;
     puntoEncuentro: { include: { zonal: true } };
     tipoControl: true;
+    tiposControl: { include: { tipo: true } };
     zonales: { include: { zonal: true } };
     instituciones: { include: { institucion: true } };
     personal: { include: { funcionario: true } };
+    observaciones: true;
     origen: { select: { id: true; identificador: true } };
     _count: { select: { adicionales: true } };
   };
@@ -62,6 +64,8 @@ const RELACIONES = {
   cuadro: true,
   puntoEncuentro: { include: { zonal: true } },
   tipoControl: true,
+  // Solo trae filas donde el formulario admite varios tipos (form 8); vacío en el resto.
+  tiposControl: { include: { tipo: true } },
   zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
   instituciones: { include: { institucion: true } },
   personal: {
@@ -69,6 +73,8 @@ const RELACIONES = {
     // El responsable primero: es el nombre que encabeza la fila del cuadro.
     orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
   },
+  // Notas del operativo (bitacora, 2026-09-09), en el orden en que se escribieron.
+  observaciones: { orderBy: { creadoEn: 'asc' } },
   // ADICIONAL DEL DÍA · 2026-08-20.
   //
   // Del padre se traen SOLO dos columnas y no el operativo entero: la pantalla necesita
@@ -98,8 +104,11 @@ export interface DatosOperativo {
   puntoEncuentroId: number | null;
   puntoLibre: string | null;
   tipoControlId: number | null;
+  /** Varios tipos, SOLO donde el formulario lo admite (form 8). Vacío en el resto. */
+  tipoControlIds: number[];
   tipoLibre: string | null;
-  observaciones: string | null;
+  /** Notas del operativo (bitacora), ya limpias. Vacío si no se capturó ninguna. */
+  observaciones: string[];
   zonalIds: number[];
   institucionIds: number[];
   /** Operativo del que nace, si es un adicional. Nulo en un registro ordinario. */
@@ -140,15 +149,18 @@ export interface CambiosOperativo {
   puntoLibre?: string | null;
   tipoControlId?: number | null;
   tipoLibre?: string | null;
-  observaciones?: string | null;
 }
 
 /** Criterios de la consulta. El filtro por rol NO es opcional: lo impone PER-02. */
 export interface FiltroOperativos {
   fecha?: Date;
   formularioCodigo?: string;
-  /** `null` para los roles que ven la jornada completa. */
-  visiblesPara: RolDepartamental | null;
+  /**
+   * Roles bajo los que se ve. `null` = ve la jornada completa (Dirección/DAF). Es una
+   * LISTA desde el 2026-09-09: quien tiene varios roles ve la UNIÓN de lo suyo, no la parte
+   * de uno solo. Una lista vacía no ve nada (no tiene rol que le dé acceso).
+   */
+  visiblesPara: RolDepartamental[] | null;
   pagina: number;
   tamanio: number;
 }
@@ -264,7 +276,14 @@ export class OperativosRepository extends RepositorioPrisma {
         puntoLibre: datos.puntoLibre,
         tipoControlId: datos.tipoControlId,
         tipoLibre: datos.tipoLibre,
-        observaciones: datos.observaciones,
+        // Notas como filas independientes (bitacora, 2026-09-09), con el autor del registro.
+        observaciones: {
+          create: datos.observaciones.map((texto) => ({
+            texto,
+            creadoPorRol: datos.rol,
+            creadoPor: datos.usuarioId,
+          })),
+        },
         origenId: datos.origenId,
         // Sin transporte heredado, los tres campos quedan como nacen siempre (RN-40):
         // conductor y vehículo nulos, estado PENDIENTE. Es el valor por defecto del
@@ -293,6 +312,11 @@ export class OperativosRepository extends RepositorioPrisma {
             institucionId,
           })),
         },
+        // Solo el formulario que admite varios (form 8) trae ids aquí; en el resto va vacío
+        // y el tipo único viaja en `tipoControlId`.
+        tiposControl: {
+          create: datos.tipoControlIds.map((tipoId) => ({ tipoId })),
+        },
       },
       include: RELACIONES,
     });
@@ -310,6 +334,8 @@ export class OperativosRepository extends RepositorioPrisma {
     cambios: CambiosOperativo,
     autor: { rol: RolDepartamental; usuarioId: number },
     cliente: Prisma.TransactionClient,
+    // Notas NUEVAS a agregar (bitacora append-only, 2026-09-09). Las ya escritas no se tocan.
+    observacionesNuevas: string[] = [],
   ): Promise<OperativoCompleto | null> {
     const afectadas = await cliente.operativo.updateMany({
       where: { id, version, activo: true },
@@ -323,9 +349,53 @@ export class OperativosRepository extends RepositorioPrisma {
 
     if (afectadas.count === 0) return null;
 
+    // Se AGREGAN dentro de la misma transacción, tras superar el bloqueo optimista: una
+    // nota escrita sobre una versión caduca no debe quedar huérfana.
+    if (observacionesNuevas.length > 0) {
+      await cliente.operativoObservacion.createMany({
+        data: observacionesNuevas.map((texto) => ({
+          operativoId: id,
+          texto,
+          creadoPorRol: autor.rol,
+          creadoPor: autor.usuarioId,
+        })),
+      });
+    }
+
     return cliente.operativo.findUniqueOrThrow({
       where: { id },
       include: RELACIONES,
+    });
+  }
+
+  /**
+   * Re-deriva la ventana del operativo desde los turnos de su gente (RN-66, 2026-09-09).
+   *
+   * NO LLEVA BLOQUEO OPTIMISTA a propósito: es la consecuencia de editar el turno de una
+   * persona —flujo inmediato, hermano de asignar y retirar—, no una edición con `version`
+   * del cliente. Sube la versión igualmente para que quien mire el operativo reciba el
+   * cambio, y anota quién lo modificó. Solo toca las columnas de ventana; nada más.
+   */
+  async actualizarVentana(
+    id: number,
+    ventana: {
+      horaInicio: string;
+      horaFin: string;
+      esNocturno: boolean;
+      cruzaMedianoche: boolean;
+      duracionHoras: number;
+    },
+    autor: { rol: RolDepartamental; usuarioId: number },
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativo.update({
+      where: { id },
+      data: {
+        ...ventana,
+        modificadoPorRol: autor.rol,
+        modificadoPor: autor.usuarioId,
+        version: { increment: 1 },
+      },
     });
   }
 
@@ -338,12 +408,18 @@ export class OperativosRepository extends RepositorioPrisma {
    */
   async listarPendientesDeTransporte(
     fecha: Date,
+    soloPendientes = true,
   ): Promise<OperativoCompleto[]> {
     return this.prisma.operativo.findMany({
       where: {
         activo: true,
         cuadro: { fecha },
-        estadoTransporte: EstadoTransporte.PENDIENTE,
+        // Con `soloPendientes` en falso viajan también los ya resueltos —asignados y por
+        // propios medios—, que es lo que la DAF necesita para CORREGIR: sin verlos, un
+        // error de asignación solo se arreglaba con una sentencia en la base.
+        estadoTransporte: soloPendientes
+          ? EstadoTransporte.PENDIENTE
+          : undefined,
         formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
       },
       include: RELACIONES,
@@ -454,6 +530,24 @@ export class OperativosRepository extends RepositorioPrisma {
       data: institucionIds.map((institucionId) => ({
         operativoId,
         institucionId,
+      })),
+    });
+  }
+
+  /**
+   * Reemplaza los tipos de control del operativo. Solo el formulario que admite varios
+   * (form 8) los usa; se llama solo si cambiaron.
+   */
+  async reemplazarTiposControl(
+    operativoId: number,
+    tipoIds: number[],
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativoTipoControl.deleteMany({ where: { operativoId } });
+    await cliente.operativoTipoControl.createMany({
+      data: tipoIds.map((tipoId) => ({
+        operativoId,
+        tipoId,
       })),
     });
   }
@@ -574,10 +668,12 @@ function condiciones(filtro: FiltroOperativos): Prisma.OperativoWhereInput {
 
   if (filtro.visiblesPara) {
     // Lo ve quien lo registró y quien participa en su formulario, escriba o aporte.
-    // Desde el 2026-08-25 la participación son filas, no dos columnas.
+    // Desde el 2026-08-25 la participación son filas, no dos columnas. Desde el 2026-09-09
+    // es la UNIÓN de los roles del usuario (`in`), no un rol único: quien tiene DMIP
+    // Operativos e Inspecciones ve los operativos de ambos. Una lista vacía no casa con nada.
     where.OR = [
-      { creadoPorRol: filtro.visiblesPara },
-      { formulario: { roles: { some: { rol: filtro.visiblesPara } } } },
+      { creadoPorRol: { in: filtro.visiblesPara } },
+      { formulario: { roles: { some: { rol: { in: filtro.visiblesPara } } } } },
     ];
   }
 

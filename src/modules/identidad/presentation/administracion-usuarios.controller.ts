@@ -7,7 +7,7 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-19
  *
- * EXCLUSIVO DEL ADMINISTRADOR, y es el endpoint más delicado del sistema: decide quién
+ * EXCLUSIVO DEL ADMINISTRADOR_DMIP, y es el endpoint más delicado del sistema: decide quién
  * entra y con qué rol. Un alta hacia DIRECTOR da acceso a la matriz consolidada entera,
  * que es exactamente la información cuyo filtrado originó el proyecto.
  *
@@ -78,7 +78,7 @@ const aResponse = (cuenta: CuentaAdministrada): UsuarioResponseDto => ({
 
 @Controller('administracion/usuarios')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionUsuariosController {
   constructor(private readonly servicio: UsuariosAdminService) {}
 

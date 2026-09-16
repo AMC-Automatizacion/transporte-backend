@@ -76,7 +76,7 @@ const DIRECCIONES_CON_PERSONAL: RolDepartamental[] = [
 /** Roles que ven todas las solicitudes, no solo las suyas. */
 const VEN_TODAS: RolDepartamental[] = [
   RolDepartamental.DIRECTOR,
-  RolDepartamental.ADMINISTRADOR,
+  RolDepartamental.ADMINISTRADOR_DMIP,
 ];
 
 @Injectable()
@@ -218,7 +218,28 @@ export class SolicitudApoyoService {
   }
 }
 
-/** Nombre legible de la dirección, para los mensajes. */
+/**
+ * Nombre legible de la dirección, para los mensajes.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * NO SE UNIFICÓ CON `common/roles/catalogo-roles`, Y NO ES UN OLVIDO. 2026-09-01.
+ *
+ * Ese día se retiró la copia que había en `reglas-matriz.ts` porque **era** una copia: los
+ * dos mapas decían lo mismo con las mismas palabras. Éste no. Aquél da un **rótulo** —«DMIP
+ * · Unidad de Operativos», para una celda—; éste da una **frase** que va dentro de otra:
+ *
+ *   «La DAF no aporta personal a los operativos. El apoyo se solicita a la Unidad de
+ *    Operativos de la DMIP, la Unidad de Inspecciones…»
+ *
+ * Con los rótulos del catálogo esa frase quedaría «se solicita a DMIP · Unidad de
+ * Operativos», que se lee como una etiqueta pegada en mitad de un mensaje. Unificar dos
+ * cosas que **no son la misma** por parecerse es cómo se degradan los textos que este
+ * proyecto escribe para el funcionario, no para el desarrollador.
+ *
+ * Está tipado `Record<RolDepartamental, string>`, así que el compilador lo protege de
+ * quedarse atrás: fue lo que obligó a completarlo cuando el enumerado creció.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 function enPalabras(rol: RolDepartamental): string {
   const nombres: Record<RolDepartamental, string> = {
     DMIP_OPERATIVOS: 'la Unidad de Operativos de la DMIP',
@@ -233,6 +254,13 @@ function enPalabras(rol: RolDepartamental): string {
     // deseable: al agregar FUNCIONARIO al enumerado, el compilador señaló este sitio
     // en lugar de dejar que un `undefined` apareciera dentro de un mensaje.
     FUNCIONARIO: 'el funcionario',
+    // Los tres del 2026-09-01. Tampoco llegan aquí, por lo mismo que `FUNCIONARIO`: una
+    // solicitud de apoyo se dirige a quien aporta personal, y administrar no es aportar.
+    // El compilador volvió a señalar este sitio al ampliar el enumerado, que es
+    // exactamente para lo que sirve tener el mapa completo.
+    ADMINISTRADOR_DMIP: 'la administración de la DMIP',
+    ADMINISTRADOR_DMIT: 'la administración de la DMIT',
+    ADMINISTRADOR_DAF: 'la administración de la DAF',
   };
 
   return nombres[rol];

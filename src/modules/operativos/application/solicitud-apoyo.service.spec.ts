@@ -281,7 +281,7 @@ describe('SolicitudApoyoService · a quién se le puede pedir', () => {
     for (const rol of [
       RolDepartamental.DAF,
       RolDepartamental.DIRECTOR,
-      RolDepartamental.ADMINISTRADOR,
+      RolDepartamental.ADMINISTRADOR_DMIP,
     ]) {
       const { servicio, crear } = armar();
 
@@ -385,7 +385,7 @@ describe('SolicitudApoyoService · bandeja (caso 4 del plan)', () => {
   it('la Dirección y la administración las ven todas', async () => {
     for (const rol of [
       RolDepartamental.DIRECTOR,
-      RolDepartamental.ADMINISTRADOR,
+      RolDepartamental.ADMINISTRADOR_DMIP,
     ]) {
       const { servicio, listar } = armar();
 

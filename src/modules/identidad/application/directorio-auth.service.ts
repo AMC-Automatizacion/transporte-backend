@@ -3,7 +3,7 @@
  * Módulo: Cuadro de Colores
  * Feature: Identidad y acceso
  * Archivo: directorio-auth.service.ts
- * Responsabilidad: Cruzar el directorio de Auth con las fichas de personal.
+ * Responsabilidad: Cruzar el directorio de Auth con las fichas de personal y las cuentas.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-21
  *
@@ -31,8 +31,10 @@
  */
 
 import { Injectable } from '@nestjs/common';
+import type { RolDepartamental } from '@prisma/client';
 
 import { FuncionariosService } from '../../talento-operativo/application/funcionarios.service';
+import { UsuariosAdminService } from './usuarios-admin.service';
 import {
   AuthUsuariosClient,
   type UsuarioDeAuth,
@@ -48,6 +50,21 @@ export interface FichaDelDirectorio {
   activo: boolean;
 }
 
+/**
+ * La cuenta del cuadro de una persona, si la tiene. 2026-09-01.
+ *
+ * NO ES LO MISMO QUE LA FICHA, y confundirlas es fácil porque las dos son «lo que ya
+ * tiene aquí». La ficha (`t_funcionario`) dice que se le puede **convocar a un
+ * operativo**; la cuenta (`t_usuario`) dice que puede **entrar al sistema**. Hay gente
+ * con una y no la otra en los dos sentidos: un inspector sale a operativos y nunca entra
+ * al cuadro; quien administra entra y no sale a ninguno.
+ */
+export interface CuentaDelDirectorio {
+  id: number;
+  roles: RolDepartamental[];
+  activo: boolean;
+}
+
 /** Una persona del directorio, con lo que Auth sabe y lo que sabemos aquí. */
 export interface FilaDirectorio {
   authId: number;
@@ -60,6 +77,14 @@ export interface FilaDirectorio {
   inspector: UsuarioDeAuth['inspector'];
   /** `null` significa que esa persona **todavía no puede ser convocada**. */
   ficha: FichaDelDirectorio | null;
+  /**
+   * `null` significa que esa persona **todavía no puede entrar**. 2026-09-01.
+   *
+   * Lo pide P-11: el alta de una cuenta empieza eligiendo del directorio, igual que el
+   * alta de una ficha desde el 24-AGO, y ofrecer «crear cuenta» a quien ya la tiene
+   * llevaría a un rechazo al enviar el formulario en lugar de a un aviso antes.
+   */
+  cuenta: CuentaDelDirectorio | null;
 }
 
 @Injectable()
@@ -67,6 +92,7 @@ export class DirectorioAuthService {
   constructor(
     private readonly auth: AuthUsuariosClient,
     private readonly funcionarios: FuncionariosService,
+    private readonly cuentas: UsuariosAdminService,
   ) {}
 
   /**
@@ -82,12 +108,34 @@ export class DirectorioAuthService {
    * una segunda que chocaría contra el índice único de cédula.
    */
   async consultar(tokenAuth: string): Promise<FilaDirectorio[]> {
-    const [usuarios, fichas] = await Promise.all([
+    const [usuarios, fichas, cuentas] = await Promise.all([
       this.auth.listar(tokenAuth),
       this.funcionarios.listar({ incluirInactivos: true }),
+      this.cuentas.listar(),
     ]);
 
     const porCedula = new Map(fichas.map((ficha) => [ficha.cedula, ficha]));
+
+    /**
+     * ═══════════════════════════════════════════════════════════════════════════════
+     * LAS CUENTAS SE CRUZAN POR EL USUARIO DE AUTH, NO POR LA CÉDULA.
+     *
+     * `usua_identificador_ad` **es** el `username` de Auth: es la llave del canje y lo
+     * único que garantiza que hablamos de la misma persona. La cédula no sirve aquí: una
+     * cuenta puede no tener ficha —quien administra no sale a operativos— y entonces no
+     * hay cédula por la que cruzar.
+     *
+     * SE INCLUYEN LAS CUENTAS DESACTIVADAS, por el mismo motivo que las fichas inactivas:
+     * quien reingresa conserva su cuenta desactivada, y presentarlo como «sin cuenta»
+     * llevaría a crear una segunda que chocaría contra el índice único del correo. El
+     * campo `activo` deja que la pantalla lo diga con palabras.
+     * ═══════════════════════════════════════════════════════════════════════════════
+     */
+    const porUsuarioAuth = new Map(
+      cuentas
+        .filter((cuenta) => cuenta.identificadorAd)
+        .map((cuenta) => [cuenta.identificadorAd as string, cuenta]),
+    );
 
     return (
       usuarios
@@ -96,6 +144,7 @@ export class DirectorioAuthService {
           const ficha = usuario.cedula
             ? porCedula.get(usuario.cedula)
             : undefined;
+          const cuenta = porUsuarioAuth.get(usuario.usuario);
 
           return {
             authId: usuario.id,
@@ -114,6 +163,13 @@ export class DirectorioAuthService {
                   area: ficha.area,
                   tipoContrato: ficha.tipoContrato,
                   activo: ficha.activo,
+                }
+              : null,
+            cuenta: cuenta
+              ? {
+                  id: cuenta.id,
+                  roles: cuenta.roles.map((fila) => fila.rol),
+                  activo: cuenta.activo,
                 }
               : null,
           };

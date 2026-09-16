@@ -33,27 +33,62 @@ import {
   AuditoriaService,
   type CambioCampo,
 } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
+  AutorizacionError,
   RecursoNoEncontradoError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
+import { direccionesDeLosRoles, ROL_DEL_AREA } from '../domain/areas-del-rol';
 import {
   CambiosFuncionario,
   DatosParaSeleccion,
   FiltroPersonal,
   FuncionariosRepository,
 } from '../infrastructure/funcionarios.repository';
-import { esCedulaValida, esTelefonoValido } from './reglas-personal';
+import { RolDireccionRepository } from '../infrastructure/rol-direccion.repository';
+import {
+  esCedulaValida,
+  esCorreoValido,
+  esTelefonoValido,
+} from './reglas-personal';
 
 export interface DatosFuncionario {
   cedula: string;
   apellidos: string;
   nombres: string;
   telefono?: string | null;
+  /** Correo institucional. Opcional, como el teléfono. Añadido el 2026-09-01. */
+  correo?: string | null;
   cargo?: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
-  direccion: RolDepartamental;
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA DIRECCIÓN SE DEDUCE DEL ÁREA, Y DEJÓ DE PEDIRSE. 2026-09-01.
+ *
+ * `func_direccion` **sigue existiendo y sigue siendo la regla de aislamiento** —PER-09:
+ * de ella dependen qué fichas ve cada departamento, de quién puede registrar ausencias y
+ * quién puede retirarlas—. Lo que se retiró es el **campo del formulario**, no la columna.
+ *
+ * POR QUÉ SE PUEDE DEDUCIR: porque el sistema ya lo declaraba. `ROL_DEL_AREA` dice, desde
+ * que existe, «el departamento al que pertenece cada área de personal», y el formulario
+ * pedía las dos cosas por separado como si pudieran discrepar. Podían: nada impedía
+ * guardar a alguien del área OPERATIVOS bajo la dirección DMIT, y esa ficha habría quedado
+ * en un maestro que no le corresponde, invisible para quien debía administrarla. Pedir dos
+ * veces el mismo hecho no es una comprobación: es una oportunidad de contradecirse.
+ *
+ * QUÉ SE PIERDE, Y CONSTA: **una ficha con dirección DAF ya no se crea desde la pantalla**.
+ * La DAF tiene gente y no tiene área —lo explica `areas-del-rol.ts`—, así que no hay área
+ * de la que deducirla. No se pierde nada en uso: ese personal nunca fue convocable a un
+ * operativo, porque los formularios admiten gente por área y ninguna es suya. Las fichas
+ * DAF que ya existan siguen intactas y siguen administrándose igual.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function direccionDelArea(area: AreaPersonal): RolDepartamental {
+  return ROL_DEL_AREA[area];
 }
 
 /** Resultado de una baja, con lo que el administrador necesita saber. */
@@ -71,15 +106,112 @@ export interface ResultadoBajaFuncionario {
  * política de acceso y sin fecha de caducidad. El registro sigue siendo suficiente
  * para pedir cuentas, que es su finalidad.
  */
-const CAMPOS_PERSONALES = ['func_cedula', 'func_telefono'];
+const CAMPOS_PERSONALES = ['func_cedula', 'func_telefono', 'func_correo'];
 const VALOR_OCULTO = '[dato personal]';
 
 @Injectable()
 export class FuncionariosService {
   constructor(
     private readonly repositorio: FuncionariosRepository,
+    private readonly rolesDireccion: RolDireccionRepository,
     private readonly auditoria: AuditoriaService,
   ) {}
+
+  // ─────────────────────────── Alcance ───────────────────────────
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DE QUÉ DIRECCIONES ALCANZA EL PERSONAL QUIEN TIENE ESTOS ROLES. 2026-09-01.
+   *
+   * Es la vara única de PER-09, y ahora suma dos orígenes: las direcciones que la persona
+   * **es** —un `DMIT_INSTRUCTOR` ve lo suyo por serlo— y las que **administra**, que salen
+   * de `t_rol_direccion`. `ADMINISTRADOR_DMIT` no es ninguna dirección y administra una.
+   *
+   * DEVUELVE VACÍO PARA QUIEN NO ALCANZA NADA, y quien llama debe tratarlo como «no ve a
+   * nadie». Es lo que ya prescribe `direccionesDeLosRoles` y no cambia aquí.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async direccionesAlAlcance(
+    roles: readonly RolDepartamental[],
+  ): Promise<RolDepartamental[]> {
+    const administradas = await this.direccionesQueAdministra(roles);
+
+    return direccionesDeLosRoles(roles, administradas);
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * QUÉ ÁREAS DE PERSONAL ALCANZA QUIEN TIENE ESTOS ROLES. 2026-09-01, tarde.
+   *
+   * Es la misma vara de PER-09 vista desde el otro lado. El negocio pidió que el
+   * administrador de la DMIP viera «Unidad de Operativos, Inspector General e Inspector
+   * Técnico» y que «Personal de Instrucción» fuera solo del DMIT: esas cuatro etiquetas son
+   * **áreas**, y cada área pertenece a una dirección desde que existe `ROL_DEL_AREA`.
+   *
+   * NO ES UN REPARTO NUEVO, ES EL MISMO TRADUCIDO. Se deriva de `direccionesAlAlcance`, así
+   * que no puede contradecirla: quien no alcanza una dirección no alcanza ninguna de sus
+   * áreas, y el día que el negocio mueva un departamento se mueve una fila de
+   * `t_rol_direccion` y las dos respuestas cambian juntas.
+   *
+   * PARA QUÉ SIRVE: para que el formulario de ficha ofrezca **solo** las áreas que quien
+   * mira puede crear. Sin esto, elegir un área ajena sería un 403 al pulsar Guardar, y ese
+   * es exactamente el defecto que se evitó al retirar el campo «Dirección» esta mañana.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async areasAlAlcance(
+    roles: readonly RolDepartamental[],
+  ): Promise<AreaPersonal[]> {
+    const alcance = await this.direccionesAlAlcance(roles);
+
+    return (Object.keys(ROL_DEL_AREA) as AreaPersonal[]).filter((area) =>
+      alcance.includes(ROL_DEL_AREA[area]),
+    );
+  }
+
+  /**
+   * Solo las direcciones que estos roles **administran**, sin las que son.
+   *
+   * ES LA FORMA DE PREGUNTAR «¿ES ADMINISTRADOR?» SIN NOMBRAR NINGÚN ROL. Un
+   * `DMIT_INSTRUCTOR` alcanza a su gente por pertenecer a ella y no administra nada;
+   * `ADMINISTRADOR_DMIT` administra `DMIT_INSTRUCTOR`. La diferencia decide potestades
+   * que la pertenencia no da —retirar la ausencia que anotó otro, por ejemplo—, y
+   * resolverla con la tabla evita volver a escribir un rol concreto en un `if`.
+   */
+  async direccionesQueAdministra(
+    roles: readonly RolDepartamental[],
+  ): Promise<RolDepartamental[]> {
+    return this.rolesDireccion.direccionesQueAdministran(roles);
+  }
+
+  /**
+   * Exige que esa dirección esté al alcance de quien pide.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * SE COMPRUEBA TAMBIÉN AL LEER UNA FICHA POR SU IDENTIFICADOR, y ese agujero llevaba
+   * abierto desde el 2026-08-27. El **listado** se acotó entonces con cuidado —PER-09—,
+   * pero `GET /administracion/personal/:id` heredaba el `@Roles` de la clase y no miraba
+   * la dirección: cualquiera de los tres roles departamentales podía recorrer
+   * identificadores y leer **cédula y teléfono** de toda la AMC, que es justo lo que
+   * `FuncionarioResponseDto` declara reservado.
+   *
+   * No basta con acotar la lista: quien conoce un identificador no pasa por ella.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async exigirEnSuAlcance(
+    direccion: RolDepartamental,
+    roles: readonly RolDepartamental[],
+    contexto: { funcionarioId?: number } = {},
+  ): Promise<void> {
+    const alcance = await this.direccionesAlAlcance(roles);
+
+    if (alcance.includes(direccion)) return;
+
+    throw new AutorizacionError(
+      CODIGOS_ERROR.ROL_NO_AUTORIZADO,
+      `Esa persona pertenece a ${direccion} y usted no administra esa dirección. Cada departamento gestiona su propio personal.`,
+      { ...contexto, direccion },
+    );
+  }
 
   // ─────────────────────────── Consulta ───────────────────────────
 
@@ -113,9 +245,24 @@ export class FuncionariosService {
   async crear(
     datos: DatosFuncionario,
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<Funcionario> {
     const limpio = this.normalizar(datos);
-    this.exigirIdentidadValida(limpio.cedula, limpio.telefono);
+    this.exigirIdentidadValida(limpio.cedula, limpio.telefono, limpio.correo);
+
+    /*
+      LA DIRECCIÓN SALE DEL ÁREA, no de la petición. Ver `direccionDelArea`. El cliente
+      dejó de enviarla el 2026-09-01, y aceptarla si llegara permitiría guardar a alguien
+      del área OPERATIVOS en el maestro del DMIT: una ficha invisible para quien tendría
+      que administrarla.
+    */
+    const direccion = direccionDelArea(limpio.area);
+
+    // No se da de alta gente en una dirección ajena: sería colarla en el maestro de otro
+    // departamento, que después no podría ni corregirla. Con la dirección deducida, esto
+    // sigue valiendo y además significa algo más claro: quien administra Instrucción no
+    // puede crear fichas del área OPERATIVOS, porque no es suya.
+    await this.exigirEnSuAlcance(direccion, roles);
 
     // Caso 1 del plan. La base lo respalda con `uq_funcionario_cedula`; comprobarlo
     // antes permite decir de quién se trata en lugar de devolver un error del motor.
@@ -128,7 +275,10 @@ export class FuncionariosService {
     }
 
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      const creado = await this.repositorio.crear(limpio, cliente);
+      const creado = await this.repositorio.crear(
+        { ...limpio, direccion },
+        cliente,
+      );
 
       await this.auditoria.registrar(
         {
@@ -150,11 +300,54 @@ export class FuncionariosService {
     id: number,
     cambios: Partial<DatosFuncionario> & { activo?: boolean },
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<Funcionario> {
     const actual = await this.obtener(id);
     const propuesto = this.componer(actual, cambios);
 
-    this.exigirIdentidadValida(propuesto.cedula, propuesto.telefono);
+    /*
+     * SE COMPRUEBAN LAS DOS DIRECCIONES, LA DE ANTES Y LA DE DESPUÉS.
+     *
+     * La primera es evidente: no se edita una ficha ajena. La segunda no lo es tanto, y
+     * sin ella el control sería decorativo — quien administra Instrucción podría llevarse
+     * a los suyos a DMIP, o traerse a alguien ajeno cambiándole la dirección en dos pasos.
+     * Mover una persona entre departamentos exige alcanzar los dos.
+     */
+    await this.exigirEnSuAlcance(actual.direccion, roles, {
+      funcionarioId: id,
+    });
+
+    /*
+      ═══════════════════════════════════════════════════════════════════════════════
+      MOVER A ALGUIEN DE DEPARTAMENTO ES AHORA CAMBIARLE EL ÁREA. 2026-09-01.
+
+      Antes se miraba `cambios.direccion`, que llegaba en la petición. Desde que la
+      dirección se deduce del área —ver `direccionDelArea`— la petición ya no la trae, y
+      quien cambia el área **está moviendo la ficha de maestro** aunque no lo escriba así:
+      pasar a alguien de OPERATIVOS a INSTRUCCION lo saca del maestro del DMIP y lo mete
+      en el del DMIT.
+
+      SIN ESTA COMPROBACIÓN EL CONTROL SERÍA DECORATIVO, exactamente igual que antes: quien
+      administra Instrucción podría llevarse a los suyos a DMIP cambiándoles el área, o
+      traerse a alguien ajeno en dos pasos. Mover una persona entre departamentos sigue
+      exigiendo alcanzar los dos.
+      ═══════════════════════════════════════════════════════════════════════════════
+    */
+    const direccionPropuesta = cambios.area
+      ? direccionDelArea(cambios.area)
+      : null;
+
+    if (direccionPropuesta && direccionPropuesta !== actual.direccion) {
+      await this.exigirEnSuAlcance(direccionPropuesta, roles, {
+        funcionarioId: id,
+      });
+    }
+
+    this.exigirIdentidadValida(
+      propuesto.cedula,
+      propuesto.telefono,
+      propuesto.correo,
+    );
 
     if (propuesto.cedula !== actual.cedula) {
       const otro = await this.repositorio.buscarPorCedula(propuesto.cedula);
@@ -190,8 +383,14 @@ export class FuncionariosService {
   async desactivar(
     id: number,
     usuarioId: number,
+    roles: readonly RolDepartamental[],
   ): Promise<ResultadoBajaFuncionario> {
     const funcionario = await this.obtener(id);
+
+    await this.exigirEnSuAlcance(funcionario.direccion, roles, {
+      funcionarioId: id,
+    });
+
     const historicos = await this.repositorio.contarAsignaciones(id);
     const nombre = `${funcionario.apellidos} ${funcionario.nombres}`;
 
@@ -218,9 +417,25 @@ export class FuncionariosService {
     };
   }
 
-  /** Reingreso: la ficha vuelve al maestro con su historial intacto. */
-  async reactivar(id: number, usuarioId: number): Promise<Funcionario> {
+  /**
+   * Reingreso: la ficha vuelve al maestro con su historial intacto.
+   *
+   * COMPRUEBA EL ALCANCE, igual que `desactivar` y `actualizar`. Sin `roles` no lo hacía,
+   * y exponerlo así habría dejado que el administrador de un departamento reactivara la
+   * ficha de otro —justo lo que PER-09 y `exigirEnSuAlcance` existen para impedir—. La
+   * dirección se conserva al dar de baja, de modo que sigue sirviendo para acotar.
+   */
+  async reactivar(
+    id: number,
+    usuarioId: number,
+    roles: readonly RolDepartamental[],
+  ): Promise<Funcionario> {
     const funcionario = await this.obtener(id);
+
+    await this.exigirEnSuAlcance(funcionario.direccion, roles, {
+      funcionarioId: id,
+    });
+
     if (funcionario.activo) return funcionario;
 
     return this.escribirConTraza(
@@ -266,6 +481,14 @@ export class FuncionariosService {
   private normalizar(datos: DatosFuncionario): DatosFuncionario {
     const telefono = datos.telefono?.trim();
     const cargo = datos.cargo?.trim();
+    /*
+      EL CORREO BAJA A MINÚSCULAS, y los nombres suben a mayúsculas: no es incoherencia.
+      Los nombres se escriben así en el cuadro —es su formato— mientras que en un correo
+      la caja no significa nada: la parte del dominio es insensible por norma y ningún
+      servidor institucional distingue la del buzón. Guardarlo tal como se teclee dejaría
+      dos escrituras del mismo buzón que no se parecen, y al buscarlo fallaría una.
+    */
+    const correo = datos.correo?.trim().toLowerCase();
 
     return {
       ...datos,
@@ -273,6 +496,7 @@ export class FuncionariosService {
       apellidos: datos.apellidos.trim().toUpperCase(),
       nombres: datos.nombres.trim().toUpperCase(),
       telefono: telefono && telefono.length > 0 ? telefono : null,
+      correo: correo && correo.length > 0 ? correo : null,
       cargo: cargo && cargo.length > 0 ? cargo : null,
     };
   }
@@ -281,20 +505,33 @@ export class FuncionariosService {
     actual: Funcionario,
     cambios: Partial<DatosFuncionario> & { activo?: boolean },
   ): CambiosFuncionario & { cedula: string; telefono: string | null } {
+    const area = cambios.area ?? actual.area;
+
     const propuesto = this.normalizar({
       cedula: cambios.cedula ?? actual.cedula,
       apellidos: cambios.apellidos ?? actual.apellidos,
       nombres: cambios.nombres ?? actual.nombres,
       telefono:
         cambios.telefono === undefined ? actual.telefono : cambios.telefono,
+      // `=== undefined` y no `??`, igual que el teléfono y el cargo: `null` es un valor
+      // que quien edita puede querer —borrar el correo— y `??` lo confundiría con «no lo
+      // mandó», dejando el anterior escrito para siempre.
+      correo: cambios.correo === undefined ? actual.correo : cambios.correo,
       cargo: cambios.cargo === undefined ? actual.cargo : cambios.cargo,
-      area: cambios.area ?? actual.area,
+      area,
       tipoContrato: cambios.tipoContrato ?? actual.tipoContrato,
-      direccion: cambios.direccion ?? actual.direccion,
     });
 
     return {
       ...propuesto,
+      /*
+        LA DIRECCIÓN SE RECALCULA, no se arrastra. Si aquí se conservara `actual.direccion`
+        al cambiar el área, la ficha quedaría con un área de un departamento y el maestro
+        de otro: exactamente la contradicción que deducirla vino a cerrar. Y como sale de
+        `propuesto`, la traza de auditoría registra el movimiento entre maestros aunque
+        quien editó solo tocara el área.
+      */
+      direccion: direccionDelArea(area),
       telefono: propuesto.telefono ?? null,
       activo: cambios.activo ?? actual.activo,
     };
@@ -338,6 +575,7 @@ export class FuncionariosService {
   private exigirIdentidadValida(
     cedula: string,
     telefono: string | null | undefined,
+    correo?: string | null,
   ): void {
     if (!esCedulaValida(cedula)) {
       throw new ValidacionError(
@@ -349,6 +587,19 @@ export class FuncionariosService {
     if (telefono && !esTelefonoValido(telefono)) {
       throw new ValidacionError(
         'El teléfono debe contener entre siete y trece dígitos.',
+        {},
+      );
+    }
+
+    /*
+      EL MENSAJE NO REPITE EL CORREO. Los otros dos sí llevan la cédula en el texto porque
+      identifica a la persona; aquí el valor es el dato que está mal y quien lo escribió lo
+      tiene delante en el campo. Devolverlo dejaría un dato personal en la respuesta y en
+      cualquier registro que la copie, sin decir nada que el formulario no diga ya.
+    */
+    if (correo && !esCorreoValido(correo)) {
+      throw new ValidacionError(
+        'El correo no tiene un formato válido. Debe ser del estilo nombre@dominio.gob.ec.',
         {},
       );
     }

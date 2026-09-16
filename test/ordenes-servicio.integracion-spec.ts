@@ -29,6 +29,7 @@ import { Test } from '@nestjs/testing';
 import {
   AreaPersonal,
   PoliticaVehiculo,
+  AccesoFormulario,
   RolDepartamental,
   type VentanaCarga,
 } from '@prisma/client';
@@ -129,6 +130,15 @@ describe('Órdenes de servicio · integración', () => {
         rolDueno: RolDepartamental.DMIP_OPERATIVOS,
         politicaVehiculo: PoliticaVehiculo.REQUERIDO,
         orden: 6,
+        // Autorización en t_formulario_rol (2026-08-25): el dueño registra (ESCRITURA).
+        roles: {
+          create: [
+            {
+              rol: RolDepartamental.DMIP_OPERATIVOS,
+              acceso: AccesoFormulario.ESCRITURA,
+            },
+          ],
+        },
         prefijos: { create: [{ prefijo: 'ICNECU', esPredeterminado: true }] },
         areas: { create: [{ area: AreaPersonal.GENERAL }] },
       },
@@ -147,7 +157,7 @@ describe('Órdenes de servicio · integración', () => {
     const tipo = await prisma.tipoControl.create({
       data: {
         nombre: `${PREFIJO} CONTROL`,
-        formularios: { create: [{ formularioId: formulario.id }] },
+        formularioId: formulario.id,
       },
     });
     const entidad = await prisma.institucion.create({

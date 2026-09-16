@@ -16,9 +16,27 @@
  * datos de otro sistema que nadie sabría interpretar, y este módulo quedaría atado a un
  * contrato ajeno más ancho de lo que necesita.
  *
- * Se entrega lo que P-07 pinta, ni un campo más.
+ * Se entrega lo que las pantallas pintan, ni un campo más.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * DECÍA «lo que P-07 pinta», Y DESDE EL 2026-09-01 SON DOS PANTALLAS.
+ *
+ * P-11 «Cuentas del cuadro» empieza el alta eligiendo del directorio, igual que P-07 hace
+ * con las fichas desde el 24-AGO, así que la fila lleva ahora `cuenta` además de `ficha`.
+ *
+ * **La regla no se ha relajado, se ha releído.** Lo que prohíbe es arrastrar el contrato
+ * de Auth entero —la firma electrónica, el color del inspector— porque eso ata este módulo
+ * a un sistema ajeno. `cuenta` no viene de Auth: es **nuestro**, sale de `t_usuario`, y lo
+ * pinta una pantalla concreta. Sigue sin haber ni un campo que nadie muestre.
+ *
+ * Y `ficha` y `cuenta` no son lo mismo, aunque las dos suenen a «lo que ya tiene aquí»:
+ * la primera dice que se le puede **convocar a un operativo**, la segunda que puede
+ * **entrar al sistema**. Hay gente con una y no la otra en los dos sentidos.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
+
+import type { RolDepartamental } from '@prisma/client';
 
 import type { FilaDirectorio } from '../../application/directorio-auth.service';
 
@@ -40,6 +58,13 @@ export interface FichaDto {
   activo: boolean;
 }
 
+/** La cuenta del cuadro de esa persona. **No es la ficha**: una deja entrar, la otra convocar. */
+export interface CuentaDto {
+  id: number;
+  roles: RolDepartamental[];
+  activo: boolean;
+}
+
 export interface FilaDirectorioDto {
   authId: number;
   cedula: string;
@@ -58,6 +83,14 @@ export interface FilaDirectorioDto {
    * reglas de descanso que aplicar, ni orden de servicio que emitir.
    */
   ficha: FichaDto | null;
+  /**
+   * Nulo ⇒ esa persona **todavía no puede entrar al sistema**. 2026-09-01.
+   *
+   * Lo pinta P-11: sin esto, la pantalla ofrecería «crear cuenta» a quien ya la tiene y
+   * el choque aparecería al enviar el formulario, con el rechazo del correo repetido.
+   * Un aviso antes vale más que un error después.
+   */
+  cuenta: CuentaDto | null;
 }
 
 /**
@@ -102,5 +135,6 @@ export function aDirectorioResponse(fila: FilaDirectorio): FilaDirectorioDto {
     roles: fila.roles,
     inspector: fila.inspector,
     ficha: fila.ficha,
+    cuenta: fila.cuenta,
   };
 }

@@ -31,10 +31,14 @@ import { OperativosModule } from '../operativos/operativos.module';
 import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
 import { CapacidadFlotaService } from './application/capacidad-flota.service';
 import { FlotaService } from './application/flota.service';
+import { DestinoVehiculoService } from './application/destino-vehiculo.service';
+import { JornadaConductoresService } from './application/jornada-conductores.service';
+import { MantenimientoVehiculoService } from './application/mantenimiento-vehiculo.service';
 import { TransporteService } from './application/transporte.service';
 import { CapacidadFlotaRepository } from './infrastructure/capacidad-flota.repository';
 import { FlotaRepository } from './infrastructure/flota.repository';
 import { AdministracionFlotaController } from './presentation/administracion-flota.controller';
+import { MantenimientoVehiculoController } from './presentation/mantenimiento-vehiculo.controller';
 import { CapacidadFlotaController } from './presentation/capacidad-flota.controller';
 import { TransporteController } from './presentation/transporte.controller';
 
@@ -44,11 +48,15 @@ import { TransporteController } from './presentation/transporte.controller';
     TransporteController,
     CapacidadFlotaController,
     AdministracionFlotaController,
+    MantenimientoVehiculoController,
   ],
   providers: [
     TransporteService,
     FlotaService,
     CapacidadFlotaService,
+    MantenimientoVehiculoService,
+    DestinoVehiculoService,
+    JornadaConductoresService,
     FlotaRepository,
     CapacidadFlotaRepository,
   ],

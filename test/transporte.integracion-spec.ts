@@ -28,6 +28,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
+  AccesoFormulario,
   AreaPersonal,
   EstadoDisponibilidad,
   EstadoTransporte,
@@ -53,7 +54,9 @@ const API = '/api/v1';
 const OPERATIVOS_ROL = '1';
 const DAF = '4';
 const DIRECTOR = '5';
-const ADMINISTRADOR = '6';
+// La flota (conductores y vehículos) la administra el ADMINISTRADOR_DAF (identidad '9')
+// desde el reparto del 2026-09-01; ya no el antiguo ADMINISTRADOR (hoy ADMINISTRADOR_DMIP).
+const ADMINISTRADOR = '9';
 
 const FECHA = '2026-12-02';
 
@@ -86,6 +89,7 @@ describe('Asignación de transporte · integración', () => {
   let otroConductor = 0;
   let conductorDeVacaciones = 0;
   let vehiculo = 0;
+  let segundoVehiculo = 0;
   let vehiculoEnTaller = 0;
   let operativoNormal = 0;
   let operativoSegundo = 0;
@@ -152,16 +156,13 @@ describe('Asignación de transporte · integración', () => {
         },
       },
     });
-    const tipo = await prisma.tipoControl.create({
-      data: {
-        nombre: `${PREFIJO} CONTROL`,
-        formularios: {
-          create: [
-            { formularioId: formularioNormal },
-            { formularioId: formularioPropiosMedios },
-          ],
-        },
-      },
+    // Cada tipo pertenece a UN formulario: uno por cada formulario de la prueba, con el
+    // mismo nombre (el unico es (formulario, nombre)).
+    const tipoNormal = await prisma.tipoControl.create({
+      data: { nombre: `${PREFIJO} CONTROL`, formularioId: formularioNormal },
+    });
+    const tipoPropios = await prisma.tipoControl.create({
+      data: { nombre: `${PREFIJO} CONTROL`, formularioId: formularioPropiosMedios },
     });
     const entidad = await prisma.institucion.create({
       data: {
@@ -181,6 +182,17 @@ describe('Asignación de transporte · integración', () => {
         data: { placa: 'M17A001', descripcion: `${PREFIJO} camioneta` },
       })
     ).id;
+    // AGREGADO EL 2026-08-31. Hasta hoy la suite asignaba la MISMA placa a
+    // operativoNormal (08H00-12H00) y a operativoSegundo (10H00-16H00), que se cruzan.
+    // Nadie lo notaba porque la regla que lo impide no existia: es RN-DAF-01, y al
+    // incorporarla estas pruebas empezaron a recibir el 409 que merecian desde el
+    // principio. El fixture estaba mal, no la regla.
+    segundoVehiculo = (
+      await prisma.vehiculo.create({
+        data: { placa: 'M17D004', descripcion: `${PREFIJO} segunda` },
+      })
+    ).id;
+
     vehiculoEnTaller = (
       await prisma.vehiculo.create({
         data: { placa: 'M17B002', descripcion: `${PREFIJO} en taller` },
@@ -235,7 +247,8 @@ describe('Asignación de transporte · integración', () => {
           horaFin,
           zonalesIds: [zonal?.id],
           puntoEncuentroId: punto.id,
-          tipoControlId: tipo.id,
+          tipoControlId:
+            formularioCodigo === `${PREFIJO}_PMO` ? tipoNormal.id : tipoPropios.id,
           institucionesIds: [entidad.id],
         })
         .expect(201);
@@ -307,6 +320,29 @@ describe('Asignación de transporte · integración', () => {
         orden: numero,
         prefijos: { create: [{ prefijo: sufijo.slice(0, 3), esPredeterminado: true }] },
         areas: { create: [{ area: AreaPersonal.GENERAL }] },
+        // ═══════════════════════════════════════════════════════════════════════════
+        // AÑADIDO EL 2026-08-31, y no es del alcance de la DAF: es una deuda del 25-AGO.
+        //
+        // La migración `20260825160000_un_formulario_admite_varios_roles` trasladó la
+        // autorización de `form_rol_dueno` a la tabla `t_formulario_rol`. Este fixture no
+        // se actualizó entonces, así que creaba formularios sin ninguna fila de rol y
+        // `FormularioRolGuard` respondía 403 al primer intento de registrar un operativo.
+        //
+        // Consecuencia: **esta suite llevaba sin poder ejecutarse desde el 25-AGO**, y el
+        // fallo aparecía en el `beforeAll`, donde nadie lo leía como lo que era.
+        //
+        // `rolDueno` se conserva porque cambió de significado, no desapareció: hoy nombra
+        // al departamento RESPONSABLE del formulario, y lo usan la matriz consolidada y la
+        // cabecera del documento. Quien decide si se puede escribir es la fila de abajo.
+        // ═══════════════════════════════════════════════════════════════════════════
+        roles: {
+          create: [
+            {
+              rol: RolDepartamental.DMIP_OPERATIVOS,
+              acceso: AccesoFormulario.ESCRITURA,
+            },
+          ],
+        },
       },
     });
     return formulario.id;
@@ -465,7 +501,7 @@ describe('Asignación de transporte · integración', () => {
 
       await asignar(DAF, operativoSegundo, {
         conductorId: otroConductor,
-        vehiculoId: vehiculo,
+        vehiculoId: segundoVehiculo,
       }).expect(200);
 
       const despues = await prisma.operativo.findUniqueOrThrow({
@@ -544,7 +580,7 @@ describe('Asignación de transporte · integración', () => {
           ).id,
           tipoControlId: (
             await prisma.tipoControl.findFirstOrThrow({
-              where: { nombre: { startsWith: PREFIJO } },
+              where: { nombre: { startsWith: PREFIJO }, formularioId: formularioNormal },
             })
           ).id,
           institucionesIds: [
@@ -633,6 +669,87 @@ describe('Asignación de transporte · integración', () => {
 
       const alertas = guardado.alertas as unknown as { codigo: string }[];
       expect(alertas.map((alerta) => alerta.codigo)).not.toContain('ALV-02');
+    });
+
+    /**
+     * ═══════════════════════════════════════════════════════════════════════════════
+     * P-07 · 2026-08-31. DESHACER, CONTRA LA BASE DE VERDAD.
+     *
+     * Esta prueba vive aquí y no en la unitaria por un motivo concreto:
+     * `ck_operativo_transporte` exige que `PENDIENTE` lleve conductor Y vehículo nulos, y
+     * esa restricción **solo existe en PostgreSQL**. Una unitaria con el repositorio
+     * simulado aceptaría encantada un PENDIENTE con conductor puesto; la base no.
+     * ═══════════════════════════════════════════════════════════════════════════════
+     */
+    it('P-07 · desasignar devuelve el operativo a PENDIENTE y la alerta vuelve', async () => {
+      // Primero se asigna, para tener algo que deshacer.
+      await asignar(DAF, operativoSegundo, {
+        conductorId: otroConductor,
+        vehiculoId: segundoVehiculo,
+      }).expect(200);
+
+      const respuesta = await request(servidor())
+        .patch(`${API}/transporte/operativos/${operativoSegundo}/desasignar`)
+        .set(como(DAF))
+        .expect(200);
+
+      const resultado = respuesta.body as TransporteRespuesta;
+      expect(resultado.estadoTransporte).toBe(EstadoTransporte.PENDIENTE);
+      expect(resultado.conductor).toBeNull();
+      expect(resultado.vehiculo).toBeNull();
+
+      const guardado = await prisma.operativo.findUniqueOrThrow({
+        where: { id: operativoSegundo },
+      });
+      expect(guardado.conductorId).toBeNull();
+      expect(guardado.vehiculoId).toBeNull();
+      expect(guardado.asignadoEn).toBeNull();
+
+      // POL-06. Sin conductor, la alerta de vehículo pendiente vuelve a nacer.
+      const alertas = guardado.alertas as unknown as { codigo: string }[];
+      expect(alertas.map((alerta) => alerta.codigo)).toContain('ALV-02');
+    });
+
+    it('P-07 · la desasignación queda auditada', async () => {
+      await asignar(DAF, operativoNormal, {
+        conductorId: conductor,
+        vehiculoId: vehiculo,
+      }).expect(200);
+
+      await request(servidor())
+        .patch(`${API}/transporte/operativos/${operativoNormal}/desasignar`)
+        .set(como(DAF))
+        .expect(200);
+
+      const trazas = await prisma.auditoria.findMany({
+        where: { operativoId: operativoNormal, campo: 'oper_estado_transporte' },
+        orderBy: { momento: 'desc' },
+        take: 1,
+      });
+
+      expect(trazas[0]?.valorNuevo).toBe(EstadoTransporte.PENDIENTE);
+      expect(trazas[0]?.rol).toBe(RolDepartamental.DAF);
+
+      // ═══════════════════════════════════════════════════════════════════════════
+      // SE DEVUELVE EL OPERATIVO A SU ESTADO ANTERIOR, Y NO ES CORTESÍA.
+      //
+      // Las suites de este proyecto comparten el fixture entre pruebas y se ejecutan en
+      // orden. Al desasignar, `operativoNormal` deja de referenciar la placa M17A001, y
+      // la prueba de baja lógica —más abajo— comprueba justamente que un vehículo con
+      // historial avisa de él. Sin esta reasignación, aquélla recibe cero y falla por
+      // algo que ocurrió tres pruebas antes, que es la peor forma de fallar.
+      // ═══════════════════════════════════════════════════════════════════════════
+      await asignar(DAF, operativoNormal, {
+        conductorId: conductor,
+        vehiculoId: vehiculo,
+      }).expect(200);
+    });
+
+    it('un rol departamental no puede desasignar', async () => {
+      await request(servidor())
+        .patch(`${API}/transporte/operativos/${operativoNormal}/desasignar`)
+        .set(como(OPERATIVOS_ROL))
+        .expect(403);
     });
 
     it('un rol departamental no puede declarar propios medios', async () => {
@@ -768,11 +885,18 @@ describe('Asignación de transporte · integración', () => {
   });
 
   describe('administración de la flota', () => {
-    it('solo el ADMINISTRADOR administra conductores', async () => {
+    it('la flota la administran la DAF y su administrador; un rol de operativos no', async () => {
+      // Desde el 2026-09-10 la DAF también ve Conductores/Vehículos y Mantenimiento (antes
+      // eran solo de ADMINISTRADOR_DAF). Un rol de carga de operativos sigue sin acceso.
+      await request(servidor())
+        .get(`${API}/administracion/conductores`)
+        .set(como(OPERATIVOS_ROL))
+        .expect(403);
+
       await request(servidor())
         .get(`${API}/administracion/conductores`)
         .set(como(DAF))
-        .expect(403);
+        .expect(200);
 
       await request(servidor())
         .get(`${API}/administracion/conductores`)

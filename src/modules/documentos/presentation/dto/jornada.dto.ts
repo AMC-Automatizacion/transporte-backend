@@ -37,6 +37,7 @@ import type {
 
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
 import { estadoDeComposicion } from '../../../operativos/application/politicas/composicion-personal';
+import { textoDeTipoControl } from '../../application/tipo-control-texto';
 import type {
   AccesoSeccion,
   JornadaCompuesta,
@@ -68,12 +69,34 @@ export interface FilaJornadaDto {
    *
    * NO CUESTA NI UNA CONSULTA: `jornada.repository` ya carga `funcionario: true` entero.
    * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * Y DESDE EL 2026-09-01 ESTA LISTA LLEGA VACÍA EN LAS SECCIONES DE SOLO LECTURA.
+   *
+   * El razonamiento de arriba —«recortarlo aquí dejaría al DMIT mirando una columna vacía
+   * en las secciones ajenas»— se dio la vuelta al abrir la jornada a los tres roles
+   * departamentales: **esa columna vacía pasó a ser justamente lo que se quiere**.
+   *
+   * Alcanza también al DMIT, y es deliberado: la regla es una —participo, veo; solo leo,
+   * no— y hacerla depender de qué rol pregunta habría vuelto a meter un rol dentro de un
+   * `if`. El DMIT pierde con ello el teléfono ajeno que ganó el 27-AGO; conserva entero
+   * el de las secciones donde escribe o aporta, que es donde lo necesita.
+   *
+   * El vaciado NO ocurre aquí sino en `jornada.service.ts`: si el dato no sale del
+   * servicio, un descuido futuro en este mapeo no puede publicarlo.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
   personal: {
     funcionarioId: number;
     nombre: string;
     telefono: string | null;
     esResponsable: boolean;
+    /**
+     * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
+     * operativo. Permite que la fila muestre turnos distintos para quienes comparten operativo.
+     */
+    horaInicio: string;
+    horaFin: string;
   }[];
   zonales: string[];
   puntoEncuentro: string;
@@ -81,7 +104,8 @@ export interface FilaJornadaDto {
   instituciones: string[];
   conductor: string | null;
   placa: string | null;
-  observaciones: string | null;
+  /** Notas del operativo (bitácora, 2026-09-09): los textos, en orden. */
+  observaciones: string[];
   estadoTransporte: EstadoTransporte;
   esNocturno: boolean;
   /**
@@ -131,6 +155,20 @@ export interface SeccionJornadaDto {
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   acceso: AccesoSeccion;
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * SI ESTA PANTALLA OFRECE LA ACCIÓN DE PERSONAL. 2026-09-01.
+   *
+   * VIAJA APARTE DE `acceso` PORQUE NO SE DEDUCE DE ÉL. La pantalla lo daba por deducido
+   * —ofrecía la acción donde el acceso no era `LECTURA`— y por eso los dos departamentos
+   * a los que se abrió la jornada ese mismo día podían asignar desde aquí, cuando la
+   * decisión del negocio decía «solo en lectura».
+   *
+   * Sale de `t_formulario_rol`, igual que `acceso`, así que el cliente no comprueba
+   * ningún rol y conceder o retirar el camino es un `UPDATE`.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  puedeEditarPersonal: boolean;
   totalOperativos: number;
   filas: FilaJornadaDto[];
   /** RN-53 y RN-54. Presente solo si el formulario quedó vacío y su ventana venció. */
@@ -180,6 +218,7 @@ export function aJornadaResponse(
       colorNombre: seccion.formulario.colorNombre,
       responsable: seccion.responsable,
       acceso: seccion.acceso,
+      puedeEditarPersonal: seccion.puedeEditarPersonal,
       totalOperativos: seccion.operativos.length,
       filas: seccion.operativos.map((operativo) =>
         aFilaJornada(operativo, seccion),
@@ -206,17 +245,19 @@ function aFilaJornada(
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
       telefono: fila.funcionario.telefono,
       esResponsable: fila.esResponsable,
+      horaInicio: fila.horaInicio ?? operativo.horaInicio,
+      horaFin: fila.horaFin ?? operativo.horaFin,
     })),
     zonales: operativo.zonales.map((fila) => fila.zonal.nombre),
     puntoEncuentro:
       operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '',
-    tipoControl: operativo.tipoControl?.nombre ?? operativo.tipoLibre ?? '',
+    tipoControl: textoDeTipoControl(operativo),
     instituciones: operativo.instituciones.map(
       (fila) => fila.institucion.sigla,
     ),
     conductor: operativo.conductor?.nombreCompleto ?? null,
     placa: operativo.vehiculo?.placa ?? null,
-    observaciones: operativo.observaciones,
+    observaciones: operativo.observaciones.map((nota) => nota.texto),
     estadoTransporte: operativo.estadoTransporte,
     esNocturno: operativo.esNocturno,
     areasPendientesDelRol: areasPendientesDelRol(operativo, seccion),

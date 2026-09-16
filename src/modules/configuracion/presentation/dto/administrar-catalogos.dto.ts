@@ -29,7 +29,22 @@ import {
   MinLength,
 } from 'class-validator';
 
-/** RF-051 a RF-053. Formularios a los que se delimita el valor desde su creación. */
+/**
+ * RF-051 a RF-053. Formularios a los que se delimita el valor.
+ *
+ * DESDE EL 2026-09-02 TAMBIÉN AL ACTUALIZAR, y eso cierra L-07. Hasta entonces solo las
+ * tres clases de alta lo heredaban, de modo que la delimitación se escribía una vez y
+ * ya no había forma de cambiarla: un punto creado en el formulario 1 no podía
+ * compartirse después con el 5 sin volver a crearlo, y volver a crearlo chocaba con
+ * `uq_punto_nombre_zonal`. El modelo siempre previó la relación de muchos a muchos
+ * —«AMC Matriz» sirve hoy a tres formularios con una sola fila—; lo que faltaba era la
+ * operación.
+ *
+ * AL ACTUALIZAR, LA LISTA REEMPLAZA: lo que no venga en ella se retira. Omitirla deja
+ * la delimitación como está, que es lo que hacen las pantallas que solo corrigen el
+ * nombre. Por eso sigue siendo opcional y por eso, si viene, no puede ir vacía:
+ * un valor sin ningún formulario no aparece en ninguna cascada y se vuelve inalcanzable.
+ */
 class ConDelimitacion {
   @IsOptional()
   @IsInt({
@@ -58,7 +73,7 @@ export class CrearPuntoDto extends ConDelimitacion {
   zonalId: number;
 }
 
-export class ActualizarPuntoDto {
+export class ActualizarPuntoDto extends ConDelimitacion {
   @MaxLength(200, {
     message: 'El nombre del punto no puede superar los 200 caracteres.',
   })
@@ -77,7 +92,42 @@ export class ActualizarPuntoDto {
   activo?: boolean;
 }
 
-export class CrearTipoControlDto extends ConDelimitacion {
+/**
+ * La zonal es un CATÁLOGO CERRADO hasta el 2026-09-04. Desde esa fecha el administrador
+ * puede sumar zonales, y por eso existen estos contratos. Ver `zonales.controller.ts`.
+ *
+ * NO LLEVA CÓDIGO: se autogenera del nombre en el servidor y se comprueba único. Pedirlo
+ * al administrador invitaba a duplicados y a códigos inconsistentes. Y al ACTUALIZAR solo
+ * se admite el nombre —el código queda fijo tras crearse, porque lo referencian los
+ * operativos— más `activo`, que es el camino de reactivación (mismo patrón que los puntos).
+ */
+export class CrearZonalDto {
+  @MaxLength(90, {
+    message: 'El nombre de la zonal no puede superar los 90 caracteres.',
+  })
+  @MinLength(3, { message: 'El nombre de la zonal es demasiado corto.' })
+  @IsString({ message: 'El nombre de la zonal debe ser texto.' })
+  @IsNotEmpty({ message: 'Indique el nombre de la zonal.' })
+  nombre: string;
+}
+
+export class ActualizarZonalDto {
+  @MaxLength(90, {
+    message: 'El nombre de la zonal no puede superar los 90 caracteres.',
+  })
+  @MinLength(3, { message: 'El nombre de la zonal es demasiado corto.' })
+  @IsString({ message: 'El nombre de la zonal debe ser texto.' })
+  @IsOptional()
+  nombre?: string;
+
+  @IsBoolean({ message: 'El estado de la zonal es verdadero o falso.' })
+  @IsOptional()
+  activo?: boolean;
+}
+
+// Un tipo de control pertenece a UN formulario (2026-09-07): lleva su `formularioId`, no
+// una delimitación de varios como el punto y la institución.
+export class CrearTipoControlDto {
   @MaxLength(200, {
     message:
       'El nombre del tipo de control no puede superar los 200 caracteres.',
@@ -88,6 +138,10 @@ export class CrearTipoControlDto extends ConDelimitacion {
   @IsString({ message: 'El nombre del tipo de control debe ser texto.' })
   @IsNotEmpty({ message: 'Indique el nombre del tipo de control.' })
   nombre: string;
+
+  @IsPositive({ message: 'El formulario se indica por su identificador.' })
+  @IsInt({ message: 'El formulario se indica por su identificador.' })
+  formularioId: number;
 }
 
 export class ActualizarTipoControlDto {
@@ -125,7 +179,7 @@ export class CrearInstitucionDto extends ConDelimitacion {
   nombre: string;
 }
 
-export class ActualizarInstitucionDto {
+export class ActualizarInstitucionDto extends ConDelimitacion {
   @MaxLength(40, { message: 'La sigla no puede superar los 40 caracteres.' })
   @MinLength(2, { message: 'La sigla es demasiado corta.' })
   @IsString({ message: 'La sigla debe ser texto.' })

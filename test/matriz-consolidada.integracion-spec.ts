@@ -29,6 +29,7 @@ import { Test } from '@nestjs/testing';
 import {
   AreaPersonal,
   PoliticaVehiculo,
+  AccesoFormulario,
   RolDepartamental,
   TipoVentana,
   type VentanaCarga,
@@ -163,7 +164,7 @@ describe('Matriz consolidada · integración', () => {
     const tipo = await prisma.tipoControl.create({
       data: {
         nombre: `${PREFIJO} ESPACIO PUBLICO`,
-        formularios: { create: [{ formularioId: formularioConCarga }] },
+        formularioId: formularioConCarga,
       },
     });
     const entidad = await prisma.institucion.create({
@@ -212,7 +213,7 @@ describe('Matriz consolidada · integración', () => {
           puntoEncuentroId: punto.id,
           tipoControlId: tipo.id,
           institucionesIds: [entidad.id],
-          observaciones: 'Coordinado con la AMT.',
+          observaciones: ['Coordinado con la AMT.'],
         })
         .expect(201);
 
@@ -278,6 +279,10 @@ describe('Matriz consolidada · integración', () => {
         rolDueno,
         politicaVehiculo: PoliticaVehiculo.REQUERIDO,
         orden: numero,
+        // Autorización en t_formulario_rol (2026-08-25): el dueño registra (ESCRITURA).
+        roles: {
+          create: [{ rol: rolDueno, acceso: AccesoFormulario.ESCRITURA }],
+        },
         // Solo letras: `IdentificadorOperativo` exige que el prefijo sea una sigla
         // institucional, y un dígito lo rechaza (M-09).
         prefijos: {

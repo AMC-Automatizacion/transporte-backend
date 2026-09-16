@@ -133,13 +133,24 @@ export class ElegibilidadService {
 
     const rango = RangoHorario.de(contexto.horaInicio, contexto.horaFin);
 
-    const [ausencia, ultimaPatrulla, conducciones, umbrales] =
+    // RN-26 y RN-33: solo hace falta saber si el operativo es pesado, y la noche la
+    // decide la franja configurada, nunca el llamador. Mismo criterio que el personal.
+    const contextoPesado = await this.componerContexto(contexto, rango);
+    const periodo = await this.periodoDeComputo(contexto.fecha);
+
+    const [ausencia, ultimaPatrulla, conducciones, salidas, umbrales] =
       await Promise.all([
         this.repositorio.ausenciaDeConductor(conductorId, contexto.fecha),
         this.repositorio.ultimaPatrullaDeConductor(conductorId, contexto.fecha),
         this.repositorio.conduccionesDelDia(
           conductorId,
           contexto.fecha,
+          contexto.operativoId,
+        ),
+        this.repositorio.salidasPesadasDeConductor(
+          conductorId,
+          periodo.desde,
+          periodo.hasta,
           contexto.operativoId,
         ),
         this.umbrales(),
@@ -155,6 +166,12 @@ export class ElegibilidadService {
         rango: RangoHorario.de(conduccion.horaInicio, conduccion.horaFin),
         horas: conduccion.horas,
       })),
+      // Las dos del 2026-08-31. `tipoContrato` viaja tal cual: si es nulo, la regla del
+      // contrato no se aplica, y eso es parte de la regla.
+      tipoContrato: conductor.tipoContrato,
+      salidasPesadas: salidas.filter(
+        (salida) => salida.esNocturno || esFinDeSemana(salida.fecha),
+      ).length,
     };
 
     return verificarDescansoConductor(antecedentes, {
@@ -163,6 +180,9 @@ export class ElegibilidadService {
       diasDescansoPatrulla: umbrales.diasDescansoPatrulla,
       rango,
       jornadaMaximaHoras: umbrales.jornadaMaximaHoras,
+      esNocturno: contextoPesado.esNocturno,
+      esFinDeSemana: contextoPesado.esFinDeSemana,
+      topeSalidasPesadas: umbrales.topeSalidasPesadas,
     });
   }
 

@@ -304,7 +304,9 @@ describe('FormulariosService', () => {
 
     it('el Director y el Administrador también ven los nueve', async () => {
       expect(await codigosPara(RolDepartamental.DIRECTOR)).toHaveLength(9);
-      expect(await codigosPara(RolDepartamental.ADMINISTRADOR)).toHaveLength(9);
+      expect(
+        await codigosPara(RolDepartamental.ADMINISTRADOR_DMIP),
+      ).toHaveLength(9);
     });
 
     it('respeta el orden de presentación del cuadro', async () => {
@@ -427,7 +429,7 @@ describe('FormulariosService', () => {
       for (const rol of [
         RolDepartamental.DAF,
         RolDepartamental.DIRECTOR,
-        RolDepartamental.ADMINISTRADOR,
+        RolDepartamental.ADMINISTRADOR_DMIP,
       ]) {
         expect(await guardaPermite('FIJOS', rol)).toBe(false);
       }

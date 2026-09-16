@@ -22,7 +22,12 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { AccionAuditoria, type Conductor, type Vehiculo } from '@prisma/client';
+import {
+  AccionAuditoria,
+  type Conductor,
+  type UbicacionFlota,
+  type Vehiculo,
+} from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
@@ -323,6 +328,106 @@ export class FlotaService {
     if (id === undefined || id === null) return;
     await this.exigirVehiculo(id);
   }
+
+  // ─────────── Ubicaciones de reposo de la flota · RN-DAF-03 ───────────
+
+  /**
+   * El catálogo de zonales donde puede quedar un vehículo.
+   *
+   * NACE VACÍO Y SE CARGA A MANO. La evidencia se contradice —cinco zonales en la hoja de
+   * agosto, cuatro en la reunión— y es la pregunta Q-01, sin responder. Sembrar cinco
+   * filas «porque están en el Excel» convertiría una suposición en un dato maestro y nadie
+   * volvería a preguntarse de dónde salió.
+   */
+  async listarUbicaciones(incluirInactivas = false): Promise<UbicacionFlota[]> {
+    return this.repositorio.listarUbicaciones(!incluirInactivas);
+  }
+
+  async crearUbicacion(
+    nombre: string,
+    usuarioId: number,
+  ): Promise<UbicacionFlota> {
+    const limpio = nombre.trim().toUpperCase();
+
+    // Mayúsculas y sin espacios sobrantes, igual que la placa. El Excel escribe la misma
+    // zonal como CALDERON, «LA CALDERON» y con tilde; el catálogo existe para acabar con
+    // eso, y admitir dos grafías del mismo sitio lo reintroduciría por la puerta de atrás.
+    const repetida = await this.repositorio.buscarUbicacionPorNombre(limpio);
+
+    if (repetida) {
+      throw new ValidacionError(
+        `Ya existe una zonal registrada con el nombre ${limpio}.`,
+        { nombre: limpio },
+      );
+    }
+
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const creada = await this.repositorio.crearUbicacion(limpio, cliente);
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_ubicacion_flota',
+          entidadId: creada.id,
+          accion: AccionAuditoria.CREAR,
+          usuario: usuarioId,
+        },
+        cliente,
+      );
+
+      return creada;
+    });
+  }
+
+  async actualizarUbicacion(
+    id: number,
+    cambios: { nombre?: string; activo?: boolean },
+    usuarioId: number,
+  ): Promise<UbicacionFlota> {
+    const actual = await this.repositorio.buscarUbicacion(id);
+
+    if (!actual) {
+      throw new RecursoNoEncontradoError(
+        `No existe una zonal con identificador ${id}.`,
+        { id },
+      );
+    }
+
+    const nombre =
+      cambios.nombre === undefined
+        ? undefined
+        : cambios.nombre.trim().toUpperCase();
+
+    const traza = this.auditoria.compararCambios(
+      { ubic_nombre: actual.nombre, ubic_activo: actual.activo },
+      {
+        ubic_nombre: nombre ?? actual.nombre,
+        ubic_activo: cambios.activo ?? actual.activo,
+      },
+    );
+
+    if (traza.length === 0) return actual;
+
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const guardada = await this.repositorio.actualizarUbicacion(
+        id,
+        { nombre, activo: cambios.activo },
+        cliente,
+      );
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_ubicacion_flota',
+          entidadId: id,
+          accion: AccionAuditoria.ACTUALIZAR,
+          cambios: traza,
+          usuario: usuarioId,
+        },
+        cliente,
+      );
+
+      return guardada;
+    });
+  }
 }
 
 /**
@@ -354,6 +459,9 @@ function columnasDeConductor(conductor: {
   nombreCompleto: string;
   telefono: string | null;
   licenciaTipo: string | null;
+  sector?: string | null;
+  parqueaderoAutorizado?: boolean;
+  tipoContrato?: string | null;
   vehiculoHabitualId: number | null;
   activo: boolean;
 }): Record<string, unknown> {
@@ -365,6 +473,13 @@ function columnasDeConductor(conductor: {
     cond_licencia_tipo: conductor.licenciaTipo,
     vehi_id: conductor.vehiculoHabitualId,
     cond_activo: conductor.activo,
+    // Los tres del 2026-08-31. NO son datos personales en el sentido de la cédula o el
+    // teléfono: describen la relación laboral y la logística, no a la persona fuera del
+    // trabajo, y sin su valor en la traza no se podría auditar quién habilitó a quién a
+    // llevarse un vehículo a casa —que es justamente lo que hay que poder auditar—.
+    cond_sector: conductor.sector ?? null,
+    cond_parqueadero_autorizado: conductor.parqueaderoAutorizado ?? false,
+    cond_tipo_contrato: conductor.tipoContrato ?? null,
   };
 }
 

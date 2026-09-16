@@ -49,6 +49,12 @@ datasource db {
 /// porque ahi el filtro no es el rol sino la identidad. Sin este valor, P-06 «Mis ordenes»
 /// no se puede usar, porque el frontend ofrece el perfil desde M-21 y el servidor lo
 /// rechazaba con 401.
+/// Los roles del modulo. NUEVE desde el 2026-09-01: la administracion se reparte.
+///
+/// `ADMINISTRADOR` SE CONSERVA Y YA NO SE USA. PostgreSQL no admite retirar un valor de
+/// un enumerado sin recrear el tipo entero -y con el, las columnas que lo usan-, asi que
+/// se deja vacio en lugar de arriesgar una migracion destructiva. Las cuentas que lo
+/// tenian pasaron a ADMINISTRADOR_DMIP.
 enum RolDepartamental {
   DMIP_OPERATIVOS
   DMIP_INSPECCIONES
@@ -57,6 +63,12 @@ enum RolDepartamental {
   DIRECTOR
   ADMINISTRADOR
   FUNCIONARIO
+  /// Hereda TODO lo que tenia ADMINISTRADOR. Es el unico de los tres que administra hoy.
+  ADMINISTRADOR_DMIP
+  /// Sin accesos todavia, por decision del negocio. Ver la prueba que lo fija.
+  ADMINISTRADOR_DMIT
+  /// Sin accesos todavia, por decision del negocio.
+  ADMINISTRADOR_DAF
 
   @@map("e_rol_departamental")
 }
@@ -121,6 +133,17 @@ enum TipoContrato {
   OCASIONAL
 
   @@map("e_tipo_contrato")
+}
+
+/// Zona de Quito donde vive el conductor. Los cuatro valores de la columna DOMICILIO de
+/// la hoja maestra de la DAF, contados sobre sus 34 conductores. No hay un quinto.
+enum SectorCiudad {
+  NORTE
+  SUR
+  CENTRO
+  VALLE
+
+  @@map("e_sector_ciudad")
 }
 
 enum EstadoDisponibilidad {
@@ -211,6 +234,12 @@ model Formulario {
   /// no un `if` con un codigo dentro, por lo mismo que `admiteAdicionales`: cambiarlo en
   /// otro formulario es un UPDATE, no un despliegue.
   filtraPersonalPorRol Boolean        @default(true) @map("form_filtra_personal_por_rol")
+
+  /// Si el operativo admite VARIOS tipos de control a la vez (2026-09-07). Verdadero solo
+  /// en el 8 · INSPECCIONES: una inspeccion puede responder a varias razones. En los demas
+  /// es uno solo. Como `admiteAdicionales` o `capturaLibreTipo`: es un dato, no un `if` con
+  /// un codigo dentro; habilitarlo en otro formulario es un UPDATE, no un despliegue.
+  tipoControlMultiple Boolean         @default(false) @map("form_tipo_control_multiple")
   orden             Int               @map("form_orden")
   vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
   vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date
@@ -221,7 +250,7 @@ model Formulario {
   areas         FormularioArea[]
   roles         FormularioRol[]
   puntos        FormularioPunto[]
-  tiposControl  FormularioTipoControl[]
+  tiposControl  TipoControl[]
   instituciones FormularioInstitucion[]
   operativos    Operativo[]
 
@@ -231,7 +260,8 @@ model Formulario {
 }
 
 /// Normaliza el arreglo de prefijos del diseno preliminar: el prefijo del identificador
-/// depende del area del personal asignado. El formulario 8 usa IG o IT.
+/// depende del area del personal asignado. El formulario 8 (2026-09-08) elige por area:
+/// GENERAL -> IG (adicional IGA); TECNICO -> IT (adicional ITA). El PMO usa OCPMO/OCAPMO.
 model FormularioPrefijo {
   id               Int           @id @default(autoincrement()) @map("fpre_id")
   formularioId     Int           @map("form_id")
@@ -244,7 +274,10 @@ model FormularioPrefijo {
 
   formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_prefijo_formulario")
 
-  @@unique([formularioId, areaAplica], map: "uq_formulario_prefijo_area")
+  /// Único por (formulario, área, ordinario/adicional). Incluye `esAdicional` desde el
+  /// 2026-09-08: el formulario 8 tiene DOS prefijos por área —el ordinario (IG/IT) y el
+  /// adicional (IGA/ITA)—, y con solo (formulario, área) no podían coexistir.
+  @@unique([formularioId, areaAplica, esAdicional], map: "uq_formulario_prefijo_area")
   @@index([formularioId], map: "idx_formulario_prefijo_form")
   @@map("t_formulario_prefijo")
 }
@@ -275,6 +308,14 @@ model FormularioRol {
   /// Maximo de personas que puede asignar. Solo en `APORTA`; nulo en `ESCRITURA`, donde
   /// no hay tope. Lo respalda `ck_formulario_rol_cupo`.
   cupo         Int?              @map("frol_cupo") @db.SmallInt
+  /// Si este rol asigna personal a este formulario **desde la Jornada del Dia** (P-13).
+  ///
+  /// NO ES UN PERMISO, ES UN CAMINO. Quien lo tiene en `false` sigue asignando por P-01 y
+  /// P-02 si su `acceso` se lo permite; lo que no hace es actuar desde la rejilla del dia,
+  /// que para el es una consulta. Desde el 2026-09-01: P-13 se abrio a los tres
+  /// departamentos «solo en lectura», y sin esta columna la unica forma de cumplirlo era
+  /// escribir el nombre de un rol en el codigo.
+  editaDesdeJornada Boolean       @default(false) @map("frol_edita_desde_jornada")
 
   formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_rol_formulario")
 
@@ -313,14 +354,24 @@ model PuntoEncuentro {
   @@map("t_punto_encuentro")
 }
 
+/// Cada tipo de control PERTENECE A UN FORMULARIO (2026-09-07). Antes era un catalogo
+/// global con vinculos por formulario (`t_formulario_tipo_control`): un nombre era una sola
+/// fila compartida, y renombrarlo o darlo de baja alcanzaba a todos. El negocio pidio que
+/// cada formulario tenga su PROPIA copia —renombrar en el 1 no toca al 7—, asi que el nombre
+/// deja de ser unico global y pasa a serlo por (formulario, nombre).
 model TipoControl {
-  id     Int     @id @default(autoincrement()) @map("tico_id")
-  nombre String  @unique(map: "uq_tipo_control_nombre") @map("tico_nombre") @db.VarChar(200)
-  activo Boolean @default(true) @map("tico_activo")
+  id           Int     @id @default(autoincrement()) @map("tico_id")
+  formularioId Int     @map("form_id")
+  nombre       String  @map("tico_nombre") @db.VarChar(200)
+  activo       Boolean @default(true) @map("tico_activo")
 
-  formularios FormularioTipoControl[]
-  operativos  Operativo[]
+  formulario Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_tipo_control_formulario")
+  operativos Operativo[]
+  /// Los operativos que lo llevan cuando el formulario admite varios tipos (form 8).
+  operativosMultiples OperativoTipoControl[]
 
+  @@unique([formularioId, nombre], map: "uq_tipo_control_form_nombre")
+  @@index([formularioId], map: "idx_tipo_control_formulario")
   @@map("t_tipo_control")
 }
 
@@ -349,17 +400,6 @@ model FormularioPunto {
   @@id([formularioId, puntoId])
   @@index([formularioId], map: "idx_formulario_punto_form")
   @@map("t_formulario_punto")
-}
-
-model FormularioTipoControl {
-  formularioId Int @map("form_id")
-  tipoId       Int @map("tico_id")
-
-  formulario Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_form_tico_form")
-  tipo       TipoControl @relation(fields: [tipoId], references: [id], onDelete: Cascade, map: "fk_form_tico_tico")
-
-  @@id([formularioId, tipoId])
-  @@map("t_formulario_tipo_control")
 }
 
 model FormularioInstitucion {
@@ -415,6 +455,12 @@ model Funcionario {
   nombres       String           @map("func_nombres") @db.VarChar(90)
   /// RN-34: unico origen del telefono. No se digita en el formulario de operativo.
   telefono      String?          @map("func_telefono") @db.VarChar(20)
+  /// Correo institucional. Opcional, igual que el telefono: el maestro se administra el
+  /// dia que la persona entra, no el dia que Sistemas le crea la cuenta.
+  ///
+  /// SIN INDICE UNICO A PROPOSITO. La identidad de la ficha es la cedula; un unico aqui
+  /// anadiria un modo de fallo -un buzon compartido por una unidad- sin anadir garantia.
+  correo        String?          @map("func_correo") @db.VarChar(160)
   cargo         String?          @map("func_cargo") @db.VarChar(90)
   /// Determina en que formularios puede participar.
   area          AreaPersonal     @map("func_area")
@@ -446,6 +492,14 @@ model Conductor {
   vehiculoHabitualId Int?    @map("vehi_id")
   activo             Boolean @default(true) @map("cond_activo")
 
+  /// Sector donde vive. Columna DOMICILIO de la hoja de la DAF.
+  sector SectorCiudad? @map("cond_sector")
+  /// RN-DAF-04. Si puede llevarse el vehiculo a casa.
+  /// NOT NULL con defecto falso: no saberlo y no tenerlo llevan a la MISMA decision.
+  parqueaderoAutorizado Boolean @default(false) @map("cond_parqueadero_autorizado")
+  /// RN-DAF-06. Nulable a proposito: sin contrato consta, la regla NO se aplica.
+  tipoContrato TipoContrato? @map("cond_tipo_contrato")
+
   vehiculoHabitual Vehiculo?        @relation(fields: [vehiculoHabitualId], references: [id], onDelete: SetNull, map: "fk_conductor_vehiculo")
   operativos       Operativo[]
   disponibilidades Disponibilidad[]
@@ -463,6 +517,7 @@ model Vehiculo {
   conductores      Conductor[]
   operativos       Operativo[]
   disponibilidades Disponibilidad[]
+  destinos         DestinoVehiculo[]
 
   @@map("t_vehiculo")
 }
@@ -470,6 +525,44 @@ model Vehiculo {
 /// RN-30 y RN-45: las ausencias excluyen a la persona, al conductor o al vehiculo.
 /// Las tres referencias son mutuamente excluyentes: exactamente una debe estar
 /// informada. Se protege con ck_disponibilidad_sujeto en la migracion 0002.
+/// RN-DAF-03. Zonales donde puede quedar un vehiculo al terminar la jornada.
+/// Nace VACIA: la evidencia se contradice -cinco en el Excel, cuatro en la reunion- y es
+/// la pregunta Q-01. La carga el ADMINISTRADOR, no una semilla.
+model UbicacionFlota {
+  id     Int     @id @default(autoincrement()) @map("ubic_id")
+  nombre String  @unique(map: "uq_ubicacion_nombre") @map("ubic_nombre") @db.VarChar(120)
+  activo Boolean @default(true) @map("ubic_activo")
+
+  destinos DestinoVehiculo[]
+
+  @@map("t_ubicacion_flota")
+}
+
+/// RN-DAF-03. Donde debe quedar el vehiculo al terminar el dia.
+///
+/// ES DEL VEHICULO Y DEL DIA, NO DEL OPERATIVO: en la hoja de la DAF la coordinacion se
+/// escribe una vez por turno, y un conductor encadena varios operativos dentro de el.
+/// `uq_destino_vehi_fecha` es lo que hace que la pregunta tenga UNA respuesta.
+model DestinoVehiculo {
+  id            Int      @id @default(autoincrement()) @map("dest_id")
+  vehiculoId    Int      @map("vehi_id")
+  fecha         DateTime @map("dest_fecha") @db.Date
+  ubicacionId   Int?     @map("ubic_id")
+  /// Se lo lleva el conductor a casa. Excluyente con `ubicacionId`, lo protege
+  /// ck_destino_sujeto, que Prisma no puede expresar.
+  domicilio     Boolean  @default(false) @map("dest_domicilio")
+  observacion   String?  @map("dest_observacion") @db.VarChar(220)
+  registradoPor Int      @map("dest_registrado_por")
+  creadoEn      DateTime @default(now()) @map("dest_creado_en") @db.Timestamptz(3)
+
+  vehiculo  Vehiculo        @relation(fields: [vehiculoId], references: [id], onDelete: Cascade, map: "fk_destino_vehiculo")
+  ubicacion UbicacionFlota? @relation(fields: [ubicacionId], references: [id], onDelete: Restrict, map: "fk_destino_ubicacion")
+
+  @@unique([vehiculoId, fecha], map: "uq_destino_vehi_fecha")
+  @@index([fecha], map: "idx_destino_fecha")
+  @@map("t_destino_vehiculo")
+}
+
 model Disponibilidad {
   id            Int                  @id @default(autoincrement()) @map("disp_id")
   funcionarioId Int?                 @map("func_id")
@@ -479,6 +572,12 @@ model Disponibilidad {
   desde         DateTime             @map("disp_desde") @db.Date
   hasta         DateTime             @map("disp_hasta") @db.Date
   motivo        String?              @map("disp_motivo") @db.VarChar(220)
+  /// RN-DAF-05. Solo en filas de MANTENIMIENTO de un vehiculo: lo ata
+  /// ck_disponibilidad_taller, que Prisma no puede expresar.
+  taller        String?              @map("disp_taller") @db.VarChar(120)
+  /// Hora de la cita, HH:MM. Texto por lo mismo que oper_hora_inicio: es una hora de
+  /// reloj, y convertirla a timestamp la desplazaria cinco horas en Quito.
+  hora          String?              @map("disp_hora") @db.VarChar(5)
   registradoPor Int                  @map("disp_registrado_por")
   creadoEn      DateTime             @default(now()) @map("disp_creado_en") @db.Timestamptz(3)
 
@@ -576,7 +675,6 @@ model Operativo {
   vehiculoId       Int?             @map("vehi_id")
   asignadoEn       DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
 
-  observaciones String? @map("oper_observaciones") @db.Text
   /// Derivado: permite filtrar sin abrir el documento JSON.
   alertaActiva  Boolean @default(true) @map("oper_alerta_activa")
   alertas       Json?   @map("oper_alertas") @db.JsonB
@@ -610,9 +708,15 @@ model Operativo {
   zonales       OperativoZonal[]
   personal      AsignacionPersonal[]
   instituciones OperativoInstitucion[]
+  /// Tipos de control cuando el formulario admite varios (form 8). En los demas el tipo va
+  /// en `tipoControlId` (uno solo) o en `tipoLibre`.
+  tiposControl  OperativoTipoControl[]
   ordenes       OrdenServicio[]
   solicitudes   SolicitudApoyo[]
   auditoria     Auditoria[]
+  /// Notas del operativo (bitacora append-only, 2026-09-09). Sustituyen al antiguo campo
+  /// unico `oper_observaciones`.
+  observaciones OperativoObservacion[]
 
   @@unique([cuadroId, identificador], map: "uq_operativo_cuad_ident")
   // Tenia al lado un @@index sobre estas MISMAS tres columnas en el mismo orden. La
@@ -646,6 +750,13 @@ model AsignacionPersonal {
   /// PER-06: distingue al rol dueno del rol compartido en el formulario 6.
   asignadoPorRol RolDepartamental @map("aper_asignado_por_rol")
   esResponsable  Boolean          @default(false) @map("aper_es_responsable")
+  /// Ventana horaria PROPIA de la persona dentro del operativo (2026-09-08). OPCIONAL: si
+  /// es NULL, la persona cumple el horario del operativo (`oper_hora_inicio/fin`), que es el
+  /// caso de siempre. Se pobla cuando un operativo reune varios turnos —p. ej. una persona
+  /// de 07H00 a 16H00 y otra de 09H00 a 18H00 en el mismo operativo—. Los derivados
+  /// (nocturno, duracion) se calculan de esta ventana efectiva, no se guardan.
+  horaInicio     String?          @map("aper_hora_inicio") @db.VarChar(5)
+  horaFin        String?          @map("aper_hora_fin") @db.VarChar(5)
   creadoEn       DateTime         @default(now()) @map("aper_creado_en") @db.Timestamptz(3)
 
   operativo   Operativo   @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_asignacion_operativo")
@@ -685,6 +796,41 @@ model OperativoInstitucion {
   // desactivar una institucion recorre la tabla entera.
   @@index([institucionId], map: "idx_oper_inst_institucion")
   @@map("t_operativo_institucion")
+}
+
+/// Varios tipos de control por operativo, SOLO donde el formulario lo admite (form 8, flag
+/// `tipoControlMultiple`). Molde de `OperativoInstitucion`. En los demas formularios el tipo
+/// sigue viajando en `t_operativo.tico_id` (uno solo) y esta tabla queda vacia para ellos.
+model OperativoTipoControl {
+  operativoId Int @map("oper_id")
+  tipoId      Int @map("tico_id")
+
+  operativo Operativo   @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_oper_tico_operativo")
+  tipo      TipoControl @relation(fields: [tipoId], references: [id], onDelete: Restrict, map: "fk_oper_tico_tipo")
+
+  @@id([operativoId, tipoId])
+  @@index([tipoId], map: "idx_oper_tico_tipo")
+  @@map("t_operativo_tipo_control")
+}
+
+/// Nota (observacion) de un operativo. BITACORA APPEND-ONLY (2026-09-09): cada nota es una fila
+/// independiente, con quien la escribio y cuando. Sustituye al antiguo campo unico
+/// `oper_observaciones`. No se editan ni se borran una a una —quedan como constancia—; al
+/// registrar entran las capturadas y al editar se AGREGAN nuevas. RN-19 del cuadro: la matriz
+/// las pinta como notas separadas.
+model OperativoObservacion {
+  id           Int              @id @default(autoincrement()) @map("oobs_id")
+  operativoId  Int              @map("oper_id")
+  texto        String           @map("oobs_texto") @db.Text
+  /// Quien la escribio, para la bitacora. Mismo patron que `oper_creado_por(_rol)`.
+  creadoPorRol RolDepartamental @map("oobs_creado_por_rol")
+  creadoPor    Int              @map("oobs_creado_por")
+  creadoEn     DateTime         @default(now()) @map("oobs_creado_en") @db.Timestamptz(3)
+
+  operativo Operativo @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_observacion_operativo")
+
+  @@index([operativoId], map: "idx_observacion_operativo")
+  @@map("t_operativo_observacion")
 }
 
 /// PENDIENTE PV-12: se registra y se notifica; el flujo de aceptacion o rechazo
@@ -828,6 +974,29 @@ model RolAuth {
 
   @@index([rol], map: "idx_rol_auth_rol")
   @@map("t_rol_auth")
+}
+
+/// Que direcciones administra cada rol. 2026-09-01.
+///
+/// NO ES LO MISMO QUE `t_usuario_rol` NI QUE `t_rol_auth`. Aquella dice quien tiene que
+/// rol; esta, sobre que gente actua ese rol. Un `DMIP_INSPECCIONES` ve lo suyo porque **es**
+/// esa direccion; un `ADMINISTRADOR_DMIT` no es ninguna, **administra** una.
+///
+/// Es dato y no un mapa en el codigo porque cambia sin que cambie el sistema: una
+/// reorganizacion de la DMIP, o un administrador que cubre a otro mientras esta de
+/// vacaciones, son filas.
+model RolDireccion {
+  id        Int              @id @default(autoincrement()) @map("rodi_id")
+  /// El rol que administra.
+  rol       RolDepartamental @map("rodi_rol")
+  /// La direccion administrada, tal como aparece en `func_direccion`.
+  direccion RolDepartamental @map("rodi_direccion")
+  activo    Boolean          @default(true) @map("rodi_activo")
+  creadoEn  DateTime         @default(now()) @map("rodi_creado_en") @db.Timestamptz(3)
+
+  @@unique([rol, direccion], map: "uq_rol_direccion")
+  @@index([rol], map: "idx_rol_direccion_rol")
+  @@map("t_rol_direccion")
 }
 
 model Usuario {

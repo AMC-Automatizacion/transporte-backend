@@ -35,7 +35,10 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_formulario_color_fondo',
   'ck_formulario_color_acento',
   'ck_formulario_vigencia',
-  'ck_formulario_compartido',
+  // `ck_formulario_compartido` estuvo aquí hasta hoy y la base ya no lo tiene: la
+  // migración `20260825160000_un_formulario_admite_varios_roles` lo eliminó junto con las
+  // columnas `form_rol_compartido` y `form_cupo_compartido` que verificaba. Este guion no
+  // se actualizó entonces, así que llevaba fallando desde el 25-AGO.
   'ck_cuadro_semana',
   'ck_cuadro_cierre',
   'ck_ventana_horas',
@@ -47,6 +50,25 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_parametro_rango',
   // 2026-08-20: un operativo no puede ser adicional de sí mismo.
   'ck_operativo_origen',
+  // 2026-08-31, del levantamiento con la DAF. Las tres protegen invariantes que Prisma no
+  // puede expresar, y las tres son de las que fallan en silencio si una migración futura
+  // regenerara la tabla: la base admitiría un taller en la vacación de un funcionario, o
+  // un destino que no dice a dónde va el vehículo.
+  'ck_disponibilidad_taller',
+  'ck_disponibilidad_hora',
+  'ck_destino_sujeto',
+  'ck_ubicacion_nombre',
+  // 2026-09-01. Un rol no se administra a si mismo: la fila seria redundante en el mejor
+  // caso y enganiosa en el peor, porque haria creer que es ella la que concede el acceso.
+  'ck_rol_direccion_distinta',
+  // 2026-09-08. La ventana horaria propia de una persona en un operativo (override
+  // opcional): horas en :00/:30 (RN-07), las dos juntas o ambas NULL, e inicio distinto
+  // de fin. Protegen la ventana por persona igual que ck_operativo_hora_* protege la del
+  // operativo.
+  'ck_asignacion_hora_inicio',
+  'ck_asignacion_hora_fin',
+  'ck_asignacion_hora_par',
+  'ck_asignacion_hora_distinta',
 ];
 
 /**
@@ -70,12 +92,33 @@ const INDICES_PARCIALES_ESPERADOS = [
   'uq_operativo_cuad_form_sec',
   'uq_operativo_cuad_form_sec_adic',
   'idx_operativo_origen',
+  // Solo el reparto vigente: se consulta al resolver el alcance de quien administra.
+  'idx_rol_direccion_rol',
 ];
 
-// 29 desde el 2026-08-19: se sumaron t_rol_auth -homologacion con Auth central- y
+// 33 desde el 2026-09-01, cuando entro t_rol_direccion -que direcciones administra cada
+// rol-. Antes 32, desde el 2026-08-31, y las tres de entonces no se contaron cuando toco:
+//
+//   · t_formulario_rol      (25-AGO) que puede hacer cada rol en cada formulario.
+//   · t_ubicacion_flota     (31-AGO) zonales donde puede quedar un vehiculo. RN-DAF-03.
+//   · t_destino_vehiculo    (31-AGO) donde queda cada vehiculo al terminar el dia.
+//
+// Antes fueron 29, desde el 19-AGO: t_rol_auth -homologacion con Auth central- y
 // t_usuario_rol -una persona puede tener varios roles-.
-const TABLAS_ESPERADAS = 29;
-const ENUMERADOS_ESPERADOS = 11;
+//
+// 32 desde el 2026-09-07: se retiro t_formulario_tipo_control al pasar los tipos de control
+// a pertenecer a UN formulario (el vinculo dejo de ser N:M y paso a FK directa).
+//
+// 33 el mismo dia: entro t_operativo_tipo_control -varios tipos por operativo, solo donde el
+// formulario lo admite (form 8)-.
+//
+// 34 desde el 2026-09-09: t_operativo_observacion -las observaciones pasaron de un campo unico
+// a NOTAS independientes (bitacora append-only), y el campo oper_observaciones se retiro-.
+const TABLAS_ESPERADAS = 34;
+
+// 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
+// El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.
+const ENUMERADOS_ESPERADOS = 13;
 
 async function verificar(): Promise<void> {
   const fallos: string[] = [];

@@ -237,3 +237,120 @@ describe('VAL-22 · la jornada máxima al volante', () => {
     expect(veredicto.elegible).toBe(true);
   });
 });
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LAS DOS QUE FALTABAN, incorporadas el 2026-08-31.
+ *
+ * Desde M-17 la cabecera de la política decía que el tipo de contrato y el tope de
+ * salidas pesadas «siguen sin poder aplicarse». Ya se pueden: el contrato es una columna
+ * del conductor y el tope se cuenta desde los operativos que condujo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('RN-26 y RN-33 · el conductor de nombramiento', () => {
+  const nocturno = { ...contexto(false), esNocturno: true };
+
+  it('no puede conducir de noche', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'MERA CARLOS', tipoContrato: 'NOMBRAMIENTO' },
+      nocturno,
+    );
+
+    expect(veredicto.elegible).toBe(false);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.motivo).toContain('MERA CARLOS');
+  });
+
+  it('tampoco en fin de semana', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'MERA CARLOS', tipoContrato: 'NOMBRAMIENTO' },
+      { ...contexto(false), esFinDeSemana: true },
+    );
+
+    expect(veredicto.elegible).toBe(false);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+  });
+
+  /**
+   * VAL-13 declara turno nocturno o fin de semana, no el horario completo de RN-26. Las
+   * horas extra ordinarias en día laborable son parte del trabajo.
+   */
+  it('sí puede conducir un diurno de día laborable', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'MERA CARLOS', tipoContrato: 'NOMBRAMIENTO' },
+      contexto(false),
+    );
+
+    expect(veredicto.elegible).toBe(true);
+  });
+
+  it('el de contrato ocasional sí conduce de noche', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'VIVANCO JORGE', tipoContrato: 'CONTRATO' },
+      nocturno,
+    );
+
+    expect(veredicto.elegible).toBe(true);
+  });
+
+  /**
+   * LA QUE DE VERDAD DISCRIMINA. Sin contrato registrado la regla NO se aplica, y eso es
+   * parte de la regla: `cond_tipo_contrato` es nulable porque la flota se carga a mano, y
+   * suponer «nombramiento» impediría asignar de noche a medio catálogo.
+   */
+  it('sin contrato registrado, la regla no se aplica', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'SIN FICHA', tipoContrato: null },
+      nocturno,
+    );
+
+    expect(veredicto.elegible).toBe(true);
+  });
+});
+
+describe('RN-25 · el tope de salidas pesadas del conductor', () => {
+  const nocturno = {
+    ...contexto(false),
+    esNocturno: true,
+    topeSalidasPesadas: 3,
+  };
+
+  it('rechaza a quien ya alcanzó el tope', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'VIVANCO JORGE', salidasPesadas: 3 },
+      nocturno,
+    );
+
+    expect(veredicto.elegible).toBe(false);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.TOPE_SALIDAS_PESADAS);
+    expect(veredicto.motivo).toContain('otro conductor');
+  });
+
+  it('admite a quien va por debajo', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'VIVANCO JORGE', salidasPesadas: 2 },
+      nocturno,
+    );
+
+    expect(veredicto.elegible).toBe(true);
+  });
+
+  /** Sumar un martes diurno al tope no tendría sentido: la regla reparte las guardias. */
+  it('un diurno de día laborable no cuenta, aunque esté en el tope', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'VIVANCO JORGE', salidasPesadas: 9 },
+      { ...contexto(false), topeSalidasPesadas: 3 },
+    );
+
+    expect(veredicto.elegible).toBe(true);
+  });
+
+  it('sin tope configurado la regla no se aplica', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'VIVANCO JORGE', salidasPesadas: 9 },
+      { ...contexto(false), esNocturno: true },
+    );
+
+    expect(veredicto.elegible).toBe(true);
+  });
+});

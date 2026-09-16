@@ -29,7 +29,11 @@
 
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { PoliticaVehiculo, RolDepartamental } from '@prisma/client';
+import {
+  AccesoFormulario,
+  PoliticaVehiculo,
+  RolDepartamental,
+} from '@prisma/client';
 import type { Server } from 'node:http';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
@@ -71,6 +75,8 @@ interface CatalogosRespuesta {
    */
   capturaLibrePunto: boolean;
   capturaLibreTipo: boolean;
+  /** Si el formulario admite varios tipos de control a la vez (form 8). */
+  tipoControlMultiple: boolean;
 }
 
 describe('Formularios y catálogos · integración', () => {
@@ -153,6 +159,8 @@ describe('Formularios y catálogos · integración', () => {
         // en `tiposControl` de los formularios 2 y 8, y en ningún `puntosEncuentro`.
         capturaLibrePunto: false,
         capturaLibreTipo: true,
+        // Varios tipos de control a la vez, como el formulario 8 real (2026-09-07).
+        tipoControlMultiple: true,
       },
       {
         numero: 9,
@@ -166,9 +174,13 @@ describe('Formularios y catálogos · integración', () => {
     ];
 
     for (const forma of definicion) {
+      // La autorización dejó de ser dos columnas del formulario y pasó a filas de
+      // t_formulario_rol (2026-08-25): el dueño registra (ESCRITURA) y el invitado aporta
+      // personal (APORTA, con cupo). Se apartan del `data` los dos campos ya retirados.
+      const { rolCompartido, cupoCompartido, ...datos } = forma;
       const creado = await prisma.formulario.create({
         data: {
-          ...forma,
+          ...datos,
           nombre: `FORMULARIO DE PRUEBA ${forma.numero}`,
           colorFondo: '#EEEEEE',
           // Relleno: PV-25 sin resolver. Ninguna aserción lo usa.
@@ -179,6 +191,20 @@ describe('Formularios y catálogos · integración', () => {
           // Relleno: PV-26 sin resolver. Ninguna aserción lo usa.
           esPatrulla: false,
           orden: forma.numero,
+          roles: {
+            create: [
+              { rol: forma.rolDueno, acceso: AccesoFormulario.ESCRITURA },
+              ...(rolCompartido
+                ? [
+                    {
+                      rol: rolCompartido,
+                      acceso: AccesoFormulario.APORTA,
+                      cupo: cupoCompartido ?? 1,
+                    },
+                  ]
+                : []),
+            ],
+          },
         },
       });
       creados.formularios.push(creado.id);
@@ -358,6 +384,25 @@ describe('Formularios y catálogos · integración', () => {
       expect(sin.capturaLibrePunto).toBe(false);
     });
 
+    /**
+     * REGRESIÓN. El servicio calculaba `tipoControlMultiple`, pero el DTO de respuesta lo
+     * OMITÍA: no llegaba al navegador y el formulario 8 se quedaba en selección única. Esta
+     * prueba mira la RESPUESTA HTTP —no el servicio—, que es donde estaba el hueco.
+     */
+    it('la respuesta expone tipoControlMultiple del formulario (form 8 lo admite)', async () => {
+      const multiple = await request(servidor())
+        .get(`${API}/formularios/${PREFIJO}INSP/catalogos`)
+        .set(como(OPERATIVOS))
+        .expect(200);
+      const unico = await request(servidor())
+        .get(`${API}/formularios/${PREFIJO}OPER/catalogos`)
+        .set(como(OPERATIVOS))
+        .expect(200);
+
+      expect((multiple.body as CatalogosRespuesta).tipoControlMultiple).toBe(true);
+      expect((unico.body as CatalogosRespuesta).tipoControlMultiple).toBe(false);
+    });
+
     it('un código inexistente responde 404', async () => {
       await request(servidor())
         .get(`${API}/formularios/NO_EXISTE/catalogos`)
@@ -424,7 +469,7 @@ describe('Formularios y catálogos · integración', () => {
         .set(como(ADMINISTRADOR))
         .send({
           nombre: `${PREFIJO}Control de prueba`,
-          formularioIds: [creados.formularios[0]],
+          formularioId: creados.formularios[0],
         })
         .expect(201);
 
@@ -445,7 +490,10 @@ describe('Formularios y catálogos · integración', () => {
       const respuesta = await request(servidor())
         .post(`${API}/administracion/catalogos/tipos-control`)
         .set(como(ADMINISTRADOR))
-        .send({ nombre: `${PREFIJO}CONTROL DE PRUEBA` })
+        .send({
+          nombre: `${PREFIJO}CONTROL DE PRUEBA`,
+          formularioId: creados.formularios[0],
+        })
         .expect(400);
 
       expect((respuesta.body as { mensaje: string }).mensaje).toContain(
@@ -457,7 +505,11 @@ describe('Formularios y catálogos · integración', () => {
       const respuesta = await request(servidor())
         .post(`${API}/administracion/catalogos/tipos-control`)
         .set(como(ADMINISTRADOR))
-        .send({ nombre: `${PREFIJO}Otro`, activo: true })
+        .send({
+          nombre: `${PREFIJO}Otro`,
+          formularioId: creados.formularios[0],
+          activo: true,
+        })
         .expect(400);
 
       const cuerpo = respuesta.body as { codigo: string; mensaje: string };
@@ -469,7 +521,7 @@ describe('Formularios y catálogos · integración', () => {
       const respuesta = await request(servidor())
         .post(`${API}/administracion/catalogos/tipos-control`)
         .set(como(ADMINISTRADOR))
-        .send({})
+        .send({ formularioId: creados.formularios[0] })
         .expect(400);
 
       expect((respuesta.body as { mensaje: string }).mensaje).toBe(
@@ -512,7 +564,7 @@ describe('Formularios y catálogos · integración', () => {
 
       expect(trazas.map((t) => t.accion)).toEqual(['CREAR', 'ELIMINAR']);
       expect(trazas[0].usuario).toBe(6);
-      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR);
+      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR_DMIP);
       expect(trazas[0].correlacion).not.toBeNull();
       // El campo de la traza es el nombre de la columna, uniforme en todo el módulo.
       expect(trazas[1].campo).toBe('tico_activo');

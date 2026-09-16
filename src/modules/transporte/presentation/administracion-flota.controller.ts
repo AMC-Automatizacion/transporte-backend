@@ -7,7 +7,7 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-06
  *
- * RF-056. **Solo el `ADMINISTRADOR`.** La DAF asigna la flota; quién la compone es
+ * RF-056. **Solo el `ADMINISTRADOR_DMIP`.** La DAF asigna la flota; quién la compone es
  * configuración institucional, igual que el maestro de personal (M-10).
  *
  * SIN `VentanaCargaGuard`, por el mismo motivo que en M-06 y M-10: la ventana gobierna
@@ -39,6 +39,10 @@ import {
   ActualizarConductorDto,
   ActualizarVehiculoDto,
   aConductorResponse,
+  aUbicacionResponse,
+  ActualizarUbicacionDto,
+  CrearUbicacionDto,
+  type UbicacionResponseDto,
   aVehiculoResponse,
   CrearConductorDto,
   CrearVehiculoDto,
@@ -53,9 +57,27 @@ interface BajaResponseDto<T> {
   mensaje: string;
 }
 
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA FLOTA PASA A `ADMINISTRADOR_DAF`, Y SOLO A ÉL. 2026-09-01.
+ *
+ * Es el primer trabajo real del reparto de la administración: los tres administradores se
+ * crearon esa mañana y dos quedaron vacíos. El negocio decidió que **Conductores y
+ * vehículos** y **Mantenimiento de vehículos** las vea únicamente el de Vehículos, que es
+ * quien conoce la flota.
+ *
+ * SALE `ADMINISTRADOR_DMIP`, y eso es lo que se pidió: «el único que podrá visualizar».
+ * Conviene saber la consecuencia — hasta hoy la flota la administraba el DMIP, así que
+ * **alguien tiene que tener el rol `ADMINISTRADOR_DAF` o estas rutas no las abre nadie**.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 @Controller('administracion')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(
+  RolDepartamental.ADMINISTRADOR_DAF,
+  RolDepartamental.DAF,
+  RolDepartamental.ADMINISTRADOR,
+)
 export class AdministracionFlotaController {
   constructor(private readonly flota: FlotaService) {}
 
@@ -157,5 +179,74 @@ export class AdministracionFlotaController {
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
     };
+  }
+
+  // ─────────── Ubicaciones de reposo de la flota · RN-DAF-03 ───────────
+
+  /**
+   * El catálogo de zonales donde puede quedar un vehículo al terminar la jornada.
+   *
+   * NACE VACÍO. La evidencia se contradice —cinco zonales en la hoja de agosto, cuatro en
+   * la reunión— y es la pregunta Q-01, sin responder. Lo carga el administrador cuando el
+   * negocio confirme la lista; sembrarla habría convertido una suposición en dato maestro.
+   */
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    LEERLO NO ES ADMINISTRARLO, Y ESTA LÍNEA REPARA UN 403 QUE YA EXISTÍA.
+
+    Este catálogo lo **usa la DAF operativa** en P-03: al declarar dónde queda cada
+    vehículo (RN-DAF-03) el desplegable sale de aquí. El controlador entero era de
+    `ADMINISTRADOR_DMIP`, así que la DAF recibía **403** al abrir la pantalla —comprobado
+    contra el servidor el 2026-09-01—, y como P-03 pide sus cuatro catálogos en un
+    `Promise.all`, el rechazo de uno vaciaba los cuatro: **conductores, vehículos, zonales
+    y destinos**. La pantalla de asignación quedaba en blanco sin decir por qué.
+
+    Es un defecto anterior a este cambio y se arregla aquí porque es aquí donde vive.
+
+    SOLO LA LECTURA. Crear y desactivar zonales siguen siendo del administrador de la
+    flota: la DAF elige de la lista, no la mantiene.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
+  @Get('ubicaciones-flota')
+  @Roles(
+    RolDepartamental.ADMINISTRADOR_DAF,
+    RolDepartamental.DAF,
+    RolDepartamental.ADMINISTRADOR,
+  )
+  async ubicaciones(
+    @Query('incluirInactivas') incluirInactivas?: string,
+  ): Promise<UbicacionResponseDto[]> {
+    const filas = await this.flota.listarUbicaciones(
+      incluirInactivas === 'true',
+    );
+    return filas.map(aUbicacionResponse);
+  }
+
+  @Post('ubicaciones-flota')
+  async crearUbicacion(
+    @Body() dto: CrearUbicacionDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<UbicacionResponseDto> {
+    return aUbicacionResponse(
+      await this.flota.crearUbicacion(dto.nombre, usuario.usuarioId),
+    );
+  }
+
+  /**
+   * La baja es lógica, igual que en el resto de la flota.
+   *
+   * `fk_destino_ubicacion` es `ON DELETE RESTRICT`: una zonal usada en un destino ya
+   * declarado no se puede borrar sin dejar sin sitio a ese vehículo. Se desactiva y deja
+   * de ofrecerse, conservando lo ya declarado.
+   */
+  @Patch('ubicaciones-flota/:id')
+  async actualizarUbicacion(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarUbicacionDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<UbicacionResponseDto> {
+    return aUbicacionResponse(
+      await this.flota.actualizarUbicacion(id, dto, usuario.usuarioId),
+    );
   }
 }

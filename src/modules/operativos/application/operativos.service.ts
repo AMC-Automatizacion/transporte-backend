@@ -36,7 +36,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
-  type AreaPersonal,
+  AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
   Prisma,
@@ -95,17 +95,33 @@ export interface Autor {
 export interface DatosRegistro {
   cuadroFecha: Date;
   formularioCodigo: string;
-  horaInicio: string;
-  horaFin: string;
+  /**
+   * Horario del operativo. **Opcional desde RN-66 (2026-09-08):** si no viaja, se TOMA de
+   * las ventanas de las personas (`RangoHorario.envolvente`). Se conserva por compatibilidad
+   * y para el modo clásico de las pruebas de integración.
+   */
+  horaInicio?: string;
+  horaFin?: string;
   zonalesIds: number[];
   puntoEncuentroId?: number;
   puntoLibre?: string;
   tipoControlId?: number;
+  /** Varios tipos, SOLO donde el formulario lo admite (form 8). */
+  tipoControlIds?: number[];
   tipoLibre?: string;
   institucionesIds: number[];
   /** Personal que se asigna con el registro. Todo o nada: ver `CrearOperativoDto`. */
   personalIds?: number[];
-  observaciones?: string;
+  /** Personal con ventana horaria propia (2026-09-08). Prioritario sobre `personalIds`. */
+  personal?: AsignacionSolicitada[];
+  /** Notas del operativo (bitácora, 2026-09-09). Cada una entra como una fila propia. */
+  observaciones?: string[];
+  /**
+   * Cuántos operativos IDÉNTICOS generar (2026-09-09). Por defecto 1. Con más, se crean N
+   * copias con identificadores consecutivos, exentas del cruce y la jornada ENTRE SÍ (son el
+   * mismo turno de una persona registrado N veces). El personal se verifica UNA vez.
+   */
+  cantidad?: number;
 }
 
 /**
@@ -129,9 +145,12 @@ export interface DatosEdicion {
   puntoEncuentroId?: number;
   puntoLibre?: string;
   tipoControlId?: number;
+  /** Varios tipos, SOLO donde el formulario lo admite (form 8). */
+  tipoControlIds?: number[];
   tipoLibre?: string;
   institucionesIds?: number[];
-  observaciones?: string;
+  /** Notas NUEVAS a agregar (bitácora append-only, 2026-09-09). Las ya escritas no cambian. */
+  observacionesNuevas?: string[];
 }
 
 export interface CriteriosConsulta {
@@ -162,6 +181,19 @@ const VEN_TODO: RolDepartamental[] = [
   RolDepartamental.DAF,
 ];
 
+/**
+ * Roles con ÁMBITO DEPARTAMENTAL propio en el listado: los que escriben o aportan en el
+ * cuadro. Son los únicos que acotan la consulta. Un rol de LECTURA TOTAL (`VEN_TODO`) que el
+ * usuario lleve ADEMÁS de uno de éstos NO amplía las pantallas departamentales (P-01/P-02):
+ * entonces actúa como su departamento y ve lo suyo. Solo la Dirección o la DAF «puras» —sin
+ * ningún rol departamental que acotar— ven todo (Camino B, 2026-09-10).
+ */
+const DEPARTAMENTALES: RolDepartamental[] = [
+  RolDepartamental.DMIP_OPERATIVOS,
+  RolDepartamental.DMIP_INSPECCIONES,
+  RolDepartamental.DMIT_INSTRUCTOR,
+];
+
 const INTENTOS_SECUENCIAL = 3;
 
 @Injectable()
@@ -190,12 +222,36 @@ export class OperativosService {
 
   async consultar(
     criterios: CriteriosConsulta,
-    autor: Autor,
+    // TODOS los roles del usuario, no uno solo. 2026-09-09.
+    //
+    // Antes se filtraba por `autor.rol` —el rol bajo el que se hace la petición, que la guarda
+    // estrecha AL PRIMERO que el endpoint admite—. Para una LECTURA eso escondía la mitad del
+    // trabajo de quien tiene varios roles: un usuario con DMIP Operativos e Inspecciones veía
+    // solo los formularios del primero (1–4) y nunca el 8. La escritura sí quiere un rol único
+    // —para la auditoría—, pero el listado debe mostrar la UNIÓN, que es lo que el diseño
+    // multi-rol promete: «ve la unión de los formularios de cada uno».
+    roles: readonly RolDepartamental[],
   ): Promise<{ datos: OperativoCompleto[]; total: number }> {
+    // Los roles con ámbito departamental propio (escriben o aportan). Si el usuario tiene
+    // ALGUNO, la consulta se ACOTA a ellos: un rol de lectura total (Dirección/DAF) que lleve
+    // encima NO amplía las pantallas departamentales (Camino B, 2026-09-10). Así, el listado
+    // sigue mostrando la UNIÓN de lo departamental —DMIP Operativos + Inspecciones ve 1–4 y
+    // el 8—, pero tener DIRECTOR entre los roles ya no revela lo de los demás departamentos.
+    const departamentales = roles.filter((rol) =>
+      DEPARTAMENTALES.includes(rol),
+    );
+
+    // Ve todo SOLO quien es de lectura total y NO tiene ningún rol departamental que acotar:
+    // la Dirección o la DAF «puras». Su visión completa vive en sus propias pantallas
+    // (matriz, órdenes, transporte); aquí, sin departamento, ven la jornada entera.
+    const veTodo =
+      departamentales.length === 0 &&
+      roles.some((rol) => VEN_TODO.includes(rol));
+
     const filtro: FiltroOperativos = {
       fecha: criterios.fecha,
       formularioCodigo: criterios.formularioCodigo,
-      visiblesPara: VEN_TODO.includes(autor.rol) ? null : autor.rol,
+      visiblesPara: veTodo ? null : departamentales,
       pagina: criterios.pagina,
       tamanio: criterios.tamanio,
     };
@@ -210,14 +266,25 @@ export class OperativosService {
    * identificador del operativo, no el código del formulario, y la guarda solo sabe leer
    * un código de la petición. Ver `exigirPropiedad`.
    */
-  async obtener(id: number, autor: Autor): Promise<OperativoCompleto> {
+  async obtener(
+    id: number,
+    autor: Autor,
+    // TODOS los roles del usuario, no uno solo (2026-09-09). Puede VER el operativo si alguno
+    // de sus roles lo ve. Por defecto, el único rol de la petición: comportamiento de siempre.
+    roles: readonly RolDepartamental[] = [autor.rol],
+  ): Promise<OperativoCompleto> {
     const operativo = await this.exigirOperativo(id);
 
-    if (!VEN_TODO.includes(autor.rol) && !leCorresponde(operativo, autor.rol)) {
+    const veTodo = roles.some((rol) => VEN_TODO.includes(rol));
+    const leCorrespondeAAlguno = roles.some((rol) =>
+      leCorresponde(operativo, rol),
+    );
+
+    if (!veTodo && !leCorrespondeAAlguno) {
       throw new AutorizacionError(
         CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
         `El operativo ${operativo.identificador} pertenece al formulario ${operativo.formulario.nombre}, que no corresponde a su departamento.`,
-        { operativoId: id, rol: autor.rol },
+        { operativoId: id, roles: [...roles] },
       );
     }
 
@@ -235,9 +302,10 @@ export class OperativosService {
   async exigirOperativoPropio(
     id: number,
     autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<OperativoCompleto> {
     const operativo = await this.exigirOperativo(id);
-    this.exigirPropiedad(operativo, autor.rol);
+    this.rolPropietarioEntre(operativo, roles);
     return operativo;
   }
 
@@ -284,7 +352,14 @@ export class OperativosService {
       );
     }
 
-    const rango = RangoHorario.de(datos.horaInicio, datos.horaFin);
+    // RN-66. El operativo TOMA su ventana de las personas si no trae horario propio; el
+    // modo clásico (horario del operativo) se conserva. `es_nocturno` es «¿alguna persona?».
+    const asignaciones = normalizarAsignaciones(datos);
+    const { rango, esNocturno } = await this.ventanaDelOperativo(
+      asignaciones,
+      datos.horaInicio,
+      datos.horaFin,
+    );
     // Los catálogos se piden ANTES de componer la ubicación: desde el 2026-08-11 el
     // punto de encuentro también consulta si su catálogo admite ADICIONALES, igual que
     // el tipo de control. RN-20 es propiedad de cada catálogo.
@@ -299,8 +374,10 @@ export class OperativosService {
 
     const clasificacion = ClasificacionControl.de({
       tipoId: datos.tipoControlId,
+      tipoIds: datos.tipoControlIds,
       tipoLibre: datos.tipoLibre,
       permiteCapturaLibre: catalogos.capturaLibreTipo,
+      permiteMultiple: catalogos.tipoControlMultiple,
     });
 
     this.exigirCatalogosDelFormulario(
@@ -311,17 +388,37 @@ export class OperativosService {
       datos.institucionesIds,
     );
 
-    const esNocturno = rango.esNocturno(await this.franjaNocturna());
     const institucionIds = [...new Set(datos.institucionesIds)];
 
     // TODO O NADA. El personal se verifica ANTES de abrir la transacción: si alguien es
     // rechazado, esto lanza y no se ha escrito una sola fila. Ver `CrearOperativoDto`.
     const personal = await this.verificarPersonalDelRegistro(
-      [...new Set(datos.personalIds ?? [])],
+      asignaciones,
       formulario,
       { fecha: cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
       autor,
     );
+
+    // Generar varios operativos solo se admite con UNA sola persona de un área que lo permita
+    // (2026-09-09): es un turno de una persona repartido en N operativos. Es la misma regla que
+    // la pantalla deshabilita; se comprueba también aquí porque el navegador no es el control.
+    const cantidad = datos.cantidad ?? 1;
+    this.exigirCantidadPorPersona(cantidad, personal);
+
+    // VARIOS OPERATIVOS = REPARTIR EL HORARIO (2026-09-09). Con cantidad > 1 la ventana de la
+    // persona se DIVIDE en `cantidad` tramos consecutivos e iguales (bloques de 30 min, sobrante
+    // al último): el operativo i toma el tramo i, y ese es también el horario de la persona en
+    // él. Antes eran N copias idénticas; ahora es el turno partido. El descanso/cruce ya se
+    // verificó UNA vez sobre la ventana completa —que cubre todos los tramos—, así que los
+    // tramos (disjuntos) no chocan entre sí. Si la ventana es demasiado corta, `dividir` rechaza.
+    const franjaNocturna = cantidad > 1 ? await this.franjaNocturna() : null;
+    const tramos =
+      cantidad > 1 && franjaNocturna
+        ? rango.dividir(cantidad).map((tramo) => ({
+            rango: tramo,
+            esNocturno: tramo.esNocturno(franjaNocturna),
+          }))
+        : undefined;
 
     const operativo = await this.registrarConSecuencial(
       {
@@ -333,10 +430,12 @@ export class OperativosService {
         ubicacion,
         clasificacion,
         institucionIds,
-        observaciones: datos.observaciones?.trim() || null,
+        observaciones: notasLimpias(datos.observaciones),
         personal,
       },
       autor,
+      cantidad,
+      tramos,
     );
 
     // Evento `OperativoRegistrado`, después de confirmar (regla 6 de CLAUDE.md). Las
@@ -399,6 +498,7 @@ export class OperativosService {
     origenId: number,
     datos: DatosAdicional,
     autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<OperativoCompleto> {
     // ═══════════════════════════════════════════════════════════════════════════
     // LA DIRECCIÓN SE MIDE CON OTRA VARA, Y ES LO QUE HACE UTILIZABLE ESTO. 2026-08-20.
@@ -412,12 +512,21 @@ export class OperativosService {
     // CERRARLO, y entonces recibir la urgencia. Exigir el cuadro abierto dejaba el
     // adicional inservible justo en el momento para el que se construyó.
     // ═══════════════════════════════════════════════════════════════════════════
-    const laDisponeLaDireccion = autor.rol === RolDepartamental.DIRECTOR;
+    // Multi-rol (2026-09-09): la dispone la Dirección si el usuario TIENE ese rol, no si es el
+    // que la guarda eligió primero. Y actúa bajo el sombrero correcto para la traza.
+    const laDisponeLaDireccion = roles.includes(RolDepartamental.DIRECTOR);
 
     // Existe, está activo y —salvo la Dirección— el formulario es del rol.
     const padre = laDisponeLaDireccion
       ? await this.exigirOperativo(origenId)
-      : await this.exigirOperativoPropio(origenId, autor);
+      : await this.exigirOperativoPropio(origenId, autor, roles);
+
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: laDisponeLaDireccion
+        ? RolDepartamental.DIRECTOR
+        : this.rolPropietarioEntre(padre, roles),
+    };
 
     // UN ADICIONAL NO PUEDE TENER ADICIONALES. Decisión del negocio del 2026-08-20.
     // Encadenarlos convertiría una excepción acotada en una cadena sin fondo, y ningún
@@ -447,7 +556,13 @@ export class OperativosService {
     // llegaría al final y los anteriores habrían sido ruido. Ver §11.1 de la guía.
     await this.generador.exigirQueAdmitaAdicionales(formulario);
 
-    const rango = RangoHorario.de(datos.horaInicio, datos.horaFin);
+    // RN-66. El adicional también toma su ventana de las personas si no trae horario propio.
+    const asignaciones = normalizarAsignaciones(datos);
+    const { rango, esNocturno } = await this.ventanaDelOperativo(
+      asignaciones,
+      datos.horaInicio,
+      datos.horaFin,
+    );
     const catalogos = await this.catalogos.obtenerCatalogos(formulario.codigo);
 
     const ubicacion = UbicacionOperativa.de({
@@ -459,8 +574,10 @@ export class OperativosService {
 
     const clasificacion = ClasificacionControl.de({
       tipoId: datos.tipoControlId,
+      tipoIds: datos.tipoControlIds,
       tipoLibre: datos.tipoLibre,
       permiteCapturaLibre: catalogos.capturaLibreTipo,
+      permiteMultiple: catalogos.tipoControlMultiple,
     });
 
     this.exigirCatalogosDelFormulario(
@@ -471,17 +588,15 @@ export class OperativosService {
       datos.institucionesIds,
     );
 
-    const esNocturno = rango.esNocturno(await this.franjaNocturna());
-
     // TODO O NADA, igual que en el registro ordinario.
     const personal = await this.verificarPersonalDelRegistro(
-      [...new Set(datos.personalIds ?? [])],
+      asignaciones,
       formulario,
       { fecha: padre.cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
-      autor,
+      autorEfectivo,
     );
 
-    const ventana = await this.estadoDeLaVentana(autor.rol);
+    const ventana = await this.estadoDeLaVentana(autorEfectivo.rol);
     const transporte = await this.heredarTransporte(padre, rango, formulario);
 
     const adicional = await this.registrarConSecuencial(
@@ -494,7 +609,7 @@ export class OperativosService {
         ubicacion,
         clasificacion,
         institucionIds: [...new Set(datos.institucionesIds)],
-        observaciones: datos.observaciones?.trim() || null,
+        observaciones: notasLimpias(datos.observaciones),
         personal,
         transporte,
         origen: {
@@ -508,7 +623,7 @@ export class OperativosService {
           laDisponeLaDireccion,
         },
       },
-      autor,
+      autorEfectivo,
     );
 
     // Se registra como AVISO y no como información: un adicional es, por definición, algo
@@ -625,9 +740,15 @@ export class OperativosService {
     id: number,
     datos: DatosEdicion,
     autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<OperativoCompleto> {
     const actual = await this.exigirOperativo(id);
-    this.exigirPropiedad(actual, autor.rol);
+    // Multi-rol (2026-09-09): edita quien lo creó (alguno de sus roles), y la traza queda a
+    // nombre de ESE rol, no del que la guarda eligió primero.
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: this.rolPropietarioEntre(actual, roles),
+    };
     await this.cuadros.exigirEscritura(actual.cuadro.fecha);
 
     const rango = RangoHorario.de(
@@ -648,10 +769,25 @@ export class OperativosService {
       capturaLibrePermitida: catalogos.capturaLibrePunto,
     });
 
-    const clasificacion = ClasificacionControl.de({
-      ...componerTipo(actual, datos),
-      permiteCapturaLibre: catalogos.capturaLibreTipo,
-    });
+    const clasificacion = ClasificacionControl.de(
+      catalogos.tipoControlMultiple
+        ? {
+            // Form 8: lo no enviado se mantiene desde el actual (ids y libre conviven).
+            tipoIds:
+              datos.tipoControlIds ??
+              actual.tiposControl.map((fila) => fila.tipo.id),
+            tipoLibre:
+              datos.tipoLibre !== undefined
+                ? datos.tipoLibre
+                : actual.tipoLibre,
+            permiteCapturaLibre: catalogos.capturaLibreTipo,
+            permiteMultiple: true,
+          }
+        : {
+            ...componerTipo(actual, datos),
+            permiteCapturaLibre: catalogos.capturaLibreTipo,
+          },
+    );
 
     const institucionIds = [
       ...new Set(
@@ -678,11 +814,11 @@ export class OperativosService {
       puntoLibre: ubicacion.puntoLibre,
       tipoControlId: clasificacion.tipoId,
       tipoLibre: clasificacion.tipoLibre,
-      observaciones:
-        datos.observaciones === undefined
-          ? actual.observaciones
-          : datos.observaciones.trim() || null,
     };
+
+    // Las notas ya escritas no cambian (bitácora append-only); en la edición solo se AGREGAN
+    // las nuevas, dentro de la transacción y tras el bloqueo optimista.
+    const observacionesNuevas = notasLimpias(datos.observacionesNuevas);
 
     const traza = this.auditoria.compararCambios(
       comoColumnas(actual),
@@ -695,8 +831,9 @@ export class OperativosService {
           id,
           datos.version,
           cambios,
-          autor,
+          autorEfectivo,
           cliente,
+          observacionesNuevas,
         );
 
         if (!guardado) {
@@ -728,6 +865,21 @@ export class OperativosService {
           );
         }
 
+        // Form 8: los tipos viven en el join. En el resto `clasificacion.tipoIds` es [] y
+        // `actual.tiposControl` también, así que esto no se dispara.
+        if (
+          cambiaronNumeros(
+            clasificacion.tipoIds,
+            actual.tiposControl.map((fila) => fila.tipo.id),
+          )
+        ) {
+          await this.repositorio.reemplazarTiposControl(
+            id,
+            clasificacion.tipoIds,
+            cliente,
+          );
+        }
+
         // Caso 8 del plan. POL-06 sobre el estado YA modificado: cambiar el horario de
         // un operativo con transporte asignado puede volverlo nocturno, y con ello
         // aparece ALV-04. Se recalcula el conjunto entero, nunca la alerta que cambió.
@@ -740,8 +892,8 @@ export class OperativosService {
             operativoId: id,
             accion: AccionAuditoria.ACTUALIZAR,
             cambios: traza,
-            usuario: autor.usuarioId,
-            rol: autor.rol,
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
           },
           cliente,
         );
@@ -788,9 +940,15 @@ export class OperativosService {
     id: number,
     version: number,
     autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<ResultadoBaja> {
     const actual = await this.exigirOperativo(id);
-    this.exigirPropiedad(actual, autor.rol);
+    // Multi-rol (2026-09-09): retira quien lo creó (alguno de sus roles); la baja queda a
+    // nombre de ese rol.
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: this.rolPropietarioEntre(actual, roles),
+    };
     await this.cuadros.exigirEscritura(actual.cuadro.fecha);
 
     const [ordenes, adicionales] = await Promise.all([
@@ -833,16 +991,20 @@ export class OperativosService {
               valorNuevo: sePuedeBorrar ? undefined : 'false',
             },
           ],
-          usuario: autor.usuarioId,
-          rol: autor.rol,
+          usuario: autorEfectivo.usuarioId,
+          rol: autorEfectivo.rol,
         },
         cliente,
       );
 
       const hecho = sePuedeBorrar
         ? await this.repositorio.eliminar(id, version, cliente)
-        : (await this.repositorio.desactivar(id, version, autor, cliente)) !==
-          null;
+        : (await this.repositorio.desactivar(
+            id,
+            version,
+            autorEfectivo,
+            cliente,
+          )) !== null;
 
       if (!hecho) {
         throw new ConflictoConcurrenciaError(
@@ -892,12 +1054,34 @@ export class OperativosService {
    */
   async asignarPersonal(
     operativoId: number,
-    datos: { funcionarioId: number; esResponsable?: boolean },
+    datos: {
+      funcionarioId: number;
+      esResponsable?: boolean;
+      horaInicio?: string;
+      horaFin?: string;
+    },
     autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<OperativoCompleto> {
     const operativo = await this.exigirOperativo(operativoId);
-    this.exigirParticipacion(operativo, autor.rol);
+    // Multi-rol (2026-09-09): pone personal quien participa en el formulario con alguno de sus
+    // roles, y actúa bajo el de más autoridad —el cupo y la traza son de ese rol—.
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: this.rolParticipanteEntre(operativo, roles),
+    };
     await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+
+    // 2026-09-08. Ventana efectiva de la persona: su propia (⊆ la del operativo) o la del
+    // operativo. Con ella se verifica el descanso y se persiste la asignación.
+    const rangoPersona = this.rangoPropioDentroDe(
+      {
+        funcionarioId: datos.funcionarioId,
+        horaInicio: datos.horaInicio,
+        horaFin: datos.horaFin,
+      },
+      RangoHorario.de(operativo.horaInicio, operativo.horaFin),
+    );
 
     const funcionario = await this.funcionarios.obtener(datos.funcionarioId);
 
@@ -910,7 +1094,7 @@ export class OperativosService {
       },
       comoFormularioParaComposicion(operativo),
       comoAsignacionesExistentes(operativo),
-      autor.rol,
+      autorEfectivo.rol,
     );
 
     if (!veredictoComposicion.admitida) {
@@ -928,8 +1112,8 @@ export class OperativosService {
       funcionario.id,
       {
         fecha: operativo.cuadro.fecha,
-        horaInicio: operativo.horaInicio,
-        horaFin: operativo.horaFin,
+        horaInicio: rangoPersona.horaInicio,
+        horaFin: rangoPersona.horaFin,
         esPatrulla: operativo.formulario.esPatrulla,
         operativoId,
       },
@@ -948,12 +1132,15 @@ export class OperativosService {
 
     const actualizado = await this.repositorio.ejecutarEnTransaccion(
       async (cliente) => {
+        const conVentana = datos.horaInicio != null && datos.horaFin != null;
         const asignacion = await this.personal.crear(
           {
             operativoId,
             funcionarioId: funcionario.id,
-            asignadoPorRol: autor.rol,
+            asignadoPorRol: autorEfectivo.rol,
             esResponsable,
+            horaInicio: conVentana ? datos.horaInicio : null,
+            horaFin: conVentana ? datos.horaFin : null,
           },
           cliente,
         );
@@ -972,8 +1159,8 @@ export class OperativosService {
             entidadId: asignacion.id,
             operativoId,
             accion: AccionAuditoria.CREAR,
-            usuario: autor.usuarioId,
-            rol: autor.rol,
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
           },
           cliente,
         );
@@ -1004,9 +1191,15 @@ export class OperativosService {
     operativoId: number,
     funcionarioId: number,
     autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<OperativoCompleto> {
     const operativo = await this.exigirOperativo(operativoId);
-    this.exigirParticipacion(operativo, autor.rol);
+    // Multi-rol (2026-09-09): retira personal quien participa con alguno de sus roles, bajo el
+    // de más autoridad (si es dueño, retira a cualquiera; si solo aporta, solo lo suyo).
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: this.rolParticipanteEntre(operativo, roles),
+    };
     await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
 
     const asignacion = operativo.personal.find(
@@ -1025,13 +1218,13 @@ export class OperativosService {
     // departamento lo liberase por él, y `aper_asignado_por_rol` existe justamente para
     // distinguirlo (RF-063). El dueño sigue pudiendo retirar a cualquiera.
     if (
-      autor.rol !== operativo.formulario.rolDueno &&
-      asignacion.asignadoPorRol !== autor.rol
+      autorEfectivo.rol !== operativo.formulario.rolDueno &&
+      asignacion.asignadoPorRol !== autorEfectivo.rol
     ) {
       throw new AutorizacionError(
         CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
         `Esa persona fue asignada por otro departamento: solicite el retiro a quien la asignó.`,
-        { operativoId, funcionarioId, rol: autor.rol },
+        { operativoId, funcionarioId, rol: autorEfectivo.rol },
       );
     }
 
@@ -1045,8 +1238,8 @@ export class OperativosService {
             entidadId: asignacion.id,
             operativoId,
             accion: AccionAuditoria.ELIMINAR,
-            usuario: autor.usuarioId,
-            rol: autor.rol,
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
           },
           cliente,
         );
@@ -1057,6 +1250,166 @@ export class OperativosService {
 
     // Evento `PersonalRetirado`, después de confirmar.
     this.logger.log('Personal retirado del operativo', {
+      identificador: operativo.identificador,
+      funcionarioId,
+    });
+
+    return actualizado;
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * CAMBIAR EL TURNO DE UNA PERSONA YA ASIGNADA. 2026-09-09, RN-66.
+   *
+   * Al corregir un operativo se puede editar el horario de cada persona. Es un flujo
+   * INMEDIATO, como asignar o retirar: no lleva `version` del cliente, escribe y devuelve el
+   * operativo recalculado. Las dos horas son obligatorias —editar el horario es fijar una
+   * ventana completa—.
+   *
+   * LA VENTANA DEL OPERATIVO SE RE-DERIVA de los turnos de TODA su gente (con el editado ya
+   * sustituido): `RangoHorario.envolvente`, el arco corto que las cubre, y `es_nocturno` es
+   * «¿alguna persona lo es?». Es la misma regla con la que nace en el registro; aquí solo se
+   * vuelve a aplicar. Por eso NO se exige que el turno «quepa» en la ventana anterior: la
+   * ventana sigue a las personas, no al revés.
+   *
+   * SE REVALIDA EL DESCANSO/CRUCE de esa persona con su nuevo turno, contra sus OTRAS
+   * asignaciones del día (se excluye la de este operativo por `operativoId`). Es la misma
+   * política de `asignarPersonal`, no una copia.
+   *
+   * Quién puede: el dueño a cualquiera; el rol COMPARTIDO solo a quien él mismo asignó, igual
+   * que en el retiro (RF-063).
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async actualizarTurnoPersonal(
+    operativoId: number,
+    funcionarioId: number,
+    datos: { horaInicio: string; horaFin: string },
+    autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.exigirOperativo(operativoId);
+    // Multi-rol (2026-09-09): como el resto del personal, bajo el rol de más autoridad.
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: this.rolParticipanteEntre(operativo, roles),
+    };
+    await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+
+    const asignacion = operativo.personal.find(
+      (fila) => fila.funcionarioId === funcionarioId,
+    );
+
+    if (!asignacion) {
+      throw new RecursoNoEncontradoError(
+        `Esa persona no figura en el operativo ${operativo.identificador}, así que no tiene horario que editar.`,
+        { operativoId, funcionarioId },
+      );
+    }
+
+    // Mismo criterio que el retiro: el COMPARTIDO solo toca lo suyo; el dueño, a cualquiera.
+    if (
+      autorEfectivo.rol !== operativo.formulario.rolDueno &&
+      asignacion.asignadoPorRol !== autorEfectivo.rol
+    ) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+        `Esa persona fue asignada por otro departamento: solicite el cambio de horario a quien la asignó.`,
+        { operativoId, funcionarioId, rol: autorEfectivo.rol },
+      );
+    }
+
+    // El nuevo turno, bien formado (RN-07 lo garantiza el patrón del DTO; `de` lo interpreta).
+    const nuevoTurno = RangoHorario.de(datos.horaInicio, datos.horaFin);
+
+    // La ventana del operativo re-derivada de los turnos de toda su gente, con el editado
+    // sustituido. Quien no tenga turno propio (modo clásico) aporta la ventana actual.
+    const ventanaActual = RangoHorario.de(
+      operativo.horaInicio,
+      operativo.horaFin,
+    );
+    const franja = await this.franjaNocturna();
+    const rangos = operativo.personal.map((fila) => {
+      if (fila.funcionarioId === funcionarioId) return nuevoTurno;
+      if (fila.horaInicio != null && fila.horaFin != null) {
+        return RangoHorario.de(fila.horaInicio, fila.horaFin);
+      }
+      return ventanaActual;
+    });
+    const envolvente = RangoHorario.envolvente(rangos);
+    const esNocturno = rangos.some((rango) => rango.esNocturno(franja));
+
+    // VAL-12 a VAL-17 para el nuevo turno de esta persona. El veredicto llega hecho; se
+    // excluye su asignación en ESTE operativo por `operativoId`, para no chocar consigo misma.
+    const veredicto = await this.elegibilidad.verificar(funcionarioId, {
+      fecha: operativo.cuadro.fecha,
+      horaInicio: nuevoTurno.horaInicio,
+      horaFin: nuevoTurno.horaFin,
+      esPatrulla: operativo.formulario.esPatrulla,
+      operativoId,
+    });
+
+    if (!veredicto.elegible) {
+      throw new ReglaNegocioError(
+        veredicto.codigo ?? CODIGOS_ERROR.PERSONA_NO_DISPONIBLE,
+        veredicto.motivo ??
+          'La persona no puede cumplir ese horario en este operativo.',
+        { operativoId, funcionarioId },
+      );
+    }
+
+    const actualizado = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        await this.personal.actualizarTurno(
+          operativoId,
+          funcionarioId,
+          datos.horaInicio,
+          datos.horaFin,
+          cliente,
+        );
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_asignacion_personal',
+            entidadId: asignacion.id,
+            operativoId,
+            accion: AccionAuditoria.ACTUALIZAR,
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
+          },
+          cliente,
+        );
+
+        // La ventana re-derivada del operativo (RN-66). Escritura multitabla, auditada dentro.
+        await this.repositorio.actualizarVentana(
+          operativoId,
+          {
+            horaInicio: envolvente.horaInicio,
+            horaFin: envolvente.horaFin,
+            esNocturno,
+            cruzaMedianoche: envolvente.cruzaMedianoche,
+            duracionHoras: envolvente.duracionHoras,
+          },
+          { rol: autorEfectivo.rol, usuarioId: autorEfectivo.usuarioId },
+          cliente,
+        );
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_operativo',
+            entidadId: operativoId,
+            operativoId,
+            accion: AccionAuditoria.ACTUALIZAR,
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
+          },
+          cliente,
+        );
+
+        return this.recalcularEn(operativoId, cliente);
+      },
+    );
+
+    this.logger.log('Turno de personal actualizado', {
       identificador: operativo.identificador,
       funcionarioId,
     });
@@ -1075,8 +1428,9 @@ export class OperativosService {
    */
   async consultarPendientesDeTransporte(
     fecha: Date,
+    soloPendientes = true,
   ): Promise<OperativoCompleto[]> {
-    return this.repositorio.listarPendientesDeTransporte(fecha);
+    return this.repositorio.listarPendientesDeTransporte(fecha, soloPendientes);
   }
 
   /**
@@ -1161,6 +1515,76 @@ export class OperativosService {
     return actualizado;
   }
 
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * Devuelve el operativo a `PENDIENTE`, sin conductor ni vehículo. 2026-08-31.
+   *
+   * ES UN MÉTODO APARTE Y NO UN PARÁMETRO MÁS DE `asignarTransporte`.
+   *
+   * Aquél ya admite `null` para declarar propios medios, y la tentación es reutilizarlo
+   * pasando algo que distinga los dos destinos. Sería un error: `PROPIOS_MEDIOS` es una
+   * DECISIÓN de la DAF —el operativo se cubre sin vehículo, y por eso retira las alertas—
+   * mientras que `PENDIENTE` es su contrario exacto: queda por resolver, y las alertas
+   * vuelven. Fundirlos en una firma con bandera haría que un booleano mal puesto
+   * convirtiera un trabajo pendiente en un trabajo dado por resuelto.
+   *
+   * Mantenerlos separados conserva además el cuarto nivel de la restricción de la DAF:
+   * las dos firmas siguen sin poder expresar ninguna columna que no sea conductor,
+   * vehículo y estado.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * `ck_operativo_transporte` exige que `PENDIENTE` lleve las dos referencias nulas. Se
+   * escriben en la misma sentencia que el estado, así que la fila nunca existe a medias.
+   */
+  async desasignarTransporte(
+    operativoId: number,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const actual = await this.exigirOperativo(operativoId);
+
+    const traza = this.auditoria.compararCambios(
+      {
+        cond_id: actual.conductorId,
+        vehi_id: actual.vehiculoId,
+        oper_estado_transporte: actual.estadoTransporte,
+      },
+      {
+        cond_id: null,
+        vehi_id: null,
+        oper_estado_transporte: EstadoTransporte.PENDIENTE,
+      },
+    );
+
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.actualizarTransporte(
+        operativoId,
+        {
+          conductorId: null,
+          vehiculoId: null,
+          estadoTransporte: EstadoTransporte.PENDIENTE,
+        },
+        cliente,
+      );
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_operativo',
+          entidadId: operativoId,
+          operativoId,
+          accion: AccionAuditoria.ACTUALIZAR,
+          cambios: traza,
+          usuario: autor.usuarioId,
+          rol: autor.rol,
+        },
+        cliente,
+      );
+
+      // POL-06. Al quedarse sin conductor, ALV-02, ALV-03 y ALV-04 vuelven a nacer si
+      // corresponden. El recálculo completo es el que lo garantiza.
+      return this.recalcularEn(operativoId, cliente);
+    });
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
 
   /**
@@ -1207,17 +1631,36 @@ export class OperativosService {
    * cupo. Cuánto puede asignar y de qué área lo decide después `composicion-personal.ts`,
    * que es donde esa cuenta tiene sentido.
    */
-  private exigirParticipacion(
+  /**
+   * El rol bajo el que un usuario (con uno o VARIOS roles) TOCA EL PERSONAL de este operativo.
+   *
+   * Participa cualquiera con una fila en el formulario, escriba o aporte (para eso está el
+   * cupo). Con varios roles se elige el de **más autoridad** que la persona tenga: primero el
+   * dueño del formulario, luego el que lo creó, luego el primero que participe —para que un
+   * multi-rol que además es dueño no quede atado al cupo compartido—. Devuelve ese rol (el
+   * sombrero correcto para la auditoría y el cupo) o rechaza. Con un solo rol equivale a la
+   * antigua `exigirParticipacion`.
+   */
+  private rolParticipanteEntre(
     operativo: OperativoCompleto,
-    rol: RolDepartamental,
-  ): void {
-    if (operativo.formulario.roles.some((fila) => fila.rol === rol)) return;
+    roles: readonly RolDepartamental[],
+  ): RolDepartamental {
+    const participantes = operativo.formulario.roles.map((fila) => fila.rol);
+    const candidatos = roles.filter((rol) => participantes.includes(rol));
 
-    throw new AutorizacionError(
-      CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
-      `El operativo ${operativo.identificador} pertenece al formulario ${operativo.formulario.nombre}, que no corresponde a su departamento.`,
-      { operativoId: operativo.id, rol },
-    );
+    const elegido =
+      candidatos.find((rol) => rol === operativo.formulario.rolDueno) ??
+      candidatos.find((rol) => rol === operativo.creadoPorRol) ??
+      candidatos[0];
+
+    if (elegido === undefined) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+        `El operativo ${operativo.identificador} pertenece al formulario ${operativo.formulario.nombre}, que no corresponde a su departamento.`,
+        { operativoId: operativo.id, roles: [...roles] },
+      );
+    }
+    return elegido;
   }
 
   /**
@@ -1250,14 +1693,15 @@ export class OperativosService {
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   private async verificarPersonalDelRegistro(
-    funcionarioIds: number[],
+    asignaciones: AsignacionSolicitada[],
     formulario: FormularioParaComposicion,
     jornada: { fecha: Date; rango: RangoHorario; esPatrulla: boolean },
     autor: Autor,
   ): Promise<PersonaVerificada[]> {
     const admitidas: PersonaVerificada[] = [];
 
-    for (const funcionarioId of funcionarioIds) {
+    for (const asignacion of asignaciones) {
+      const funcionarioId = asignacion.funcionarioId;
       const funcionario = await this.funcionarios.obtener(funcionarioId);
 
       const veredictoComposicion = verificarComposicion(
@@ -1285,12 +1729,17 @@ export class OperativosService {
         );
       }
 
+      // 2026-09-08. La ventana horaria de la persona: la propia (si la trae, bien formada y
+      // CONTENIDA en la del operativo) o la del operativo. El descanso se verifica con ESA
+      // ventana efectiva, no con la del operativo para todos.
+      const rangoPersona = this.rangoPropioDentroDe(asignacion, jornada.rango);
+
       const veredictoDescanso = await this.elegibilidad.verificar(
         funcionario.id,
         {
           fecha: jornada.fecha,
-          horaInicio: jornada.rango.horaInicio,
-          horaFin: jornada.rango.horaFin,
+          horaInicio: rangoPersona.horaInicio,
+          horaFin: rangoPersona.horaFin,
           esPatrulla: jornada.esPatrulla,
         },
       );
@@ -1304,19 +1753,141 @@ export class OperativosService {
         );
       }
 
+      const tienePropio =
+        asignacion.horaInicio != null && asignacion.horaFin != null;
       admitidas.push({
         id: funcionario.id,
         area: funcionario.area,
         asignadoPorRol: autor.rol,
+        horaInicio: tienePropio ? asignacion.horaInicio! : null,
+        horaFin: tienePropio ? asignacion.horaFin! : null,
       });
     }
 
     return admitidas;
   }
 
+  /**
+   * La ventana del operativo y si es nocturno, en el registro (RN-66, 2026-09-08).
+   *
+   * DOS MODOS, y el operativo ya no tiene horario propio en el que llega de la pantalla:
+   *
+   *   · **Por persona** (lo que envía P-01 hoy): no viaja `horaInicio/horaFin`. La ventana se
+   *     TOMA de las personas —`RangoHorario.envolvente`, el arco corto que las cubre—, y cada
+   *     una debe traer la suya completa. `es_nocturno` es «¿alguna persona lo es?» (D2), no la
+   *     envolvente, que podría cubrir una madrugada en la que nadie trabaja.
+   *
+   *   · **Clásico** (compatibilidad y pruebas de integración): el operativo trae su horario y
+   *     manda; las personas sin ventana propia lo heredan, como siempre.
+   */
+  private async ventanaDelOperativo(
+    asignaciones: AsignacionSolicitada[],
+    horaInicio: string | undefined,
+    horaFin: string | undefined,
+  ): Promise<{ rango: RangoHorario; esNocturno: boolean }> {
+    const franja = await this.franjaNocturna();
+
+    if (horaInicio != null && horaFin != null) {
+      const rango = RangoHorario.de(horaInicio, horaFin);
+      return { rango, esNocturno: rango.esNocturno(franja) };
+    }
+
+    if (asignaciones.length === 0) {
+      throw new ValidacionError(
+        'Asigne al menos una persona con su horario: de sus ventanas se toma la del operativo.',
+        {},
+      );
+    }
+
+    const rangos = asignaciones.map((asignacion) => {
+      if (asignacion.horaInicio == null || asignacion.horaFin == null) {
+        throw new ValidacionError(
+          'Cada persona asignada debe indicar su horario de inicio y fin: el operativo ya no tiene un horario propio.',
+          { funcionarioId: asignacion.funcionarioId },
+        );
+      }
+      return RangoHorario.de(asignacion.horaInicio, asignacion.horaFin);
+    });
+
+    return {
+      rango: RangoHorario.envolvente(rangos),
+      esNocturno: rangos.some((rango) => rango.esNocturno(franja)),
+    };
+  }
+
+  /**
+   * La ventana horaria efectiva de una persona: su ventana propia —bien formada (RN-07) y
+   * CONTENIDA en la del operativo— o la del operativo si no la trae. Rechaza una ventana que
+   * se salga del operativo, que no significaría nada en el cuadro.
+   */
+  private rangoPropioDentroDe(
+    asignacion: AsignacionSolicitada,
+    rangoOperativo: RangoHorario,
+  ): RangoHorario {
+    if (asignacion.horaInicio == null || asignacion.horaFin == null) {
+      return rangoOperativo;
+    }
+
+    const propio = RangoHorario.de(asignacion.horaInicio, asignacion.horaFin);
+    if (!rangoOperativo.contiene(propio)) {
+      throw new ValidacionError(
+        `El horario ${propio.horaInicio} a ${propio.horaFin} de una persona no cabe en el del operativo (${rangoOperativo.horaInicio} a ${rangoOperativo.horaFin}). La ventana de cada persona debe estar dentro de la del operativo.`,
+        { horaInicio: asignacion.horaInicio, horaFin: asignacion.horaFin },
+      );
+    }
+    return propio;
+  }
+
+  /**
+   * Áreas cuyo personal puede atender VARIOS operativos en el mismo turno (2026-09-09).
+   *
+   * Inspector General, Inspector Técnico y Unidad de Operativos. Instrucción queda fuera por
+   * decisión del negocio: su gente no multiplica el operativo. Es la lista que la pantalla usa
+   * para habilitar el contador; vive aquí porque el servidor es el control, no el navegador.
+   */
+  private static readonly AREAS_QUE_MULTIPLICAN: ReadonlySet<AreaPersonal> =
+    new Set([
+      AreaPersonal.GENERAL,
+      AreaPersonal.TECNICO,
+      AreaPersonal.OPERATIVOS,
+    ]);
+
+  /**
+   * RN, 2026-09-09. Generar más de un operativo en el registro exige UNA sola persona, y de un
+   * área que lo permita. Con varias personas —o una de Instrucción— se genera uno solo.
+   *
+   * `cantidad === 1` no comprueba nada: es el caso de siempre y no depende del personal.
+   */
+  private exigirCantidadPorPersona(
+    cantidad: number,
+    personal: readonly { area: AreaPersonal }[],
+  ): void {
+    if (cantidad <= 1) return;
+
+    if (personal.length !== 1) {
+      throw new ValidacionError(
+        'Solo se pueden generar varios operativos cuando hay una sola persona asignada.',
+        { personas: personal.length },
+      );
+    }
+
+    if (!OperativosService.AREAS_QUE_MULTIPLICAN.has(personal[0].area)) {
+      throw new ValidacionError(
+        'Esta persona no puede atender varios operativos: solo el Inspector General, el Inspector Técnico o la Unidad de Operativos.',
+        { area: personal[0].area },
+      );
+    }
+  }
+
   private async registrarConSecuencial(
     contexto: ContextoRegistro,
     autor: Autor,
+    // Cuántos operativos crear (2026-09-09). Por defecto 1 —el adicional y el caso de siempre—.
+    cantidad = 1,
+    // Los TRAMOS en que se reparte el horario de la persona, uno por operativo (2026-09-09).
+    // Cuando llega (cantidad > 1), el operativo i y su persona toman `tramos[i]`; sin él, todas
+    // las copias usan la ventana del contexto y el horario propio de cada persona.
+    tramos?: { rango: RangoHorario; esNocturno: boolean }[],
   ): Promise<OperativoCompleto> {
     let ultimoFallo: unknown;
 
@@ -1334,106 +1905,138 @@ export class OperativosService {
             esAdicional,
             cliente,
           );
-          const secuencial = registrados + 1;
 
-          const identificador = await this.generador.generar(
-            contexto.formulario,
-            secuencial,
-            contexto.fechaJornada,
-            esAdicional,
-          );
+          // El área del personal decide el prefijo cuando el formulario lo delimita por
+          // área (el 8: IG/IT según Inspector General o Técnico). El generador exige que
+          // sea UNA sola —rechaza la mezcla— y en los demás formularios la ignora.
+          const areas = contexto.personal.map((persona) => persona.area);
 
-          const creado = await this.repositorio.crear(
-            {
-              cuadroId: contexto.cuadroId,
-              formularioId: contexto.formulario.id,
-              identificador,
+          // N OPERATIVOS con secuenciales CONSECUTIVOS, en la MISMA transacción: o entran los N
+          // o ninguno. El personal ya se verificó UNA vez arriba sobre la ventana completa, así
+          // que los tramos (disjuntos) no chocan entre sí (RN-28): son el turno de una persona
+          // repartido en varios operativos, no N dobles-reservas.
+          const creados: OperativoCompleto[] = [];
+
+          for (let copia = 0; copia < cantidad; copia += 1) {
+            const secuencial = registrados + 1 + copia;
+
+            // El tramo de este operativo: si el horario se repartió (cantidad > 1), el suyo; si
+            // no, la ventana del contexto. La persona toma el MISMO tramo (ver más abajo).
+            const ventana = tramos
+              ? tramos[copia]
+              : { rango: contexto.rango, esNocturno: contexto.esNocturno };
+
+            const identificador = await this.generador.generar(
+              contexto.formulario,
               secuencial,
-              horaInicio: contexto.rango.horaInicio,
-              horaFin: contexto.rango.horaFin,
-              esNocturno: contexto.esNocturno,
-              cruzaMedianoche: contexto.rango.cruzaMedianoche,
-              duracionHoras: contexto.rango.duracionHoras,
-              puntoEncuentroId: contexto.ubicacion.puntoId,
-              puntoLibre: contexto.ubicacion.puntoLibre,
-              tipoControlId: contexto.clasificacion.tipoId,
-              tipoLibre: contexto.clasificacion.tipoLibre,
-              observaciones: contexto.observaciones,
-              zonalIds: [...contexto.ubicacion.zonalIds],
-              institucionIds: contexto.institucionIds,
-              origenId: contexto.origen?.id ?? null,
-              // Los dos juntos o ninguno: `ck_operativo_transporte` no admite un
-              // `ASIGNADO` a medias.
-              transporte:
-                contexto.transporte?.conductorId !== undefined &&
-                contexto.transporte.conductorId !== null &&
-                contexto.transporte.vehiculoId !== null
-                  ? {
-                      conductorId: contexto.transporte.conductorId,
-                      vehiculoId: contexto.transporte.vehiculoId,
-                    }
-                  : null,
-              rol: autor.rol,
-              usuarioId: autor.usuarioId,
-            },
-            cliente,
-          );
+              contexto.fechaJornada,
+              esAdicional,
+              areas,
+            );
 
-          await this.auditoria.registrar(
-            {
-              entidad: 't_operativo',
-              entidadId: creado.id,
-              operativoId: creado.id,
-              accion: AccionAuditoria.CREAR,
-              usuario: autor.usuarioId,
-              rol: autor.rol,
-              // Un registro ordinario no lleva detalle: el asiento de creación ya dice
-              // quién, cuándo y sobre qué. El adicional sí, porque nace de una excepción
-              // y la excepción es lo que hay que poder auditar después.
-              cambios: contexto.origen
-                ? trazaDelAdicional(contexto.origen, contexto.transporte)
-                : undefined,
-            },
-            cliente,
-          );
-
-          // EL PERSONAL ENTRA EN LA MISMA TRANSACCIÓN, con su asiento por asignación.
-          // Ya viene verificado: aquí solo se escribe. Si algo fallara, el operativo se
-          // deshace con él y no queda un registro vacío, que es el defecto que esto
-          // vino a corregir.
-          for (const persona of contexto.personal) {
-            const asignacion = await this.personal.crear(
+            const creado = await this.repositorio.crear(
               {
-                operativoId: creado.id,
-                funcionarioId: persona.id,
-                asignadoPorRol: persona.asignadoPorRol,
-                esResponsable: false,
+                cuadroId: contexto.cuadroId,
+                formularioId: contexto.formulario.id,
+                identificador,
+                secuencial,
+                horaInicio: ventana.rango.horaInicio,
+                horaFin: ventana.rango.horaFin,
+                esNocturno: ventana.esNocturno,
+                cruzaMedianoche: ventana.rango.cruzaMedianoche,
+                duracionHoras: ventana.rango.duracionHoras,
+                puntoEncuentroId: contexto.ubicacion.puntoId,
+                puntoLibre: contexto.ubicacion.puntoLibre,
+                tipoControlId: contexto.clasificacion.tipoId,
+                tipoControlIds: contexto.clasificacion.tipoIds,
+                tipoLibre: contexto.clasificacion.tipoLibre,
+                observaciones: contexto.observaciones,
+                zonalIds: [...contexto.ubicacion.zonalIds],
+                institucionIds: contexto.institucionIds,
+                origenId: contexto.origen?.id ?? null,
+                // Los dos juntos o ninguno: `ck_operativo_transporte` no admite un
+                // `ASIGNADO` a medias.
+                transporte:
+                  contexto.transporte?.conductorId !== undefined &&
+                  contexto.transporte.conductorId !== null &&
+                  contexto.transporte.vehiculoId !== null
+                    ? {
+                        conductorId: contexto.transporte.conductorId,
+                        vehiculoId: contexto.transporte.vehiculoId,
+                      }
+                    : null,
+                rol: autor.rol,
+                usuarioId: autor.usuarioId,
               },
               cliente,
             );
 
             await this.auditoria.registrar(
               {
-                entidad: 't_asignacion_personal',
-                entidadId: asignacion.id,
+                entidad: 't_operativo',
+                entidadId: creado.id,
                 operativoId: creado.id,
                 accion: AccionAuditoria.CREAR,
                 usuario: autor.usuarioId,
                 rol: autor.rol,
+                // Un registro ordinario no lleva detalle: el asiento de creación ya dice
+                // quién, cuándo y sobre qué. El adicional sí, porque nace de una excepción
+                // y la excepción es lo que hay que poder auditar después.
+                cambios: contexto.origen
+                  ? trazaDelAdicional(contexto.origen, contexto.transporte)
+                  : undefined,
               },
               cliente,
             );
+
+            // EL PERSONAL ENTRA EN LA MISMA TRANSACCIÓN, con su asiento por asignación.
+            // Ya viene verificado: aquí solo se escribe. Si algo fallara, el operativo se
+            // deshace con él y no queda un registro vacío, que es el defecto que esto vino a
+            // corregir. Cuando el horario se repartió (`tramos`), la persona toma el tramo de
+            // ESTE operativo; si no, conserva su horario propio (varias personas, cada una el
+            // suyo).
+            for (const persona of contexto.personal) {
+              const asignacion = await this.personal.crear(
+                {
+                  operativoId: creado.id,
+                  funcionarioId: persona.id,
+                  asignadoPorRol: persona.asignadoPorRol,
+                  esResponsable: false,
+                  horaInicio: tramos
+                    ? ventana.rango.horaInicio
+                    : persona.horaInicio,
+                  horaFin: tramos ? ventana.rango.horaFin : persona.horaFin,
+                },
+                cliente,
+              );
+
+              await this.auditoria.registrar(
+                {
+                  entidad: 't_asignacion_personal',
+                  entidadId: asignacion.id,
+                  operativoId: creado.id,
+                  accion: AccionAuditoria.CREAR,
+                  usuario: autor.usuarioId,
+                  rol: autor.rol,
+                },
+                cliente,
+              );
+            }
+
+            // POL-06. Las alertas se derivan AL FINAL de cada copia, ya con el personal
+            // dentro: ALV-01 —«sin personal asignado»— no debe quedar activa en un operativo
+            // que nació con su gente. Sin personal el resultado es el mismo de siempre.
+            if (contexto.personal.length === 0) {
+              await this.alertas.recalcular(creado, cliente);
+              creados.push(creado);
+            } else {
+              creados.push(await this.recalcularEn(creado.id, cliente));
+            }
           }
 
-          // POL-06. Las alertas se derivan AL FINAL, ya con el personal dentro: ALV-01
-          // —«sin personal asignado»— no debe quedar activa en un operativo que nació
-          // con su gente. Sin personal el resultado es el mismo de siempre.
-          if (contexto.personal.length === 0) {
-            await this.alertas.recalcular(creado, cliente);
-            return creado;
-          }
-
-          return this.recalcularEn(creado.id, cliente);
+          // Se devuelve el PRIMERO: representa el registro y conserva el contrato de siempre
+          // (un operativo). Con cantidad > 1 el frontend recarga la lista para ver los demás.
+          return creados[0];
         });
       } catch (error: unknown) {
         if (!esColisionDeUnicidad(error)) throw error;
@@ -1490,16 +2093,23 @@ export class OperativosService {
    * propiedad del operativo (PER-06, M-15). Su vía es `exigirParticipacion`.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
-  private exigirPropiedad(
+  /**
+   * El rol bajo el que un usuario (con uno o VARIOS roles) EDITA/RETIRA/ADICIONAL este
+   * operativo. «Cada departamento lo suyo»: hace falta tener el rol que lo CREÓ. Con varios
+   * roles basta con que uno sea el creador, y entonces se actúa bajo ese —el sombrero correcto
+   * para la auditoría—. Devuelve ese rol o rechaza. Con un solo rol equivale a la antigua
+   * `exigirPropiedad`.
+   */
+  private rolPropietarioEntre(
     operativo: OperativoCompleto,
-    rol: RolDepartamental,
-  ): void {
-    if (operativo.creadoPorRol === rol) return;
+    roles: readonly RolDepartamental[],
+  ): RolDepartamental {
+    if (roles.includes(operativo.creadoPorRol)) return operativo.creadoPorRol;
 
     throw new AutorizacionError(
       CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
       `El operativo ${operativo.identificador} lo registró ${operativo.creadoPorRol}. Cada departamento edita y retira los suyos.`,
-      { operativoId: operativo.id, rol },
+      { operativoId: operativo.id, roles: [...roles] },
     );
   }
 
@@ -1551,17 +2161,30 @@ export class OperativosService {
     }
 
     // INV-08. El tipo pertenece al catálogo del formulario, salvo captura libre.
-    if (clasificacion.tipoId !== null) {
-      const tipo = catalogos.tiposControl.find(
-        (candidato) => candidato.id === clasificacion.tipoId,
-      );
+    const tiposValidos = new Set(
+      catalogos.tiposControl.map((candidato) => candidato.id),
+    );
 
-      if (!tipo) {
-        throw new ValidacionError(
-          `El tipo de control seleccionado no pertenece al formulario ${nombreFormulario}.`,
-          { tipoControlId: clasificacion.tipoId },
-        );
-      }
+    if (
+      clasificacion.tipoId !== null &&
+      !tiposValidos.has(clasificacion.tipoId)
+    ) {
+      throw new ValidacionError(
+        `El tipo de control seleccionado no pertenece al formulario ${nombreFormulario}.`,
+        { tipoControlId: clasificacion.tipoId },
+      );
+    }
+
+    // INV-08, forma múltiple (form 8): cada tipo de la lista pertenece al formulario.
+    const tipoMultipleAjeno = clasificacion.tipoIds.find(
+      (id) => !tiposValidos.has(id),
+    );
+
+    if (tipoMultipleAjeno !== undefined) {
+      throw new ValidacionError(
+        `El tipo de control seleccionado no pertenece al formulario ${nombreFormulario}.`,
+        { tipoControlId: tipoMultipleAjeno },
+      );
     }
 
     const institucionesValidas = new Set(
@@ -1606,7 +2229,7 @@ interface ContextoRegistro {
   ubicacion: UbicacionOperativa;
   clasificacion: ClasificacionControl;
   institucionIds: number[];
-  observaciones: string | null;
+  observaciones: string[];
   /**
    * Personal ya verificado, en el orden en que se capturó. Vacío si no se envió ninguno.
    *
@@ -1660,6 +2283,48 @@ interface PersonaVerificada {
   id: number;
   area: AreaPersonal;
   asignadoPorRol: RolDepartamental;
+  /** Ventana horaria PROPIA (2026-09-08). NULL: cumple el horario del operativo. */
+  horaInicio: string | null;
+  horaFin: string | null;
+}
+
+/** Una persona a asignar, con su ventana horaria opcional (override del operativo). */
+interface AsignacionSolicitada {
+  funcionarioId: number;
+  horaInicio?: string;
+  horaFin?: string;
+}
+
+/**
+ * Notas del operativo, limpias: recorta cada una y descarta las vacías (2026-09-09). Una
+ * nota en blanco no es una nota, y guardarla ensuciaría la bitácora.
+ */
+function notasLimpias(notas?: string[]): string[] {
+  return (notas ?? []).map((texto) => texto.trim()).filter(Boolean);
+}
+
+/**
+ * Normaliza el personal del registro: `personal[]` (con ventanas por persona) tiene
+ * prioridad; si no viaja, se usa `personalIds` (todos con el horario del operativo). En
+ * ambos casos se deduplica por funcionario conservando el primero.
+ */
+function normalizarAsignaciones(datos: {
+  personal?: AsignacionSolicitada[];
+  personalIds?: number[];
+}): AsignacionSolicitada[] {
+  const fuente: AsignacionSolicitada[] =
+    datos.personal && datos.personal.length > 0
+      ? datos.personal
+      : (datos.personalIds ?? []).map((funcionarioId) => ({ funcionarioId }));
+
+  const vistos = new Set<number>();
+  const unicas: AsignacionSolicitada[] = [];
+  for (const asignacion of fuente) {
+    if (vistos.has(asignacion.funcionarioId)) continue;
+    vistos.add(asignacion.funcionarioId);
+    unicas.push(asignacion);
+  }
+  return unicas;
 }
 
 /**
@@ -1767,7 +2432,13 @@ function componerTipo(
   return { tipoId: actual.tipoControlId, tipoLibre: actual.tipoLibre };
 }
 
-/** La traza nombra columnas, no propiedades del modelo. */
+/**
+ * La traza nombra columnas, no propiedades del modelo.
+ *
+ * `oper_observaciones` salió de aquí el 2026-09-09: las observaciones pasaron a notas
+ * independientes (`t_operativo_observacion`), append-only, cada una con su propio autor y
+ * fecha, así que no forman parte del diff de la edición del operativo.
+ */
 function comoColumnas(operativo: {
   horaInicio: string;
   horaFin: string;
@@ -1778,7 +2449,6 @@ function comoColumnas(operativo: {
   puntoLibre: string | null;
   tipoControlId: number | null;
   tipoLibre: string | null;
-  observaciones: string | null;
 }): Record<string, unknown> {
   return {
     oper_hora_inicio: operativo.horaInicio,
@@ -1790,7 +2460,6 @@ function comoColumnas(operativo: {
     oper_punto_libre: operativo.puntoLibre,
     tico_id: operativo.tipoControlId,
     oper_tipo_libre: operativo.tipoLibre,
-    oper_observaciones: operativo.observaciones,
   };
 }
 

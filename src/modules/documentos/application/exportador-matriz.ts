@@ -47,6 +47,7 @@ import type {
   SeccionMatriz,
 } from './matriz-consolidada.service';
 import type { OperativoDeMatriz } from '../infrastructure/matriz.repository';
+import { textoDeTipoControl } from './tipo-control-texto';
 import { comoHoraInstitucional } from './reglas-matriz';
 import {
   imprimirFilete,
@@ -427,12 +428,12 @@ function imprimirFila(
     null,
     operativo.zonales.map((fila) => fila.zonal.nombre).join(', ') || '—',
     operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '—',
-    operativo.tipoControl?.nombre ?? operativo.tipoLibre ?? '—',
+    textoDeTipoControl(operativo, '—'),
     operativo.instituciones.map((fila) => fila.institucion.sigla).join(', ') ||
       '—',
     operativo.conductor?.nombreCompleto ?? pendiente(operativo),
     operativo.vehiculo?.placa ?? pendiente(operativo),
-    operativo.observaciones ?? '—',
+    operativo.observaciones.map((nota) => nota.texto).join('\n') || '—',
   ];
 
   documento.font('Helvetica').fontSize(6.5).fillColor('#000000');

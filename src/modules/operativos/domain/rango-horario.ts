@@ -86,6 +86,58 @@ export class RangoHorario {
     return new RangoHorario(horaInicio, horaFin);
   }
 
+  /**
+   * La ENVOLVENTE de varias ventanas: el arco más corto que las cubre a todas (2026-09-08).
+   *
+   * Desde RN-66 el operativo ya no tiene horario propio: lo TOMA de las personas. Su ventana
+   * es la más pequeña que contiene a todas, y se calcula sobre el mismo círculo de minutos que
+   * el resto del archivo, así que respeta el cruce de medianoche sin un razonamiento aparte.
+   *
+   * EL ARCO MÍNIMO ES EL COMPLEMENTO DEL HUECO MÁS GRANDE. Se marcan en el círculo los minutos
+   * que ocupa alguna persona, se busca el hueco libre más largo, y la envolvente es todo lo
+   * demás. Con una sola persona el hueco es el resto del día y la envolvente es su propia
+   * ventana; con dos turnos encadenados —06H00 a 14H00 y 14H00 a 22H00— el hueco es la
+   * madrugada y la envolvente 06H00 a 22H00.
+   *
+   * NO decide si el operativo es nocturno: eso es «¿alguna persona lo es?» y se resuelve
+   * persona a persona (D2), no sobre este arco, que podría cubrir una madrugada en la que
+   * nadie trabaja.
+   *
+   * @throws ValidacionError si la lista está vacía o las ventanas cubren el día entero, que no
+   * es un operativo.
+   */
+  static envolvente(rangos: RangoHorario[]): RangoHorario {
+    if (rangos.length === 0) {
+      throw new ValidacionError(
+        'No hay horarios de los que tomar la ventana del operativo. Asigne al menos una persona con su horario.',
+        {},
+      );
+    }
+
+    const ocupados = fusionar(
+      rangos
+        .flatMap((rango) => rango.intervalos)
+        .filter((intervalo) => intervalo.desde < intervalo.hasta),
+    );
+
+    if (
+      ocupados.length === 1 &&
+      ocupados[0].desde === 0 &&
+      ocupados[0].hasta === MINUTOS_POR_DIA
+    ) {
+      throw new ValidacionError(
+        'Los horarios de las personas cubren el día completo; eso no es un operativo.',
+        {},
+      );
+    }
+
+    const hueco = huecoMayor(ocupados);
+    return RangoHorario.de(
+      aHora(hueco.hasta % MINUTOS_POR_DIA),
+      aHora(hueco.desde),
+    );
+  }
+
   /** La hora de fin es menor que la de inicio: el operativo termina al día siguiente. */
   get cruzaMedianoche(): boolean {
     return aMinutos(this.horaFin) < aMinutos(this.horaInicio);
@@ -139,6 +191,71 @@ export class RangoHorario {
     return this.horaInicio === otro.horaInicio && this.horaFin === otro.horaFin;
   }
 
+  /**
+   * Si `otro` cae ENTERO dentro de este rango (2026-09-08). Lo usa el horario por persona:
+   * la ventana propia de un asignado debe estar contenida en la del operativo. Trabaja sobre
+   * los intervalos ya descompuestos, así que respeta el cruce de medianoche.
+   */
+  contiene(otro: RangoHorario): boolean {
+    return otro.intervalos.every((sub) =>
+      this.intervalos.some(
+        (propio) => sub.desde >= propio.desde && sub.hasta <= propio.hasta,
+      ),
+    );
+  }
+
+  /**
+   * Divide la ventana en `n` tramos CONSECUTIVOS e iguales, en bloques de 30 min (RN-07) y sin
+   * huecos (2026-09-09). El sobrante —cuando no divide exacto— va al ÚLTIMO tramo. Sirve para
+   * «varios operativos» de una persona: reparte su turno, un tramo por operativo. Ejemplo:
+   * 08:00–16:30 en 4 → 08:00–10:00, 10:00–12:00, 12:00–14:00, 14:00–16:30.
+   *
+   * SI LA VENTANA ES DEMASIADO CORTA para dar media hora a cada uno, NO se rechaza: cada
+   * operativo toma la ventana COMPLETA (el horario general seleccionado). 2026-09-09. Así,
+   * pedir más tramos de los que caben no bloquea el registro; simplemente todos comparten el
+   * horario, editable después.
+   *
+   * RESPETA EL CRUCE DE MEDIANOCHE: los cortes caminan sobre el círculo de minutos, igual que
+   * el resto del archivo, así que un turno de noche también se divide bien.
+   *
+   * @throws ValidacionError si `n` no es un entero ≥ 1.
+   */
+  dividir(n: number): RangoHorario[] {
+    if (!Number.isInteger(n) || n < 1) {
+      throw new ValidacionError(
+        `No se puede dividir el horario en ${n} tramos: indique un número entero de operativos.`,
+        { cantidad: n },
+      );
+    }
+    if (n === 1) return [this];
+
+    const PASO = 30;
+    const totalMinutos = Math.round(this.duracionHoras * MINUTOS_POR_HORA);
+    const bloques = Math.round(totalMinutos / PASO);
+
+    // Demasiado corta para partirla en `n` tramos de media hora: cada operativo toma la ventana
+    // entera (el objeto es inmutable, así que compartir la misma referencia es seguro).
+    if (bloques < n) {
+      return Array.from({ length: n }, () => this);
+    }
+
+    const base = Math.floor(bloques / n);
+    const sobrante = bloques % n;
+    const inicioMinutos = aMinutos(this.horaInicio);
+
+    const tramos: RangoHorario[] = [];
+    let acumulados = 0;
+    for (let i = 0; i < n; i += 1) {
+      // El sobrante entero va al ÚLTIMO tramo, que queda un poco más largo.
+      const bloquesDelTramo = base + (i === n - 1 ? sobrante : 0);
+      const desde = (inicioMinutos + acumulados * PASO) % MINUTOS_POR_DIA;
+      acumulados += bloquesDelTramo;
+      const hasta = (inicioMinutos + acumulados * PASO) % MINUTOS_POR_DIA;
+      tramos.push(RangoHorario.de(aHora(desde), aHora(hasta)));
+    }
+    return tramos;
+  }
+
   /** Representación institucional: `18H00 A 23H30`. */
   toString(): string {
     return `${institucional(this.horaInicio)} A ${institucional(this.horaFin)}`;
@@ -163,6 +280,60 @@ function descomponer(inicio: number, fin: number): Intervalo[] {
 /** Intersección de intervalos semiabiertos. */
 function seCortan(uno: Intervalo, otro: Intervalo): boolean {
   return uno.desde < otro.hasta && otro.desde < uno.hasta;
+}
+
+/**
+ * Fusiona intervalos que se solapan o se tocan en una lista ordenada y sin huecos internos.
+ * Base de `RangoHorario.envolvente`: sobre los minutos ya ocupados es donde se busca el hueco.
+ */
+function fusionar(intervalos: Intervalo[]): Intervalo[] {
+  if (intervalos.length === 0) return [];
+
+  const orden = [...intervalos].sort(
+    (uno, otro) => uno.desde - otro.desde || uno.hasta - otro.hasta,
+  );
+  const fusion: Intervalo[] = [{ ...orden[0] }];
+
+  for (const actual of orden.slice(1)) {
+    const ultimo = fusion[fusion.length - 1];
+    if (actual.desde <= ultimo.hasta) {
+      ultimo.hasta = Math.max(ultimo.hasta, actual.hasta);
+    } else {
+      fusion.push({ ...actual });
+    }
+  }
+  return fusion;
+}
+
+/**
+ * El hueco libre más largo entre los minutos ocupados, mirando el día como un círculo: el
+ * hueco tras el último intervalo da la vuelta hasta el primero. Su complemento es la
+ * envolvente. `ocupados` llega fusionado y ordenado.
+ */
+function huecoMayor(ocupados: Intervalo[]): Intervalo {
+  let mayor: Intervalo = { desde: 0, hasta: 0 };
+  let maxLongitud = -1;
+
+  for (let i = 0; i < ocupados.length; i++) {
+    const finDelHueco =
+      i + 1 < ocupados.length
+        ? ocupados[i + 1].desde
+        : ocupados[0].desde + MINUTOS_POR_DIA;
+    const longitud = finDelHueco - ocupados[i].hasta;
+    if (longitud > maxLongitud) {
+      maxLongitud = longitud;
+      mayor = { desde: ocupados[i].hasta, hasta: finDelHueco };
+    }
+  }
+  return mayor;
+}
+
+/** Minutos desde la medianoche a `HH:MM`. El minuto 1440 (fin de día) se escribe `00:00`. */
+function aHora(minutos: number): string {
+  const t = minutos % MINUTOS_POR_DIA;
+  const horas = Math.floor(t / MINUTOS_POR_HORA);
+  const restantes = t % MINUTOS_POR_HORA;
+  return `${String(horas).padStart(2, '0')}:${String(restantes).padStart(2, '0')}`;
 }
 
 function aMinutos(hora: string): number {

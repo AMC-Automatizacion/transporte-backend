@@ -133,4 +133,20 @@ export class FormulariosService {
     const existentes = await this.repositorio.filtrarExistentes(formularioIds);
     return formularioIds.filter((id) => !existentes.includes(id));
   }
+
+  /**
+   * Cómo se nombra cada formulario en un mensaje de error. Un rechazo que dice «no se
+   * puede retirar del formulario 3» obliga a quien lo lee a ir a buscar cuál es el 3.
+   */
+  async describir(formularioIds: number[]): Promise<Map<number, string>> {
+    const activos = await this.repositorio.listarActivos();
+    return new Map(
+      activos
+        .filter((formulario) => formularioIds.includes(formulario.id))
+        .map((formulario) => [
+          formulario.id,
+          `${formulario.numero} (${formulario.codigo})`,
+        ]),
+    );
+  }
 }

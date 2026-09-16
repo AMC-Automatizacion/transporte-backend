@@ -43,6 +43,9 @@ import { como } from './identidad-de-prueba';
 const ADMINISTRADOR = '6';
 const INSPECCIONES = '2';
 const OPERATIVOS = '1';
+/** Los dos administradores de area, desde el 2026-09-01. */
+const ADMIN_DMIT = '8';
+const ADMIN_DAF = '9';
 const API = '/api/v1';
 const PREFIJO = 'PRUEBA_M10';
 
@@ -142,7 +145,8 @@ describe('Personal y disponibilidad · integración', () => {
     cargo: 'Inspector',
     area: AreaPersonal.GENERAL,
     tipoContrato: TipoContrato.NOMBRAMIENTO,
-    direccion: RolDepartamental.DMIP_INSPECCIONES,
+    // La dirección la deriva el servidor del `area` desde el 2026-08-27; el alta ya no la
+    // acepta en el cuerpo (respondería «no permite modificar direccion»).
   });
 
   describe('Alta de personal', () => {
@@ -266,36 +270,61 @@ describe('Personal y disponibilidad · integración', () => {
       );
     };
 
-    it('un rol departamental recibe solo el personal de su dirección', async () => {
-      const vistos = await apellidosQueVe(OPERATIVOS);
+/**
+     * ═══════════════════════════════════════════════════════════════════════════════
+     * PER-09 SE REVIRTIÓ EL 2026-09-01: LA PANTALLA ES DE UN SOLO ROL.
+     *
+     * Estas tres pruebas afirmaban que cada departamento veía a su gente y solo a la
+     * suya. El negocio decidió, viendo P-07 en marcha, que la abra únicamente
+     * `ADMINISTRADOR_DMIP`, así que ahora ninguno de los tres llega al endpoint.
+     *
+     * SE CONSERVA EL CASO, INVERTIDO, en lugar de borrarlo. Es el mismo criterio que ya
+     * aplicó `operativos.integracion-spec` cuando la jornada pasó a abrirse sola: que
+     * quede constancia de que el acceso se retiró a propósito y no se perdió por
+     * descuido. El día que se reabra, aquí está escrito qué se esperaba antes.
+     * ═══════════════════════════════════════════════════════════════════════════════
+     */
+    const seLeNiega = async (rol: string) =>
+      request(servidor())
+        .get(`${API}/administracion/personal`)
+        .set(como(rol))
+        .expect(403);
 
-      expect(vistos).toContain(`${PREFIJO}_DE_OPERATIVOS`);
-      expect(vistos).not.toContain(`${PREFIJO}_DE_INSPECCIONES`);
+    it('un rol departamental ya no entra al maestro', async () => {
+      await seLeNiega(OPERATIVOS);
+      await seLeNiega(INSPECCIONES);
     });
 
-    it('y pedir a mano la dirección de otro departamento no le ensancha la vista', async () => {
-      // ES LA QUE DISCRIMINA: el filtro sale de quién pregunta, no de lo que mande.
-      const vistos = await apellidosQueVe(
-        OPERATIVOS,
-        '?direccion=DMIP_INSPECCIONES',
-      );
-
-      expect(vistos).not.toContain(`${PREFIJO}_DE_INSPECCIONES`);
-      expect(vistos).toContain(`${PREFIJO}_DE_OPERATIVOS`);
-    });
-
-    it('cada departamento ve el suyo, y son distintos', async () => {
-      const vistos = await apellidosQueVe(INSPECCIONES);
-
-      expect(vistos).toContain(`${PREFIJO}_DE_INSPECCIONES`);
-      expect(vistos).not.toContain(`${PREFIJO}_DE_OPERATIVOS`);
-    });
-
-    it('el administrador sigue viendo el maestro entero', async () => {
+    /**
+     * ES LA QUE DISCRIMINA. La anterior pasaría con un servidor que rechazara a todo el
+     * mundo; ésta exige que el rechazo sea del rol y no del endpoint.
+     */
+    it('y el administrador de la DMIP sí, con el maestro entero', async () => {
       const vistos = await apellidosQueVe(ADMINISTRADOR);
 
       expect(vistos).toContain(`${PREFIJO}_DE_OPERATIVOS`);
       expect(vistos).toContain(`${PREFIJO}_DE_INSPECCIONES`);
+    });
+
+    /**
+     * EL ALCANCE POR DIRECCIÓN SIGUE VIVO AUNQUE HOY NO RECHACE A NADIE.
+     *
+     * `ADMINISTRADOR_DMIP` recibió las cuatro direcciones en `20260901094000`, porque si
+     * es el único que entra y solo alcanzaba las dos de la DMIP, el personal de
+     * Instrucción y de la DAF se quedaba sin nadie que lo administrara.
+     */
+    it('y su alcance son las cuatro direcciones con personal', async () => {
+      const respuesta = await request(servidor())
+        .get(`${API}/administracion/personal/direcciones`)
+        .set(como(ADMINISTRADOR))
+        .expect(200);
+
+      expect(respuesta.body).toEqual([
+        RolDepartamental.DMIP_OPERATIVOS,
+        RolDepartamental.DMIP_INSPECCIONES,
+        RolDepartamental.DMIT_INSTRUCTOR,
+        RolDepartamental.DAF,
+      ]);
     });
   });
 
@@ -382,15 +411,43 @@ describe('Personal y disponibilidad · integración', () => {
         p.apellidos.startsWith(PREFIJO),
       );
 
-      expect(nuestros).toHaveLength(1);
-      expect(nuestros[0].id).toBe(creadoId);
-      expect(nuestros[0].elegible).toBe(false);
-      expect(nuestros[0].motivo).toContain('no está disponible');
+      /*
+       * ═══════════════════════════════════════════════════════════════════════════════
+       * SE BUSCA LA FICHA, NO SE CUENTA LA LISTA. Corregido el 2026-08-31.
+       *
+       * Aquí había un `toHaveLength(1)`. Dejó de ser cierto el 27-AGO, cuando las pruebas
+       * de PER-09 sumaron `PRUEBA_M10_DE_INSPECCIONES` —una ficha de `DMIP_INSPECCIONES`—
+       * que este endpoint devuelve **con todo derecho**: desde esa misma fecha el personal
+       * ofrecido se filtra por el departamento de quien pregunta, y quien pregunta aquí es
+       * INSPECCIONES.
+       *
+       * No se vio hasta hoy porque la suite llevaba sin poder ejecutarse desde el 25-AGO.
+       * El código acertaba; la cuenta era lo que había envejecido.
+       *
+       * Y contar nunca fue lo que esta prueba quería decir: lo que afirma es que **quien
+       * está ausente aparece, no elegible, y sin publicar por qué**. Buscar la ficha dice
+       * eso mismo y no vuelve a romperse cada vez que otra prueba siembre un compañero de
+       * departamento.
+       * ═══════════════════════════════════════════════════════════════════════════════
+       */
+      const ausente = nuestros.find((p) => p.id === creadoId);
+
+      expect(ausente).toBeDefined();
+      expect(ausente!.elegible).toBe(false);
+      expect(ausente!.motivo).toContain('no está disponible');
 
       // Ni el tipo de ausencia ni el motivo que escribió el administrador salen de la
       // base. El funcionario que arma el cuadro no tiene por qué saberlos.
-      expect(nuestros[0].motivo).not.toContain('VACACIONES');
-      expect(nuestros[0].motivo).not.toContain('programadas');
+      expect(ausente!.motivo).not.toContain('VACACIONES');
+      expect(ausente!.motivo).not.toContain('programadas');
+
+      // El acompañante confirma que la lista no viene bloqueada en bloque: la misma
+      // respuesta trae a alguien de su departamento SÍ elegible.
+      const acompaniante = nuestros.find(
+        (p) => p.apellidos === `${PREFIJO}_DE_INSPECCIONES`,
+      );
+
+      expect(acompaniante?.elegible).toBe(true);
     });
 
     it('caso 5 · LA RESPUESTA NO LLEVA TELÉFONO NI CÉDULA', async () => {
@@ -489,7 +546,7 @@ describe('Personal y disponibilidad · integración', () => {
       expect(trazas[0].valorNuevo).toBe('[dato personal]');
       expect(trazas[0].valorAnterior).toBe('[dato personal]');
       expect(trazas[0].usuario).toBe(6);
-      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR);
+      expect(trazas[0].rol).toBe(RolDepartamental.ADMINISTRADOR_DMIP);
     });
 
     it('la traza de la ausencia no guarda el motivo', async () => {
@@ -501,6 +558,145 @@ describe('Personal y disponibilidad · integración', () => {
 
       expect(trazas[0].valorNuevo).toContain('VACACIONES');
       expect(trazas[0].valorNuevo).not.toContain('programadas');
+    });
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * QUIÉN ADMINISTRA EL MAESTRO DE PERSONAL. Corregido el 2026-09-02.
+   *
+   * `ADMINISTRADOR_DMIP` y `ADMINISTRADOR_DMIT` administran P-07, cada uno ACOTADO a las
+   * direcciones que declara `t_rol_direccion`: el DMIP alcanza las cuatro —incluida
+   * Instrucción, que si no quedaría huérfana—; el DMIT, solo la suya. `ADMINISTRADOR_DAF`
+   * se queda fuera: no está en el `@Roles` del controlador.
+   *
+   * La mañana del 2026-09-01 se probó lo contrario —que los dos administradores de área NO
+   * entraban— y esa misma tarde el negocio le devolvió al DMIT su personal de Instrucción
+   * («AHORA entra ADMINISTRADOR_DMIT», ver el `@Roles` de `administracion-personal.controller.ts`).
+   * El alcance vive en `t_rol_direccion`, y estas pruebas lo comprueban CONTRA LA BASE.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  describe('Quién administra el maestro de personal', () => {
+    const CEDULA_DMIT = '1710034073';
+
+    beforeAll(async () => {
+      await prisma.funcionario.createMany({
+        data: [
+          {
+            cedula: CEDULA_DMIT,
+            apellidos: `${PREFIJO}_DE_INSTRUCCION`,
+            nombres: 'PERSONA',
+            telefono: '98 514 4234',
+            area: AreaPersonal.INSTRUCCION,
+            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            direccion: RolDepartamental.DMIT_INSTRUCTOR,
+          },
+        ],
+        skipDuplicates: true,
+      });
+    });
+
+    it('el de Instrucción entra al listado, acotado a su personal', async () => {
+      const respuesta = await request(servidor())
+        .get(`${API}/administracion/personal`)
+        .set(como(ADMIN_DMIT))
+        .expect(200);
+
+      const apellidos = (respuesta.body as FuncionarioRespuesta[]).map(
+        (ficha) => ficha.apellidos,
+      );
+      // Ve a su personal de Instrucción...
+      expect(apellidos).toContain(`${PREFIJO}_DE_INSTRUCCION`);
+      // ...y no al de otras direcciones: `_UNO` es del área GENERAL, que no administra.
+      expect(apellidos).not.toContain(`${PREFIJO}_UNO`);
+    });
+
+    it('el de la DAF no entra al maestro', async () => {
+      await request(servidor())
+        .get(`${API}/administracion/personal`)
+        .set(como(ADMIN_DAF))
+        .expect(403);
+    });
+
+    it('el de Instrucción da de alta en su propia dirección', async () => {
+      // La dirección la deriva el servidor del `area`; el cuerpo ya no la lleva.
+      const respuesta = await request(servidor())
+        .post(`${API}/administracion/personal`)
+        .set(como(ADMIN_DMIT))
+        .send({
+          cedula: CEDULA_DOS,
+          apellidos: `${PREFIJO}_ALTA_DMIT`,
+          nombres: 'PERSONA',
+          area: AreaPersonal.INSTRUCCION,
+          tipoContrato: TipoContrato.NOMBRAMIENTO,
+        })
+        .expect(201);
+
+      expect((respuesta.body as FuncionarioRespuesta).cedula).toBe(CEDULA_DOS);
+    });
+
+    it('pero no en un área que no administra (PER-09)', async () => {
+      // GENERAL pertenece a otra dirección; el alcance lo rechaza ANTES de la unicidad,
+      // así que la cédula puede ser una ya existente sin que cambie el resultado.
+      await request(servidor())
+        .post(`${API}/administracion/personal`)
+        .set(como(ADMIN_DMIT))
+        .send({
+          cedula: CEDULA_UNO,
+          apellidos: `${PREFIJO}_FUERA_DE_ALCANCE`,
+          nombres: 'PERSONA',
+          area: AreaPersonal.GENERAL,
+          tipoContrato: TipoContrato.NOMBRAMIENTO,
+        })
+        .expect(403);
+    });
+
+    it('y el de la DAF tampoco da de alta', async () => {
+      await request(servidor())
+        .post(`${API}/administracion/personal`)
+        .set(como(ADMIN_DAF))
+        .send({
+          cedula: CEDULA_DOS,
+          apellidos: `${PREFIJO}_ALTA_DAF`,
+          nombres: 'PERSONA',
+          area: AreaPersonal.INSTRUCCION,
+          tipoContrato: TipoContrato.NOMBRAMIENTO,
+        })
+        .expect(403);
+    });
+
+    /**
+     * ES LA QUE DISCRIMINA, Y LA RAZÓN DE QUE EXISTA LA MIGRACIÓN `20260901094000`.
+     *
+     * Sin ella, dejar P-07 en un solo rol habría dejado al personal de Instrucción y de
+     * la DAF sin nadie que pudiera verlo ni corregirlo. No habría fallado nada al
+     * desplegar: se habría descubierto semanas después, buscando a alguien que no está.
+     */
+    it('y el de la DMIP sí ve al personal de Instrucción, que si no quedaría huérfano', async () => {
+      const respuesta = await request(servidor())
+        .get(`${API}/administracion/personal`)
+        .set(como(ADMINISTRADOR))
+        .expect(200);
+
+      const apellidos = (respuesta.body as FuncionarioRespuesta[]).map(
+        (ficha) => ficha.apellidos,
+      );
+
+      expect(apellidos).toContain(`${PREFIJO}_DE_INSTRUCCION`);
+    });
+
+    /**
+     * QUE LA RUTA NO SE LA TRAGUE `:id`. Es el único riesgo que una prueba unitaria no
+     * puede ver: Nest resuelve por orden de declaración y `:id` lleva `ParseIntPipe`, así
+     * que declarada después esta ruta respondería 400 en lugar de la lista.
+     */
+    it('el endpoint de direcciones resuelve, y no como identificador', async () => {
+      const respuesta = await request(servidor())
+        .get(`${API}/administracion/personal/direcciones`)
+        .set(como(ADMINISTRADOR))
+        .expect(200);
+
+      expect(respuesta.body).toHaveLength(4);
     });
   });
 });

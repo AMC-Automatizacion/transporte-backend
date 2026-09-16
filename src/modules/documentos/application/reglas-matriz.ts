@@ -26,6 +26,10 @@
  * parámetros: recibe el estado de la ventana y devuelve qué mostrar.
  */
 
+import type { RolDepartamental } from '@prisma/client';
+
+import { NOMBRE_ROL } from '../../../common/roles/catalogo-roles';
+
 /** Estado de la ventana del rol dueño, tal como lo publica M-08. */
 export interface VentanaDelFormulario {
   /** `vcar_activo`. Una ventana desactivada no impone horario y por tanto no vence. */
@@ -129,16 +133,24 @@ export function comoHoraInstitucional(hora: string): string {
   return hora.replace(':', 'H');
 }
 
-/** Nombre legible de la dirección responsable, para la fila de evidencia. */
+/**
+ * Nombre legible de la dirección responsable, para la fila de evidencia.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * DEJÓ DE TENER SU PROPIO MAPA EL 2026-09-01, Y ERA EL MÁS PELIGROSO DE LOS TRES.
+ *
+ * Aquí vivía una copia tipada `Record<string, string>` con `?? rol` de respaldo. Al
+ * ampliar el enumerado ese mismo día, el compilador obligó a completar la copia de
+ * `solicitud-apoyo` —que sí está tipada por el enumerado— pero **no ésta**: sin
+ * completarla a mano, la matriz habría impreso `ADMINISTRADOR_DMIP` en crudo dentro de un
+ * documento oficial y nada habría fallado.
+ *
+ * Ahora sale de `common/roles/catalogo-roles`, tipado `Record<RolDepartamental, string>`.
+ * El respaldo se conserva porque el parámetro sigue siendo `string` —lo llama código que
+ * lee de la base— pero ya no es lo único que separa un documento correcto de uno con un
+ * código interno impreso.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
 export function nombreDeDireccion(rol: string): string {
-  const nombres: Record<string, string> = {
-    DMIP_OPERATIVOS: 'DMIP · Unidad de Operativos',
-    DMIP_INSPECCIONES: 'DMIP · Inspecciones Técnicas y Generales',
-    DMIT_INSTRUCTOR: 'DMIT · Instrucción',
-    DAF: 'DAF · Transportes',
-    DIRECTOR: 'Dirección',
-    ADMINISTRADOR: 'Administración del sistema',
-  };
-
-  return nombres[rol] ?? rol;
+  return NOMBRE_ROL[rol as RolDepartamental] ?? rol;
 }

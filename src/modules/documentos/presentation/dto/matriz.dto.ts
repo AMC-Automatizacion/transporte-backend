@@ -21,6 +21,7 @@ import type { EstadoCuadro, EstadoTransporte } from '@prisma/client';
 
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
 import type { MatrizCompuesta } from '../../application/matriz-consolidada.service';
+import { textoDeTipoControl } from '../../application/tipo-control-texto';
 import type { OperativoDeMatriz } from '../../infrastructure/matriz.repository';
 import { comoHoraInstitucional } from '../../application/reglas-matriz';
 
@@ -70,6 +71,12 @@ export interface FilaMatrizDto {
     nombre: string;
     telefono: string | null;
     esResponsable: boolean;
+    /**
+     * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
+     * operativo. Permite que la fila muestre turnos distintos para quienes comparten operativo.
+     */
+    horaInicio: string;
+    horaFin: string;
   }[];
   zonales: string[];
   puntoEncuentro: string;
@@ -77,7 +84,8 @@ export interface FilaMatrizDto {
   instituciones: string[];
   conductor: string | null;
   placa: string | null;
-  observaciones: string | null;
+  /** Notas del operativo (bitácora, 2026-09-09): los textos, en orden. La matriz las pinta separadas. */
+  observaciones: string[];
   estadoTransporte: EstadoTransporte;
   esNocturno: boolean;
   /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
@@ -183,17 +191,19 @@ function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
       telefono: fila.funcionario.telefono,
       esResponsable: fila.esResponsable,
+      horaInicio: fila.horaInicio ?? operativo.horaInicio,
+      horaFin: fila.horaFin ?? operativo.horaFin,
     })),
     zonales: operativo.zonales.map((fila) => fila.zonal.nombre),
     puntoEncuentro:
       operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '',
-    tipoControl: operativo.tipoControl?.nombre ?? operativo.tipoLibre ?? '',
+    tipoControl: textoDeTipoControl(operativo),
     instituciones: operativo.instituciones.map(
       (fila) => fila.institucion.sigla,
     ),
     conductor: operativo.conductor?.nombreCompleto ?? null,
     placa: operativo.vehiculo?.placa ?? null,
-    observaciones: operativo.observaciones,
+    observaciones: operativo.observaciones.map((nota) => nota.texto),
     estadoTransporte: operativo.estadoTransporte,
     esNocturno: operativo.esNocturno,
     alertas: (operativo.alertas as unknown as Alerta[] | null) ?? [],

@@ -10,7 +10,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  * DOS RESPUESTAS DISTINTAS PARA EL MISMO FUNCIONARIO, Y ES EL PUNTO DE ESTE ARCHIVO.
  *
- *   `FuncionarioResponseDto`   completo, con cédula y teléfono. Solo ADMINISTRADOR.
+ *   `FuncionarioResponseDto`   completo, con cédula y teléfono. Solo ADMINISTRADOR_DMIP.
  *   `PersonaElegibleResponseDto`  nombre, área y cargo. Es lo que ve quien arma el
  *                                 cuadro, y no necesita más para elegir.
  *
@@ -72,6 +72,18 @@ export class CrearFuncionarioDto {
   @IsOptional()
   telefono?: string | null;
 
+  /*
+    EL FORMATO LO COMPRUEBA EL SERVICIO, no este decorador. `esCorreoValido` vive en
+    `reglas-personal.ts` junto a la cédula y el teléfono, que es donde el proyecto guarda
+    las reglas del maestro; repartirlas entre el DTO y el dominio dejaría dos sitios que
+    corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
+    que es lo que la columna admite.
+  */
+  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
+  @IsString({ message: 'El correo debe ser texto.' })
+  @IsOptional()
+  correo?: string | null;
+
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
   @IsOptional()
@@ -92,11 +104,20 @@ export class CrearFuncionarioDto {
   })
   tipoContrato: TipoContrato;
 
-  @IsEnum(RolDepartamental, {
-    message: `La dirección admite estos valores: ${Object.values(RolDepartamental).join(', ')}.`,
-  })
-  @IsNotEmpty({ message: 'Indique a qué dirección pertenece el funcionario.' })
-  direccion: RolDepartamental;
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    LA DIRECCIÓN NO SE RECIBE. Retirada del contrato el 2026-09-01.
+
+    La deduce el servicio del área, con `ROL_DEL_AREA`. Aceptarla aquí —aunque fuera
+    opcional— dejaría abierto que un cliente enviara un área de un departamento y la
+    dirección de otro: la ficha acabaría en un maestro que no le corresponde, invisible
+    para quien tendría que administrarla.
+
+    Y admitía **cualquier** valor del enumerado, incluidos `DIRECTOR` y los tres
+    administradores, que no son direcciones con personal. Era un hueco de validación
+    que se cierra al dejar de preguntarla.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
 }
 
 /** Todo opcional: se modifica lo que llega y se conserva lo demás. */
@@ -122,6 +143,18 @@ export class ActualizarFuncionarioDto {
   @IsOptional()
   telefono?: string | null;
 
+  /*
+    EL FORMATO LO COMPRUEBA EL SERVICIO, no este decorador. `esCorreoValido` vive en
+    `reglas-personal.ts` junto a la cédula y el teléfono, que es donde el proyecto guarda
+    las reglas del maestro; repartirlas entre el DTO y el dominio dejaría dos sitios que
+    corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
+    que es lo que la columna admite.
+  */
+  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
+  @IsString({ message: 'El correo debe ser texto.' })
+  @IsOptional()
+  correo?: string | null;
+
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
   @IsOptional()
@@ -135,9 +168,7 @@ export class ActualizarFuncionarioDto {
   @IsOptional()
   tipoContrato?: TipoContrato;
 
-  @IsEnum(RolDepartamental, { message: 'La dirección indicada no existe.' })
-  @IsOptional()
-  direccion?: RolDepartamental;
+  /* La dirección tampoco se recibe al editar: cambia con el área. Ver el alta. */
 
   @IsBoolean({ message: 'El estado del funcionario es verdadero o falso.' })
   @IsOptional()
@@ -168,13 +199,21 @@ export class CrearDisponibilidadDto {
 
 // ─────────────────────────── Respuestas ───────────────────────────
 
-/** Ficha completa. **Solo la ve el ADMINISTRADOR.** */
+/** Ficha completa. **Solo la ve el ADMINISTRADOR_DMIP.** */
 export interface FuncionarioResponseDto {
   id: number;
   cedula: string;
   apellidos: string;
   nombres: string;
   telefono: string | null;
+  /**
+   * Correo institucional. Añadido el 2026-09-01.
+   *
+   * VIAJA EN ESTE DTO Y NO EN `PersonaElegibleResponseDto`, por el mismo criterio que el
+   * teléfono: quien arma el cuadro elige personas, no las contacta. Un campo que no
+   * existe en aquel contrato no se filtra por descuido en una pantalla nueva.
+   */
+  correo: string | null;
   cargo: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
@@ -218,6 +257,7 @@ export function aFuncionarioResponse(
     apellidos: funcionario.apellidos,
     nombres: funcionario.nombres,
     telefono: funcionario.telefono,
+    correo: funcionario.correo,
     cargo: funcionario.cargo,
     area: funcionario.area,
     tipoContrato: funcionario.tipoContrato,

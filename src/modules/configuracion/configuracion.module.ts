@@ -40,12 +40,14 @@ import { AdministracionRolesAuthController } from './presentation/administracion
 import { AdministracionVentanasController } from './presentation/administracion-ventanas.controller';
 import { FormulariosController } from './presentation/formularios.controller';
 import { ParametrosController } from './presentation/parametros.controller';
+import { RolesController } from './presentation/roles.controller';
 import { VentanasController } from './presentation/ventanas.controller';
 import { ZonalesController } from './presentation/zonales.controller';
 
 @Module({
   controllers: [
     ParametrosController,
+    RolesController,
     FormulariosController,
     ZonalesController,
     VentanasController,
@@ -62,7 +64,7 @@ import { ZonalesController } from './presentation/zonales.controller';
     /**
      * `AreasFormularioService` NO se exporta: solo lo usa su controlador. Publicarlo
      * invitaria a cambiar las areas admitidas desde otro submodulo saltandose el
-     * `@Roles(ADMINISTRADOR)` de la ruta, que es donde vive el control de acceso.
+     * `@Roles(ADMINISTRADOR_DMIP)` de la ruta, que es donde vive el control de acceso.
      */
     AreasFormularioService,
     CatalogosService,

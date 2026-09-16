@@ -11,9 +11,13 @@
  * ESTO NO ES LA MATRIZ CONSOLIDADA, Y LA DIFERENCIA IMPORTA.
  *
  * P-04 es de la Dirección: los nueve formularios, exportable a PDF y con el cierre de la
- * jornada. Esto es de **DMIT Instrucción**: los nueve formularios en pantalla, el personal
- * editable en los cuatro donde su rol tiene fila en `t_formulario_rol`, y **ni exportación
- * ni cierre**.
+ * jornada. Esto es la rejilla del día de los departamentos: los nueve formularios en
+ * pantalla, y **ni exportación ni cierre**.
+ *
+ * DESDE EL 2026-09-01 LA MIRAN TRES, Y SOLO UNO ACTÚA EN ELLA. Se abrió a los otros dos
+ * departamentos «solo en lectura y sin el personal ajeno». Las dos mitades de esa decisión
+ * son dos campos distintos de la sección: `puedeEditarPersonal` y el recorte que hace
+ * `sinPersonalAjeno`. Quien tenga la primera en `false` usa P-01 y P-02 para lo suyo.
  *
  * Se decidió el 2026-08-26 con el conflicto sobre la mesa: PER-02 dice que la vista
  * consolidada no se sirve a perfiles departamentales, y RN-48 explica por qué —el cuadro
@@ -83,6 +87,21 @@ export interface SeccionJornada {
    * gente que no puede asignar y que el servidor le rechazaría.
    */
   areasDelRol: AreaPersonal[];
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * SI DESDE ESTA PANTALLA SE PUEDE ASIGNAR PERSONAL. 2026-09-01.
+   *
+   * ES OTRA PREGUNTA QUE `acceso`, y por eso es otro campo. `acceso` dice qué autoridad
+   * tiene el rol sobre el formulario; esto dice si **P-13** es el sitio donde la ejerce.
+   * Un departamento con ESCRITURA la ejerce en P-01 y P-02, que son sus pantallas, y aquí
+   * solo mira: es lo que el negocio pidió al abrir esta rejilla a los tres —«solo en
+   * lectura»— y lo que no se implementó entonces.
+   *
+   * SALE DE `t_formulario_rol`, COMO `acceso`. La pantalla no comprueba ningún rol, y el
+   * día que el negocio conceda o retire este camino es un `UPDATE`, no un despliegue.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  puedeEditarPersonal: boolean;
   operativos: OperativoDeJornada[];
   /** RN-53. Presente solo si el formulario quedó vacío y su ventana venció. */
   evidencia: FilaEvidencia | null;
@@ -141,7 +160,8 @@ export class JornadaService {
         responsable: responsableDe(formulario),
         acceso,
         areasDelRol: areasQueLeTocanAlRol(formulario, acceso),
-        operativos: suyos,
+        puedeEditarPersonal: puedeEditarPersonalDesdeLaJornada(formulario, rol),
+        operativos: sinPersonalAjeno(suyos, acceso),
         evidencia: await this.evidenciaDe(formulario, suyos.length > 0),
       });
     }
@@ -163,8 +183,11 @@ export class JornadaService {
       fecha: comoFecha(fecha),
       rol,
       operativos: jornada.totales.operativos,
+      // CUENTA LO QUE LA PANTALLA OFRECE, no lo que el rol podría hacer en otro sitio.
+      // Contaba `acceso !== 'LECTURA'`, que desde el 2026-09-01 es otra cosa: hay roles
+      // con ESCRITURA que aquí solo miran, y la traza los daba por editables.
       seccionesEditables: secciones.filter(
-        (seccion) => seccion.acceso !== 'LECTURA',
+        (seccion) => seccion.puedeEditarPersonal,
       ).length,
       duracionMs: Date.now() - inicio,
     });
@@ -200,6 +223,42 @@ export class JornadaService {
 }
 
 /**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EN UNA SECCIÓN DE SOLO LECTURA NO VIAJA EL PERSONAL. 2026-09-01.
+ *
+ * La jornada se abrió ese día a los tres roles departamentales, y no solo al DMIT. Eso
+ * convierte a PER-02 —«la matriz no se renderiza para perfiles departamentales»— en una
+ * excepción de tres, y **el aislamiento de la información es el requisito que originó el
+ * encargo**: el cuadro circulaba por WhatsApp y los intervenidos se anticipaban.
+ *
+ * El recorte es lo que hace la apertura aceptable. Cada departamento ve la rejilla del
+ * día entera —qué formularios cargaron, con qué horario, en qué zonal y en qué punto— y
+ * **no ve quién va** en el operativo de los otros. Eso último es lo que más daño hace si
+ * se filtra, y es lo único que no se necesita para tener una visión general.
+ *
+ * LA REGLA ES `t_formulario_rol`, NO UNA LISTA DE ROLES. Sección donde participo —dueño o
+ * aportante—, veo su personal; sección que solo leo, no. Sale de `accesoDe`, ya calculada,
+ * y por eso se aplica igual a los tres sin que ningún rol aparezca escrito aquí.
+ *
+ * SE RECORTA EN EL SERVICIO Y NO EN EL DTO, siguiendo el criterio que `funcionarios
+ * .repository` dejó escrito: si el dato no sale de aquí, un descuido futuro en el mapeo no
+ * lo publica. Éste es el último punto donde el personal ajeno existe.
+ *
+ * LO QUE SIGUE VIAJANDO, y conviene saberlo: el **número** de operativos de cada
+ * formulario y los totales del día. Se ve el volumen ajeno, no las personas. Si el negocio
+ * decidiera que eso también sobra, es otro recorte y otra decisión.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function sinPersonalAjeno(
+  operativos: OperativoDeJornada[],
+  acceso: AccesoSeccion,
+): OperativoDeJornada[] {
+  if (acceso !== 'LECTURA') return operativos;
+
+  return operativos.map((operativo) => ({ ...operativo, personal: [] }));
+}
+
+/**
  * Qué acceso tiene ese rol sobre ese formulario, según `t_formulario_rol`.
  *
  * Sin fila, `LECTURA`: es el caso de los cinco formularios que el DMIT no toca. La tabla
@@ -215,6 +274,31 @@ function accesoDe(
   if (!participacion) return 'LECTURA';
 
   return participacion.acceso === 'ESCRITURA' ? 'ESCRITURA' : 'APORTA';
+}
+
+/**
+ * Si ese rol asigna personal a ese formulario **desde esta pantalla**.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * SIN FILA, NO. Es el mismo criterio que `accesoDe`, y por el mismo motivo: la tabla es
+ * la única fuente. Quien no participa en el formulario no lo edita por ningún camino.
+ *
+ * Y CON FILA, LO QUE DIGA LA COLUMNA. No se deduce del acceso: un rol con ESCRITURA tiene
+ * P-01 y P-02 para lo suyo, y que además pueda hacerlo aquí es una decisión del negocio
+ * —la del DMIT, tomada al construir P-13— y no una consecuencia de tener autoridad.
+ *
+ * NO APARECE NINGÚN ROL EN ESTA FUNCIÓN, y es el punto. La instrucción que la originó
+ * nombraba uno; escribirlo aquí habría creado la segunda fuente de verdad sobre permisos
+ * que este módulo lleva evitando desde el 2026-08-25.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function puedeEditarPersonalDesdeLaJornada(
+  formulario: FormularioDeJornada,
+  rol: RolDepartamental,
+): boolean {
+  const participacion = formulario.roles.find((fila) => fila.rol === rol);
+
+  return participacion?.editaDesdeJornada ?? false;
 }
 
 /**

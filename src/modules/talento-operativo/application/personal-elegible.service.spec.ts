@@ -290,7 +290,10 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     await servicio.consultar({
       ...CONSULTA,
-      roles: [RolDepartamental.ADMINISTRADOR, RolDepartamental.DMIT_INSTRUCTOR],
+      roles: [
+        RolDepartamental.ADMINISTRADOR_DMIP,
+        RolDepartamental.DMIT_INSTRUCTOR,
+      ],
     });
 
     expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.INSTRUCCION]);
@@ -303,7 +306,10 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     await servicio.consultar({
       ...CONSULTA,
-      roles: [RolDepartamental.DMIT_INSTRUCTOR, RolDepartamental.ADMINISTRADOR],
+      roles: [
+        RolDepartamental.DMIT_INSTRUCTOR,
+        RolDepartamental.ADMINISTRADOR_DMIP,
+      ],
     });
 
     expect(listarPorAreas).toHaveBeenCalledWith([AreaPersonal.INSTRUCCION]);

@@ -15,7 +15,7 @@
  * el selector de personal vacío sin explicarlo. Se manda el conjunto entero y el servidor
  * lo iguala en una transacción.
  *
- * SOLO EL `ADMINISTRADOR`, igual que el resto de P-08. Quien registra operativos no
+ * SOLO EL `ADMINISTRADOR_DMIP`, igual que el resto de P-08. Quien registra operativos no
  * decide de qué áreas puede sacar gente: eso es configuración del cuadro.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
@@ -44,7 +44,7 @@ interface AreasResponseDto {
 
 @Controller('administracion/formularios')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionAreasController {
   constructor(private readonly areas: AreasFormularioService) {}
 

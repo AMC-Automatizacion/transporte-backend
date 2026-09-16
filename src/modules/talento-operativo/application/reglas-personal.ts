@@ -93,6 +93,28 @@ export function esTelefonoValido(telefono: string): boolean {
   return /^\d{7,13}$/.test(soloDigitos);
 }
 
+/**
+ * El correo de la ficha. Añadido el 2026-09-01.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * HOLGADA POR EL MISMO MOTIVO QUE EL TELÉFONO, y no por descuido. Comprueba que haya algo
+ * antes de la arroba, algo después, y un punto en el dominio. Nada más.
+ *
+ * NO SE VALIDA CONTRA EL DOMINIO INSTITUCIONAL. Sería tentador exigir `@quito.gob.ec` y
+ * sería un error: la AMC trabaja con personal de otras instituciones —los operativos
+ * conjuntos son la mitad del cuadro— y el día que entre alguien de la Policía o de la
+ * Secretaría de Seguridad, el campo lo rechazaría sin que nadie recordara por qué.
+ *
+ * NI CON UNA EXPRESIÓN «COMPLETA» DE RFC 5322. Las que circulan tienen cientos de
+ * caracteres, rechazan direcciones válidas y aceptan basura igual. Quien decide de verdad
+ * si un correo existe es el servidor de correo, y aquí no se le pregunta: esto solo evita
+ * el dedazo evidente —un teléfono pegado en el campo equivocado— antes de guardarlo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function esCorreoValido(correo: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo);
+}
+
 // ─────────────────────────── Períodos ───────────────────────────
 
 /**

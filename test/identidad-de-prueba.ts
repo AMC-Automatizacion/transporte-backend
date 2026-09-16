@@ -64,7 +64,7 @@ const IDENTIDADES: Record<
   '5': { usuarioId: 5, rol: RolDepartamental.DIRECTOR, nombre: 'Dirección' },
   '6': {
     usuarioId: 6,
-    rol: RolDepartamental.ADMINISTRADOR,
+    rol: RolDepartamental.ADMINISTRADOR_DMIP,
     nombre: 'Administrador del sistema',
   },
   '7': {
@@ -72,10 +72,30 @@ const IDENTIDADES: Record<
     rol: RolDepartamental.FUNCIONARIO,
     nombre: 'Funcionario de campo',
   },
+  /*
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LOS DOS ADMINISTRADORES DE ÁREA. 2026-09-01.
+   *
+   * `ADMINISTRADOR_DMIP` es el 6 desde siempre. Estos dos hacen falta para ejercitar el
+   * reparto **contra la base**: las pruebas unitarias llevan una copia del reparto en una
+   * constante, y una copia solo demuestra que el código coincide consigo mismo. Aquí se
+   * comprueba que `t_rol_direccion` dice lo que la migración sembró.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  '8': {
+    usuarioId: 8,
+    rol: RolDepartamental.ADMINISTRADOR_DMIT,
+    nombre: 'Administración de Instrucción',
+  },
+  '9': {
+    usuarioId: 9,
+    rol: RolDepartamental.ADMINISTRADOR_DAF,
+    nombre: 'Administración de Transportes',
+  },
 };
 
 /**
- * Cabeceras que identifican a una de las siete identidades de prueba.
+ * Cabeceras que identifican a una de las nueve identidades de prueba.
  *
  * Se mantiene el nombre `como(...)` y su argumento —el identificador como texto— para que
  * las trece suites no tengan que reescribir cada llamada: cambia de dónde sale la
@@ -89,7 +109,7 @@ export const como = (usuario: string): Record<string, string> => {
   const identidad = IDENTIDADES[usuario];
   if (!identidad) {
     throw new Error(
-      `No hay identidad de prueba con el identificador «${usuario}». Las válidas son 1 a 7; ver test/identidad-de-prueba.ts.`,
+      `No hay identidad de prueba con el identificador «${usuario}». Las válidas son 1 a 9; ver test/identidad-de-prueba.ts.`,
     );
   }
 

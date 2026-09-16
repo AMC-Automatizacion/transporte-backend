@@ -12,7 +12,7 @@
  * NO LLEVA VentanaCargaGuard, y es deliberado. La ventana de carga gobierna la
  * jornada del cuadro —quién puede registrar operativos y hasta qué hora—, no la
  * administración del sistema. Además, aplicarla aquí crearía un cepo: si alguna vez
- * se activara la ventana del ADMINISTRADOR, quedaría sin poder abrir la pantalla que
+ * se activara la ventana del ADMINISTRADOR_DMIP, quedaría sin poder abrir la pantalla que
  * configura precisamente las ventanas, y no habría forma de recuperarse desde la
  * aplicación.
  */
@@ -32,10 +32,10 @@ import {
 } from './dto/parametro-response.dto';
 import { ActualizarParametroDto } from './dto/actualizar-parametro.dto';
 
-/** PER · La configuración de política es exclusiva del ADMINISTRADOR. */
+/** PER · La configuración de política es exclusiva del ADMINISTRADOR_DMIP. */
 @Controller('parametros')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class ParametrosController {
   constructor(private readonly servicio: ParametroPoliticaService) {}
 

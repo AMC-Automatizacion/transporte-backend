@@ -9,7 +9,7 @@
  *
  * TRES ROLES, TRES ALCANCES:
  *
- *   · Apertura        `ADMINISTRADOR`
+ *   · Apertura        `ADMINISTRADOR_DMIP`
  *   · Cierre y reapertura  **solo `DIRECTOR`**
  *   · Consulta        todos los roles autenticados
  *
@@ -53,7 +53,7 @@ export class CuadrosController {
 
   /** RN-05. Un solo cuadro por fecha. */
   @Post()
-  @Roles(RolDepartamental.ADMINISTRADOR)
+  @Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
   async abrir(
     @Body() dto: CrearCuadroDto,
     @UsuarioActual() usuario: UsuarioAutenticado,

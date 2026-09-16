@@ -82,7 +82,17 @@ const armar = (
     conductor?: Record<string, unknown> | null;
     vehiculo?: Record<string, unknown> | null;
     ausenciaVehiculo?: { estado: EstadoDisponibilidad; hasta: Date } | null;
+    /** RN-DAF-01. Operativos que ya ocupan el vehículo esa fecha. */
+    ocupacionesVehiculo?: {
+      identificador: string;
+      horaInicio: string;
+      horaFin: string;
+    }[];
     ausentes?: number[];
+    /** PV-33. Toda la flota activa, no solo la de los conductores libres. */
+    flotaCompleta?: Record<string, unknown>[];
+    /** PV-33. Ausencias de la flota en la fecha, por identificador de vehículo. */
+    ausenciasFlota?: Map<number, { estado: EstadoDisponibilidad; hasta: Date }>;
     veredicto?: { elegible: boolean; codigo?: string; motivo?: string };
     escrituraBloqueada?: Error;
   } = {},
@@ -92,7 +102,10 @@ const armar = (
     conductor = CONDUCTOR,
     vehiculo = VEHICULO,
     ausenciaVehiculo = null,
+    ocupacionesVehiculo = [],
     ausentes = [],
+    flotaCompleta = [VEHICULO],
+    ausenciasFlota = new Map(),
     veredicto = { elegible: true },
     escrituraBloqueada,
   } = opciones;
@@ -121,6 +134,14 @@ const armar = (
     );
   const obtener = jest.fn().mockResolvedValue(operativoActual);
   const consultarPendientesDeTransporte = jest.fn().mockResolvedValue([]);
+  const desasignarTransporte = jest.fn().mockResolvedValue(
+    operativo({
+      estadoTransporte: EstadoTransporte.PENDIENTE,
+      conductorId: null,
+      vehiculoId: null,
+      alertaActiva: true,
+    }),
+  );
   const verificarConductor = jest.fn().mockResolvedValue(veredicto);
   const exigirEscritura = jest
     .fn()
@@ -131,17 +152,23 @@ const armar = (
     );
   const log = jest.fn();
 
+  const flota = {
+    buscarConductor: jest.fn().mockResolvedValue(conductor),
+    buscarVehiculo: jest.fn().mockResolvedValue(vehiculo),
+    ausenciaDeVehiculo: jest.fn().mockResolvedValue(ausenciaVehiculo),
+    asignacionesDelVehiculoEn: jest.fn().mockResolvedValue(ocupacionesVehiculo),
+    listarConductores: jest.fn().mockResolvedValue([CONDUCTOR]),
+    conductoresAusentes: jest.fn().mockResolvedValue(new Set(ausentes)),
+    listarVehiculos: jest.fn().mockResolvedValue(flotaCompleta),
+    ausenciasDeVehiculos: jest.fn().mockResolvedValue(ausenciasFlota),
+  };
+
   const servicio = new TransporteService(
-    {
-      buscarConductor: jest.fn().mockResolvedValue(conductor),
-      buscarVehiculo: jest.fn().mockResolvedValue(vehiculo),
-      ausenciaDeVehiculo: jest.fn().mockResolvedValue(ausenciaVehiculo),
-      listarConductores: jest.fn().mockResolvedValue([CONDUCTOR]),
-      conductoresAusentes: jest.fn().mockResolvedValue(new Set(ausentes)),
-    } as unknown as FlotaRepository,
+    flota as unknown as FlotaRepository,
     {
       obtener,
       asignarTransporte,
+      desasignarTransporte,
       consultarPendientesDeTransporte,
     } as unknown as OperativosService,
     { verificarConductor } as unknown as ElegibilidadService,
@@ -151,7 +178,9 @@ const armar = (
 
   return {
     servicio,
+    flota,
     asignarTransporte,
+    desasignarTransporte,
     escrituras,
     obtener,
     verificarConductor,
@@ -242,6 +271,76 @@ describe('TransporteService · asignación', () => {
       expect((fallo as ReglaNegocioError).message).toContain(veredicto.motivo);
       expect(asignarTransporte).not.toHaveBeenCalled();
     }
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * RN-DAF-01 · 2026-08-28. Hasta esta fecha las tres pruebas siguientes no existían
+   * porque la comprobación tampoco: el servicio verificaba que el vehículo existiera,
+   * que no estuviera de baja y que no estuviera en taller ese día, y nunca miraba si ya
+   * estaba sirviendo a otro operativo a la misma hora.
+   *
+   * La aritmética la prueba `ocupacion-vehiculo.spec.ts`. Lo que se prueba AQUÍ es el
+   * cableado: que el servicio consulta, que traslada el rechazo con su código propio y
+   * que no llega a escribir.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('RN-DAF-01 · rechaza la placa que ya sirve a otro operativo cruzado', async () => {
+    const { servicio, asignarTransporte } = armar({
+      ocupacionesVehiculo: [
+        {
+          identificador: 'PMO-007-02-DIC-2026',
+          horaInicio: '10:00',
+          horaFin: '14:00',
+        },
+      ],
+    });
+
+    const fallo = await capturar(
+      servicio.asignar(500, { conductorId: 70, vehiculoId: 80 }, DAF),
+    );
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).code).toBe('VEHICULO_OCUPADO');
+    // El mensaje llega íntegro a la DAF: nombra la placa y el operativo que estorba.
+    expect((fallo as ReglaNegocioError).message).toContain('PBA1234');
+    expect((fallo as ReglaNegocioError).message).toContain(
+      'PMO-007-02-DIC-2026',
+    );
+    expect(asignarTransporte).not.toHaveBeenCalled();
+  });
+
+  it('RN-DAF-01 · la misma placa encadena si el horario no se cruza', async () => {
+    const { servicio, asignarTransporte } = armar({
+      // El operativo de prueba es de 08H00 a 12H00: este empieza justo donde termina.
+      ocupacionesVehiculo: [
+        {
+          identificador: 'PMO-007-02-DIC-2026',
+          horaInicio: '12:00',
+          horaFin: '16:00',
+        },
+      ],
+    });
+
+    await servicio.asignar(500, { conductorId: 70, vehiculoId: 80 }, DAF);
+
+    expect(asignarTransporte).toHaveBeenCalled();
+  });
+
+  /**
+   * Sin excluir el propio operativo, cambiar de conductor conservando el vehículo se
+   * rechazaría a sí mismo, y ese es el camino de la reasignación.
+   */
+  it('RN-DAF-01 · al consultar la ocupación excluye el operativo que se está asignando', async () => {
+    const { servicio, flota } = armar();
+
+    await servicio.asignar(500, { conductorId: 70, vehiculoId: 80 }, DAF);
+
+    expect(flota.asignacionesDelVehiculoEn).toHaveBeenCalledWith(
+      80,
+      JORNADA,
+      500,
+    );
   });
 
   it('INV-13 · un formulario que opera por propios medios no admite conductor', async () => {
@@ -436,5 +535,181 @@ describe('TransporteService · el desplegable (RN-45)', () => {
     expect(await servicio.conductoresDisponibles(JORNADA)).toHaveLength(1);
     const conductores = await sinVehiculo.conductoresDisponibles(JORNADA);
     expect(conductores[0].vehiculoHabitual).toBeNull();
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * PV-33 · 2026-08-31. LA FLOTA COMPLETA.
+ *
+ * Hasta esta fecha las placas salían del vehículo habitual de cada conductor libre, así
+ * que un vehículo sin conductor habitual era inasignable y además invisible. Estas
+ * pruebas fijan las dos mitades del arreglo: que llega entera, y que la que no se puede
+ * usar llega igualmente, marcada y con su motivo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('TransporteService · flota completa del día', () => {
+  const OTRO_VEHICULO = {
+    id: 81,
+    placa: 'PMA7056',
+    descripcion: 'Camioneta doble cabina',
+    activo: true,
+  };
+
+  it('devuelve todas las placas activas, tengan o no conductor habitual', async () => {
+    // La 81 no es el vehículo habitual de nadie: antes de PV-33 no se podía elegir.
+    const { servicio } = armar({ flotaCompleta: [VEHICULO, OTRO_VEHICULO] });
+
+    const flota = await servicio.vehiculosDeLaFlota(JORNADA);
+
+    expect(flota.map((vehiculo) => vehiculo.placa)).toEqual([
+      'PBA1234',
+      'PMA7056',
+    ]);
+  });
+
+  it('sin ausencias, todas son utilizables y ninguna lleva motivo', async () => {
+    const { servicio } = armar({ flotaCompleta: [VEHICULO, OTRO_VEHICULO] });
+
+    const flota = await servicio.vehiculosDeLaFlota(JORNADA);
+
+    expect(flota.every((vehiculo) => vehiculo.utilizable)).toBe(true);
+    expect(flota.every((vehiculo) => vehiculo.motivo === null)).toBe(true);
+  });
+
+  /**
+   * LA QUE DE VERDAD IMPORTA. La placa en taller **no desaparece**: llega marcada, con el
+   * motivo en palabras. Es el criterio de la regla 14 del frontend, y lo contrario de lo
+   * que se hace con los conductores ausentes.
+   */
+  it('la placa en mantenimiento sigue viniendo, marcada y con su motivo', async () => {
+    const { servicio } = armar({
+      flotaCompleta: [VEHICULO, OTRO_VEHICULO],
+      ausenciasFlota: new Map([
+        [
+          81,
+          {
+            estado: EstadoDisponibilidad.MANTENIMIENTO,
+            hasta: new Date(Date.UTC(2026, 11, 4)),
+          },
+        ],
+      ]),
+    });
+
+    const flota = await servicio.vehiculosDeLaFlota(JORNADA);
+
+    expect(flota).toHaveLength(2);
+
+    const enTaller = flota.find((vehiculo) => vehiculo.id === 81);
+    expect(enTaller?.utilizable).toBe(false);
+    expect(enTaller?.motivo).toBe('En mantenimiento hasta el 2026-12-04.');
+
+    // Y la otra no se contagia.
+    expect(flota.find((vehiculo) => vehiculo.id === 80)?.utilizable).toBe(true);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * P-07 · 2026-08-31. DESHACER LA DECISIÓN.
+ *
+ * La bandeja solo listaba pendientes y no existía transición de salida: un error de
+ * asignación solo se corregía con una sentencia en la base.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('TransporteService · desasignación', () => {
+  it('devuelve el operativo a PENDIENTE, sin conductor ni vehículo', async () => {
+    const { servicio, desasignarTransporte } = armar({
+      operativoActual: operativo({
+        estadoTransporte: EstadoTransporte.ASIGNADO,
+        conductorId: 70,
+        vehiculoId: 80,
+        alertaActiva: false,
+      }),
+    });
+
+    const resultado = await servicio.desasignar(500, DAF);
+
+    expect(desasignarTransporte).toHaveBeenCalledWith(500, DAF);
+    expect(resultado.operativo.estadoTransporte).toBe(
+      EstadoTransporte.PENDIENTE,
+    );
+    expect(resultado.conductor).toBeNull();
+    expect(resultado.vehiculo).toBeNull();
+  });
+
+  /**
+   * Revierte las DOS decisiones, no solo la asignación: propios medios también se puede
+   * declarar por error, y era igual de irreversible.
+   */
+  it('también deshace un operativo declarado por propios medios', async () => {
+    const { servicio, desasignarTransporte } = armar({
+      operativoActual: operativo({
+        estadoTransporte: EstadoTransporte.PROPIOS_MEDIOS,
+      }),
+    });
+
+    await servicio.desasignar(500, DAF);
+
+    expect(desasignarTransporte).toHaveBeenCalledWith(500, DAF);
+  });
+
+  /**
+   * NO SE BLOQUEA POR EL CONDICIONANTE NOCTURNO, y es lo contrario de lo que hace
+   * `declararPropiosMedios`. Volver a PENDIENTE no deja al operativo sin transporte: lo
+   * deja pendiente de resolver. Bloquearlo aquí dejaría un nocturno mal asignado sin
+   * ninguna salida por la aplicación, que es justo el defecto que esto corrige.
+   */
+  it('un nocturno con condicionante se puede desasignar', async () => {
+    const { servicio, desasignarTransporte } = armar({
+      operativoActual: operativo({
+        estadoTransporte: EstadoTransporte.ASIGNADO,
+        conductorId: 70,
+        vehiculoId: 80,
+        esNocturno: true,
+        formulario: {
+          id: 4,
+          nombre: 'ECU',
+          esPatrulla: true,
+          condicionanteNoct: true,
+          politicaVehiculo: PoliticaVehiculo.REQUERIDO,
+        },
+      }),
+    });
+
+    await servicio.desasignar(500, DAF);
+
+    expect(desasignarTransporte).toHaveBeenCalled();
+  });
+
+  it('respeta la jornada cerrada: si no admite escritura, no escribe', async () => {
+    const { servicio, desasignarTransporte } = armar({
+      escrituraBloqueada: new Error('El cuadro está cerrado.'),
+    });
+
+    await capturar(servicio.desasignar(500, DAF));
+
+    expect(desasignarTransporte).not.toHaveBeenCalled();
+  });
+});
+
+describe('TransporteService · bandeja de corrección', () => {
+  it('por omisión pide solo los pendientes', async () => {
+    const { servicio, consultarPendientesDeTransporte } = armar();
+
+    await servicio.consultarPendientes(JORNADA);
+
+    expect(consultarPendientesDeTransporte).toHaveBeenCalledWith(JORNADA, true);
+  });
+
+  it('con `incluirResueltos` pide también los ya resueltos', async () => {
+    const { servicio, consultarPendientesDeTransporte } = armar();
+
+    await servicio.consultarPendientes(JORNADA, true);
+
+    expect(consultarPendientesDeTransporte).toHaveBeenCalledWith(
+      JORNADA,
+      false,
+    );
   });
 });

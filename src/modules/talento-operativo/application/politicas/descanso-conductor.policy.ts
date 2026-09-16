@@ -17,12 +17,29 @@
  * los operativos que ya conduce ese día —`t_operativo.cond_id` con sus horas—, igual que
  * en el personal. Son VAL-21 y VAL-22, que el plan pide expresamente en M-17.
  *
- * Las dos que siguen sin poder aplicarse son el tipo de contrato y el tope de salidas
- * pesadas: `t_conductor` guarda cédula, nombre, teléfono, licencia y vehículo habitual,
- * y no hay proyección de conductores equivalente a `t_historial_jornada`. Inventarlas
- * exigiría datos que el modelo aprobado no tiene. Cuando el negocio entregue el catálogo
- * de conductores (PV-03) sabremos si hacen falta.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * SEIS DESDE EL 2026-08-31. Las dos que faltaban ya se pueden aplicar.
+ *
+ * Este comentario decía, desde M-17, que el tipo de contrato y el tope de salidas pesadas
+ * «siguen sin poder aplicarse» porque `t_conductor` no guardaba el contrato y no había
+ * proyección de conductores equivalente a `t_historial_jornada`. Las dos causas se
+ * resolvieron el mismo día, y por caminos distintos:
+ *
+ *   · EL CONTRATO es ahora una columna, `cond_tipo_contrato`, del mismo enumerado que el
+ *     personal. Un conductor de nombramiento y un inspector de nombramiento lo son en el
+ *     mismo sentido, así que la regla es la misma (RN-26, RN-33).
+ *   · EL TOPE se cuenta **en vivo** desde los operativos que condujo, sin proyección
+ *     persistida. El motivo está en `salidasPesadasDeConductor`: son pocas filas por
+ *     conductor y este archivo ya lo hacía así para RN-44.
+ *
+ * LAS DOS SE SALTAN SI EL DATO NO CONSTA, y eso es parte de la regla, no un descuido.
+ * `cond_tipo_contrato` es nulable porque la flota se carga a mano; mientras no conste, la
+ * regla del contrato NO se aplica. Suponer «nombramiento» impediría asignar de noche a
+ * medio catálogo, y suponer lo contrario dejaría sin proteger a quien no debe salir.
+ * ═══════════════════════════════════════════════════════════════════════════════
  */
+
+import { TipoContrato } from '@prisma/client';
 
 import {
   CODIGOS_ERROR,
@@ -47,6 +64,13 @@ export interface AntecedentesConductor {
   ultimaPatrulla?: Date | null;
   /** Operativos del mismo día que ya conduce. VAL-21 y VAL-22. */
   conduccionesDelDia?: ConduccionVigente[];
+  /**
+   * RN-26 y RN-33. `null` o ausente significa **no consta**, y entonces la regla del
+   * contrato no se aplica. No es lo mismo que «contrato ocasional».
+   */
+  tipoContrato?: TipoContrato | null;
+  /** RN-25. Salidas nocturnas o de fin de semana ya acumuladas en el período. */
+  salidasPesadas?: number;
 }
 
 export interface ContextoConduccion {
@@ -56,6 +80,10 @@ export interface ContextoConduccion {
   /** Horario del operativo que se pretende asignar. VAL-21 y VAL-22. */
   rango?: RangoHorario;
   jornadaMaximaHoras?: number;
+  /** RN-25 y RN-26: solo las salidas pesadas cuentan para las dos reglas nuevas. */
+  esNocturno?: boolean;
+  esFinDeSemana?: boolean;
+  topeSalidasPesadas?: number;
 }
 
 /**
@@ -88,8 +116,67 @@ export function verificarDescansoConductor(
   }
 
   return (
+    reglaTipoContrato(conductor, contexto) ??
+    reglaTopeSalidasPesadas(conductor, contexto) ??
     reglaSolapamiento(conductor, contexto) ??
     reglaJornadaMaxima(conductor, contexto) ?? { elegible: true }
+  );
+}
+
+/**
+ * RN-26 y RN-33. El conductor de nombramiento no sale de noche ni en fin de semana.
+ *
+ * ES LA MISMA REGLA DEL PERSONAL, con el mismo código de error y el mismo criterio: se
+ * comprueba lo que VAL-13 declara —turno nocturno o fin de semana— y no el horario
+ * completo, porque las horas extra ordinarias en día laborable son parte del trabajo.
+ *
+ * SIN CONTRATO NO SE APLICA. `cond_tipo_contrato` es nulable porque la flota se carga a
+ * mano; suponer «nombramiento» impediría asignar de noche a medio catálogo por un dato
+ * que nadie ha llegado a escribir todavía.
+ */
+function reglaTipoContrato(
+  conductor: AntecedentesConductor,
+  contexto: ContextoConduccion,
+): VeredictoElegibilidad | undefined {
+  if (conductor.tipoContrato !== TipoContrato.NOMBRAMIENTO) return undefined;
+  if (!contexto.esNocturno && !contexto.esFinDeSemana) return undefined;
+
+  const situacion = contexto.esNocturno
+    ? 'un turno nocturno'
+    : 'un operativo de fin de semana';
+
+  return sinElegir(
+    CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO,
+    `${conductor.nombre} es conductor de nombramiento y no puede asignarse a ${situacion}. El personal de nombramiento cumple jornada de lunes a viernes de 08H00 a 16H30.`,
+  );
+}
+
+/**
+ * RN-25. El conductor no supera su tope de salidas nocturnas o de fin de semana.
+ *
+ * Solo cuenta si ESTA asignación es pesada: sumar un martes diurno al tope no tendría
+ * sentido, y la regla existe para repartir las guardias. Mismo criterio que el personal.
+ *
+ * El umbral es `TOPE_SALIDAS_PESADAS` y el período `PERIODO_COMPUTO_SALIDAS`: los dos ya
+ * existen en `t_parametro_politica` desde M-06, así que el negocio los ajusta sin tocar
+ * código y **no hizo falta inventar ningún parámetro nuevo** para esta regla.
+ */
+function reglaTopeSalidasPesadas(
+  conductor: AntecedentesConductor,
+  contexto: ContextoConduccion,
+): VeredictoElegibilidad | undefined {
+  if (!contexto.esNocturno && !contexto.esFinDeSemana) return undefined;
+  if (
+    conductor.salidasPesadas === undefined ||
+    contexto.topeSalidasPesadas === undefined
+  ) {
+    return undefined;
+  }
+  if (conductor.salidasPesadas < contexto.topeSalidasPesadas) return undefined;
+
+  return sinElegir(
+    CODIGOS_ERROR.TOPE_SALIDAS_PESADAS,
+    `${conductor.nombre} alcanzó el tope de ${contexto.topeSalidasPesadas} salidas nocturnas o de fin de semana en el período. Considere repartir la carga con otro conductor.`,
   );
 }
 

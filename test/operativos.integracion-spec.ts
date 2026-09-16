@@ -26,6 +26,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
+  AccesoFormulario,
   AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
@@ -76,7 +77,7 @@ interface OperativoRespuesta {
   tipoControl: { id: number } | null;
   tipoLibre: string | null;
   formulario: { codigo: string; colorFondo: string };
-  observaciones: string | null;
+  observaciones: { texto: string; creadoPorRol: string; creadoEn: string }[];
 }
 
 describe('Operativos · integración', () => {
@@ -93,8 +94,19 @@ describe('Operativos · integración', () => {
   let puntoDeA = 0;
   let puntoDeB = 0;
   let tipoControl = 0;
+  // Los tipos pertenecen a UN formulario (2026-09-07): el de Operativos necesita el suyo,
+  // distinto del de Inspecciones, aunque compartan nombre.
+  let tipoControlOperativos = 0;
   let institucion = 0;
   let cuadroId = 0;
+  // Formulario cuyo prefijo del identificador sale del ÁREA del personal, como el 8 real
+  // (2026-09-08): GENERAL -> IG (adicional IGA); TECNICO -> IT (adicional ITA).
+  let formularioPorArea = 0;
+  let tipoControlPorArea = 0;
+  let inspectorGeneralA = 0;
+  let inspectorGeneralB = 0;
+  let inspectorTecnicoA = 0;
+  let inspectorTecnicoB = 0;
 
   beforeAll(async () => {
     const modulo = await Test.createTestingModule({
@@ -159,21 +171,30 @@ describe('Operativos · integración', () => {
     puntoDeA = await crearPunto('PUNTO A', zonalA);
     puntoDeB = await crearPunto('PUNTO B', zonalB);
 
-    const tipo = await prisma.tipoControl.create({
-      data: { nombre: `${PREFIJO} CONTROL DE VENTAS` },
+    // Cada tipo de control pertenece a UN formulario. Se crea uno por formulario —pueden
+    // compartir nombre, porque el único es (formulario, nombre)—.
+    const tipoInsp = await prisma.tipoControl.create({
+      data: {
+        nombre: `${PREFIJO} CONTROL DE VENTAS`,
+        formularioId: formularioInspecciones,
+      },
     });
-    tipoControl = tipo.id;
+    tipoControl = tipoInsp.id;
+    const tipoOper = await prisma.tipoControl.create({
+      data: {
+        nombre: `${PREFIJO} CONTROL DE VENTAS`,
+        formularioId: formularioOperativos,
+      },
+    });
+    tipoControlOperativos = tipoOper.id;
 
     const entidad = await prisma.institucion.create({
       data: { sigla: `${PREFIJO}AMT`, nombre: 'Agencia de Tránsito de prueba' },
     });
     institucion = entidad.id;
 
-    // El tipo y la institución se delimitan a los DOS formularios; los puntos también.
+    // La institución sigue siendo N:M: se delimita a los DOS formularios; los puntos también.
     for (const formularioId of [formularioInspecciones, formularioOperativos]) {
-      await prisma.formularioTipoControl.create({
-        data: { formularioId, tipoId: tipoControl },
-      });
       await prisma.formularioInstitucion.create({
         data: { formularioId, institucionId: institucion },
       });
@@ -184,6 +205,87 @@ describe('Operativos · integración', () => {
         ],
       });
     }
+
+    // ── Formulario cuyo prefijo del identificador lo decide el ÁREA del personal (form 8
+    //    real): GENERAL -> IG / IGA (adicional); TECNICO -> IT / ITA. Ninguno predeterminado.
+    const porArea = await prisma.formulario.create({
+      data: {
+        numero: 5,
+        codigo: `${PREFIJO}_IAREA`,
+        nombre: 'FORMULARIO POR ÁREA',
+        colorFondo: '#EEEEEE',
+        colorAcento: '#000000',
+        colorNombre: 'gris',
+        rolDueno: RolDepartamental.DMIP_INSPECCIONES,
+        politicaVehiculo: PoliticaVehiculo.CONDICIONAL,
+        capturaLibrePunto: false,
+        capturaLibreTipo: false,
+        orden: 5,
+        roles: {
+          create: [
+            {
+              rol: RolDepartamental.DMIP_INSPECCIONES,
+              acceso: AccesoFormulario.ESCRITURA,
+            },
+          ],
+        },
+        areas: {
+          create: [
+            { area: AreaPersonal.GENERAL, esCompartida: false },
+            { area: AreaPersonal.TECNICO, esCompartida: false },
+          ],
+        },
+        prefijos: {
+          create: [
+            { prefijo: 'IG', areaAplica: AreaPersonal.GENERAL, esAdicional: false },
+            { prefijo: 'IT', areaAplica: AreaPersonal.TECNICO, esAdicional: false },
+            { prefijo: 'IGA', areaAplica: AreaPersonal.GENERAL, esAdicional: true },
+            { prefijo: 'ITA', areaAplica: AreaPersonal.TECNICO, esAdicional: true },
+          ],
+        },
+      },
+    });
+    formularioPorArea = porArea.id;
+
+    const tipoArea = await prisma.tipoControl.create({
+      data: {
+        nombre: `${PREFIJO} CONTROL POR AREA`,
+        formularioId: formularioPorArea,
+      },
+    });
+    tipoControlPorArea = tipoArea.id;
+    await prisma.formularioInstitucion.create({
+      data: { formularioId: formularioPorArea, institucionId: institucion },
+    });
+    await prisma.formularioPunto.create({
+      data: { formularioId: formularioPorArea, puntoId: puntoDeA },
+    });
+
+    // Dos Inspectores Generales y dos Técnicos, de Inspecciones, para no chocar con el
+    // descanso al reutilizar personas entre pruebas.
+    const inspectores = await Promise.all(
+      [
+        { sufijo: 'GENERAL_A', area: AreaPersonal.GENERAL },
+        { sufijo: 'GENERAL_B', area: AreaPersonal.GENERAL },
+        { sufijo: 'TECNICO_A', area: AreaPersonal.TECNICO },
+        { sufijo: 'TECNICO_B', area: AreaPersonal.TECNICO },
+      ].map((persona, indice) =>
+        prisma.funcionario.create({
+          data: {
+            cedula: `99${String(indice).padStart(8, '0')}`,
+            apellidos: `${PREFIJO}_${persona.sufijo}`,
+            nombres: 'INSPECTOR',
+            area: persona.area,
+            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            direccion: RolDepartamental.DMIP_INSPECCIONES,
+          },
+        }),
+      ),
+    );
+    inspectorGeneralA = inspectores[0].id;
+    inspectorGeneralB = inspectores[1].id;
+    inspectorTecnicoA = inspectores[2].id;
+    inspectorTecnicoB = inspectores[3].id;
 
     const cuadro = await prisma.cuadroDiario.create({
       data: {
@@ -252,6 +354,11 @@ describe('Operativos · integración', () => {
     await prisma.institucion.deleteMany({
       where: { sigla: { startsWith: PREFIJO } },
     });
+    // Los inspectores del formulario por área. Van al final: sus asignaciones ya se fueron
+    // con los operativos al borrar el cuadro (cascada), así que ninguna los retiene.
+    await prisma.funcionario.deleteMany({
+      where: { apellidos: { startsWith: `${PREFIJO}_` } },
+    });
   };
 
   const crearFormulario = async (
@@ -260,6 +367,7 @@ describe('Operativos · integración', () => {
     rolDueno: RolDepartamental,
     rolCompartido: RolDepartamental | null,
     capturaLibreTipo: boolean,
+    tipoControlMultiple = false,
   ): Promise<number> => {
     const formulario = await prisma.formulario.create({
       data: {
@@ -270,14 +378,30 @@ describe('Operativos · integración', () => {
         colorAcento: '#000000',
         colorNombre: 'gris',
         rolDueno,
-        rolCompartido,
-        cupoCompartido: rolCompartido ? 1 : null,
         politicaVehiculo: PoliticaVehiculo.CONDICIONAL,
         // RN-20, separada por catálogo el 2026-08-11. Solo el tipo de control ofrece
         // ADICIONALES; el punto no lo hace en ninguno de los nueve del insumo.
         capturaLibrePunto: false,
         capturaLibreTipo,
+        // Varios tipos de control a la vez, como el formulario 8 real (2026-09-07).
+        tipoControlMultiple,
         orden: numero,
+        // La autorización vive en t_formulario_rol (desde el 2026-08-25): el dueño registra
+        // (ESCRITURA) y el invitado, si lo hay, solo aporta personal (APORTA, con cupo).
+        roles: {
+          create: [
+            { rol: rolDueno, acceso: AccesoFormulario.ESCRITURA },
+            ...(rolCompartido
+              ? [
+                  {
+                    rol: rolCompartido,
+                    acceso: AccesoFormulario.APORTA,
+                    cupo: 1,
+                  },
+                ]
+              : []),
+          ],
+        },
         // Un solo prefijo: la elección entre varios es PV-27 y se prueba aparte.
         prefijos: {
           create: [{ prefijo: sufijo, esPredeterminado: true }],
@@ -316,6 +440,293 @@ describe('Operativos · integración', () => {
       .set(como(usuario))
       .send(cuerpo);
 
+  describe('horario por persona (turno propio dentro del operativo)', () => {
+    // Fecha propia para no cruzarse con FECHA ni OTRA_FECHA de los demas casos, y el
+    // formulario con areas configuradas (IAREA), que es el que admite asignar personal.
+    // Todo el personal del mismo area (GENERAL) para no caer en la regla de mezcla.
+    const FECHA_TURNOS = '2026-10-05';
+    // RN-66: fecha aparte para registrar SIN horario de operativo (lo deriva de las personas).
+    const FECHA_ENVOLVENTE = '2026-10-06';
+    // RN-66 (2026-09-09): fecha aparte para editar el turno de una persona ya asignada.
+    const FECHA_EDITA = '2026-10-08';
+
+    beforeAll(async () => {
+      // Cuadro propio con `ordenTrabajo` PREFIJO para que `limpiar` lo borre en cascada
+      // (y con el sus operativos); sin el, el cuadro autoabierto quedaria y romperia el
+      // borrado del formulario por RESTRICT.
+      await prisma.cuadroDiario.createMany({
+        data: [
+          {
+            fecha: comoFecha(FECHA_TURNOS),
+            ordenTrabajo: `${PREFIJO}-OT-TURNOS`,
+            nroSemana: 41,
+            anioSemana: 2026,
+          },
+          {
+            fecha: comoFecha(FECHA_ENVOLVENTE),
+            ordenTrabajo: `${PREFIJO}-OT-ENVOLV`,
+            nroSemana: 41,
+            anioSemana: 2026,
+          },
+          {
+            fecha: comoFecha(FECHA_EDITA),
+            ordenTrabajo: `${PREFIJO}-OT-EDITA`,
+            nroSemana: 41,
+            anioSemana: 2026,
+          },
+        ],
+      });
+    });
+
+    const registroTurnos = (personal: unknown[]) => ({
+      cuadroFecha: FECHA_TURNOS,
+      formularioCodigo: `${PREFIJO}_IAREA`,
+      horaInicio: '08:00',
+      horaFin: '18:00',
+      zonalesIds: [zonalA],
+      puntoEncuentroId: puntoDeA,
+      tipoControlId: tipoControlPorArea,
+      institucionesIds: [institucion],
+      personal,
+    });
+
+    it('acepta turnos propios dentro del horario del operativo y devuelve la ventana efectiva', async () => {
+      const respuesta = await registrar(
+        INSPECCIONES,
+        registroTurnos([
+          { funcionarioId: inspectorGeneralA, horaInicio: '09:00', horaFin: '11:00' },
+          // Sin turno propio: hereda el horario del operativo.
+          { funcionarioId: inspectorGeneralB },
+        ]),
+      ).expect(201);
+
+      const personal = (
+        respuesta.body as {
+          personal: { funcionarioId: number; horaInicio: string; horaFin: string }[];
+        }
+      ).personal;
+      expect(
+        personal.find((p) => p.funcionarioId === inspectorGeneralA),
+      ).toMatchObject({ horaInicio: '09:00', horaFin: '11:00' });
+      expect(
+        personal.find((p) => p.funcionarioId === inspectorGeneralB),
+      ).toMatchObject({ horaInicio: '08:00', horaFin: '18:00' });
+    });
+
+    it('rechaza un turno que se sale del horario del operativo', async () => {
+      const respuesta = await registrar(
+        INSPECCIONES,
+        registroTurnos([
+          { funcionarioId: inspectorGeneralA, horaInicio: '07:00', horaFin: '11:00' },
+        ]),
+      );
+      expect(respuesta.status).toBeGreaterThanOrEqual(400);
+    });
+
+    it('RN-66 · SIN horario de operativo, lo deriva de las personas (envolvente)', async () => {
+      // Dos turnos encadenados 06:00–14:00 y 14:00–18:00: la envolvente es 06:00–18:00.
+      const respuesta = await registrar(INSPECCIONES, {
+        cuadroFecha: FECHA_ENVOLVENTE,
+        formularioCodigo: `${PREFIJO}_IAREA`,
+        // Sin horaInicio/horaFin del operativo: los toma de las personas.
+        zonalesIds: [zonalA],
+        puntoEncuentroId: puntoDeA,
+        tipoControlId: tipoControlPorArea,
+        institucionesIds: [institucion],
+        personal: [
+          { funcionarioId: inspectorGeneralA, horaInicio: '06:00', horaFin: '14:00' },
+          { funcionarioId: inspectorGeneralB, horaInicio: '14:00', horaFin: '18:00' },
+        ],
+      }).expect(201);
+
+      const cuerpo = respuesta.body as {
+        horaInicio: string;
+        horaFin: string;
+        esNocturno: boolean;
+      };
+      expect(cuerpo.horaInicio).toBe('06:00');
+      expect(cuerpo.horaFin).toBe('18:00');
+      expect(cuerpo.esNocturno).toBe(false);
+    });
+
+    it('RN-66 · SIN horario de operativo, exige el horario de cada persona', async () => {
+      const respuesta = await registrar(INSPECCIONES, {
+        cuadroFecha: FECHA_ENVOLVENTE,
+        formularioCodigo: `${PREFIJO}_IAREA`,
+        zonalesIds: [zonalA],
+        puntoEncuentroId: puntoDeA,
+        tipoControlId: tipoControlPorArea,
+        institucionesIds: [institucion],
+        // Una persona sin su ventana y sin horario de operativo: no hay hora de la que partir.
+        personal: [{ funcionarioId: inspectorTecnicoA }],
+      });
+      expect(respuesta.status).toBeGreaterThanOrEqual(400);
+    });
+
+    it('RN-66 (2026-09-09) · editar el turno de una persona re-deriva la ventana del operativo', async () => {
+      // Se registra SIN horario de operativo: la ventana la dan las personas (envolvente
+      // 06:00–14:00). Luego se edita el turno de una persona y la ventana debe seguirla.
+      const creado = await registrar(INSPECCIONES, {
+        cuadroFecha: FECHA_EDITA,
+        formularioCodigo: `${PREFIJO}_IAREA`,
+        zonalesIds: [zonalA],
+        puntoEncuentroId: puntoDeA,
+        tipoControlId: tipoControlPorArea,
+        institucionesIds: [institucion],
+        personal: [
+          { funcionarioId: inspectorGeneralA, horaInicio: '08:00', horaFin: '12:00' },
+          { funcionarioId: inspectorGeneralB, horaInicio: '10:00', horaFin: '14:00' },
+        ],
+      }).expect(201);
+
+      const cuerpoCreado = creado.body as {
+        id: number;
+        horaInicio: string;
+        horaFin: string;
+      };
+      // Envolvente inicial 08:00–14:00.
+      expect(cuerpoCreado.horaInicio).toBe('08:00');
+      expect(cuerpoCreado.horaFin).toBe('14:00');
+
+      // Se adelanta el inicio de la primera persona a 06:00: la envolvente pasa a 06:00–14:00.
+      const editado = await request(servidor())
+        .patch(`${API}/operativos/${cuerpoCreado.id}/personal/${inspectorGeneralA}`)
+        .set(como(INSPECCIONES))
+        .send({ horaInicio: '06:00', horaFin: '12:00' })
+        .expect(200);
+
+      const cuerpoEditado = editado.body as {
+        horaInicio: string;
+        horaFin: string;
+        personal: { funcionarioId: number; horaInicio: string; horaFin: string }[];
+      };
+      // La persona editada lleva su nuevo turno…
+      expect(
+        cuerpoEditado.personal.find((p) => p.funcionarioId === inspectorGeneralA),
+      ).toMatchObject({ horaInicio: '06:00', horaFin: '12:00' });
+      // …y la ventana del operativo se re-derivó (envolvente 06:00–14:00).
+      expect(cuerpoEditado.horaInicio).toBe('06:00');
+      expect(cuerpoEditado.horaFin).toBe('14:00');
+    });
+
+    it('editar el turno exige las dos horas (media ventana se rechaza)', async () => {
+      // Un operativo TECNICO propio, sin cruce con los de arriba (otra área, otra persona).
+      const creado = await registrar(INSPECCIONES, {
+        cuadroFecha: FECHA_EDITA,
+        formularioCodigo: `${PREFIJO}_IAREA`,
+        zonalesIds: [zonalA],
+        puntoEncuentroId: puntoDeA,
+        tipoControlId: tipoControlPorArea,
+        institucionesIds: [institucion],
+        personal: [
+          { funcionarioId: inspectorTecnicoA, horaInicio: '08:00', horaFin: '12:00' },
+        ],
+      }).expect(201);
+
+      const { id } = creado.body as { id: number };
+      const respuesta = await request(servidor())
+        .patch(`${API}/operativos/${id}/personal/${inspectorTecnicoA}`)
+        .set(como(INSPECCIONES))
+        .send({ horaInicio: '06:00' });
+      // Falta `horaFin`: lo rechaza la validación del DTO.
+      expect(respuesta.status).toBe(400);
+    });
+  });
+
+  describe('prefijo por área (formulario 8)', () => {
+    // En OTRA_FECHA para no aparecer en las consultas por `FECHA` de más abajo (este
+    // formulario es de INSPECCIONES y ensuciaría el «solo sus filas» del caso 12).
+    const registroPorArea = (cambios: Record<string, unknown> = {}) => ({
+      cuadroFecha: OTRA_FECHA,
+      formularioCodigo: `${PREFIJO}_IAREA`,
+      horaInicio: '08:00',
+      horaFin: '09:00',
+      zonalesIds: [zonalA],
+      puntoEncuentroId: puntoDeA,
+      tipoControlId: tipoControlPorArea,
+      institucionesIds: [institucion],
+      ...cambios,
+    });
+
+    const adicionalDe = (id: number, personalIds: number[], hora: string) =>
+      request(servidor())
+        .post(`${API}/operativos/${id}/adicional`)
+        .set(como(INSPECCIONES))
+        .send({
+          horaInicio: hora,
+          horaFin: `${(Number(hora.slice(0, 2)) + 1).toString().padStart(2, '0')}:00`,
+          zonalesIds: [zonalA],
+          puntoEncuentroId: puntoDeA,
+          tipoControlId: tipoControlPorArea,
+          institucionesIds: [institucion],
+          personalIds,
+        });
+
+    it('personal de área GENERAL genera el identificador con prefijo IG', async () => {
+      const respuesta = await registrar(
+        INSPECCIONES,
+        registroPorArea({ personalIds: [inspectorGeneralA] }),
+      ).expect(201);
+      expect((respuesta.body as OperativoRespuesta).identificador).toMatch(/^IG-/);
+    });
+
+    it('personal de área TECNICO genera el identificador con prefijo IT', async () => {
+      const respuesta = await registrar(
+        INSPECCIONES,
+        registroPorArea({
+          personalIds: [inspectorTecnicoA],
+          horaInicio: '09:00',
+          horaFin: '10:00',
+        }),
+      ).expect(201);
+      expect((respuesta.body as OperativoRespuesta).identificador).toMatch(/^IT-/);
+    });
+
+    it('mezclar áreas (General y Técnico) se rechaza en lugar de adivinar el prefijo', async () => {
+      const respuesta = await registrar(
+        INSPECCIONES,
+        registroPorArea({
+          personalIds: [inspectorGeneralB, inspectorTecnicoB],
+          horaInicio: '10:00',
+          horaFin: '11:00',
+        }),
+      ).expect(400);
+      expect(JSON.stringify(respuesta.body)).toContain('área');
+    });
+
+    it('el adicional toma el prefijo de su área: IGA para General, ITA para Técnico', async () => {
+      const general = await registrar(
+        INSPECCIONES,
+        registroPorArea({
+          personalIds: [inspectorGeneralA],
+          horaInicio: '11:00',
+          horaFin: '12:00',
+        }),
+      ).expect(201);
+      const adicionalG = await adicionalDe(
+        (general.body as OperativoRespuesta).id,
+        [inspectorGeneralB],
+        '12:00',
+      ).expect(201);
+      expect((adicionalG.body as OperativoRespuesta).identificador).toMatch(/^IGA-/);
+
+      const tecnico = await registrar(
+        INSPECCIONES,
+        registroPorArea({
+          personalIds: [inspectorTecnicoA],
+          horaInicio: '13:00',
+          horaFin: '14:00',
+        }),
+      ).expect(201);
+      const adicionalT = await adicionalDe(
+        (tecnico.body as OperativoRespuesta).id,
+        [inspectorTecnicoB],
+        '14:00',
+      ).expect(201);
+      expect((adicionalT.body as OperativoRespuesta).identificador).toMatch(/^ITA-/);
+    });
+  });
+
   describe('registro', () => {
     it('caso 1 · registra en el formulario propio con identificador generado', async () => {
       const respuesta = await registrar(INSPECCIONES, registroValido()).expect(
@@ -353,6 +764,34 @@ describe('Operativos · integración', () => {
       ).expect(201);
 
       expect((respuesta.body as OperativoRespuesta).secuencial).toBe(3);
+    });
+
+    it('las observaciones entran como notas independientes, con autor y fecha (2026-09-09)', async () => {
+      const respuesta = await registrar(
+        INSPECCIONES,
+        registroValido({
+          horaInicio: '05:00',
+          horaFin: '06:00',
+          // La del medio en blanco se descarta.
+          observaciones: ['Primera nota', '   ', 'Segunda nota'],
+        }),
+      ).expect(201);
+
+      const operativo = respuesta.body as OperativoRespuesta;
+      expect(operativo.observaciones).toHaveLength(2);
+      expect(operativo.observaciones.map((nota) => nota.texto)).toEqual([
+        'Primera nota',
+        'Segunda nota',
+      ]);
+      // Bitácora: cada nota lleva quién la escribió (el rol del registro) y cuándo.
+      expect(operativo.observaciones[0].creadoPorRol).toBe('DMIP_INSPECCIONES');
+      expect(operativo.observaciones[0].creadoEn).toEqual(expect.any(String));
+
+      // Y son filas propias en su tabla.
+      const enBase = await prisma.operativoObservacion.count({
+        where: { operativoId: operativo.id },
+      });
+      expect(enBase).toBe(2);
     });
 
     it('caso 4 · otra fecha vuelve a empezar en 001', async () => {
@@ -613,7 +1052,10 @@ describe('Operativos · integración', () => {
     it('caso 12 · un rol departamental recibe solo sus filas', async () => {
       await registrar(
         OPERATIVOS,
-        registroValido({ formularioCodigo: `${PREFIJO}_PMO` }),
+        registroValido({
+          formularioCodigo: `${PREFIJO}_PMO`,
+          tipoControlId: tipoControlOperativos,
+        }),
       ).expect(201);
 
       const respuesta = await request(servidor())
@@ -980,8 +1422,10 @@ describe('Operativos · integración', () => {
               puntoEncuentroId: puntoDeA,
               puntoLibre: null,
               tipoControlId: tipoControl,
+              // El 3·INSP de esta prueba no admite varios tipos: la lista va vacía.
+              tipoControlIds: [],
               tipoLibre: null,
-              observaciones: null,
+              observaciones: [],
               zonalIds: [zonalA],
               institucionIds: [institucion],
               origenId: null,
@@ -1011,6 +1455,152 @@ describe('Operativos · integración', () => {
           where: { operativo: { secuencial: 900 } },
         }),
       ).toBe(0);
+    });
+  });
+
+  describe('varios operativos de una persona (cantidad, 2026-09-09)', () => {
+    // Fecha propia para no acoplar el conteo de secuenciales de los demás casos.
+    const FECHA_VARIOS = '2026-10-07';
+    // Fecha aparte para el rechazo, con las dos personas SIN asignaciones previas (si no, el
+    // 409 del personal saltaría antes que el 400 de la regla de cantidad).
+    const FECHA_VARIOS2 = '2026-10-09';
+    // Fecha aparte para el caso «horario demasiado corto» (sí crea operativos, no debe
+    // contaminar el conteo de FECHA_VARIOS2). Día de semana (miércoles): un fin de semana
+    // dispararía la restricción de contrato (RN-26) antes de llegar a la división.
+    const FECHA_VARIOS3 = '2026-10-14';
+
+    beforeAll(async () => {
+      await prisma.cuadroDiario.createMany({
+        data: [
+          {
+            fecha: comoFecha(FECHA_VARIOS),
+            ordenTrabajo: `${PREFIJO}-OT-VARIOS`,
+            nroSemana: 41,
+            anioSemana: 2026,
+          },
+          {
+            fecha: comoFecha(FECHA_VARIOS2),
+            ordenTrabajo: `${PREFIJO}-OT-VARIOS2`,
+            nroSemana: 41,
+            anioSemana: 2026,
+          },
+          {
+            fecha: comoFecha(FECHA_VARIOS3),
+            ordenTrabajo: `${PREFIJO}-OT-VARIOS3`,
+            nroSemana: 41,
+            anioSemana: 2026,
+          },
+        ],
+      });
+    });
+
+    it('crea N operativos repartiendo el horario de la persona en tramos consecutivos', async () => {
+      const respuesta = await registrar(INSPECCIONES, {
+        cuadroFecha: FECHA_VARIOS,
+        formularioCodigo: `${PREFIJO}_IAREA`,
+        zonalesIds: [zonalA],
+        puntoEncuentroId: puntoDeA,
+        tipoControlId: tipoControlPorArea,
+        institucionesIds: [institucion],
+        // Una persona reparte su turno 08:00–12:00 (4 h = 8 bloques) en 3 operativos: 2+2+4.
+        cantidad: 3,
+        personal: [
+          { funcionarioId: inspectorGeneralA, horaInicio: '08:00', horaFin: '12:00' },
+        ],
+      }).expect(201);
+
+      const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
+        where: { fecha: comoFecha(FECHA_VARIOS) },
+      });
+      const operativos = await prisma.operativo.findMany({
+        where: { cuadroId: cuadro.id },
+        orderBy: { secuencial: 'asc' },
+        include: { personal: true },
+      });
+
+      // Tres operativos con secuenciales consecutivos, cada uno con SU tramo del turno.
+      expect(operativos).toHaveLength(3);
+      expect(
+        operativos.map((o) => [o.secuencial, o.horaInicio, o.horaFin]),
+      ).toEqual([
+        [1, '08:00', '09:00'],
+        [2, '09:00', '10:00'],
+        [3, '10:00', '12:00'],
+      ]);
+      for (const operativo of operativos) {
+        // La MISMA persona en cada uno (no la rechazó el cruce: los tramos son disjuntos)…
+        expect(operativo.personal.map((p) => p.funcionarioId)).toEqual([
+          inspectorGeneralA,
+        ]);
+        // …y su horario es el tramo de ESE operativo.
+        expect(operativo.personal[0].horaInicio).toBe(operativo.horaInicio);
+        expect(operativo.personal[0].horaFin).toBe(operativo.horaFin);
+      }
+      // La respuesta es el primero (contrato de siempre: un operativo).
+      expect((respuesta.body as OperativoRespuesta).secuencial).toBe(1);
+    });
+
+    it('si el horario es demasiado corto para dividir, los N toman la ventana completa', async () => {
+      // 08:00–09:00 (1 h = 2 bloques) no cabe en 4 tramos de media hora: los 4 toman 08:00–09:00.
+      await registrar(INSPECCIONES, {
+        cuadroFecha: FECHA_VARIOS3,
+        formularioCodigo: `${PREFIJO}_IAREA`,
+        zonalesIds: [zonalA],
+        puntoEncuentroId: puntoDeA,
+        tipoControlId: tipoControlPorArea,
+        institucionesIds: [institucion],
+        cantidad: 4,
+        personal: [
+          { funcionarioId: inspectorTecnicoA, horaInicio: '08:00', horaFin: '09:00' },
+        ],
+      }).expect(201);
+
+      const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
+        where: { fecha: comoFecha(FECHA_VARIOS3) },
+      });
+      const operativos = await prisma.operativo.findMany({
+        where: { cuadroId: cuadro.id },
+        orderBy: { secuencial: 'asc' },
+        include: { personal: true },
+      });
+
+      expect(operativos).toHaveLength(4);
+      for (const operativo of operativos) {
+        expect([operativo.horaInicio, operativo.horaFin]).toEqual([
+          '08:00',
+          '09:00',
+        ]);
+        expect(operativo.personal[0].horaInicio).toBe('08:00');
+        expect(operativo.personal[0].horaFin).toBe('09:00');
+      }
+    });
+
+    it('rechaza cantidad>1 cuando hay más de una persona asignada', async () => {
+      // Dos personas de la misma área, ambas sin asignaciones previas: generar varios solo se
+      // admite con UNA sola persona (2026-09-09), así que responde 400 (no 409 del personal).
+      const respuesta = await registrar(INSPECCIONES, {
+        cuadroFecha: FECHA_VARIOS2,
+        formularioCodigo: `${PREFIJO}_IAREA`,
+        zonalesIds: [zonalA],
+        puntoEncuentroId: puntoDeA,
+        tipoControlId: tipoControlPorArea,
+        institucionesIds: [institucion],
+        cantidad: 2,
+        personal: [
+          { funcionarioId: inspectorGeneralA, horaInicio: '08:00', horaFin: '12:00' },
+          { funcionarioId: inspectorGeneralB, horaInicio: '08:00', horaFin: '12:00' },
+        ],
+      });
+
+      expect(respuesta.status).toBe(400);
+      // Y no se creó ningún operativo en esa fecha: la copia con dos personas no entró.
+      const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
+        where: { fecha: comoFecha(FECHA_VARIOS2) },
+      });
+      const operativos = await prisma.operativo.count({
+        where: { cuadroId: cuadro.id },
+      });
+      expect(operativos).toBe(0);
     });
   });
 });

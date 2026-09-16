@@ -115,10 +115,12 @@ export class AdicionalesController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
     return aOperativoResponse(
-      await this.operativos.registrarAdicional(id, dto, {
-        usuarioId: usuario.usuarioId,
-        rol: usuario.rol,
-      }),
+      await this.operativos.registrarAdicional(
+        id,
+        dto,
+        { usuarioId: usuario.usuarioId, rol: usuario.rol },
+        usuario.roles,
+      ),
     );
   }
 }

@@ -25,6 +25,7 @@ import {
   AreaPersonal,
   EstadoSolicitud,
   PoliticaVehiculo,
+  AccesoFormulario,
   RolDepartamental,
   type VentanaCarga,
 } from '@prisma/client';
@@ -122,6 +123,15 @@ describe('Solicitud de apoyo interdirección · integración', () => {
         rolDueno: RolDepartamental.DMIP_INSPECCIONES,
         politicaVehiculo: PoliticaVehiculo.CONDICIONAL,
         orden: 2,
+        // Autorización en t_formulario_rol (2026-08-25): el dueño registra (ESCRITURA).
+        roles: {
+          create: [
+            {
+              rol: RolDepartamental.DMIP_INSPECCIONES,
+              acceso: AccesoFormulario.ESCRITURA,
+            },
+          ],
+        },
         prefijos: { create: [{ prefijo: 'APO', esPredeterminado: true }] },
         areas: { create: [{ area: AreaPersonal.GENERAL }] },
       },
@@ -138,7 +148,7 @@ describe('Solicitud de apoyo interdirección · integración', () => {
     const tipo = await prisma.tipoControl.create({
       data: {
         nombre: `${PREFIJO} CONTROL`,
-        formularios: { create: [{ formularioId: formulario.id }] },
+        formularioId: formulario.id,
       },
     });
     const entidad = await prisma.institucion.create({

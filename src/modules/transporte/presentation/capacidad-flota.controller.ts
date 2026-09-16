@@ -9,9 +9,9 @@
  *
  * DOS ROLES DISTINTOS PARA CADA COSA, y así lo pide el plan:
  *
- *   · **Declarar** es de la `DAF` —que conoce su flota— y del `ADMINISTRADOR`.
+ *   · **Declarar** es de la `DAF` —que conoce su flota— y del `ADMINISTRADOR_DMIP`.
  *   · **Consultar** es de la `DAF` y del `DIRECTOR`, que revisa la jornada antes de
- *     cerrarla. El `ADMINISTRADOR` declara pero no necesita el indicador operativo.
+ *     cerrarla. El `ADMINISTRADOR_DMIP` declara pero no necesita el indicador operativo.
  *
  * SIN `VentanaCargaGuard`. Declarar la flota disponible no es cargar el cuadro: la DAF
  * tiene que poder corregir el número cuando un vehículo entra al taller a las seis de la
@@ -55,7 +55,11 @@ export class CapacidadFlotaController {
 
   /** RF-057. La DAF declara cuántos vehículos y conductores tiene hábiles. */
   @Put(':fecha')
-  @Roles(RolDepartamental.DAF, RolDepartamental.ADMINISTRADOR)
+  @Roles(
+    RolDepartamental.DAF,
+    RolDepartamental.ADMINISTRADOR_DMIP,
+    RolDepartamental.ADMINISTRADOR,
+  )
   async declarar(
     @Param('fecha') fecha: string,
     @Body() dto: DeclararCapacidadDto,

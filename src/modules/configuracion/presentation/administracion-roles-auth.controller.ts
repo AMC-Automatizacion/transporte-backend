@@ -7,7 +7,7 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-19
  *
- * EXCLUSIVO DEL ADMINISTRADOR, y con más motivo que los catálogos: quien edita esta
+ * EXCLUSIVO DEL ADMINISTRADOR_DMIP, y con más motivo que los catálogos: quien edita esta
  * tabla decide qué rol del Cuadro de Colores recibe cada persona que entra desde Auth.
  * Equivocarse hacia DIRECTOR significa dar acceso a la matriz consolidada entera.
  *
@@ -88,7 +88,7 @@ const aResponse = (fila: {
 
 @Controller('administracion/roles-auth')
 @UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR)
+@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
 export class AdministracionRolesAuthController {
   constructor(private readonly servicio: RolesAuthService) {}
 

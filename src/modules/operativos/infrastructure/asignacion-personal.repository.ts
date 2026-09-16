@@ -61,11 +61,21 @@ export class AsignacionPersonalRepository extends RepositorioPrisma {
       funcionarioId: number;
       asignadoPorRol: RolDepartamental;
       esResponsable: boolean;
+      /** Ventana horaria PROPIA de la persona. NULL: cumple el horario del operativo. */
+      horaInicio?: string | null;
+      horaFin?: string | null;
     },
     cliente: Prisma.TransactionClient,
   ): Promise<AsignacionConFuncionario> {
     return cliente.asignacionPersonal.create({
-      data: datos,
+      data: {
+        operativoId: datos.operativoId,
+        funcionarioId: datos.funcionarioId,
+        asignadoPorRol: datos.asignadoPorRol,
+        esResponsable: datos.esResponsable,
+        horaInicio: datos.horaInicio ?? null,
+        horaFin: datos.horaFin ?? null,
+      },
       include: { funcionario: true },
     });
   }
@@ -90,6 +100,26 @@ export class AsignacionPersonalRepository extends RepositorioPrisma {
         esResponsable: true,
       },
       data: { esResponsable: false },
+    });
+  }
+
+  /**
+   * Cambia el turno propio de una asignación existente (RN-66, 2026-09-09).
+   *
+   * Las dos horas viajan juntas y completas: editar el horario es fijar una ventana, no
+   * dejarla a medias. La clave compuesta identifica la fila; si no existiera, Prisma lanza,
+   * y el servicio ya comprobó antes que la persona figura en el operativo.
+   */
+  async actualizarTurno(
+    operativoId: number,
+    funcionarioId: number,
+    horaInicio: string,
+    horaFin: string,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.asignacionPersonal.update({
+      where: { operativoId_funcionarioId: { operativoId, funcionarioId } },
+      data: { horaInicio, horaFin },
     });
   }
 

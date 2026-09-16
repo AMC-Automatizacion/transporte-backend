@@ -35,6 +35,7 @@ import { DisponibilidadRepository } from './infrastructure/disponibilidad.reposi
 import { ElegibilidadRepository } from './infrastructure/elegibilidad.repository';
 import { FuncionariosRepository } from './infrastructure/funcionarios.repository';
 import { HistorialJornadaRepository } from './infrastructure/historial-jornada.repository';
+import { RolDireccionRepository } from './infrastructure/rol-direccion.repository';
 import { AdministracionPersonalController } from './presentation/administracion-personal.controller';
 import { PersonalController } from './presentation/personal.controller';
 
@@ -49,6 +50,7 @@ import { PersonalController } from './presentation/personal.controller';
   providers: [
     FuncionariosService,
     FuncionariosRepository,
+    RolDireccionRepository,
     DisponibilidadService,
     DisponibilidadRepository,
     PersonalElegibleService,

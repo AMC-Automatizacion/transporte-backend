@@ -58,7 +58,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 29 tablas, 11 enums, 24 CHECK, 8 índices parciales
+npm run prisma:verificar        # 33 tablas, 13 enums, 33 CHECK, 12 índices parciales
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
@@ -131,6 +131,31 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 > endpoint admite, `FormularioRolGuard` al dueño del formulario—. Es lo que se graba en
 > `oper_creado_por_rol` y `audi_rol`. Para preguntar «¿tiene este rol?» se usa
 > `usuario.roles`.
+>
+> **Los operativos se leen Y se escriben con la UNIÓN de los roles, no con `usuario.rol`
+> (2026-09-09).** `RolesGuard` estrecha `usuario.rol` al **primero** de la lista del endpoint,
+> y para un endpoint sin código de formulario en la ruta —`GET /operativos`, `PATCH/DELETE
+> /operativos/:id`, `.../personal`— ese primero casi nunca es el rol que corresponde al
+> operativo. Por eso `OperativosService.consultar` y las escrituras (`editar`, `retirar`,
+> `registrarAdicional`, `asignarPersonal`, `retirarPersonal`, `actualizarTurnoPersonal`,
+> `obtener`) reciben **`usuario.roles`**: la lectura muestra la unión; la escritura autoriza si
+> **alguno** de sus roles crea/participa y **actúa bajo ese** —`rolPropietarioEntre` /
+> `rolParticipanteEntre`—, que es el sombrero correcto para `oper_creado_por_rol` y `audi_rol`.
+> Un solo rol se comporta igual que antes (los métodos tienen `roles = [autor.rol]` por
+> defecto). La regla «cada departamento edita y retira los suyos» **no cambió**: sigue
+> exigiendo el rol que lo creó; lo que se corrige es que una persona con ese rol —entre
+> otros— deje de ser rechazada por el orden de la lista.
+>
+> **Pero un rol de LECTURA TOTAL (`DIRECTOR`/`DAF`) NO amplía el listado departamental
+> (Camino B, 2026-09-10).** `consultar` acota `visiblesPara` a los roles DEPARTAMENTALES del
+> usuario (`DMIP_OPERATIVOS`, `DMIP_INSPECCIONES`, `DMIT_INSTRUCTOR`); si tiene alguno, ve la
+> unión de ESOS —no todo— aunque además sea Dirección o DAF. Solo la Dirección o la DAF
+> **«puras»** —sin ningún rol departamental que acotar— ven la jornada entera por este
+> endpoint; su visión completa vive en sus pantallas propias (matriz, órdenes, transporte).
+> Motivo: con el desajuste D-5 (Auth no transmite el rol elegido) este módulo recibe TODOS
+> los roles a la vez, y sin este recorte quien tuviera DIRECTOR encima veía en P-01/P-02 lo
+> de todos los departamentos. `obtener` conserva el «ve todo» de Dirección/DAF (la Dirección
+> abre cualquier operativo para emitir su orden).
 
 Seis departamentales, que escriben en el cuadro, y uno que no.
 
@@ -139,15 +164,37 @@ Seis departamentales, que escriben en el cuadro, y uno que no.
 | `DMIP_OPERATIVOS` | Formularios 1, 2, 3, 4 |
 | `DMIP_INSPECCIONES` | Formularios 5, 6, 8 |
 | `DMIT_INSTRUCTOR` | Formularios 7, 9 y cupo de una persona en el 6 |
-| `DAF` | **Solo `conductorId` y `vehiculoId`**, en los nueve formularios |
-| `DIRECTOR` | Solo lectura. Único que ve la matriz, exporta el PDF y emite órdenes |
-| `ADMINISTRADOR` | Catálogos, personal y parámetros |
-| `FUNCIONARIO` | **Ninguna.** Solo `GET /ordenes-servicio/mias`, que no lleva `@Roles` porque ahí el filtro es la identidad, no el rol |
+| `DAF` | **`conductorId` y `vehiculoId`** en los nueve formularios, **y las pantallas de flota** (Conductores/Vehículos y Mantenimiento) desde el 2026-09-10 |
+| `DIRECTOR` | Solo lectura: matriz (ve y exporta el PDF), emite órdenes y **cierra/reabre** el cuadro. Desde el 2026-09-10 ya **no** ve «Jornada de los conductores» |
+| `ADMINISTRADOR_DMIP` | Catálogos, personal, ventanas, parámetros y cuentas — todo el admin **menos** la flota |
+| `ADMINISTRADOR_DMIT` | **Personal (P-07), acotado a Instrucción** desde el 2026-09-02 |
+| `ADMINISTRADOR_DAF` | **Flota**: Conductores/Vehículos y Mantenimiento |
+| `ADMINISTRADOR` | **Administrador general (reactivado el 2026-09-10): TODO el módulo de administración, incluida la flota** |
+| `FUNCIONARIO` | **Ninguna. Retirado el 2026-09-10**: el personal de campo ya no inicia sesión (sus órdenes se generan desde P-05). Conservado vacío en el enumerado |
 
-`FUNCIONARIO` se agregó el 2026-08-17 y **exigió migración**, porque `RolDepartamental` es un
-enumerado de PostgreSQL. Sin él, P-06 «Mis órdenes» no funcionaba para nadie: el frontend ofrecía
-el perfil desde M-21 y el servidor lo rechazaba con 401. No tiene ventana de carga, y darle una
-sugeriría que hay algo que puede cargar.
+> **La administración, tras el reajuste del 2026-09-10.** `ADMINISTRADOR_DMIP` abre todo el
+> módulo de administración **menos la flota**; `ADMINISTRADOR_DAF` abre **solo la flota**
+> (Conductores/Vehículos y Mantenimiento), que además comparte con la `DAF`; `ADMINISTRADOR_DMIT`
+> sigue **solo** con el maestro de personal (P-07) acotado por `t_rol_direccion` a Instrucción.
+> Y por encima de todos, `ADMINISTRADOR` vuelve a ser el **administrador general**: aparece en el
+> `@Roles` de TODOS los controladores de administración, incluida la flota.
+>
+> **`ADMINISTRADOR` se reactivó el 2026-09-10**, revirtiendo el retiro del 2026-09-01. Para ser
+> asignable necesita su fila en `t_rol_auth` (mapeo de Auth central); sin ella, la pantalla de
+> cuentas lo ofrece pero nadie lo recibe desde el portal. La prueba
+> `src/common/auth/roles-administracion.spec.ts` ya **no** lo vigila; ahora vigila que
+> `FUNCIONARIO` —retirado— no reaparezca en ningún `@Roles`. La segunda barrera es
+> `src/common/roles/catalogo-roles.ts` (`NO_ASIGNABLES`), con su prueba `catalogo-roles.spec.ts`.
+>
+> **PER-09 no cambió**: los tres roles departamentales siguen viendo a su gente en P-07.
+
+`FUNCIONARIO` se **retiró el 2026-09-10**. El personal de campo dejó de iniciar sesión: sus
+órdenes se generan para él desde la Dirección (P-05) y se entregan por otro canal, así que P-06
+«Mis órdenes» desapareció y el rol dejó de ser asignable (`NO_ASIGNABLES`). Como con
+`ADMINISTRADOR`, **se conserva en el enumerado** en vez de retirarlo del tipo: borrar un valor de
+`e_rol_departamental` obligaría a recrear el tipo y sus columnas (migración destructiva). Quien
+entra por Auth sin un rol de Transporte asignado ya no recibía un fallback —nunca lo hubo en la
+sesión—: `perfilVigente` lo rechaza con un mensaje claro si su cuenta no tiene ningún rol.
 
 ### De dónde sale la identidad
 
@@ -204,10 +251,41 @@ IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → V
 
 1. **Las reglas de descanso viven solo en `talento-operativo`.** Si aparecen en otro submódulo,
    es un defecto. Ver skill `reglas-descanso`.
+
+   > **Desde el 2026-09-08 se evalúan sobre la ventana EFECTIVA de cada persona, no la del
+   > operativo (RN-66).** `t_asignacion_personal` lleva un **turno propio**
+   > (`aper_hora_inicio`/`aper_hora_fin`, en par): es la franja de esa persona. El descanso, el
+   > solapamiento y la jornada se verifican con esa ventana, que viaja en `ContextoOperativo`.
+   > La orden de servicio de cada persona muestra **su** ventana efectiva; `DatoAislado` no cambió.
+   >
+   > **Y el operativo YA NO tiene horario propio: lo TOMA de las personas.** Al registrar (y al
+   > adicional), `CrearOperativoDto.horaInicio/horaFin` son **opcionales**; si no viajan, cada
+   > persona debe traer su ventana y el operativo deriva la suya con `RangoHorario.envolvente()`
+   > —el arco más corto que las cubre a todas, respetando el cruce de medianoche—. `es_nocturno`
+   > es **«¿alguna persona lo es?»** (no la envolvente, que podría cubrir una madrugada en la que
+   > nadie trabaja). Se conserva el **modo clásico** (el operativo trae su horario) por
+   > compatibilidad y para las pruebas de integración: entonces las personas sin ventana propia lo
+   > heredan y el turno propio debe quedar **contenido** en el del operativo (`RangoHorario.contiene()`),
+   > que es lo que sigue usando `asignarPersonal` al agregar gente sobre un operativo ya creado.
+   >
+   > **Editar el turno de una persona ya asignada RE-DERIVA la ventana del operativo (2026-09-09).**
+   > `PATCH /operativos/:id/personal/:funcionarioId` (`actualizarTurnoPersonal`) fija el nuevo par
+   > de la persona y recalcula la ventana del operativo con `RangoHorario.envolvente()` de los
+   > turnos de TODA su gente —no exige `contiene()`: la ventana sigue a las personas—, revalida el
+   > descanso/cruce de esa persona (misma política que `asignarPersonal`, excluyendo su propia
+   > asignación por `operativoId`) y recalcula las alertas. Es un flujo inmediato, hermano de
+   > asignar y retirar; `OperativosRepository.actualizarVentana` toca solo las columnas de ventana.
 2. **Los umbrales son parámetros, nunca constantes.** Ocho valores viven en
    `t_parametro_politica` y se leen con `ParametroPoliticaService`.
 3. **`ActualizarTransporteDto` tiene exactamente dos propiedades.** No le agregues ninguna:
    es la garantía de que la DAF no toque el resto del operativo.
+
+   > **Se puso a prueba el 2026-08-31 y se respetó.** La implementación DAF trajo dos datos
+   > nuevos que escribe la DAF —el **destino del vehículo** (RN-DAF-03) y la **desasignación**
+   > (P-07)—, y la tentación era sumarlos aquí. Cada uno recibió **su propio endpoint con su
+   > propio contrato**, que es lo que este mismo archivo prescribe. Además el destino no era
+   > del operativo: es **del vehículo y del día**, porque un conductor encadena varios
+   > operativos en un turno y el vehículo termina en un solo sitio.
 4. **Conductor y vehículo nacen nulos** al registrar. Solo la DAF los completa.
 5. **Toda escritura multitabla en `$transaction`**, con la auditoría dentro.
 6. **Los eventos se emiten después de confirmar la transacción**, nunca dentro.

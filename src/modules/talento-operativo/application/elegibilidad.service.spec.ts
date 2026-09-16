@@ -62,6 +62,8 @@ const armar = (
     conductor?: { id: number; nombreCompleto: string } | null;
     ultimaPatrullaConductor?: Date | null;
     conduccionesDelDia?: AsignacionDelDia[];
+    /** RN-25 del conductor: sus conducciones del período, para contar las pesadas. */
+    salidasPesadasConductor?: { fecha: Date; esNocturno: boolean }[];
   } = {},
 ) => {
   const valores = { ...PARAMETROS, ...(opciones.parametros ?? {}) };
@@ -107,6 +109,11 @@ const armar = (
     conduccionesDelDia: jest
       .fn()
       .mockResolvedValue(opciones.conduccionesDelDia ?? []),
+    // RN-25 aplicada al conductor, incorporada el 2026-08-31. Cada elemento es una
+    // conducción del período: la regla cuenta las nocturnas y las de fin de semana.
+    salidasPesadasDeConductor: jest
+      .fn()
+      .mockResolvedValue(opciones.salidasPesadasConductor ?? []),
   } as unknown as ElegibilidadRepository;
 
   const parametros = {

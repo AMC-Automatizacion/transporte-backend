@@ -13,7 +13,8 @@
  * tablas puente. Un formulario sin delimitación devuelve listas vacías; nunca el
  * catálogo completo.
  *
- * RN-18 · Las zonales se ofrecen siempre completas. No dependen del formulario.
+ * RN-18 · Cada formulario ofrece las zonales donde tiene puntos. Revisada el 2026-09-02:
+ * antes se ofrecian siempre las once. Ver `zonalesDeFormulario` en el repositorio.
  *
  * RF-058 e INV-22 · Un valor de catálogo NO SE ELIMINA. `eliminar` desactiva, y lo
  * hace siempre, esté o no usado en cuadros históricos. La alternativa —borrar cuando
@@ -44,6 +45,7 @@ import { normalizarParaComparar } from '../../../common/utilidades/texto';
 import {
   CatalogosRepository,
   type CatalogosDelimitados,
+  type UsoPorFormulario,
 } from '../infrastructure/catalogos.repository';
 import { FormulariosService } from './formularios.service';
 
@@ -53,6 +55,8 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   /** RN-20, por catálogo: ver `form_captura_libre_punto` y `form_captura_libre_tipo`. */
   capturaLibrePunto: boolean;
   capturaLibreTipo: boolean;
+  /** Si el formulario admite VARIOS tipos de control a la vez (form 8). */
+  tipoControlMultiple: boolean;
 }
 
 /** Resultado de una baja lógica, con el motivo que se le muestra al administrador. */
@@ -72,17 +76,23 @@ export class CatalogosService {
 
   // ─────────────────────────── Consulta ───────────────────────────
 
-  /** RN-18. Las once filas: las diez zonales más el ámbito distrital. */
-  async listarZonales(): Promise<Zonal[]> {
-    return this.repositorio.listarZonales();
+  /**
+   * La lista de ADMINISTRACION; para registrar se usa la del formulario.
+   *
+   * `incluirInactivas` solo lo pide la pantalla de catálogos, que necesita ver las
+   * desactivadas para poder reactivarlas. Por omisión salen solo las vigentes.
+   */
+  async listarZonales(incluirInactivas = false): Promise<Zonal[]> {
+    return this.repositorio.listarZonales(incluirInactivas);
   }
 
   async obtenerCatalogos(codigo: string): Promise<CatalogosDeFormulario> {
     const formulario = await this.formularios.obtenerDefinicion(codigo);
 
+    // Cada formulario maneja sus zonales, no las once. Ver `zonalesDeFormulario`.
     const [delimitados, zonales] = await Promise.all([
       this.repositorio.catalogosDeFormulario(formulario.id),
-      this.repositorio.listarZonales(),
+      this.repositorio.zonalesDeFormulario(formulario.id),
     ]);
 
     return {
@@ -90,6 +100,29 @@ export class CatalogosService {
       zonales,
       capturaLibrePunto: formulario.capturaLibrePunto,
       capturaLibreTipo: formulario.capturaLibreTipo,
+      tipoControlMultiple: formulario.tipoControlMultiple,
+    };
+  }
+
+  /**
+   * PV-36. Los catálogos del formulario PARA ADMINISTRAR: incluye los desactivados, con
+   * su bandera `activo`, para poder reactivarlos. El registro de operativos no usa esto
+   * —usa `obtenerCatalogos`, que filtra lo vigente—; este camino es solo de P-08.
+   */
+  async obtenerCatalogosAdmin(codigo: string): Promise<CatalogosDeFormulario> {
+    const formulario = await this.formularios.obtenerDefinicion(codigo);
+
+    const [delimitados, zonales] = await Promise.all([
+      this.repositorio.catalogosDeFormularioConInactivos(formulario.id),
+      this.repositorio.zonalesDeFormulario(formulario.id),
+    ]);
+
+    return {
+      ...delimitados,
+      zonales,
+      capturaLibrePunto: formulario.capturaLibrePunto,
+      capturaLibreTipo: formulario.capturaLibreTipo,
+      tipoControlMultiple: formulario.tipoControlMultiple,
     };
   }
 
@@ -144,7 +177,12 @@ export class CatalogosService {
 
   async actualizarPunto(
     id: number,
-    datos: { nombre?: string; zonalId?: number; activo?: boolean },
+    datos: {
+      nombre?: string;
+      zonalId?: number;
+      activo?: boolean;
+      formularioIds?: number[];
+    },
     usuarioId: number,
   ): Promise<PuntoEncuentro> {
     const punto = await this.exigirPunto(id);
@@ -152,6 +190,21 @@ export class CatalogosService {
     const zonalId = datos.zonalId ?? punto.zonalId;
 
     if (datos.zonalId !== undefined) await this.exigirZonal(datos.zonalId);
+
+    // UN PUNTO NO SE REACTIVA BAJO UNA ZONAL INACTIVA. La baja de la zonal arrastró la del
+    // punto; devolverlo mientras su zonal sigue desactivada lo dejaría vigente en una zonal
+    // que no se ofrece al registrar. Primero se reactiva la zonal —y desde entonces sus
+    // puntos se reactivan uno a uno—. Se comprueba solo al REACTIVAR: renombrar o cambiar
+    // la delimitación de un punto ya inactivo sigue permitido.
+    if (datos.activo === true && !punto.activo) {
+      const zonal = await this.exigirZonal(zonalId);
+      if (!zonal.activo) {
+        throw new ValidacionError(
+          `«${punto.nombre}» pertenece a una zonal desactivada. Reactive primero la zonal «${zonal.nombre}» para poder reactivar sus puntos.`,
+          { puntoId: id, zonalId },
+        );
+      }
+    }
 
     // La comprobación se hace si cambia el nombre O LA ZONAL. `uq_punto_nombre_zonal`
     // es compuesto: mover un punto a otra zonal donde ya existe esa denominación
@@ -184,18 +237,37 @@ export class CatalogosService {
         pcto_activo: datos.activo ?? punto.activo,
       },
     );
+    // L-07. Se resuelve ANTES de escribir: si la delimitación no se puede cambiar, el
+    // nombre tampoco debe cambiar, o la corrección quedaría hecha a medias.
+    const vigentes = await this.repositorio.formulariosDePunto(id);
+    const delimitacion = await this.delimitacionResultante({
+      formularioIds: datos.formularioIds,
+      vigentes,
+      usos: () => this.repositorio.usosDePuntoPorFormulario(id),
+      denominacion: punto.nombre,
+      catalogo: 'punto de encuentro',
+    });
+
+    cambios.push(
+      ...this.trazaDeDelimitacion('t_formulario_punto', vigentes, delimitacion),
+    );
     if (cambios.length === 0) return punto;
 
     return this.escribirConTraza(
       't_punto_encuentro',
       AccionAuditoria.ACTUALIZAR,
       usuarioId,
-      (cliente) =>
-        this.repositorio.actualizarPunto(
+      async (cliente) => {
+        const actualizado = await this.repositorio.actualizarPunto(
           id,
           { nombre, zonalId: datos.zonalId, activo: datos.activo },
           cliente,
-        ),
+        );
+        if (delimitacion !== null) {
+          await this.repositorio.redelimitarPunto(id, delimitacion, cliente);
+        }
+        return actualizado;
+      },
       cambios,
     );
   }
@@ -215,16 +287,226 @@ export class CatalogosService {
     });
   }
 
+  // ─────────────────── Administración · zonales ───────────────────
+  //
+  // La zonal dejó de ser un catálogo cerrado el 2026-09-04. Antes eran las once filas del
+  // Distrito y no había forma de sumar una; ahora el administrador puede crear, renombrar
+  // y desactivar, con el mismo blindaje que los otros catálogos: nombre único, baja lógica
+  // y traza. El CÓDIGO no lo teclea nadie: se deriva del nombre y se garantiza único.
+
+  async crearZonal(
+    datos: { nombre: string },
+    usuarioId: number,
+  ): Promise<Zonal> {
+    const nombre = datos.nombre.trim();
+
+    const existentes = await this.repositorio.nombresDeZonales();
+    this.exigirDenominacionLibre(
+      nombre,
+      existentes.map((fila) => fila.nombre),
+      'zonal',
+    );
+
+    const codigo = await this.generarCodigoZonal(nombre);
+    const orden = (await this.repositorio.maxOrdenZonal()) + 1;
+
+    return this.escribirConTraza(
+      't_zonal',
+      AccionAuditoria.CREAR,
+      usuarioId,
+      (cliente) =>
+        // Una zonal nueva es administrativa, no el ámbito distrital: `esDmq` es siempre
+        // falso —el DMQ es único y ya existe— y nace vigente.
+        this.repositorio.crearZonal(
+          { codigo, nombre, orden, esDmq: false },
+          cliente,
+        ),
+    );
+  }
+
+  async actualizarZonal(
+    id: number,
+    datos: { nombre?: string; activo?: boolean },
+    usuarioId: number,
+  ): Promise<Zonal> {
+    const zonal = await this.exigirZonal(id);
+    const nombre = datos.nombre?.trim();
+
+    // El código NO se toca al actualizar: lo referencian los operativos y otras capas, y
+    // cambiarlo en uso rompería esas referencias. Solo cambian nombre y estado.
+    const cambiaDenominacion = nombre !== undefined && nombre !== zonal.nombre;
+    if (cambiaDenominacion) {
+      const existentes = await this.repositorio.nombresDeZonales();
+      this.exigirDenominacionLibre(
+        nombre,
+        existentes.filter((fila) => fila.id !== id).map((fila) => fila.nombre),
+        'zonal',
+      );
+    }
+
+    const cambios = this.auditoria.compararCambios(
+      { zona_nombre: zonal.nombre, zona_activo: zonal.activo },
+      {
+        zona_nombre: nombre ?? zonal.nombre,
+        zona_activo: datos.activo ?? zonal.activo,
+      },
+    );
+    if (cambios.length === 0) return zonal;
+
+    return this.escribirConTraza(
+      't_zonal',
+      AccionAuditoria.ACTUALIZAR,
+      usuarioId,
+      (cliente) =>
+        this.repositorio.actualizarZonal(
+          id,
+          { nombre, activo: datos.activo },
+          cliente,
+        ),
+      cambios,
+    );
+  }
+
+  /**
+   * Da de baja la zonal Y, EN CASCADA, SUS PUNTOS DE ENCUENTRO VIGENTES.
+   *
+   * Una zonal fuera de uso no debe dejar puntos vigentes colgando: al registrar ya no se
+   * ofrece la zonal, pero si se reactivara reaparecerían sus puntos como si nada, y en la
+   * administración se verían activos bajo una zonal inactiva. Se desactivan con ella.
+   *
+   * NO SE USA `darDeBaja` porque esto toca dos tablas y **todo va en una sola transacción**
+   * (regla 5), con la traza de la zonal y la de cada punto dentro. La reactivación NO es
+   * simétrica a propósito: reactivar la zonal no reactiva sus puntos —cada uno pudo
+   * retirarse por su cuenta—, así que se reactivan uno a uno.
+   */
+  async desactivarZonal(
+    id: number,
+    usuarioId: number,
+  ): Promise<ResultadoBaja<Zonal>> {
+    const zonal = await this.exigirZonal(id);
+    const usos = await this.repositorio.contarOperativosConZonal(id);
+
+    // Una baja repetida no escribe ni audita: la traza diría que no cambió nada.
+    if (!zonal.activo) {
+      return {
+        registro: zonal,
+        usosHistoricos: usos,
+        mensaje: `${zonal.nombre} ya estaba fuera de uso. No se modificó nada.`,
+      };
+    }
+
+    const puntos = await this.repositorio.puntosActivosDeZonal(id);
+
+    const desactivada = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        const fila = await this.repositorio.actualizarZonal(
+          id,
+          { activo: false },
+          cliente,
+        );
+        await this.auditoria.registrar(
+          {
+            entidad: 't_zonal',
+            entidadId: id,
+            accion: AccionAuditoria.ELIMINAR,
+            cambios: [
+              {
+                campo: 'zona_activo',
+                valorAnterior: 'true',
+                valorNuevo: 'false',
+              },
+            ],
+            usuario: usuarioId,
+          },
+          cliente,
+        );
+
+        for (const punto of puntos) {
+          await this.repositorio.actualizarPunto(
+            punto.id,
+            { activo: false },
+            cliente,
+          );
+          await this.auditoria.registrar(
+            {
+              entidad: 't_punto_encuentro',
+              entidadId: punto.id,
+              accion: AccionAuditoria.ELIMINAR,
+              cambios: [
+                {
+                  campo: 'pcto_activo',
+                  valorAnterior: 'true',
+                  valorNuevo: 'false',
+                },
+              ],
+              usuario: usuarioId,
+            },
+            cliente,
+          );
+        }
+
+        return fila;
+      },
+    );
+
+    const cascada =
+      puntos.length === 0
+        ? ''
+        : ` Se desactivaron también ${puntos.length} punto${puntos.length === 1 ? '' : 's'} de encuentro de la zonal.`;
+
+    return {
+      registro: desactivada,
+      usosHistoricos: usos,
+      mensaje: this.mensajeDeBaja(zonal.nombre, usos) + cascada,
+    };
+  }
+
+  /**
+   * Deriva el código de una zonal de su nombre y lo garantiza único.
+   *
+   * MAYÚSCULAS, SIN TILDES, CON GUION BAJO: la forma de los códigos que ya existen
+   * (`EUGENIO_ESPEJO`). Se acota a 30 caracteres —el ancho de `zona_codigo`— y, si dos
+   * nombres producen el mismo código, se desempata con un sufijo numérico. Autogenerarlo
+   * en vez de pedirlo evita duplicados y códigos escritos de cualquier manera.
+   */
+  private async generarCodigoZonal(nombre: string): Promise<string> {
+    const base = nombre
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 30);
+
+    const usados = new Set(await this.repositorio.codigosDeZonales());
+    if (base !== '' && !usados.has(base)) return base;
+
+    const raiz = base === '' ? 'ZONAL' : base;
+    for (let i = 2; i < 1000; i += 1) {
+      const sufijo = `_${i}`;
+      const candidato = `${raiz.slice(0, 30 - sufijo.length)}${sufijo}`;
+      if (!usados.has(candidato)) return candidato;
+    }
+
+    throw new ValidacionError(
+      'No se pudo generar un código único para la zonal. Cambie el nombre.',
+      { nombre },
+    );
+  }
+
   // ───────────── Administración · tipos de control ─────────────
 
   async crearTipoControl(
-    datos: { nombre: string; formularioIds?: number[] },
+    datos: { nombre: string; formularioId: number },
     usuarioId: number,
   ): Promise<TipoControl> {
     const nombre = datos.nombre.trim();
-    await this.exigirFormulariosExistentes(datos.formularioIds);
+    // Cada tipo pertenece a UN formulario (2026-09-07): ya no se delimita a una lista.
+    await this.exigirFormulariosExistentes([datos.formularioId]);
 
-    const existentes = await this.repositorio.nombresDeTiposControl();
+    const existentes = await this.repositorio.nombresDeTiposControlDeFormulario(
+      datos.formularioId,
+    );
     this.exigirDenominacionLibre(
       nombre,
       existentes.map((fila) => fila.nombre),
@@ -235,15 +517,8 @@ export class CatalogosService {
       't_tipo_control',
       AccionAuditoria.CREAR,
       usuarioId,
-      async (cliente) => {
-        const tipo = await this.repositorio.crearTipoControl(nombre, cliente);
-        await this.repositorio.vincularTipoControl(
-          tipo.id,
-          datos.formularioIds ?? [],
-          cliente,
-        );
-        return tipo;
-      },
+      async (cliente) =>
+        this.repositorio.crearTipoControl(nombre, datos.formularioId, cliente),
     );
   }
 
@@ -256,7 +531,11 @@ export class CatalogosService {
     const nombre = datos.nombre?.trim();
 
     if (nombre !== undefined && nombre !== tipo.nombre) {
-      const existentes = await this.repositorio.nombresDeTiposControl();
+      // El nombre es único DENTRO del formulario del tipo, no en todo el catálogo.
+      const existentes =
+        await this.repositorio.nombresDeTiposControlDeFormulario(
+          tipo.formularioId,
+        );
       this.exigirDenominacionLibre(
         nombre,
         existentes.filter((fila) => fila.id !== id).map((fila) => fila.nombre),
@@ -277,7 +556,7 @@ export class CatalogosService {
       't_tipo_control',
       AccionAuditoria.ACTUALIZAR,
       usuarioId,
-      (cliente) =>
+      async (cliente) =>
         this.repositorio.actualizarTipoControl(
           id,
           { nombre, activo: datos.activo },
@@ -340,7 +619,12 @@ export class CatalogosService {
 
   async actualizarInstitucion(
     id: number,
-    datos: { sigla?: string; nombre?: string; activo?: boolean },
+    datos: {
+      sigla?: string;
+      nombre?: string;
+      activo?: boolean;
+      formularioIds?: number[];
+    },
     usuarioId: number,
   ): Promise<Institucion> {
     const institucion = await this.exigirInstitucion(id);
@@ -368,18 +652,43 @@ export class CatalogosService {
         inst_activo: datos.activo ?? institucion.activo,
       },
     );
+    const vigentes = await this.repositorio.formulariosDeInstitucion(id);
+    const delimitacion = await this.delimitacionResultante({
+      formularioIds: datos.formularioIds,
+      vigentes,
+      usos: () => this.repositorio.usosDeInstitucionPorFormulario(id),
+      denominacion: institucion.sigla,
+      catalogo: 'institución',
+    });
+
+    cambios.push(
+      ...this.trazaDeDelimitacion(
+        't_formulario_institucion',
+        vigentes,
+        delimitacion,
+      ),
+    );
     if (cambios.length === 0) return institucion;
 
     return this.escribirConTraza(
       't_institucion',
       AccionAuditoria.ACTUALIZAR,
       usuarioId,
-      (cliente) =>
-        this.repositorio.actualizarInstitucion(
+      async (cliente) => {
+        const actualizada = await this.repositorio.actualizarInstitucion(
           id,
           { sigla, nombre, activo: datos.activo },
           cliente,
-        ),
+        );
+        if (delimitacion !== null) {
+          await this.repositorio.redelimitarInstitucion(
+            id,
+            delimitacion,
+            cliente,
+          );
+        }
+        return actualizada;
+      },
       cambios,
     );
   }
@@ -568,6 +877,78 @@ export class CatalogosService {
    * Vincularlo a un formulario inexistente dejaría una fila puente huérfana que
    * ninguna pantalla volvería a mostrar.
    */
+  /**
+   * L-07. Qué delimitación queda tras la actualización, y si se puede.
+   *
+   * Devuelve `null` cuando no hay nada que cambiar —la petición no trae la lista, o trae
+   * exactamente la que ya está—, para que la actualización no escriba de más.
+   *
+   * SE NIEGA A RETIRAR UN FORMULARIO QUE YA USA EL VALOR. No es una precaución de
+   * escritorio: un operativo guarda su punto por identificador y seguiría leyéndolo,
+   * pero al abrirlo para corregirlo el desplegable ya no lo ofrecería y no habría forma
+   * de volver a guardarlo sin cambiárselo. Es la misma razón por la que RF-058 desactiva
+   * en vez de eliminar, aplicada a la delimitación.
+   */
+  /**
+   * La re-delimitación entra en la traza con el NOMBRE DE LA TABLA PUENTE como campo,
+   * porque es exactamente lo que se tocó. Sin esto, cambiar solo los formularios de un
+   * valor sería una escritura sin rastro: la fila del catálogo queda idéntica.
+   */
+  private trazaDeDelimitacion(
+    tabla: string,
+    vigentes: number[],
+    resultante: number[] | null,
+  ): CambioCampo[] {
+    if (resultante === null) return [];
+    return this.auditoria.compararCambios(
+      { [tabla]: [...vigentes].sort((a, b) => a - b).join(', ') },
+      { [tabla]: resultante.join(', ') },
+    );
+  }
+
+  private async delimitacionResultante(peticion: {
+    formularioIds: number[] | undefined;
+    vigentes: number[];
+    usos: () => Promise<UsoPorFormulario[]>;
+    denominacion: string;
+    catalogo: string;
+  }): Promise<number[] | null> {
+    const { formularioIds, vigentes, denominacion, catalogo } = peticion;
+    if (!formularioIds) return null;
+
+    await this.exigirFormulariosExistentes(formularioIds);
+
+    const pedidos = [...new Set(formularioIds)].sort((a, b) => a - b);
+    const iguales =
+      pedidos.length === vigentes.length &&
+      pedidos.every((id) => vigentes.includes(id));
+    if (iguales) return null;
+
+    const retirados = vigentes.filter((id) => !pedidos.includes(id));
+    if (retirados.length === 0) return pedidos;
+
+    const usos = (await peticion.usos()).filter(
+      (uso) => uso.total > 0 && retirados.includes(uso.formularioId),
+    );
+    if (usos.length === 0) return pedidos;
+
+    const nombres = await this.formularios.describir(
+      usos.map((uso) => uso.formularioId),
+    );
+    const detalle = usos
+      .map(
+        (uso) =>
+          `formulario ${nombres.get(uso.formularioId) ?? uso.formularioId}, ${uso.total} operativo${uso.total === 1 ? '' : 's'}`,
+      )
+      .join('; ');
+
+    throw new ValidacionError(
+      `No se puede retirar el ${catalogo} «${denominacion}» de un formulario que ya lo usa: ${detalle}. ` +
+        'Esos operativos quedarían con un valor que su formulario ya no ofrece y no se podrían volver a guardar.',
+      { usosQueLoImpiden: usos },
+    );
+  }
+
   private async exigirFormulariosExistentes(
     formularioIds: number[] | undefined,
   ): Promise<void> {

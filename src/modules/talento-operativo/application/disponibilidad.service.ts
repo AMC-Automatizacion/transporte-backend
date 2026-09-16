@@ -17,7 +17,7 @@
  *
  * EL MOTIVO DE LA AUSENCIA NO SALE de este submódulo. `disp_motivo` puede decir «cirugía
  * programada»: es un dato de salud. Quien arma el cuadro necesita saber que la persona
- * no está, no por qué. Solo el ADMINISTRADOR, que lo registró, vuelve a verlo.
+ * no está, no por qué. Solo el ADMINISTRADOR_DMIP, que lo registró, vuelve a verlo.
  */
 
 import { Injectable } from '@nestjs/common';
@@ -101,7 +101,7 @@ export class DisponibilidadService {
   ): Promise<Disponibilidad> {
     const funcionario = await this.funcionarios.obtener(funcionarioId);
 
-    this.exigirSuDepartamento(funcionario, roles);
+    await this.exigirSuDepartamento(funcionario, roles);
     this.exigirEstadoDePersona(datos.estado);
     this.exigirRango(datos.desde, datos.hasta);
     await this.exigirSinSolape(funcionarioId, datos);
@@ -177,8 +177,8 @@ export class DisponibilidadService {
       );
     }
 
-    this.exigirSuDepartamento(funcionario, roles);
-    this.exigirAutoria(ausencia, usuarioId, roles);
+    await this.exigirSuDepartamento(funcionario, roles);
+    await this.exigirAutoria(ausencia, funcionario, usuarioId, roles);
 
     await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
       await this.repositorio.eliminar(id, cliente);
@@ -279,18 +279,31 @@ export class DisponibilidadService {
    * una ausencia ajena bloquearía a alguien de otra dirección para todo el cuadro.
    *
    * SE MIRAN TODOS LOS ROLES, NO `usuario.rol`. Ese campo lo estrecha `RolesGuard` al
-   * **primero** de la lista del decorador que la persona tenga, y como `ADMINISTRADOR` va
+   * **primero** de la lista del decorador que la persona tenga, y como `ADMINISTRADOR_DMIP` va
    * el primero, quien tuviera además ese rol pasaría por administrador aquí sin serlo
    * para este propósito. Es el mismo defecto que se corrigió el 2026-08-27 en el filtro
    * de personal elegible, y por eso esta puerta recibe el conjunto.
    * ═══════════════════════════════════════════════════════════════════════════════
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DEJÓ DE COMPARAR EL ROL CON LA DIRECCIÓN EL 2026-09-01.
+   *
+   * Tenía dos atajos y los dos se quedaron cortos al repartirse la administración: un
+   * `return` para `ADMINISTRADOR_DMIP` —que ahora alcanza sus dos unidades y no todas— y
+   * un `roles.includes(direccion)` que solo acierta cuando el rol **es** la dirección.
+   * `ADMINISTRADOR_DMIT` no es ninguna: administra una, y eso lo dice `t_rol_direccion`.
+   *
+   * Ahora pregunta lo mismo que el listado, que es lo que esta cabecera ya exigía: **leer
+   * y escribir se acotan con la misma vara**. Antes eran dos varas parecidas.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
-  private exigirSuDepartamento(
+  private async exigirSuDepartamento(
     funcionario: Funcionario,
     roles: readonly RolDepartamental[],
-  ): void {
-    if (roles.includes(RolDepartamental.ADMINISTRADOR)) return;
-    if (roles.includes(funcionario.direccion)) return;
+  ): Promise<void> {
+    const alcance = await this.funcionarios.direccionesAlAlcance(roles);
+
+    if (alcance.includes(funcionario.direccion)) return;
 
     throw new AutorizacionError(
       CODIGOS_ERROR.ROL_NO_AUTORIZADO,
@@ -307,13 +320,30 @@ export class DisponibilidadService {
    * mismo departamento podrían deshacerse el trabajo sin enterarse.
    *
    * Es el mismo criterio que `retirarPersonal` aplica con `asignadoPorRol`.
+   *
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * «SER ADMINISTRADOR» SE PREGUNTA A LA TABLA, NO A UN `if` CON UN ROL DENTRO.
+   *
+   * Hasta el 2026-09-01 esto decía `roles.includes(ADMINISTRADOR_DMIP)`. Con la
+   * administración repartida esa línea sobraba y faltaba a la vez: le daba la potestad
+   * sobre direcciones que ya no administra, y se la negaba a los administradores de
+   * Instrucción y de la DAF sobre las suyas.
+   *
+   * La potestad la da **administrar esa dirección concreta**, que es justo lo que
+   * `t_rol_direccion` declara. Pertenecer no basta: un `DMIT_INSTRUCTOR` sigue retirando
+   * solo lo suyo, como desde el 27-AGO.
+   * ═══════════════════════════════════════════════════════════════════════════════
    */
-  private exigirAutoria(
+  private async exigirAutoria(
     ausencia: Disponibilidad,
+    funcionario: Funcionario,
     usuarioId: number,
     roles: readonly RolDepartamental[],
-  ): void {
-    if (roles.includes(RolDepartamental.ADMINISTRADOR)) return;
+  ): Promise<void> {
+    const administradas =
+      await this.funcionarios.direccionesQueAdministra(roles);
+
+    if (administradas.includes(funcionario.direccion)) return;
     if (ausencia.registradoPor === usuarioId) return;
 
     throw new AutorizacionError(

@@ -23,12 +23,34 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { IsInt, IsNotEmpty, IsOptional, MaxLength } from 'class-validator';
-import type { Conductor, EstadoTransporte, Vehiculo } from '@prisma/client';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
+import { SectorCiudad, TipoContrato } from '@prisma/client';
+import type {
+  Conductor,
+  Disponibilidad,
+  EstadoTransporte,
+  UbicacionFlota,
+  Vehiculo,
+} from '@prisma/client';
 
-import type { ConductorConVehiculo } from '../../infrastructure/flota.repository';
+import type {
+  ConductorConVehiculo,
+  DestinoConUbicacion,
+} from '../../infrastructure/flota.repository';
 import type { OperativoCompleto } from '../../../operativos/infrastructure/operativos.repository';
-import type { ConductorDisponible } from '../../application/transporte.service';
+import type {
+  ConductorDisponible,
+  VehiculoDeLaFlota,
+} from '../../application/transporte.service';
 
 export class ActualizarTransporteDto {
   @IsInt({ message: 'Debe seleccionar un conductor.' })
@@ -64,6 +86,22 @@ export class CrearConductorDto {
   @IsInt({ message: 'El vehículo habitual seleccionado no es válido.' })
   @IsOptional()
   vehiculoHabitualId?: number;
+
+  @IsEnum(SectorCiudad, {
+    message: 'El sector admite estos valores: NORTE, SUR, CENTRO, VALLE.',
+  })
+  @IsOptional()
+  sector?: SectorCiudad;
+
+  @IsBoolean({ message: 'Indique si tiene parqueadero autorizado.' })
+  @IsOptional()
+  parqueaderoAutorizado?: boolean;
+
+  @IsEnum(TipoContrato, {
+    message: 'El tipo de contrato no es válido.',
+  })
+  @IsOptional()
+  tipoContrato?: TipoContrato;
 }
 
 export class ActualizarConductorDto {
@@ -86,6 +124,20 @@ export class ActualizarConductorDto {
   @IsInt({ message: 'El vehículo habitual seleccionado no es válido.' })
   @IsOptional()
   vehiculoHabitualId?: number;
+
+  @IsEnum(SectorCiudad, {
+    message: 'El sector admite estos valores: NORTE, SUR, CENTRO, VALLE.',
+  })
+  @IsOptional()
+  sector?: SectorCiudad;
+
+  @IsBoolean({ message: 'Indique si tiene parqueadero autorizado.' })
+  @IsOptional()
+  parqueaderoAutorizado?: boolean;
+
+  @IsEnum(TipoContrato, { message: 'El tipo de contrato no es válido.' })
+  @IsOptional()
+  tipoContrato?: TipoContrato;
 }
 
 export class CrearVehiculoDto {
@@ -110,6 +162,158 @@ export class ActualizarVehiculoDto {
   })
   @IsOptional()
   descripcion?: string;
+}
+
+// ─────────── Ubicaciones y destino del vehículo (RN-DAF-03) ───────────
+
+export class CrearUbicacionDto {
+  @MaxLength(120, { message: 'El nombre no supera los 120 caracteres.' })
+  @IsNotEmpty({ message: 'Indique el nombre de la zonal.' })
+  nombre: string;
+}
+
+export class ActualizarUbicacionDto {
+  @MaxLength(120, { message: 'El nombre no supera los 120 caracteres.' })
+  @IsOptional()
+  nombre?: string;
+
+  @IsBoolean({ message: 'Indique si la zonal sigue vigente.' })
+  @IsOptional()
+  activo?: boolean;
+}
+
+/**
+ * Cuerpo de `PUT /transporte/vehiculos/:id/destino/:fecha`.
+ *
+ * Los dos primeros campos son EXCLUYENTES: o queda en una zonal, o se lo lleva el
+ * conductor. El servicio lo comprueba y `ck_destino_sujeto` lo respalda en la base.
+ */
+export class DeclararDestinoDto {
+  @IsInt({ message: 'La zonal seleccionada no es válida.' })
+  @IsOptional()
+  ubicacionId?: number | null;
+
+  @IsBoolean({ message: 'Indique si se lo lleva el conductor.' })
+  @IsOptional()
+  domicilio?: boolean;
+
+  @MaxLength(220, { message: 'La observación no supera los 220 caracteres.' })
+  @IsString({ message: 'La observación debe ser texto.' })
+  @IsOptional()
+  observacion?: string | null;
+}
+
+export interface UbicacionResponseDto {
+  id: number;
+  nombre: string;
+  activo: boolean;
+}
+
+export interface DestinoResponseDto {
+  vehiculoId: number;
+  placa: string;
+  fecha: string;
+  ubicacion: { id: number; nombre: string } | null;
+  domicilio: boolean;
+  observacion: string | null;
+}
+
+export function aUbicacionResponse(
+  ubicacion: UbicacionFlota,
+): UbicacionResponseDto {
+  return {
+    id: ubicacion.id,
+    nombre: ubicacion.nombre,
+    activo: ubicacion.activo,
+  };
+}
+
+export function aDestinoResponse(
+  destino: DestinoConUbicacion,
+): DestinoResponseDto {
+  return {
+    vehiculoId: destino.vehiculoId,
+    placa: destino.vehiculo.placa,
+    fecha: destino.fecha.toISOString().slice(0, 10),
+    ubicacion: destino.ubicacion
+      ? { id: destino.ubicacion.id, nombre: destino.ubicacion.nombre }
+      : null,
+    domicilio: destino.domicilio,
+    observacion: destino.observacion,
+  };
+}
+
+// ─────────────────── Mantenimiento del vehículo (RN-DAF-05) ───────────────────
+
+/** `AAAA-MM-DD`. Mismo criterio que el resto del módulo: la fecha viaja como texto. */
+const PATRON_FECHA_MANTENIMIENTO = /^\d{4}-\d{2}-\d{2}$/;
+
+export class CrearMantenimientoDto {
+  @Matches(PATRON_FECHA_MANTENIMIENTO, {
+    message: 'La fecha de inicio se escribe como AAAA-MM-DD.',
+  })
+  @IsNotEmpty({ message: 'Indique desde qué día está parado el vehículo.' })
+  desde: string;
+
+  @Matches(PATRON_FECHA_MANTENIMIENTO, {
+    message: 'La fecha de fin se escribe como AAAA-MM-DD.',
+  })
+  @IsNotEmpty({ message: 'Indique hasta qué día está parado el vehículo.' })
+  hasta: string;
+
+  @MaxLength(120, { message: 'El taller no supera los 120 caracteres.' })
+  @IsString({ message: 'El taller debe ser texto.' })
+  @IsOptional()
+  taller?: string | null;
+
+  /**
+   * Hora de la cita, `HH:MM`. Es el `08H00` de «CITA AMBACAR 08H00».
+   *
+   * Admite cualquier minuto, al revés que el horario de un operativo: `PATRON_HORA` de
+   * RN-07 solo acepta en punto y media porque así se planifican los operativos, y un
+   * taller cita a las 08H15 sin pedirle permiso a nadie.
+   */
+  @Matches(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, {
+    message: 'La hora de la cita se escribe como HH:MM.',
+  })
+  @IsOptional()
+  hora?: string | null;
+
+  @MaxLength(220, { message: 'El motivo no supera los 220 caracteres.' })
+  @IsString({ message: 'El motivo debe ser texto.' })
+  @IsOptional()
+  motivo?: string | null;
+}
+
+/**
+ * Una parada de taller, tal como la ve la DAF.
+ *
+ * **El motivo SÍ se devuelve**, al contrario que en las ausencias del personal. Allí
+ * `disp_motivo` puede decir «cirugía programada» y es un dato de salud; aquí dice «cambio
+ * de frenos» y es justamente lo que permite estimar cuándo vuelve el vehículo.
+ */
+export interface MantenimientoResponseDto {
+  id: number;
+  vehiculoId: number;
+  desde: string;
+  hasta: string;
+  taller: string | null;
+  hora: string | null;
+  motivo: string | null;
+}
+
+export function aMantenimientoResponse(
+  fila: Disponibilidad,
+): MantenimientoResponseDto {
+  return {
+    id: fila.id,
+    vehiculoId: fila.vehiculoId ?? 0,
+    desde: fila.desde.toISOString().slice(0, 10),
+    hasta: fila.hasta.toISOString().slice(0, 10),
+    taller: fila.taller,
+    hora: fila.hora,
+    motivo: fila.motivo,
+  };
 }
 
 // ─────────────────────────── Respuesta ───────────────────────────
@@ -156,6 +360,10 @@ export interface ConductorResponseDto {
   licenciaTipo: string | null;
   vehiculoHabitual: { id: number; placa: string } | null;
   activo: boolean;
+  /** Los tres del 2026-08-31. `null` significa «no consta», no un valor por defecto. */
+  sector: SectorCiudad | null;
+  parqueaderoAutorizado: boolean;
+  tipoContrato: TipoContrato | null;
 }
 
 export interface VehiculoResponseDto {
@@ -222,6 +430,9 @@ export function aConductorResponse(
         }
       : null,
     activo: conductor.activo,
+    sector: conductor.sector,
+    parqueaderoAutorizado: conductor.parqueaderoAutorizado,
+    tipoContrato: conductor.tipoContrato,
   };
 }
 
@@ -236,3 +447,11 @@ export function aVehiculoResponse(vehiculo: Vehiculo): VehiculoResponseDto {
 
 /** El desplegable de la DAF: RN-45 ya lo entrega filtrado. */
 export type ConductorDisponibleDto = ConductorDisponible;
+
+/**
+ * PV-33. La flota completa, con lo que impide usar cada placa.
+ *
+ * A diferencia del desplegable de conductores, éste **no viene filtrado**: las placas no
+ * utilizables llegan con `utilizable: false` y su motivo, para mostrarlas inhabilitadas.
+ */
+export type VehiculoDeLaFlotaDto = VehiculoDeLaFlota;

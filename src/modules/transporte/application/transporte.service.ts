@@ -48,12 +48,14 @@ import {
   OperativosService,
   type Autor,
 } from '../../operativos/application/operativos.service';
+import { RangoHorario } from '../../operativos/domain/rango-horario';
 import type { OperativoCompleto } from '../../operativos/infrastructure/operativos.repository';
 import { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
 import {
   FlotaRepository,
   type ConductorConVehiculo,
 } from '../infrastructure/flota.repository';
+import { verificarOcupacionVehiculo } from './politicas/ocupacion-vehiculo';
 
 /**
  * Resultado de una asignación, con lo que la respuesta necesita nombrar.
@@ -67,6 +69,20 @@ export interface ResultadoTransporte {
   operativo: OperativoCompleto;
   conductor: Conductor | null;
   vehiculo: Vehiculo | null;
+}
+
+/**
+ * Vehículo de la flota tal como lo ve la DAF ese día. PV-33.
+ *
+ * `utilizable` en falso NO significa «no mostrar»: significa mostrarlo inhabilitado, con
+ * `motivo` escrito en palabras junto a la placa.
+ */
+export interface VehiculoDeLaFlota {
+  id: number;
+  placa: string;
+  descripcion: string | null;
+  utilizable: boolean;
+  motivo: string | null;
 }
 
 /** Conductor ofrecido a la DAF, con la placa que se propone. Caso 9 del plan. */
@@ -90,9 +106,21 @@ export class TransporteService {
 
   // ─────────────────────────── Consulta ───────────────────────────
 
-  /** Los operativos de la jornada que esperan asignación logística. */
-  async consultarPendientes(fecha: Date): Promise<OperativoCompleto[]> {
-    return this.operativos.consultarPendientesDeTransporte(fecha);
+  /**
+   * Los operativos de la jornada que esperan asignación logística.
+   *
+   * Con `incluirResueltos` llegan también los ya asignados y los de propios medios: es la
+   * bandeja de CORRECCIÓN, y sin ella la DAF no tenía forma de deshacer un error desde la
+   * aplicación.
+   */
+  async consultarPendientes(
+    fecha: Date,
+    incluirResueltos = false,
+  ): Promise<OperativoCompleto[]> {
+    return this.operativos.consultarPendientesDeTransporte(
+      fecha,
+      !incluirResueltos,
+    );
   }
 
   /**
@@ -114,6 +142,56 @@ export class TransporteService {
     return conductores
       .filter((conductor) => !ausentes.has(conductor.id))
       .map(comoConductorDisponible);
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * PV-33 · 2026-08-31. LA DAF PASA A VER LA FLOTA ENTERA.
+   *
+   * Hasta hoy las placas que podía elegir salían de `conductoresDisponibles`: cada
+   * conductor viajaba con su **vehículo habitual** y la pantalla componía el desplegable
+   * a partir de ahí. La consecuencia era que **un vehículo sin conductor habitual era
+   * inasignable**, aunque estuviera libre y en perfecto estado, y nadie lo veía: la placa
+   * sencillamente no existía en la pantalla.
+   *
+   * SE DEVUELVEN TAMBIÉN LAS NO UTILIZABLES, y es lo contrario de lo que hace
+   * `conductoresDisponibles`. La asimetría es deliberada:
+   *
+   *   · Un conductor ausente se excluye porque el desplegable de conductores es largo y
+   *     la ausencia es del todo ajena a la decisión de la DAF.
+   *   · Una placa en taller **sí le interesa**: es la que esperaba usar, y saber que está
+   *     en el taller hasta el jueves es justamente lo que le permite planificar.
+   *
+   * Es el criterio que el proyecto ya aplica al personal: «quien no puede ser convocado se
+   * muestra, no se oculta, deshabilitado y con su motivo en palabras» (regla 14 del
+   * frontend). Ocultarlo produce la misma sorpresa que produjo `ficha: null` en P-07.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async vehiculosDeLaFlota(fecha: Date): Promise<VehiculoDeLaFlota[]> {
+    const [vehiculos, ausencias] = await Promise.all([
+      this.flota.listarVehiculos(),
+      this.flota.ausenciasDeVehiculos(fecha),
+    ]);
+
+    return vehiculos.map((vehiculo) => {
+      const ausencia = ausencias.get(vehiculo.id);
+
+      return {
+        id: vehiculo.id,
+        placa: vehiculo.placa,
+        descripcion: vehiculo.descripcion,
+        utilizable: !ausencia,
+        // Se redacta aquí y no en la pantalla: es el mismo texto que devolvería el
+        // rechazo al asignar, y dos redacciones del mismo hecho acaban divergiendo.
+        // El taller se nombra cuando consta: «en mantenimiento» dice que no está, y
+        // «en AMBACAR» dice además dónde preguntar cuándo vuelve.
+        motivo: ausencia
+          ? `En ${ausencia.estado.toLowerCase().replace('_', ' ')}${
+              ausencia.taller ? ` (${ausencia.taller})` : ''
+            } hasta el ${ausencia.hasta.toISOString().slice(0, 10)}.`
+          : null,
+      };
+    });
   }
 
   // ─────────────────────────── Asignación ───────────────────────────
@@ -141,7 +219,7 @@ export class TransporteService {
     const conductor = await this.exigirConductor(datos.conductorId);
     const vehiculo = await this.exigirVehiculoUtilizable(
       datos.vehiculoId,
-      operativo.cuadro.fecha,
+      operativo,
     );
 
     // VAL-19 a VAL-22. El veredicto llega hecho: los antecedentes del conductor no
@@ -220,6 +298,49 @@ export class TransporteService {
     return { operativo: actualizado, conductor: null, vehiculo: null };
   }
 
+  /**
+   * Deshace la decisión y devuelve el operativo a `PENDIENTE`. 2026-08-31.
+   *
+   * CIERRA UN HUECO QUE OBLIGABA A ENTRAR EN LA BASE. La bandeja solo listaba operativos
+   * pendientes y no existía ninguna transición de salida: una vez asignado o declarado
+   * por propios medios, corregirse exigía un `UPDATE` a mano. Es el problema P-07 del
+   * análisis funcional del 2026-08-28.
+   *
+   * SIRVE A LOS DOS ESTADOS, y por eso no se llama «desasignar conductor»: revierte tanto
+   * `ASIGNADO` como `PROPIOS_MEDIOS`, que son las dos decisiones que la DAF puede tomar y
+   * por tanto las dos que puede equivocar.
+   *
+   * NO COMPRUEBA EL CONDICIONANTE NOCTURNO, al revés que `declararPropiosMedios`. Volver
+   * a `PENDIENTE` no deja al operativo sin transporte: lo deja **pendiente de resolver**,
+   * que es exactamente el estado en el que nació y en el que las alertas vuelven a
+   * exigir que alguien lo atienda. Bloquearlo aquí dejaría un operativo nocturno mal
+   * asignado sin ninguna salida por la aplicación, que es el defecto que esto corrige.
+   */
+  async desasignar(
+    operativoId: number,
+    autor: Autor,
+  ): Promise<ResultadoTransporte> {
+    const operativo = await this.exigirOperativo(operativoId, autor);
+    await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+
+    // Deshacer lo que ya está pendiente no es un error: el resultado es el mismo, y
+    // rechazarlo obligaría a la pantalla a comprobar el estado antes de cada clic. Mismo
+    // criterio que `declararPropiosMedios`.
+
+    const actualizado = await this.operativos.desasignarTransporte(
+      operativoId,
+      autor,
+    );
+
+    // Evento `TransporteDesasignado`, después de confirmar.
+    this.logger.log('Transporte desasignado', {
+      identificador: operativo.identificador,
+      estadoAnterior: operativo.estadoTransporte,
+    });
+
+    return { operativo: actualizado, conductor: null, vehiculo: null };
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
 
   /**
@@ -276,11 +397,18 @@ export class TransporteService {
     return conductor;
   }
 
-  /** El vehículo existe, está activo y no está en mantenimiento ese día. */
+  /**
+   * El vehículo existe, está activo, no está en taller y no está ya ocupado.
+   *
+   * RECIBE EL OPERATIVO ENTERO Y NO SOLO LA FECHA desde el 2026-08-28: la última
+   * comprobación necesita el horario que se pretende ocupar y el identificador que hay
+   * que excluir al reasignar, y los dos viven en el operativo.
+   */
   private async exigirVehiculoUtilizable(
     id: number,
-    fecha: Date,
+    operativo: OperativoCompleto,
   ): Promise<Vehiculo> {
+    const fecha = operativo.cuadro.fecha;
     const vehiculo = await this.flota.buscarVehiculo(id);
 
     if (!vehiculo) {
@@ -307,6 +435,34 @@ export class TransporteService {
         CODIGOS_ERROR.PERSONA_NO_DISPONIBLE,
         `El vehículo de placa ${vehiculo.placa} registra ${ausencia.estado.toLowerCase().replace('_', ' ')} hasta el ${ausencia.hasta.toISOString().slice(0, 10)}.`,
         { vehiculoId: id },
+      );
+    }
+
+    // RN-DAF-01. Y por último, que no esté ya sirviendo a otro operativo que se cruce.
+    // Va al final a propósito: es la única comprobación que consulta los operativos del
+    // día, y no tiene sentido pagarla si el vehículo ya estaba descartado por baja o por
+    // taller.
+    const ocupaciones = await this.flota.asignacionesDelVehiculoEn(
+      id,
+      fecha,
+      operativo.id,
+    );
+
+    const veredicto = verificarOcupacionVehiculo(
+      vehiculo.placa,
+      ocupaciones.map((ocupacion) => ({
+        identificador: ocupacion.identificador,
+        rango: RangoHorario.de(ocupacion.horaInicio, ocupacion.horaFin),
+      })),
+      RangoHorario.de(operativo.horaInicio, operativo.horaFin),
+    );
+
+    if (!veredicto.libre) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.VEHICULO_OCUPADO,
+        veredicto.motivo ??
+          `El vehículo de placa ${vehiculo.placa} ya está asignado a otro operativo con este horario.`,
+        { operativoId: operativo.id, vehiculoId: id },
       );
     }
 

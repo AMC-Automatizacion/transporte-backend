@@ -30,7 +30,7 @@
  *    una sola respuesta. Filtrar es responsabilidad de quien llama.
  * 2. **No exige rol.** Cualquier sesión válida de cualquier subsistema puede listar al
  *    personal entero. No es nuestro para arreglarlo —está reportado— y por eso **nuestro**
- *    endpoint sí exige `ADMINISTRADOR`.
+ *    endpoint sí exige `ADMINISTRADOR_DMIP`.
  * 3. **El Auth desplegado va por detrás de su repositorio.** Ya ocurrió dos veces con el
  *    token de sesión. Por eso aquí no se declara la respuesta como un contrato cerrado:
  *    cada campo se lee con tolerancia y se normaliza. Un campo que falte deja su hueco
