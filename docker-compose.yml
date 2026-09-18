@@ -44,7 +44,13 @@ services:
       - "-c"
       - "lock_timeout=10000"
     ports:
-      - "5434:5432"                  # externo 5434 (evita chocar con Instruccion en 5433)
+      # SOLO 127.0.0.1, NO 0.0.0.0 (H-02). El bind anterior "5434:5432" publicaba PostgreSQL
+      # en TODAS las interfaces del host: con DB_PASSWORD debil, la base quedaba expuesta a
+      # la red. Atado a localhost, el dev local sigue igual -backend en host por
+      # localhost:5434 y `docker exec ... psql`- y nadie la alcanza desde fuera de la maquina.
+      # En PRODUCCION este puerto no se publica: la app usa la red interna (transportedb:5432)
+      # y las migraciones entran por `docker exec`. Ver DESPLIEGUE.md.
+      - "127.0.0.1:5434:5432"        # externo 5434 (evita chocar con Instruccion en 5433)
     volumes:
       # PostgreSQL 18+ NO admite el montaje en /var/lib/postgresql/data: la imagen
       # guarda los datos en un subdirectorio con la version mayor y el contenedor

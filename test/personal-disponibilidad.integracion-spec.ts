@@ -369,6 +369,40 @@ describe('Personal y disponibilidad · integración', () => {
         .send({ estado: 'PERMISO', desde: '01/10/2026', hasta: '05/10/2026' })
         .expect(400);
     });
+
+    /**
+     * ═══════════════════════════════════════════════════════════════════════════════
+     * QUIEN ALCANZA LA DIRECCIÓN LEE LAS AUSENCIAS; QUIEN NO, RECIBE 403. H-01.
+     *
+     * `creadoId` es de área GENERAL → dirección DMIP_INSPECCIONES. La lectura de sus
+     * ausencias se acota con la MISMA vara que el registro (`exigirSuDepartamento`):
+     * antes solo comprobaba que la ficha existiera, así que un administrador de otra
+     * dirección podía iterar por `:id` y leer el `motivo` —posible dato de salud— de
+     * personal ajeno (IDOR, A01).
+     *
+     * LA SEGUNDA ES LA QUE DISCRIMINA. `ADMINISTRADOR_DMIT` **sí** tiene
+     * `personal:administrar` —pasa la guarda de permiso— pero administra
+     * `DMIT_INSTRUCTOR`, no `DMIP_INSPECCIONES`: el 403 es del alcance, no del endpoint.
+     * ═══════════════════════════════════════════════════════════════════════════════
+     */
+    it('las lista el administrador que alcanza la dirección', async () => {
+      const respuesta = await request(servidor())
+        .get(`${API}/administracion/personal/${creadoId}/disponibilidad`)
+        .set(como(ADMINISTRADOR))
+        .expect(200);
+
+      const estados = (respuesta.body as { estado: string }[]).map(
+        (periodo) => periodo.estado,
+      );
+      expect(estados).toContain('VACACIONES');
+    });
+
+    it('IDOR · el administrador de otra dirección no las lee', async () => {
+      await request(servidor())
+        .get(`${API}/administracion/personal/${creadoId}/disponibilidad`)
+        .set(como(ADMIN_DMIT))
+        .expect(403);
+    });
   });
 
   describe('GET /personal/elegible', () => {

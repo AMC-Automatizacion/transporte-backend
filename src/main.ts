@@ -13,8 +13,10 @@ import 'dotenv/config';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 
 import { appConfig } from './config/app.config';
+import { validarEntorno } from './config/validar-entorno';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 import { correlacionMiddleware } from './common/interceptors/correlacion.middleware';
@@ -23,6 +25,24 @@ import { LoggerService } from './common/logger/logger.service';
 
 async function bootstrap() {
   const logger = new Logger('Arranque');
+
+  // ANTES DE CREAR LA APP: si falta la conexión a la base o la clave de sesión es vacía o
+  // débil, arrancar es peor que caerse —el módulo firmaría sesiones con una clave inválida
+  // y solo se notaría cuando alguien las falsifique—. Las variables de integración con Auth
+  // central se avisan, no detienen, porque su etapa 1 sigue abierta. Ver validar-entorno.ts.
+  const { errores, advertencias } = validarEntorno(appConfig);
+  for (const advertencia of advertencias) {
+    logger.warn(advertencia);
+  }
+  if (errores.length > 0) {
+    for (const error of errores) {
+      logger.error(error);
+    }
+    throw new Error(
+      `Configuración de entorno inválida: ${errores.length} problema(s) crítico(s). El arranque se detiene.`,
+    );
+  }
+
   // bufferLogs retiene los mensajes de arranque anteriores a useLogger y los vuelca
   // por el registrador definitivo. Sin esto, las primeras líneas salen sin formato.
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -37,18 +57,52 @@ async function bootstrap() {
   // Ver docs/PLAN_INTEGRACION_AUTH.md §6.1.
   app.use(cookieParser());
 
+  // Cabeceras de seguridad en TODA respuesta: nosniff, anti-clickjacking y, en producción,
+  // HSTS. La API entrega JSON al mismo origen que el frontend, así que una CSP restrictiva
+  // no rompe nada; `crossOriginResourcePolicy` se afloja a 'cross-origin' porque el
+  // navegador descarga la matriz y las órdenes desde el frontend, otro origen. HSTS solo en
+  // producción: emitirlo sobre el HTTP de desarrollo obligaría al navegador a HTTPS local.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'self'"],
+        },
+      },
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      hsts: appConfig.produccion,
+    }),
+  );
+
   // Todas las rutas cuelgan de /api/v1. Ver docs/FASE4-arquitectura-tecnica.md §8.1.
   app.setGlobalPrefix(appConfig.server.prefijoApi);
 
   // Lista blanca de orígenes configurable por CORS_ORIGINS (separados por coma). Cuando el
   // cliente envía credenciales el navegador rechaza '*', por eso se usa el origen exacto con
-  // credentials:true. Sin CORS_ORIGINS se refleja el origen de la petición.
+  // credentials:true.
+  //
+  // ═══════════════════════════════════════════════════════════════════════════════
+  // SIN CORS_ORIGINS YA NO SE REFLEJA CUALQUIER ORIGEN. Corregido (H-04).
+  //
+  // El respaldo era `origin: true`, que devuelve el origen de QUIEN pregunta con
+  // `credentials: true`: cualquier sitio podía leer respuestas autenticadas del usuario que
+  // tuviera la sesión abierta. En producción es obligatorio declarar CORS_ORIGINS —
+  // `validar-entorno.ts` detiene el arranque si falta—; en desarrollo el respaldo es una
+  // lista local explícita, nunca «cualquiera».
+  // ═══════════════════════════════════════════════════════════════════════════════
   const origenes = (process.env.CORS_ORIGINS ?? '')
     .split(',')
     .map((origen) => origen.trim())
     .filter(Boolean);
+  const listaBlanca =
+    origenes.length > 0
+      ? origenes
+      : ['http://localhost:5180', 'http://localhost:5173'];
   app.enableCors({
-    origin: origenes.length > 0 ? origenes : true,
+    origin: listaBlanca,
     credentials: true,
     /**
      * `exposedHeaders` ES LO QUE FALTABA, y su ausencia rompía la traza de soporte.
@@ -122,15 +176,8 @@ async function bootstrap() {
   // Prisma queda abierta al detener el contenedor. Ver docs/IMPLEMENTATION_GUIDE.md §13.2.
   app.enableShutdownHooks();
 
-  // Sin el identificador del subsistema no se puede comprobar que el código canjeado
-  // fue emitido PARA este módulo: un redirectCode de Timbre o IVs entraría aquí. Se
-  // avisa en lugar de detener el arranque porque el valor lo asigna Auth central y la
-  // etapa 1 de la integración sigue abierta. Ver docs/PLAN_INTEGRACION_AUTH.md §4.3.
-  if (appConfig.sesion.subsistemaIdAuth === 0) {
-    logger.warn(
-      'AUTH_SUBSYSTEM_ID no está configurado: no se comprueba a qué subsistema pertenece la sesión canjeada.',
-    );
-  }
+  // El aviso por AUTH_SUBSYSTEM_ID y demás variables de integración se emite arriba, en
+  // validarEntorno, antes de crear la app: un solo sitio decide qué falta y con qué raso.
 
   await app.listen(appConfig.server.port);
   logger.log(

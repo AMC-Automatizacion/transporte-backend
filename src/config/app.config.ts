@@ -9,6 +9,12 @@
  */
 
 export interface AppConfig {
+  /**
+   * `true` solo con `NODE_ENV=production` declarado a propósito. Endurece las
+   * comprobaciones de arranque (CORS y cookie `Secure`) que en desarrollo sobre HTTP
+   * serían falsos positivos. Ver `validar-entorno.ts`.
+   */
+  produccion: boolean;
   server: {
     port: number;
     prefijoApi: string;
@@ -141,6 +147,7 @@ const aSameSite = (valor: string | undefined): 'lax' | 'strict' | 'none' => {
 };
 
 export const appConfig: AppConfig = {
+  produccion: process.env.NODE_ENV === 'production',
   server: {
     port: aNumero(process.env.PORT, 3003),
     prefijoApi: 'api/v1',
