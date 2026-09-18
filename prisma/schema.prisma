@@ -705,6 +705,11 @@ model Operativo {
   /// Un adicional se dispone por urgencia el mismo dia de la ejecucion, sobre un
   /// operativo del formulario PMO ya registrado. Ver la migracion del 2026-08-20.
   origenId      Int?   @map("oper_origen_id")
+  /// Enlaza los operativos creados en un MISMO registro-patrulla (Form 5/6: split por
+  /// persona con areas distintas), para agruparlos visualmente como «una sola patrulla»:
+  /// cada persona con su codigo por area, el resto fusionado. Nulo en un registro de un
+  /// solo operativo, en el adicional y en las copias de la misma persona del 8.
+  grupoRegistro String? @map("oper_grupo_registro") @db.Uuid
 
   /// RN-07: formato HH:MM, solo :00 o :30.
   horaInicio      String  @map("oper_hora_inicio") @db.VarChar(5)
@@ -778,14 +783,14 @@ model Operativo {
   // restriccion unica ya crea su indice, asi que el gemelo no aceleraba ninguna
   // consulta y encarecia cada escritura de la tabla que mas se escribe. Retirado el
   // 2026-08-19.
-  // uq_operativo_cuad_form_sec NO SE DECLARA AQUI desde el 2026-08-20. Dejo de ser un
-  // unico entero para partirse en DOS PARCIALES -uno para los operativos ordinarios y
-  // otro para los adicionales, que enumeran aparte-, y Prisma no expresa predicados de
-  // indice: declararlo haria que la siguiente migracion lo recreara completo y sin
-  // predicado, prohibiendo en silencio que el adicional 001 coexista con el ordinario
-  // 001. Es el mismo criterio, y el mismo motivo comprobado, que aparta del esquema a
-  // idx_operativo_conductor y a los otros cuatro. Ver prisma/README.md.
-  // Los dos indices los vigila `npm run prisma:verificar`.
+  // uq_operativo_cuad_form_sec (y su gemelo de adicionales) SE RETIRARON el 2026-09-17. Las
+  // patrullas (Form 5/6) numeran POR PREFIJO -cada area desde 001-, asi que IGNECU-001,
+  // ITNECU-001 e INECU-001 comparten (cuadro, formulario, secuencial) y colisionarian en ese
+  // unico. La unicidad del secuencial la garantiza uq_operativo_cuad_ident (cuadro,
+  // identificador): como la fecha es constante por cuadro, equivale a unicidad por
+  // cuadro+prefijo+secuencial, que es justo lo deseado. Ver migracion 20260917140000 y
+  // prisma/README.md. Nunca se declararon aqui (son/eran parciales, y Prisma no expresa
+  // predicados de indice), asi que retirarlos es solo un DROP en la migracion.
   //
   // idx_operativo_origen tampoco se declara, por lo mismo: tambien es parcial.
   //
@@ -1054,6 +1059,54 @@ model RolDireccion {
   @@unique([rol, direccion], map: "uq_rol_direccion")
   @@index([rol], map: "idx_rol_direccion_rol")
   @@map("t_rol_direccion")
+}
+
+/// Catalogo de roles del modulo: nombre del organigrama, orden y si se ofrece en Cuentas.
+///
+/// La IDENTIDAD del rol sigue siendo el enum `RolDepartamental` (tipo de PostgreSQL); esta
+/// tabla solo pone el nombre y las banderas, para que dejen de vivir en `catalogo-roles.ts`.
+/// `codigo` refleja cada valor del enum. RBAC 2026-09-16.
+model Rol {
+  codigo    RolDepartamental @id @map("rol_codigo")
+  nombre    String           @map("rol_nombre") @db.VarChar(120)
+  orden     Int              @map("rol_orden") @db.SmallInt
+  /// Si se puede otorgar a una cuenta nueva. Todos se pueden nombrar.
+  asignable Boolean          @default(true) @map("rol_asignable")
+
+  permisos  RolPermiso[]
+
+  @@map("t_rol")
+}
+
+/// Catalogo de permisos atomicos (`modulo:accion`, p. ej. `transporte:asignar`). RBAC.
+///
+/// Es la lista de acciones que un endpoint puede exigir con `@RequierePermiso`. La decision
+/// de acceso deja de estar en los `@Roles` del codigo y pasa a la matriz `t_rol_permiso`.
+model Permiso {
+  codigo      String  @id @map("perm_codigo") @db.VarChar(60)
+  modulo      String  @map("perm_modulo") @db.VarChar(40)
+  descripcion String  @map("perm_descripcion") @db.VarChar(200)
+  activo      Boolean @default(true) @map("perm_activo")
+
+  roles       RolPermiso[]
+
+  @@index([modulo], map: "idx_permiso_modulo")
+  @@map("t_permiso")
+}
+
+/// Matriz rol <-> permiso (M:N). Editable en caliente por la administracion: dar o quitar un
+/// acceso a un rol es una fila, no un despliegue. La semilla reproduce 1:1 los `@Roles` de hoy.
+model RolPermiso {
+  rol           RolDepartamental @map("rper_rol")
+  permisoCodigo String           @map("rper_permiso") @db.VarChar(60)
+
+  rolRef  Rol     @relation(fields: [rol], references: [codigo], onDelete: Cascade, map: "fk_rol_permiso_rol")
+  permiso Permiso @relation(fields: [permisoCodigo], references: [codigo], onDelete: Cascade, map: "fk_rol_permiso_permiso")
+
+  @@id([rol, permisoCodigo])
+  @@index([rol], map: "idx_rol_permiso_rol")
+  @@index([permisoCodigo], map: "idx_rol_permiso_permiso")
+  @@map("t_rol_permiso")
 }
 
 model Usuario {

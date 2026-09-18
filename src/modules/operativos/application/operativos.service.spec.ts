@@ -234,6 +234,8 @@ const armar = (
     ventanaAbierta?: boolean;
     /** Si el formulario tiene configurado un prefijo para sus adicionales. */
     admiteAdicionales?: boolean;
+    /** Miembros de la patrulla que devuelve `buscarPorGrupoRegistro` (2026-09-18). */
+    grupo?: OperativoCompleto[];
   } = {},
 ) => {
   const {
@@ -249,6 +251,7 @@ const armar = (
     adicionales = { activos: 0, total: 0 },
     ventanaAbierta = false,
     admiteAdicionales = true,
+    grupo = [],
   } = opciones;
 
   let restantes = fallosDeUnicidad;
@@ -273,6 +276,8 @@ const armar = (
   });
 
   const contarDelFormulario = jest.fn().mockResolvedValue(conteoInicial);
+  // Numeración POR PREFIJO en las patrullas (5/6): arranca del mismo `conteoInicial`.
+  const contarDelPrefijo = jest.fn().mockResolvedValue(conteoInicial);
   const actualizar = jest
     .fn()
     .mockResolvedValue(versionDesactualizada ? null : operativoGuardado());
@@ -296,6 +301,8 @@ const armar = (
   const eliminar = jest.fn().mockResolvedValue(!versionDesactualizada);
   const reemplazarZonales = jest.fn().mockResolvedValue(undefined);
   const reemplazarInstituciones = jest.fn().mockResolvedValue(undefined);
+  const reemplazarTiposControl = jest.fn().mockResolvedValue(undefined);
+  const buscarPorGrupoRegistro = jest.fn().mockResolvedValue(grupo);
   const listar = jest.fn().mockResolvedValue({ datos: [], total: 0 });
   const registrar = jest.fn().mockResolvedValue(undefined);
   const generar = jest
@@ -306,6 +313,19 @@ const armar = (
           ? `AINSP-${String(secuencial).padStart(3, '0')}-05-AGO-2026`
           : `INSP-${String(secuencial).padStart(3, '0')}-05-AGO-2026`,
       ),
+    );
+  // Desde el 2026-09-17 el servicio resuelve el prefijo ANTES de contar (numeración por
+  // prefijo en las patrullas) y compone aparte. Los dobles reproducen el formato de `generar`.
+  const resolverPrefijo = jest
+    .fn()
+    .mockImplementation((_formulario, esAdicional: boolean) =>
+      Promise.resolve(esAdicional ? 'AINSP' : 'INSP'),
+    );
+  const componer = jest
+    .fn()
+    .mockImplementation(
+      (prefijo: string, secuencial: number) =>
+        `${prefijo}-${String(secuencial).padStart(3, '0')}-05-AGO-2026`,
     );
   const exigirQueAdmitaAdicionales = jest
     .fn()
@@ -373,10 +393,13 @@ const armar = (
         ),
       listar,
       contarDelFormulario,
+      contarDelPrefijo,
+      buscarPorGrupoRegistro,
       crear,
       actualizar,
       reemplazarZonales,
       reemplazarInstituciones,
+      reemplazarTiposControl,
       desactivar,
       contarOrdenesEmitidas,
       contarAdicionales,
@@ -417,6 +440,8 @@ const armar = (
     } as unknown as ParametroPoliticaService,
     {
       generar,
+      resolverPrefijo,
+      componer,
       exigirQueAdmitaAdicionales,
     } as unknown as GeneradorIdentificadorService,
     { recalcular } as unknown as CalculadorAlertasService,
@@ -458,6 +483,11 @@ const armar = (
     listar,
     registrar,
     generar,
+    resolverPrefijo,
+    componer,
+    contarDelPrefijo,
+    buscarPorGrupoRegistro,
+    reemplazarTiposControl,
     exigirEscritura,
     asegurarParaRegistro,
     contarOrdenesEmitidas,
@@ -754,6 +784,30 @@ describe('OperativosService · registro', () => {
     expect(crear).toHaveBeenCalledTimes(1);
   });
 
+  it('las copias del 8 (cantidad) NO llevan grupoRegistro: se agrupan por persona, no por patrulla', async () => {
+    // El lote-patrulla del 5/6 (varios SIN cantidad, personas distintas) sí lo lleva; se verifica
+    // extremo a extremo en `test/operativos.integracion-spec.ts`. Aquí se cubre la exclusión del 8.
+    const { servicio, enviados } = armar({
+      catalogos: { variosPorPersona: true, cantidadPorPersona: true },
+    });
+
+    await servicio.registrar(
+      { ...REGISTRO_VALIDO, personal: [{ funcionarioId: 100, cantidad: 2 }] },
+      AUTOR,
+    );
+
+    expect(enviados).toHaveLength(2);
+    expect(enviados.every((datos) => datos.grupoRegistro === null)).toBe(true);
+  });
+
+  it('un registro de un solo operativo tampoco lleva grupoRegistro', async () => {
+    const { servicio, enviados } = armar();
+
+    await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+
+    expect(enviados[0].grupoRegistro).toBeNull();
+  });
+
   it('una cantidad>1 por persona se rechaza en un formulario que no lo permite (2026-09-10)', async () => {
     const { servicio, crear } = armar(); // sin flags
 
@@ -784,21 +838,22 @@ describe('OperativosService · registro', () => {
   });
 
   it('el secuencial continúa la numeración del formulario en esa jornada', async () => {
-    const { servicio, crear, generar } = armar({ conteoInicial: 4 });
+    const { servicio, crear, resolverPrefijo, componer } = armar({
+      conteoInicial: 4,
+    });
 
     await servicio.registrar(REGISTRO_VALIDO, AUTOR);
 
-    expect(generar).toHaveBeenCalledWith(
+    // Desde el 2026-09-17 el prefijo se resuelve ANTES de contar (numeración por prefijo en
+    // las patrullas) y el código se compone aparte. El 2.º argumento dice si nace adicional
+    // —de él dependen la serie y el prefijo— y el 3.º son las áreas del personal (solo el 8 y
+    // las patrullas las usan; aquí, sin personal en el registro de prueba, llega vacío).
+    expect(resolverPrefijo).toHaveBeenCalledWith(
       expect.objectContaining({ id: 8 }),
-      5,
-      JORNADA,
-      // `false` desde el 2026-08-20: el cuarto argumento dice si el operativo nace como
-      // adicional, y de él dependen la serie del secuencial y el prefijo.
       false,
-      // Las áreas del personal (5.º argumento, 2026-09-08): solo el 8 las usa; aquí, sin
-      // personal en el registro de prueba, llega vacío.
       [],
     );
+    expect(componer).toHaveBeenCalledWith('INSP', 5, JORNADA);
     expect(crear).toHaveBeenCalledWith(
       expect.objectContaining({ secuencial: 5 }),
       CLIENTE,
@@ -1507,6 +1562,289 @@ describe('OperativosService · asignación de personal (M-15)', () => {
   });
 });
 
+describe('OperativosService · aporte a una patrulla CREA operativo propio (Form 5/6, 2026-09-17)', () => {
+  // Una patrulla ya registrada (Form 6: `variosPorPersona` sin `cantidadPorPersona`), con su
+  // lote. En una patrulla cada persona sale con su código por área, así que agregar personal no
+  // suma al operativo: crea uno nuevo enlazado al MISMO grupo.
+  const patrulla = (
+    parcial: Partial<OperativoCompleto> = {},
+  ): OperativoCompleto =>
+    operativoGuardado({
+      id: 700,
+      identificador: 'IGNECU-001-05-AGO-2026',
+      formularioId: 6,
+      grupoRegistro: 'lote-1',
+      formulario: {
+        ...FORMULARIO,
+        id: 6,
+        numero: 6,
+        nombre: 'PATRULLA REACCION NOCTURNA',
+        variosPorPersona: true,
+        cantidadPorPersona: false,
+      },
+      personal: [],
+      ...parcial,
+    } as Partial<OperativoCompleto>);
+
+  it('no suma la persona al destino: crea un operativo, numerado POR PREFIJO, en el mismo lote', async () => {
+    const { servicio, enviados, contarDelPrefijo, contarDelFormulario } = armar(
+      {
+        existente: patrulla(),
+        // Ya hay un IGNECU en la patrulla: el nuevo operativo será el 2.º de su serie.
+        conteoInicial: 1,
+      },
+    );
+
+    await servicio.asignarPersonal(
+      700,
+      { funcionarioId: 101 },
+      { usuarioId: 5, rol: RolDepartamental.DMIP_INSPECCIONES },
+    );
+
+    // Numeración por prefijo (cada área desde 001), no por formulario.
+    expect(contarDelPrefijo).toHaveBeenCalled();
+    expect(contarDelFormulario).not.toHaveBeenCalled();
+
+    // Se creó UN operativo, heredando del destino ubicación/tipo/instituciones/zonales, con el
+    // MISMO grupo, sin origen y sin transporte, y con la ventana de la persona.
+    expect(enviados).toHaveLength(1);
+    expect(enviados[0]).toMatchObject({
+      cuadroId: 9,
+      formularioId: 6,
+      secuencial: 2,
+      grupoRegistro: 'lote-1',
+      origenId: null,
+      transporte: null,
+      puntoEncuentroId: 10,
+      tipoControlId: 30,
+      zonalIds: [1],
+      institucionIds: [40],
+      horaInicio: '08:00',
+      horaFin: '12:00',
+    });
+  });
+
+  it('la persona queda en el operativo NUEVO (no en el destino), sin marca de responsable', async () => {
+    const { servicio, crearAsignacion } = armar({ existente: patrulla() });
+
+    await servicio.asignarPersonal(
+      700,
+      { funcionarioId: 100 },
+      { usuarioId: 5, rol: RolDepartamental.DMIP_INSPECCIONES },
+    );
+
+    // El doble de `crear` devuelve el operativo nuevo con id 500: la asignación va sobre ÉL,
+    // no sobre el destino 700.
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operativoId: 500,
+        funcionarioId: 100,
+        esResponsable: false,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('el DMIT aporta Instrucción: el prefijo se elige por SU área y todo queda bajo su rol', async () => {
+    const { servicio, enviados, resolverPrefijo, crearAsignacion } = armar({
+      existente: patrulla(),
+      funcionario: { area: AreaPersonal.INSTRUCCION },
+    });
+
+    await servicio.asignarPersonal(
+      700,
+      { funcionarioId: 300 },
+      { usuarioId: 7, rol: RolDepartamental.DMIT_INSTRUCTOR },
+      [RolDepartamental.DMIT_INSTRUCTOR],
+    );
+
+    // El prefijo (INECU) lo decide el área de la persona; el generador tiene su propia prueba.
+    expect(resolverPrefijo).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 6 }),
+      false,
+      [AreaPersonal.INSTRUCCION],
+    );
+    // `creado_por_rol` y `asignado_por_rol` son del DMIT que aporta.
+    expect(enviados[0]).toMatchObject({
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+    });
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asignadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('el aporte reintenta ante una colisión de secuencial, como el registro', async () => {
+    const { servicio, enviados } = armar({
+      existente: patrulla(),
+      fallosDeUnicidad: 1,
+    });
+
+    await servicio.asignarPersonal(
+      700,
+      { funcionarioId: 101 },
+      { usuarioId: 5, rol: RolDepartamental.DMIP_INSPECCIONES },
+    );
+
+    // Dos intentos de `crear`: el primero chocó (P2002), el segundo entró.
+    expect(enviados).toHaveLength(2);
+  });
+});
+
+describe('OperativosService · editar los generales de la patrulla (2026-09-18)', () => {
+  // Patrulla del Form 6: inspectores del DMIP + Instrucción del DMIT, mismo `grupoRegistro`. El
+  // registrante es el primero del lote (menor id): el DMIP.
+  const miembro = (
+    id: number,
+    identificador: string,
+    creadoPorRol: RolDepartamental,
+  ): OperativoCompleto =>
+    operativoGuardado({
+      id,
+      identificador,
+      grupoRegistro: 'lote-1',
+      creadoPorRol,
+    });
+
+  const grupo = (): OperativoCompleto[] => [
+    miembro(1, 'IGNECU-001', RolDepartamental.DMIP_INSPECCIONES),
+    miembro(2, 'ITNECU-001', RolDepartamental.DMIP_INSPECCIONES),
+    miembro(3, 'INECU-001', RolDepartamental.DMIT_INSTRUCTOR),
+  ];
+
+  it('el registrante (DMIP) edita el punto y se aplica a los TRES códigos', async () => {
+    const { servicio, actualizar, buscarPorGrupoRegistro } = armar({
+      grupo: grupo(),
+    });
+
+    // Punto 20 (Parque Bicentenario) es de la zonal 2, así que se envía junto con esa zonal.
+    await servicio.editarPatrulla(
+      'lote-1',
+      { zonalesIds: [2], puntoEncuentroId: 20 },
+      { usuarioId: 2, rol: RolDepartamental.DMIP_INSPECCIONES },
+    );
+
+    // Un `actualizar` por miembro: la patrulla entera cambia, no un solo código.
+    expect(actualizar).toHaveBeenCalledTimes(3);
+    expect(actualizar).toHaveBeenCalledWith(
+      1,
+      expect.any(Number),
+      expect.objectContaining({ puntoEncuentroId: 20 }),
+      expect.objectContaining({ rol: RolDepartamental.DMIP_INSPECCIONES }),
+      CLIENTE,
+      expect.any(Array),
+    );
+    // Relee el lote para devolver la patrulla ya modificada.
+    expect(buscarPorGrupoRegistro).toHaveBeenCalledWith('lote-1');
+  });
+
+  it('el DMIT NO puede editar los generales de la patrulla (PER-08)', async () => {
+    const { servicio, actualizar } = armar({ grupo: grupo() });
+
+    const fallo = await capturar(
+      servicio.editarPatrulla(
+        'lote-1',
+        { puntoEncuentroId: 20 },
+        { usuarioId: 7, rol: RolDepartamental.DMIT_INSTRUCTOR },
+        [RolDepartamental.DMIT_INSTRUCTOR],
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  it('una patrulla inexistente (grupo vacío) se detiene', async () => {
+    const { servicio } = armar({ grupo: [] });
+
+    const fallo = await capturar(
+      servicio.editarPatrulla('lote-x', { puntoEncuentroId: 20 }, AUTOR),
+    );
+
+    expect(fallo).toBeInstanceOf(RecursoNoEncontradoError);
+  });
+});
+
+describe('OperativosService · reemplazar la persona de un operativo de patrulla (2026-09-18)', () => {
+  const miembroInstruccion = (): OperativoCompleto =>
+    operativoGuardado({
+      id: 700,
+      identificador: 'INECU-001',
+      grupoRegistro: 'lote-1',
+      creadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      personal: [
+        conPersonal(
+          100,
+          AreaPersonal.INSTRUCCION,
+          RolDepartamental.DMIT_INSTRUCTOR,
+        ),
+      ],
+    });
+
+  it('cambia a la persona por otra de la MISMA área, sobre el mismo código', async () => {
+    const { servicio, eliminarAsignacion, crearAsignacion } = armar({
+      existente: miembroInstruccion(),
+      funcionario: { id: 200, area: AreaPersonal.INSTRUCCION },
+    });
+
+    await servicio.reemplazarPersonal(
+      700,
+      200,
+      { usuarioId: 7, rol: RolDepartamental.DMIT_INSTRUCTOR },
+      [RolDepartamental.DMIT_INSTRUCTOR],
+    );
+
+    // Sale la 100, entra la 200 en el MISMO operativo 700 (no se crea uno nuevo).
+    expect(eliminarAsignacion).toHaveBeenCalledWith(700, 100, CLIENTE);
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operativoId: 700,
+        funcionarioId: 200,
+        asignadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('rechaza a una persona de OTRA área (el código cambiaría de significado)', async () => {
+    const { servicio, eliminarAsignacion, crearAsignacion } = armar({
+      existente: miembroInstruccion(),
+      funcionario: { id: 200, area: AreaPersonal.GENERAL },
+    });
+
+    const fallo = await capturar(
+      servicio.reemplazarPersonal(
+        700,
+        200,
+        { usuarioId: 7, rol: RolDepartamental.DMIT_INSTRUCTOR },
+        [RolDepartamental.DMIT_INSTRUCTOR],
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect(eliminarAsignacion).not.toHaveBeenCalled();
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('rechaza si el operativo tiene más de una persona', async () => {
+    const { servicio } = armar({
+      existente: operativoGuardado({
+        personal: [
+          conPersonal(100, AreaPersonal.GENERAL),
+          conPersonal(101, AreaPersonal.GENERAL),
+        ],
+      }),
+      funcionario: { id: 200, area: AreaPersonal.GENERAL },
+    });
+
+    const fallo = await capturar(servicio.reemplazarPersonal(500, 200, AUTOR));
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+  });
+});
+
 describe('OperativosService · retiro de personal (M-15)', () => {
   const conUnaPersona = () =>
     operativoGuardado({
@@ -2049,7 +2387,9 @@ describe('OperativosService · adicional del día', () => {
     });
 
     it('pide el identificador con el prefijo de adicional', async () => {
-      const { servicio, generar } = armar({ existente: PADRE() });
+      const { servicio, resolverPrefijo, componer } = armar({
+        existente: PADRE(),
+      });
 
       const adicional = await servicio.registrarAdicional(
         500,
@@ -2057,13 +2397,14 @@ describe('OperativosService · adicional del día', () => {
         AUTOR,
       );
 
-      expect(generar).toHaveBeenCalledWith(
+      // El 2.º argumento `true` elige la serie de adicionales; `resolverPrefijo` devuelve
+      // `AINSP` y `componer` arma el código con el secuencial 1 de esa serie propia.
+      expect(resolverPrefijo).toHaveBeenCalledWith(
         expect.objectContaining({ id: 8 }),
-        1,
-        JORNADA,
         true,
         [],
       );
+      expect(componer).toHaveBeenCalledWith('AINSP', 1, JORNADA);
       expect(adicional.identificador).toBe('AINSP-001-05-AGO-2026');
     });
 

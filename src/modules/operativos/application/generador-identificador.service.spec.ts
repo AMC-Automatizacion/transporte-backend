@@ -52,6 +52,13 @@ const FORM8 = [
   prefijoDeAdicional('ITA', AreaPersonal.TECNICO),
 ];
 
+/** El formulario 6 desde el 2026-09-17: prefijo por área, INSTRUCCION deja de ser inerte. */
+const FORM6 = [
+  prefijo('IGNECU', false, AreaPersonal.GENERAL),
+  prefijo('ITNECU', false, AreaPersonal.TECNICO),
+  prefijo('INECU', false, AreaPersonal.INSTRUCCION),
+];
+
 const armar = (prefijos: FormularioPrefijo[]) => {
   const obtenerPrefijos = jest.fn().mockResolvedValue(prefijos);
 
@@ -165,11 +172,12 @@ describe('GeneradorIdentificadorService · elección del prefijo (PV-27)', () =>
   });
 
   /**
-   * PV-27 SIGUE ABIERTO PARA LOS FORMULARIOS 5, 6 Y 7: sus prefijos aún no traen `areaAplica`
-   * ni predeterminado, así que registrar en ellos se detiene con el aviso. Esta prueba existe
-   * para que no se dé por cerrado mientras falte el criterio del negocio.
+   * PV-27 SIGUE ABIERTO PARA EL FORMULARIO 7: su prefijo aún no trae `areaAplica` ni
+   * predeterminado (el 5, el 6 y el 8 ya lo resolvieron por área). Esta prueba usa un formulario
+   * sintético con dos prefijos sin área ni predeterminado —la forma que aún se detiene—, para que
+   * no se dé por cerrado mientras falte el criterio del negocio.
    */
-  it('un formulario con área SIN definir (5, 6, 7) sigue deteniéndose', async () => {
+  it('un formulario con prefijos sin área ni predeterminado (el 7) sigue deteniéndose', async () => {
     const { servicio } = armar([prefijo('A'), prefijo('B')]);
 
     const fallo: unknown = await servicio
@@ -261,6 +269,54 @@ describe('GeneradorIdentificadorService · prefijo por área (formulario 8)', ()
     await expect(
       armar(FORM8).servicio.exigirQueAdmitaAdicionales(FORMULARIO),
     ).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * PV-27 RESUELTO PARA EL FORMULARIO 6 · 2026-09-17. Como el 8: prefijo por área —GENERAL →
+ * IGNECU, TECNICO → ITNECU, INSTRUCCION → INECU—. `INECU` deja de ser inerte porque el DMIT
+ * pasó a REGISTRAR su Instrucción como operativo propio (excepción a PER-08 acotada a este cupo).
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('GeneradorIdentificadorService · prefijo por área (formulario 6)', () => {
+  it('GENERAL usa IGNECU y TECNICO usa ITNECU', async () => {
+    const { servicio } = armar(FORM6);
+
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.GENERAL,
+      ]),
+    ).toContain('IGNECU-');
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.TECNICO,
+      ]),
+    ).toContain('ITNECU-');
+  });
+
+  it('INSTRUCCION usa INECU: ya no es inerte, el DMIT lo registra', async () => {
+    const { servicio } = armar(FORM6);
+
+    expect(
+      await servicio.generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.INSTRUCCION,
+      ]),
+    ).toBe('INECU-001-31-JUL-2026');
+  });
+
+  it('la mezcla de áreas se rechaza (el split la evita en el registro)', async () => {
+    const { servicio } = armar(FORM6);
+
+    const fallo: unknown = await servicio
+      .generar(FORMULARIO, 1, JORNADA, false, [
+        AreaPersonal.INSTRUCCION,
+        AreaPersonal.GENERAL,
+      ])
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('mezcla');
   });
 });
 

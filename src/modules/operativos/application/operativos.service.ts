@@ -33,6 +33,8 @@
  * de esas reglas apareciera escrita aquí, es un defecto (regla 1 de CLAUDE.md).
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
@@ -74,6 +76,7 @@ import { AsignacionPersonalRepository } from '../infrastructure/asignacion-perso
 import {
   OperativosRepository,
   type CambiosOperativo,
+  type DatosOperativo,
   type FiltroOperativos,
   type OperativoCompleto,
 } from '../infrastructure/operativos.repository';
@@ -147,6 +150,23 @@ export interface DatosEdicion {
   observacionesNuevas?: string[];
 }
 
+/**
+ * Los campos GENERALES de la edición, sin la versión. Es lo que edita `editarPatrulla` para
+ * toda la patrulla (2026-09-18): sin `version` porque el bloqueo optimista se resuelve por
+ * miembro con la versión actual de cada uno; el horario tampoco viaja (es por persona/código).
+ */
+export type DatosEdicionGenerales = Omit<DatosEdicion, 'version'>;
+
+/** Cambios generales ya calculados y validados, listos para escribir. */
+interface CambiosGeneralesPreparados {
+  cambios: CambiosOperativo;
+  zonalIds: number[];
+  institucionIds: number[];
+  tipoIds: number[];
+  observacionesNuevas: string[];
+  traza: CambioCampo[];
+}
+
 export interface CriteriosConsulta {
   fecha?: Date;
   formularioCodigo?: string;
@@ -189,6 +209,18 @@ const DEPARTAMENTALES: RolDepartamental[] = [
 ];
 
 const INTENTOS_SECUENCIAL = 3;
+
+/** Clave del `Map` de conteo cuando se numera por FORMULARIO (una serie única), no por prefijo. */
+const SERIE_FORMULARIO = '__serie-formulario__';
+
+/** Una asignación de personal ya resuelta, lista para escribir junto a un operativo. */
+interface AsignacionParaCrear {
+  funcionarioId: number;
+  asignadoPorRol: RolDepartamental;
+  esResponsable: boolean;
+  horaInicio: string | null;
+  horaFin: string | null;
+}
 
 @Injectable()
 export class OperativosService {
@@ -409,6 +441,15 @@ export class OperativosService {
       catalogos.variosPorPersona,
     );
 
+    // Una PATRULLA (Form 5/6: split por persona SIN cantidad) numera POR PREFIJO —cada área desde
+    // 001— y enlaza sus operativos con un mismo `grupoRegistro`, para agruparlos como «una sola
+    // patrulla». Lleva lote SIEMPRE, aunque el DMIP registre una sola persona: el DMIT lo adopta al
+    // APORTAR su Instrucción (que crea su propio INECU en el mismo lote). El 8 (`cantidadPorPersona`)
+    // numera por formulario y no lleva lote (agrupa por persona). No cablea número de formulario.
+    const esPatrulla =
+      catalogos.variosPorPersona && !catalogos.cantidadPorPersona;
+    const grupoRegistro = esPatrulla ? randomUUID() : null;
+
     const operativo = await this.registrarConSecuencial(
       {
         cuadroId: cuadro.id,
@@ -421,6 +462,8 @@ export class OperativosService {
         institucionIds,
         observaciones: notasLimpias(datos.observaciones),
         personal,
+        grupoRegistro,
+        numeraPorPrefijo: esPatrulla,
       },
       autor,
       operativos,
@@ -739,18 +782,128 @@ export class OperativosService {
     };
     await this.cuadros.exigirEscritura(actual.cuadro.fecha);
 
+    const catalogos = await this.catalogos.obtenerCatalogos(
+      actual.formulario.codigo,
+    );
+    const prep = await this.prepararCambiosGenerales(actual, datos, catalogos);
+
+    const editado = await this.repositorio.ejecutarEnTransaccion((cliente) =>
+      this.escribirCambiosGenerales(
+        cliente,
+        actual,
+        prep,
+        datos.version,
+        autorEfectivo,
+      ),
+    );
+
+    // Evento `OperativoReprogramado`, después de confirmar.
+    this.logger.log('Operativo modificado', {
+      identificador: actual.identificador,
+      campos: prep.traza.map((cambio) => cambio.campo),
+    });
+
+    return (await this.repositorio.buscarPorId(id)) ?? editado;
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * EDITAR LOS CAMPOS GENERALES DE TODA LA PATRULLA. 2026-09-18.
+   *
+   * Una patrulla (Form 5/6) es N operativos con el mismo `grupoRegistro`, uno por persona y por
+   * área (IGNECU/ITNECU/INECU), repartidos entre dos departamentos: el DMIP registra los
+   * inspectores y el DMIT APORTA su Instrucción. Sus campos generales —zonal, punto, tipo,
+   * instituciones, observaciones— son de la PATRULLA, no de cada código: el aporte los COPIA del
+   * registro. Editarlos aquí los aplica a TODOS los miembros a la vez, para que no se separen.
+   *
+   * QUIÉN PUEDE: solo el **registrante** —el rol que creó el primer operativo del lote, es decir
+   * los códigos de inspector—. Es una excepción ACOTADA a PER-08 («cada uno edita lo suyo»),
+   * decidida por el negocio: como el INECU del DMIT solo HEREDA estos datos, el registrante es su
+   * dueño y su edición se propaga. El PERSONAL sigue siendo de cada departamento (no se toca aquí).
+   *
+   * El horario NO se toca (es por persona/código); tampoco el personal. Todo en una transacción:
+   * o cambian todos los códigos o ninguno.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async editarPatrulla(
+    grupoRegistro: string,
+    datos: DatosEdicionGenerales,
+    autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
+  ): Promise<OperativoCompleto[]> {
+    const miembros =
+      await this.repositorio.buscarPorGrupoRegistro(grupoRegistro);
+
+    if (miembros.length === 0) {
+      throw new RecursoNoEncontradoError(
+        'La patrulla indicada no existe o fue retirada del cuadro.',
+        { grupoRegistro },
+      );
+    }
+
+    // El registrante es quien creó el primer operativo del lote (los inspectores). Solo él edita
+    // los generales; el cambio se propaga a toda la patrulla, incluida la Instrucción del DMIT.
+    const rolRegistrante = miembros[0].creadoPorRol;
+    if (!roles.includes(rolRegistrante)) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+        `Los datos generales de esta patrulla los edita ${rolRegistrante}, que la registró.`,
+        { grupoRegistro, roles: [...roles] },
+      );
+    }
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: rolRegistrante,
+    };
+    await this.cuadros.exigirEscritura(miembros[0].cuadro.fecha);
+
+    // Todos los miembros comparten formulario: un solo catálogo para el lote.
+    const catalogos = await this.catalogos.obtenerCatalogos(
+      miembros[0].formulario.codigo,
+    );
+
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      for (const miembro of miembros) {
+        const prep = await this.prepararCambiosGenerales(
+          miembro,
+          datos,
+          catalogos,
+        );
+        await this.escribirCambiosGenerales(
+          cliente,
+          miembro,
+          prep,
+          miembro.version,
+          autorEfectivo,
+        );
+      }
+    });
+
+    this.logger.log('Patrulla modificada', {
+      grupoRegistro,
+      operativos: miembros.map((operativo) => operativo.identificador),
+    });
+
+    return this.repositorio.buscarPorGrupoRegistro(grupoRegistro);
+  }
+
+  /**
+   * Calcula los cambios de los campos GENERALES de un operativo a partir de lo enviado y lo
+   * actual, valida catálogos y prepara la traza. NO escribe: lo hace `escribirCambiosGenerales`.
+   * Es la parte común de `editar` (un operativo) y `editarPatrulla` (todo el lote). Si `datos` no
+   * trae horario, se conserva el del operativo (la patrulla no cambia horario aquí).
+   */
+  private async prepararCambiosGenerales(
+    actual: OperativoCompleto,
+    datos: DatosEdicionGenerales,
+    catalogos: CatalogosDeFormulario,
+  ): Promise<CambiosGeneralesPreparados> {
     const rango = RangoHorario.de(
       datos.horaInicio ?? actual.horaInicio,
       datos.horaFin ?? actual.horaFin,
     );
 
     const zonalIds = datos.zonalesIds ?? actual.zonales.map((f) => f.zonal.id);
-
-    // Mismo orden que en el registro, y por el mismo motivo: la ubicación necesita saber
-    // si el catálogo de puntos de este formulario admite ADICIONALES.
-    const catalogos = await this.catalogos.obtenerCatalogos(
-      actual.formulario.codigo,
-    );
 
     const ubicacion = UbicacionOperativa.de({
       ...componerPunto(actual, datos, zonalIds),
@@ -804,8 +957,7 @@ export class OperativosService {
       tipoLibre: clasificacion.tipoLibre,
     };
 
-    // Las notas ya escritas no cambian (bitácora append-only); en la edición solo se AGREGAN
-    // las nuevas, dentro de la transacción y tras el bloqueo optimista.
+    // Las notas ya escritas no cambian (bitácora append-only); solo se AGREGAN las nuevas.
     const observacionesNuevas = notasLimpias(datos.observacionesNuevas);
 
     const traza = this.auditoria.compararCambios(
@@ -813,90 +965,103 @@ export class OperativosService {
       comoColumnas({ ...actual, ...cambios }),
     );
 
-    const editado = await this.repositorio.ejecutarEnTransaccion(
-      async (cliente) => {
-        const guardado = await this.repositorio.actualizar(
-          id,
-          datos.version,
-          cambios,
-          autorEfectivo,
-          cliente,
-          observacionesNuevas,
-        );
+    return {
+      cambios,
+      zonalIds,
+      institucionIds,
+      tipoIds: clasificacion.tipoIds,
+      observacionesNuevas,
+      traza,
+    };
+  }
 
-        if (!guardado) {
-          throw new ConflictoConcurrenciaError(
-            `El operativo ${actual.identificador} fue modificado por otra persona mientras usted lo editaba. Vuelva a abrirlo para ver los cambios antes de guardar.`,
-            { operativoId: id, versionEnviada: datos.version },
-          );
-        }
-
-        if (
-          cambiaronNumeros(
-            zonalIds,
-            actual.zonales.map((f) => f.zonal.id),
-          )
-        ) {
-          await this.repositorio.reemplazarZonales(id, zonalIds, cliente);
-        }
-
-        if (
-          cambiaronNumeros(
-            institucionIds,
-            actual.instituciones.map((fila) => fila.institucion.id),
-          )
-        ) {
-          await this.repositorio.reemplazarInstituciones(
-            id,
-            institucionIds,
-            cliente,
-          );
-        }
-
-        // Form 8: los tipos viven en el join. En el resto `clasificacion.tipoIds` es [] y
-        // `actual.tiposControl` también, así que esto no se dispara.
-        if (
-          cambiaronNumeros(
-            clasificacion.tipoIds,
-            actual.tiposControl.map((fila) => fila.tipo.id),
-          )
-        ) {
-          await this.repositorio.reemplazarTiposControl(
-            id,
-            clasificacion.tipoIds,
-            cliente,
-          );
-        }
-
-        // Caso 8 del plan. POL-06 sobre el estado YA modificado: cambiar el horario de
-        // un operativo con transporte asignado puede volverlo nocturno, y con ello
-        // aparece ALV-04. Se recalcula el conjunto entero, nunca la alerta que cambió.
-        await this.alertas.recalcular(guardado, cliente);
-
-        await this.auditoria.registrar(
-          {
-            entidad: 't_operativo',
-            entidadId: id,
-            operativoId: id,
-            accion: AccionAuditoria.ACTUALIZAR,
-            cambios: traza,
-            usuario: autorEfectivo.usuarioId,
-            rol: autorEfectivo.rol,
-          },
-          cliente,
-        );
-
-        return guardado;
-      },
+  /**
+   * Escribe los cambios generales ya preparados dentro de una transacción abierta: actualiza el
+   * operativo (con bloqueo optimista), reemplaza zonales/instituciones/tipos si cambiaron,
+   * recalcula alertas y audita. Parte común de `editar` y `editarPatrulla`.
+   */
+  private async escribirCambiosGenerales(
+    cliente: Prisma.TransactionClient,
+    actual: OperativoCompleto,
+    prep: CambiosGeneralesPreparados,
+    version: number,
+    autorEfectivo: Autor,
+  ): Promise<OperativoCompleto> {
+    const guardado = await this.repositorio.actualizar(
+      actual.id,
+      version,
+      prep.cambios,
+      autorEfectivo,
+      cliente,
+      prep.observacionesNuevas,
     );
 
-    // Evento `OperativoReprogramado`, después de confirmar.
-    this.logger.log('Operativo modificado', {
-      identificador: actual.identificador,
-      campos: traza.map((cambio) => cambio.campo),
-    });
+    if (!guardado) {
+      throw new ConflictoConcurrenciaError(
+        `El operativo ${actual.identificador} fue modificado por otra persona mientras usted lo editaba. Vuelva a abrirlo para ver los cambios antes de guardar.`,
+        { operativoId: actual.id, versionEnviada: version },
+      );
+    }
 
-    return (await this.repositorio.buscarPorId(id)) ?? editado;
+    if (
+      cambiaronNumeros(
+        prep.zonalIds,
+        actual.zonales.map((f) => f.zonal.id),
+      )
+    ) {
+      await this.repositorio.reemplazarZonales(
+        actual.id,
+        prep.zonalIds,
+        cliente,
+      );
+    }
+
+    if (
+      cambiaronNumeros(
+        prep.institucionIds,
+        actual.instituciones.map((fila) => fila.institucion.id),
+      )
+    ) {
+      await this.repositorio.reemplazarInstituciones(
+        actual.id,
+        prep.institucionIds,
+        cliente,
+      );
+    }
+
+    // Form 8: los tipos viven en el join. En el resto `prep.tipoIds` es [] y `actual.tiposControl`
+    // también, así que esto no se dispara.
+    if (
+      cambiaronNumeros(
+        prep.tipoIds,
+        actual.tiposControl.map((fila) => fila.tipo.id),
+      )
+    ) {
+      await this.repositorio.reemplazarTiposControl(
+        actual.id,
+        prep.tipoIds,
+        cliente,
+      );
+    }
+
+    // Caso 8 del plan. POL-06 sobre el estado YA modificado: cambiar el horario de un operativo
+    // con transporte puede volverlo nocturno, y con ello aparece ALV-04. Se recalcula el conjunto.
+    await this.alertas.recalcular(guardado, cliente);
+
+    await this.auditoria.registrar(
+      {
+        entidad: 't_operativo',
+        entidadId: actual.id,
+        operativoId: actual.id,
+        accion: AccionAuditoria.ACTUALIZAR,
+        cambios: prep.traza,
+        usuario: autorEfectivo.usuarioId,
+        rol: autorEfectivo.rol,
+      },
+      cliente,
+    );
+
+    return guardado;
   }
 
   // ─────────────────────────── Baja ───────────────────────────
@@ -1116,6 +1281,34 @@ export class OperativosService {
       );
     }
 
+    // PATRULLAS (Form 5/6) · 2026-09-17. El aporte NO suma la persona a este operativo: CREA su
+    // propio operativo de UNA persona, con el prefijo de su área (Instrucción → `INECU`), enlazado
+    // a la MISMA patrulla (`grupoRegistro`). Así cada área lleva su código y el frontend los
+    // reagrupa como una sola patrulla; el cupo no lo acota porque crea operativo, no suma (ver
+    // `reglaCupoCompartido` y la migración 20260917130000). El resto de formularios conserva el
+    // aporte clásico (la persona se suma al operativo). La condición es la de patrulla, no un número
+    // de formulario: `variosPorPersona` SIN `cantidadPorPersona` (el 8 queda con el aporte clásico).
+    if (
+      operativo.formulario.variosPorPersona &&
+      !operativo.formulario.cantidadPorPersona
+    ) {
+      const nuevo = await this.aportarComoOperativoPropio(
+        operativo,
+        funcionario,
+        rangoPersona,
+        autorEfectivo,
+      );
+
+      // Evento `PersonalAsignado` (como operativo propio), después de confirmar. Sin el nombre.
+      this.logger.log('Operativo de instrucción aportado a la patrulla', {
+        patrulla: operativo.identificador,
+        identificador: nuevo.identificador,
+        funcionarioId: funcionario.id,
+      });
+
+      return nuevo;
+    }
+
     const esResponsable = datos.esResponsable ?? false;
 
     const actualizado = await this.repositorio.ejecutarEnTransaccion(
@@ -1163,6 +1356,285 @@ export class OperativosService {
       identificador: operativo.identificador,
       funcionarioId: funcionario.id,
       esResponsable,
+    });
+
+    return actualizado;
+  }
+
+  /**
+   * El APORTE que CREA operativo, para las patrullas (Form 5/6). 2026-09-17.
+   *
+   * En una patrulla cada persona sale con SU propio código por área (el DMIT aporta Instrucción →
+   * `INECU`), no sumada al operativo del inspector. Por eso, en lugar de escribir una asignación en
+   * el operativo destino, se CREA un operativo de UNA persona con el prefijo de su área, enlazado a
+   * la MISMA patrulla (`grupoRegistro`); el frontend los reagrupa como una sola patrulla. Hereda del
+   * destino la ubicación, los tipos, las instituciones y las zonales —el endpoint solo trae la
+   * persona y su horario— y toma la ventana PROPIA de la persona (RN-66). Nace sin transporte, sin
+   * origen y sin notas (la bitácora es por operativo). Numera POR PREFIJO (su serie desde 001) con
+   * reintento ante carreras, como el registro; el cupo no lo acota (crea operativo, no suma).
+   */
+  private async aportarComoOperativoPropio(
+    patrulla: OperativoCompleto,
+    funcionario: { id: number; area: AreaPersonal },
+    rangoPersona: RangoHorario,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const esNocturno = rangoPersona.esNocturno(await this.franjaNocturna());
+    const prefijo = await this.generador.resolverPrefijo(
+      { id: patrulla.formularioId, nombre: patrulla.formulario.nombre },
+      false,
+      [funcionario.area],
+    );
+
+    let ultimoFallo: unknown;
+
+    for (let intento = 1; intento <= INTENTOS_SECUENCIAL; intento += 1) {
+      try {
+        return await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+          const secuencial =
+            (await this.repositorio.contarDelPrefijo(
+              patrulla.cuadroId,
+              patrulla.formularioId,
+              prefijo,
+              cliente,
+            )) + 1;
+          const identificador = this.generador.componer(
+            prefijo,
+            secuencial,
+            patrulla.cuadro.fecha,
+          );
+
+          return this.crearUnOperativo(
+            cliente,
+            {
+              cuadroId: patrulla.cuadroId,
+              formularioId: patrulla.formularioId,
+              identificador,
+              secuencial,
+              horaInicio: rangoPersona.horaInicio,
+              horaFin: rangoPersona.horaFin,
+              esNocturno,
+              cruzaMedianoche: rangoPersona.cruzaMedianoche,
+              duracionHoras: rangoPersona.duracionHoras,
+              puntoEncuentroId: patrulla.puntoEncuentroId,
+              puntoLibre: patrulla.puntoLibre,
+              tipoControlId: patrulla.tipoControlId,
+              tipoControlIds: patrulla.tiposControl.map((fila) => fila.tipo.id),
+              tipoLibre: patrulla.tipoLibre,
+              observaciones: [],
+              zonalIds: patrulla.zonales.map((fila) => fila.zonal.id),
+              institucionIds: patrulla.instituciones.map(
+                (fila) => fila.institucion.id,
+              ),
+              origenId: null,
+              grupoRegistro: patrulla.grupoRegistro,
+              transporte: null,
+              rol: autor.rol,
+              usuarioId: autor.usuarioId,
+            },
+            [
+              {
+                funcionarioId: funcionario.id,
+                asignadoPorRol: autor.rol,
+                esResponsable: false,
+                horaInicio: rangoPersona.horaInicio,
+                horaFin: rangoPersona.horaFin,
+              },
+            ],
+            autor,
+          );
+        });
+      } catch (error: unknown) {
+        if (!esColisionDeUnicidad(error)) throw error;
+
+        ultimoFallo = error;
+        this.logger.warn(
+          'Colisión de secuencial al aportar a la patrulla, reintentando',
+          { patrulla: patrulla.identificador, prefijo, intento },
+        );
+      }
+    }
+
+    throw ultimoFallo;
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * REEMPLAZAR A LA PERSONA DE UN OPERATIVO DE UNA SOLA PERSONA (PATRULLA). 2026-09-18.
+   *
+   * En una patrulla cada persona es su propio operativo con su código (IGNECU/ITNECU/INECU).
+   * «Cambiar una persona» no crea un operativo nuevo (eso es el aporte) ni renumera: conserva el
+   * MISMO código y solo sustituye al ocupante. Por eso la persona nueva debe ser de la MISMA área
+   * que el código —el identificador la codifica (IGNECU = General…) y cambiarla lo volvería una
+   * mentira—.
+   *
+   * QUIÉN PUEDE: por departamento, igual que retirar/turno —el dueño a cualquiera; el que aporta,
+   * solo a quien él asignó (RF-063)—. Se revalida composición (sin el saliente) y descanso de la
+   * persona nueva. Todo en una transacción: sale el ocupante, entra el nuevo, sobre el mismo id.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async reemplazarPersonal(
+    operativoId: number,
+    funcionarioIdNuevo: number,
+    autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.exigirOperativo(operativoId);
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: this.rolParticipanteEntre(operativo, roles),
+    };
+    await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+
+    // El reemplazo es para el operativo-persona de la patrulla: lleva exactamente uno.
+    const ocupante = operativo.personal[0];
+    if (!ocupante || operativo.personal.length !== 1) {
+      throw new ValidacionError(
+        `El operativo ${operativo.identificador} no es de una sola persona; no se puede reemplazar su ocupante.`,
+        { operativoId },
+      );
+    }
+
+    // El COMPARTIDO solo toca lo que él asignó; el dueño, a cualquiera (como retirar/turno).
+    if (
+      autorEfectivo.rol !== operativo.formulario.rolDueno &&
+      ocupante.asignadoPorRol !== autorEfectivo.rol
+    ) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+        `Esa persona fue asignada por otro departamento: solicite el cambio a quien la asignó.`,
+        { operativoId, rol: autorEfectivo.rol },
+      );
+    }
+
+    if (funcionarioIdNuevo === ocupante.funcionarioId) {
+      throw new ValidacionError(
+        'La persona nueva es la misma que ya está asignada.',
+        { operativoId, funcionarioId: funcionarioIdNuevo },
+      );
+    }
+
+    const nuevo = await this.funcionarios.obtener(funcionarioIdNuevo);
+
+    // MISMA ÁREA que el ocupante: el código conserva su significado.
+    if (nuevo.area !== ocupante.funcionario.area) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.AREA_NO_ADMITIDA,
+        `El código ${operativo.identificador} es del área ${ocupante.funcionario.area}; la persona nueva debe ser de esa misma área.`,
+        {
+          operativoId,
+          areaEsperada: ocupante.funcionario.area,
+          areaRecibida: nuevo.area,
+        },
+      );
+    }
+
+    // Composición SIN el saliente (baja, repetición, área admitida, cupo): así el cupo compartido
+    // cuenta como si el puesto estuviera libre, que es lo que un reemplazo hace.
+    const veredictoComposicion = verificarComposicion(
+      {
+        funcionarioId: nuevo.id,
+        nombre: `${nuevo.apellidos} ${nuevo.nombres}`,
+        area: nuevo.area,
+        activo: nuevo.activo,
+      },
+      comoFormularioParaComposicion(operativo),
+      comoAsignacionesExistentes({
+        ...operativo,
+        personal: operativo.personal.filter(
+          (fila) => fila.funcionarioId !== ocupante.funcionarioId,
+        ),
+      }),
+      autorEfectivo.rol,
+    );
+
+    if (!veredictoComposicion.admitida) {
+      throw new ReglaNegocioError(
+        veredictoComposicion.codigo ?? CODIGOS_ERROR.AREA_NO_ADMITIDA,
+        veredictoComposicion.motivo ??
+          'Esta persona no puede asignarse a este operativo.',
+        { operativoId, funcionarioId: funcionarioIdNuevo },
+      );
+    }
+
+    // La persona nueva ocupa el MISMO turno que el saliente (el código conserva su ventana).
+    const ventana =
+      ocupante.horaInicio != null && ocupante.horaFin != null
+        ? RangoHorario.de(ocupante.horaInicio, ocupante.horaFin)
+        : RangoHorario.de(operativo.horaInicio, operativo.horaFin);
+
+    const veredictoDescanso = await this.elegibilidad.verificar(nuevo.id, {
+      fecha: operativo.cuadro.fecha,
+      horaInicio: ventana.horaInicio,
+      horaFin: ventana.horaFin,
+      esPatrulla: operativo.formulario.esPatrulla,
+      operativoId,
+    });
+
+    if (!veredictoDescanso.elegible) {
+      throw new ReglaNegocioError(
+        veredictoDescanso.codigo ?? CODIGOS_ERROR.PERSONA_NO_DISPONIBLE,
+        veredictoDescanso.motivo ??
+          'Esta persona no puede recibir la asignación.',
+        { operativoId, funcionarioId: funcionarioIdNuevo },
+      );
+    }
+
+    const actualizado = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        await this.personal.eliminar(
+          operativoId,
+          ocupante.funcionarioId,
+          cliente,
+        );
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_asignacion_personal',
+            entidadId: ocupante.id,
+            operativoId,
+            accion: AccionAuditoria.ELIMINAR,
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
+          },
+          cliente,
+        );
+
+        // Entra sobre el MISMO operativo (mismo código), en el turno del saliente, conservando
+        // la marca de responsable del puesto.
+        const fila = await this.personal.crear(
+          {
+            operativoId,
+            funcionarioId: nuevo.id,
+            asignadoPorRol: autorEfectivo.rol,
+            esResponsable: ocupante.esResponsable,
+            horaInicio: ocupante.horaInicio,
+            horaFin: ocupante.horaFin,
+          },
+          cliente,
+        );
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_asignacion_personal',
+            entidadId: fila.id,
+            operativoId,
+            accion: AccionAuditoria.CREAR,
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
+          },
+          cliente,
+        );
+
+        return this.recalcularEn(operativoId, cliente);
+      },
+    );
+
+    // Evento `PersonalReemplazado`, después de confirmar. Sin nombres.
+    this.logger.log('Persona reemplazada en el operativo', {
+      identificador: operativo.identificador,
+      saliente: ocupante.funcionarioId,
+      entrante: nuevo.id,
     });
 
     return actualizado;
@@ -1915,13 +2387,6 @@ export class OperativosService {
           // operativos ordinarios, y cada serie tiene su propio índice único parcial.
           const esAdicional = contexto.origen !== undefined;
 
-          const registrados = await this.repositorio.contarDelFormulario(
-            contexto.cuadroId,
-            contexto.formulario.id,
-            esAdicional,
-            cliente,
-          );
-
           // La lista de operativos a crear. Si no llegó (el adicional y el caso de siempre), UNO
           // con la ventana del contexto y todo el personal, cada persona con su horario propio.
           const ops: OperativoACrear[] = operativos ?? [
@@ -1936,30 +2401,52 @@ export class OperativosService {
             },
           ];
 
-          // OPERATIVOS con secuenciales CONSECUTIVOS, en la MISMA transacción: o entran todos o
-          // ninguno. Cada persona ya se verificó UNA vez sobre su ventana completa, así que sus
-          // tramos (disjuntos) no chocan entre sí (RN-28).
+          // OPERATIVOS en la MISMA transacción: o entran todos o ninguno. El SECUENCIAL se cuenta
+          // POR PREFIJO en las patrullas (5/6: cada área desde 001) y POR FORMULARIO en el resto
+          // (una serie única; el 8 da IG-001, IT-002). El `Map` toma el conteo en base una vez por
+          // clave y sigue en memoria para los consecutivos del mismo lote. Cada persona ya se
+          // verificó sobre su ventana completa (RN-28).
+          const conteo = new Map<string, number>();
           const creados: OperativoCompleto[] = [];
 
-          for (let indice = 0; indice < ops.length; indice += 1) {
-            const op = ops[indice];
-            const secuencial = registrados + 1 + indice;
-
-            // El área decide el prefijo cuando el formulario lo delimita por área (el 8: IG/IT).
-            // Cada operativo lleva las áreas de SU personal (en el 8, una sola persona).
+          for (const op of ops) {
+            // El área decide el prefijo cuando el formulario lo delimita por área (5/6/8).
             const areas = op.asignaciones.map(
               (asignacion) => asignacion.persona.area,
             );
-
-            const identificador = await this.generador.generar(
+            const prefijo = await this.generador.resolverPrefijo(
               contexto.formulario,
-              secuencial,
-              contexto.fechaJornada,
               esAdicional,
               areas,
             );
+            const clave = contexto.numeraPorPrefijo
+              ? prefijo
+              : SERIE_FORMULARIO;
+            const base =
+              conteo.get(clave) ??
+              (contexto.numeraPorPrefijo
+                ? await this.repositorio.contarDelPrefijo(
+                    contexto.cuadroId,
+                    contexto.formulario.id,
+                    prefijo,
+                    cliente,
+                  )
+                : await this.repositorio.contarDelFormulario(
+                    contexto.cuadroId,
+                    contexto.formulario.id,
+                    esAdicional,
+                    cliente,
+                  ));
+            const secuencial = base + 1;
+            conteo.set(clave, secuencial);
+            const identificador = this.generador.componer(
+              prefijo,
+              secuencial,
+              contexto.fechaJornada,
+            );
 
-            const creado = await this.repositorio.crear(
+            const creado = await this.crearUnOperativo(
+              cliente,
               {
                 cuadroId: contexto.cuadroId,
                 formularioId: contexto.formulario.id,
@@ -1979,6 +2466,7 @@ export class OperativosService {
                 zonalIds: [...contexto.ubicacion.zonalIds],
                 institucionIds: contexto.institucionIds,
                 origenId: contexto.origen?.id ?? null,
+                grupoRegistro: contexto.grupoRegistro ?? null,
                 // Los dos juntos o ninguno: `ck_operativo_transporte` no admite un
                 // `ASIGNADO` a medias.
                 transporte:
@@ -1993,71 +2481,24 @@ export class OperativosService {
                 rol: autor.rol,
                 usuarioId: autor.usuarioId,
               },
-              cliente,
+              op.asignaciones.map(({ persona, horaInicio, horaFin }) => ({
+                funcionarioId: persona.id,
+                asignadoPorRol: persona.asignadoPorRol,
+                esResponsable: false,
+                horaInicio,
+                horaFin,
+              })),
+              autor,
+              // El adicional lleva detalle en la traza (nace de una excepción); el ordinario no.
+              contexto.origen
+                ? trazaDelAdicional(contexto.origen, contexto.transporte)
+                : undefined,
             );
-
-            await this.auditoria.registrar(
-              {
-                entidad: 't_operativo',
-                entidadId: creado.id,
-                operativoId: creado.id,
-                accion: AccionAuditoria.CREAR,
-                usuario: autor.usuarioId,
-                rol: autor.rol,
-                // Un registro ordinario no lleva detalle: el asiento de creación ya dice
-                // quién, cuándo y sobre qué. El adicional sí, porque nace de una excepción
-                // y la excepción es lo que hay que poder auditar después.
-                cambios: contexto.origen
-                  ? trazaDelAdicional(contexto.origen, contexto.transporte)
-                  : undefined,
-              },
-              cliente,
-            );
-
-            // EL PERSONAL ENTRA EN LA MISMA TRANSACCIÓN, con su asiento por asignación.
-            // Ya viene verificado: aquí solo se escribe. Si algo fallara, el operativo se
-            // deshace con él y no queda un registro vacío, que es el defecto que esto vino a
-            // corregir. Cada asignación trae ya resuelto su horario (el tramo de ESTE operativo
-            // en el 8; el horario propio de la persona en el resto).
-            for (const { persona, horaInicio, horaFin } of op.asignaciones) {
-              const asignacion = await this.personal.crear(
-                {
-                  operativoId: creado.id,
-                  funcionarioId: persona.id,
-                  asignadoPorRol: persona.asignadoPorRol,
-                  esResponsable: false,
-                  horaInicio,
-                  horaFin,
-                },
-                cliente,
-              );
-
-              await this.auditoria.registrar(
-                {
-                  entidad: 't_asignacion_personal',
-                  entidadId: asignacion.id,
-                  operativoId: creado.id,
-                  accion: AccionAuditoria.CREAR,
-                  usuario: autor.usuarioId,
-                  rol: autor.rol,
-                },
-                cliente,
-              );
-            }
-
-            // POL-06. Las alertas se derivan AL FINAL de cada operativo, ya con el personal
-            // dentro: ALV-01 —«sin personal asignado»— no debe quedar activa en un operativo
-            // que nació con su gente. Sin personal el resultado es el mismo de siempre.
-            if (op.asignaciones.length === 0) {
-              await this.alertas.recalcular(creado, cliente);
-              creados.push(creado);
-            } else {
-              creados.push(await this.recalcularEn(creado.id, cliente));
-            }
+            creados.push(creado);
           }
 
           // Se devuelve el PRIMERO: representa el registro y conserva el contrato de siempre
-          // (un operativo). Con cantidad > 1 el frontend recarga la lista para ver los demás.
+          // (un operativo). Con varios operativos el frontend recarga la lista para ver los demás.
           return creados[0];
         });
       } catch (error: unknown) {
@@ -2072,6 +2513,69 @@ export class OperativosService {
     }
 
     throw ultimoFallo;
+  }
+
+  /**
+   * Crea UN operativo con su personal, dentro de una transacción ya abierta.
+   *
+   * Es la parte común del registro y del aporte que crea operativo (patrullas 5/6): inserta el
+   * operativo y su asiento de creación, escribe cada asignación con su asiento, y devuelve el
+   * operativo con las alertas ya derivadas (ALV-01 no queda activa si nació con gente). NO decide
+   * el secuencial ni el identificador: los recibe hechos en `datos`.
+   */
+  private async crearUnOperativo(
+    cliente: Prisma.TransactionClient,
+    datos: DatosOperativo,
+    asignaciones: AsignacionParaCrear[],
+    autor: Autor,
+    cambiosAuditoria?: CambioCampo[],
+  ): Promise<OperativoCompleto> {
+    const creado = await this.repositorio.crear(datos, cliente);
+
+    await this.auditoria.registrar(
+      {
+        entidad: 't_operativo',
+        entidadId: creado.id,
+        operativoId: creado.id,
+        accion: AccionAuditoria.CREAR,
+        usuario: autor.usuarioId,
+        rol: autor.rol,
+        cambios: cambiosAuditoria,
+      },
+      cliente,
+    );
+
+    for (const asignacion of asignaciones) {
+      const fila = await this.personal.crear(
+        {
+          operativoId: creado.id,
+          funcionarioId: asignacion.funcionarioId,
+          asignadoPorRol: asignacion.asignadoPorRol,
+          esResponsable: asignacion.esResponsable,
+          horaInicio: asignacion.horaInicio,
+          horaFin: asignacion.horaFin,
+        },
+        cliente,
+      );
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_asignacion_personal',
+          entidadId: fila.id,
+          operativoId: creado.id,
+          accion: AccionAuditoria.CREAR,
+          usuario: autor.usuarioId,
+          rol: autor.rol,
+        },
+        cliente,
+      );
+    }
+
+    if (asignaciones.length === 0) {
+      await this.alertas.recalcular(creado, cliente);
+      return creado;
+    }
+    return this.recalcularEn(creado.id, cliente);
   }
 
   private async exigirOperativo(id: number): Promise<OperativoCompleto> {
@@ -2275,6 +2779,16 @@ interface ContextoRegistro {
    */
   personal: PersonaVerificada[];
   /**
+   * Enlaza los operativos de un mismo registro-patrulla (Form 5/6) para agruparlos en las listas.
+   * Nulo en el adicional y en las copias del 8; presente aunque la patrulla tenga un solo operativo.
+   */
+  grupoRegistro?: string | null;
+  /**
+   * Numeración POR PREFIJO (cada área desde 001) en las patrullas 5/6. En el resto —incluido el 8—
+   * es por formulario (serie única). Ver `registrarConSecuencial`.
+   */
+  numeraPorPrefijo?: boolean;
+  /**
    * Transporte heredado del operativo original, ya verificado. Solo en los adicionales;
    * un registro ordinario nace siempre sin conductor ni vehículo (RN-40).
    */
@@ -2442,7 +2956,7 @@ function leCorresponde(
  */
 function componerPunto(
   actual: OperativoCompleto,
-  datos: DatosEdicion,
+  datos: DatosEdicionGenerales,
   zonalIds: number[],
 ): { zonalIds: number[]; puntoId?: number | null; puntoLibre?: string | null } {
   if (datos.puntoEncuentroId !== undefined) {
@@ -2463,7 +2977,7 @@ function componerPunto(
 /** Mismo criterio que `componerPunto`, para `ck_operativo_tipo`. */
 function componerTipo(
   actual: OperativoCompleto,
-  datos: DatosEdicion,
+  datos: DatosEdicionGenerales,
 ): { tipoId?: number | null; tipoLibre?: string | null } {
   if (datos.tipoControlId !== undefined) {
     return { tipoId: datos.tipoControlId, tipoLibre: null };

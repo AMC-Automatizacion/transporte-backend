@@ -50,6 +50,8 @@ import { comoHoraInstitucional } from '../../application/reglas-matriz';
 export interface FilaJornadaDto {
   id: number;
   identificador: string;
+  /** Lote del registro-patrulla (Form 5/6): agrupa los N en la jornada. Nulo en el resto. */
+  grupoRegistro: string | null;
   esAdicional: boolean;
   /** Identificador del operativo del que nace. Nulo en un operativo ordinario. */
   origen: string | null;
@@ -235,6 +237,7 @@ function aFilaJornada(
   return {
     id: operativo.id,
     identificador: operativo.identificador,
+    grupoRegistro: operativo.grupoRegistro,
     // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
     // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
     esAdicional: operativo.origenId !== null,

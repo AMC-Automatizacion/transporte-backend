@@ -74,11 +74,12 @@ const RESTRICCIONES_ESPERADAS = [
 /**
  * Índices con predicado esperados. Fuente: migración 0003 y la del 2026-08-20.
  *
- * LOS TRES ÚLTIMOS SE SUMARON CON EL ADICIONAL DEL DÍA, y los dos únicos son los que
- * más importa vigilar de toda esta lista: si una migración futura los recreara sin su
- * predicado, la base volvería a exigir que el secuencial fuera único entre ordinarios y
- * adicionales juntos. Nada fallaría al desplegar; fallaría el día en que alguien
- * intentara registrar el primer adicional de un formulario que ya lleva un operativo.
+ * `uq_operativo_cuad_form_sec` y su gemelo `_adic` SE RETIRARON el 2026-09-17: las patrullas
+ * (Form 5/6) numeran POR PREFIJO —cada área desde 001, así que `IGNECU-001`/`ITNECU-001`/
+ * `INECU-001` comparten `(cuadro, formulario, secuencial)` y colisionarían en ese índice—. La
+ * unicidad del secuencial la garantiza `uq_operativo_cuad_ident` (cuadro, identificador): como la
+ * fecha es constante por cuadro, equivale a unicidad por cuadro+prefijo+secuencial. Ver la
+ * migración 20260917140000.
  */
 const INDICES_PARCIALES_ESPERADOS = [
   'idx_operativo_conductor',
@@ -89,8 +90,6 @@ const INDICES_PARCIALES_ESPERADOS = [
   'idx_disponibilidad_cond',
   'idx_funcionario_area',
   'uq_orden_vigente',
-  'uq_operativo_cuad_form_sec',
-  'uq_operativo_cuad_form_sec_adic',
   'idx_operativo_origen',
   // Solo el reparto vigente: se consulta al resolver el alcance de quien administra.
   'idx_rol_direccion_rol',
@@ -116,7 +115,7 @@ const INDICES_PARCIALES_ESPERADOS = [
 // a NOTAS independientes (bitacora append-only), y el campo oper_observaciones se retiro-.
 // 35 desde el 2026-09-15: t_plantilla_orden -la plantilla editable de la orden de servicio-.
 // 36 desde el 2026-09-16: t_cobertura_turno -la cobertura mensual por turnos de Instruccion-.
-const TABLAS_ESPERADAS = 36;
+const TABLAS_ESPERADAS = 39;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.

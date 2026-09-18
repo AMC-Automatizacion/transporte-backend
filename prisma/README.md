@@ -57,23 +57,23 @@ con el nombre exacto del objeto ausente.
 > La restricción `ck_operativo_transporte` **nunca se elimina** para simplificar una migración: es
 > la que hace imposible almacenar un operativo `ASIGNADO` sin conductor.
 
-> **Y desde el 2026-08-20, `uq_operativo_cuad_form_sec` y `uq_operativo_cuad_form_sec_adic`
-> tampoco.** Son los dos únicos parciales que permiten que el adicional `001` conviva con el
-> ordinario `001` del mismo formulario. Recrearlos sin predicado —o fundirlos otra vez en uno
-> solo— no rompería nada al desplegar: rompería el día en que alguien intentara registrar el
-> primer adicional de un formulario que ya tiene operativos.
+> **`uq_operativo_cuad_form_sec` y `uq_operativo_cuad_form_sec_adic` SE RETIRARON el 2026-09-17.**
+> Las patrullas (Form 5/6) numeran POR PREFIJO —cada área desde 001—, así que `IGNECU-001`,
+> `ITNECU-001` e `INECU-001` comparten `(cuadro, formulario, secuencial)` y colisionarían en ese
+> único. La unicidad del secuencial la garantiza `uq_operativo_cuad_ident` (cuadro, identificador):
+> como la fecha es constante por cuadro, equivale a unicidad por cuadro+prefijo+secuencial. Ver la
+> migración `20260917140000`.
 
-### Los ocho índices que NO se declaran en el esquema
+### Los índices que NO se declaran en el esquema
 
 `idx_operativo_conductor`, `idx_operativo_vehiculo`, `idx_disponibilidad_func`,
-`idx_disponibilidad_cond`, `idx_funcionario_area`, `uq_operativo_cuad_form_sec`,
-`uq_operativo_cuad_form_sec_adic` e `idx_operativo_origen` **se retiraron a propósito de
-`schema.prisma`**.
+`idx_disponibilidad_cond`, `idx_funcionario_area` e `idx_operativo_origen` **se retiraron a
+propósito de `schema.prisma`** (son parciales, y Prisma no expresa su predicado `WHERE`).
 
-> Los tres últimos se sumaron el 2026-08-20 con el adicional del día. `idx_operativo_origen` es
-> parcial por el mismo criterio de dominio que `idx_operativo_conductor`: **casi ningún operativo
-> es un adicional**, y un índice completo pagaría el mantenimiento de todas las filas nulas para
-> responder consultas que solo preguntan por las otras.
+> `idx_operativo_origen` se sumó el 2026-08-20 con el adicional del día, y es parcial por el mismo
+> criterio de dominio que `idx_operativo_conductor`: **casi ningún operativo es un adicional**, y un
+> índice completo pagaría el mantenimiento de todas las filas nulas para responder consultas que
+> solo preguntan por las otras.
 
 > `idx_operativo_vehiculo` se sumó el 2026-08-19, por la misma razón que los otros y con el mismo
 > criterio de dominio que `idx_operativo_conductor`: **conductor y vehículo nacen nulos** y solo la

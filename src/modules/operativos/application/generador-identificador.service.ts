@@ -32,10 +32,11 @@
  *     formulario, porque elegir por orden alfabético daría un código que no significa lo
  *     que aparenta.
  *
- * En el 6, `INECU` (INSTRUCCION) queda MAPEADO PERO INERTE: la Instrucción es un cupo
- * COMPARTIDO que DMIT añade a un operativo que registra DMIP (ya con `IGNECU`/`ITNECU`), y un
- * operativo de SOLO Instrucción —que tomaría `INECU`— no se crea hoy porque DMIT no registra
- * el 6, solo aporta. El mapeo queda completo para el día en que el negocio lo habilite.
+ * En el 6, `INECU` (INSTRUCCION) YA NO ES INERTE (2026-09-17): el DMIT APORTA su persona de
+ * Instrucción y ese aporte CREA un operativo propio de UNA persona con `INECU`, enlazado a la
+ * misma patrulla (`grupoRegistro`) que registró el DMIP. Ver la rama de formularios
+ * `variosPorPersona` en `asignarPersonal`. El dueño DMIP sigue con General→`IGNECU` y
+ * Técnico→`ITNECU`. La numeración es POR PREFIJO (cada serie desde 001).
  *
  * PV-27 SIGUE ABIERTO PARA EL FORMULARIO 7: su prefijo aún no trae `areaAplica` ni
  * predeterminado, así que registrar en él se detiene con el aviso hasta que el negocio defina
@@ -84,11 +85,29 @@ export class GeneradorIdentificadorService {
     esAdicional = false,
     areas: AreaPersonal[] = [],
   ): Promise<string> {
+    const prefijo = await this.resolverPrefijo(formulario, esAdicional, areas);
+    return this.componer(prefijo, secuencial, fechaJornada);
+  }
+
+  /**
+   * Elige el PREFIJO del operativo (por área si el formulario lo delimita), sin componer el
+   * código. Se expone aparte para poder contar el secuencial POR PREFIJO antes de componer:
+   * las patrullas (5/6) numeran cada prefijo desde 001, así que hay que conocer el prefijo
+   * primero. Ver `registrarConSecuencial` y la rama de aporte de `asignarPersonal`.
+   */
+  async resolverPrefijo(
+    formulario: { id: number; nombre: string },
+    esAdicional: boolean,
+    areas: AreaPersonal[],
+  ): Promise<string> {
     const prefijos = await this.formularios.obtenerPrefijos(formulario.id);
-    const prefijo = esAdicional
+    return esAdicional
       ? elegirPrefijoDeAdicional(prefijos, formulario.nombre, areas)
       : elegirPrefijo(prefijos, formulario.nombre, areas);
+  }
 
+  /** Compone `PREFIJO-NNN-DD-MMM-AAAA` con la fecha ya llevada a calendario local (Quito). */
+  componer(prefijo: string, secuencial: number, fechaJornada: Date): string {
     return IdentificadorOperativo.componer(
       prefijo,
       secuencial,

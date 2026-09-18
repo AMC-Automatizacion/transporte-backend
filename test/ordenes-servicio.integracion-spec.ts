@@ -423,7 +423,7 @@ describe('Órdenes de servicio · integración', () => {
       );
 
       expect((respuesta.body as { codigo: string }).codigo).toBe(
-        'ROL_NO_AUTORIZADO',
+        'PERMISO_INSUFICIENTE',
       );
 
       await emitir(DAF, operativoConTres).expect(403);

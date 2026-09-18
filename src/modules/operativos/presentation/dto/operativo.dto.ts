@@ -518,6 +518,94 @@ export class ActualizarTurnoPersonalDto {
   horaFin: string;
 }
 
+/**
+ * Editar los campos GENERALES de toda una patrulla (Form 5/6). 2026-09-18.
+ *
+ * Es `ActualizarOperativoDto` **sin `version` ni horario**: la versión se resuelve por miembro
+ * en el servidor y el horario es por persona/código, no de la patrulla. Lo enviado se aplica a
+ * TODOS los códigos del lote (`grupoRegistro`); lo no enviado no cambia.
+ */
+export class EditarPatrullaDto {
+  @IsInt({
+    each: true,
+    message: 'Alguna de las zonales indicadas no es válida.',
+  })
+  @ArrayNotEmpty({ message: 'Elija al menos una zonal.' })
+  @IsArray({ message: 'Elija al menos una zonal.' })
+  @IsOptional()
+  zonalesIds?: number[];
+
+  @IsPositive({ message: 'El punto de encuentro seleccionado no es válido.' })
+  @IsInt({ message: 'El punto de encuentro seleccionado no es válido.' })
+  @IsOptional()
+  puntoEncuentroId?: number;
+
+  @MaxLength(220, {
+    message:
+      'El punto de encuentro adicional no puede superar los 220 caracteres.',
+  })
+  @IsOptional()
+  puntoLibre?: string;
+
+  @IsPositive({ message: 'El tipo de control seleccionado no es válido.' })
+  @IsInt({ message: 'El tipo de control seleccionado no es válido.' })
+  @IsOptional()
+  tipoControlId?: number;
+
+  @IsPositive({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsInt({
+    each: true,
+    message: 'El tipo de control seleccionado no es válido.',
+  })
+  @IsArray()
+  @IsOptional()
+  tipoControlIds?: number[];
+
+  @MaxLength(220, {
+    message:
+      'El tipo de control adicional no puede superar los 220 caracteres.',
+  })
+  @IsOptional()
+  tipoLibre?: string;
+
+  @IsInt({
+    each: true,
+    message: 'Alguna de las instituciones indicadas no es válida.',
+  })
+  @ArrayNotEmpty({ message: 'Elija al menos una institución participante.' })
+  @IsArray({ message: 'Elija al menos una institución participante.' })
+  @IsOptional()
+  institucionesIds?: number[];
+
+  @MaxLength(2000, {
+    each: true,
+    message: 'Cada nota no puede superar los 2000 caracteres.',
+  })
+  @IsString({ each: true, message: 'Cada nota es un texto.' })
+  @ArrayMaxSize(50, {
+    message: 'No se pueden agregar más de 50 notas a la vez.',
+  })
+  @IsArray({ message: 'Las notas se indican como una lista.' })
+  @IsOptional()
+  observacionesNuevas?: string[];
+}
+
+/**
+ * Reemplazar a la persona de un operativo de una sola persona (patrulla). 2026-09-18.
+ *
+ * Solo la persona nueva: el código y su horario se conservan, y el servidor exige que sea de la
+ * MISMA área que el ocupante saliente (el identificador la codifica).
+ */
+export class ReemplazarPersonalDto {
+  @IsPositive({ message: 'La persona seleccionada no es válida.' })
+  @IsInt({ message: 'La persona seleccionada no es válida.' })
+  @IsNotEmpty({ message: 'Indique la persona que reemplazará a la actual.' })
+  funcionarioId: number;
+}
+
 export class FiltroOperativosDto extends PaginacionDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: 'La fecha se escribe como AAAA-MM-DD.',
@@ -642,6 +730,8 @@ export interface OperativoResponseDto {
   id: number;
   identificador: string;
   secuencial: number;
+  /** Lote del registro-patrulla (Form 5/6): agrupa los N en las listas. Nulo en el resto. */
+  grupoRegistro: string | null;
   cuadroFecha: string;
   /**
    * RN-20 no tiene nada que ver con esto: aquí «adicional» es la salida extraordinaria
@@ -694,6 +784,7 @@ export function aOperativoResponse(
     id: operativo.id,
     identificador: operativo.identificador,
     secuencial: operativo.secuencial,
+    grupoRegistro: operativo.grupoRegistro,
     cuadroFecha: operativo.cuadro.fecha.toISOString().slice(0, 10),
     // Se deriva de `origenId` y no de `origen`, que es la relación cargada: los dos dicen
     // lo mismo, pero la columna es la fuente y la relación su reflejo.
