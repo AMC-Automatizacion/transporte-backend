@@ -108,8 +108,9 @@ export class CrearFuncionarioDto {
   tipoContrato: TipoContrato;
 
   /**
-   * Zonal de trabajo. La exige el SERVICIO para el personal DMIP (OPERATIVOS/GENERAL/TECNICO);
-   * para INSTRUCCION no viaja (la fija la matriz de cobertura). 2026-09-21.
+   * Zonal de trabajo. OPCIONAL; se ofrece al personal DMIP (OPERATIVOS/GENERAL/TECNICO). Para
+   * INSTRUCCION no viaja (la fija la matriz de cobertura). Si llega, el servicio la valida
+   * vigente. 2026-09-21.
    */
   @IsPositive({ message: 'La zonal seleccionada no es válida.' })
   @IsInt({ message: 'La zonal seleccionada no es válida.' })

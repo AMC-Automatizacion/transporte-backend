@@ -23,7 +23,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
-  AreaPersonal,
+  type AreaPersonal,
   type Funcionario,
   type RolDepartamental,
   type TipoContrato,
@@ -64,9 +64,9 @@ export interface DatosFuncionario {
   area: AreaPersonal;
   tipoContrato: TipoContrato;
   /**
-   * Zonal de trabajo. OBLIGATORIA para el personal DMIP (OPERATIVOS/GENERAL/TECNICO), capturada
-   * en la ficha (2026-09-21); para INSTRUCCION la fija la matriz de cobertura del DMIT (no viaja
-   * por aquí). Ver `exigirZonalSegunArea`.
+   * Zonal de trabajo. OPCIONAL en la ficha (2026-09-21); se ofrece al personal DMIP
+   * (OPERATIVOS/GENERAL/TECNICO). Para INSTRUCCION la fija la matriz de cobertura del DMIT (no
+   * viaja por aquí). Ver `exigirZonalVigente`.
    */
   zonalId?: number | null;
 }
@@ -270,7 +270,7 @@ export class FuncionariosService {
     // puede crear fichas del área OPERATIVOS, porque no es suya.
     await this.exigirEnSuAlcance(direccion, roles);
 
-    await this.exigirZonalSegunArea(limpio.area, limpio.zonalId);
+    await this.exigirZonalVigente(limpio.zonalId);
 
     // Caso 1 del plan. La base lo respalda con `uq_funcionario_cedula`; comprobarlo
     // antes permite decir de quién se trata en lugar de devolver un error del motor.
@@ -357,10 +357,7 @@ export class FuncionariosService {
       propuesto.correo,
     );
 
-    await this.exigirZonalSegunArea(
-      propuesto.area ?? actual.area,
-      propuesto.zonalId,
-    );
+    await this.exigirZonalVigente(propuesto.zonalId);
 
     if (propuesto.cedula !== actual.cedula) {
       const otro = await this.repositorio.buscarPorCedula(propuesto.cedula);
@@ -590,21 +587,14 @@ export class FuncionariosService {
   }
 
   /**
-   * La zonal es OBLIGATORIA para el personal de la DMIP (OPERATIVOS/GENERAL/TECNICO), que la
-   * captura en su ficha (2026-09-21). Para INSTRUCCION no viaja por aquí: la fija la matriz de
-   * cobertura del DMIT. Cuando llega una zonal, se exige que esté vigente en el catálogo.
+   * La zonal de la ficha es OPCIONAL (2026-09-21). Se ofrece al personal de la DMIP
+   * (OPERATIVOS/GENERAL/TECNICO); para INSTRUCCION la fija la matriz de cobertura del DMIT, no la
+   * ficha. Cuando LLEGA una zonal se exige que esté vigente en el catálogo; si no llega, se deja
+   * nula sin más.
    */
-  private async exigirZonalSegunArea(
-    area: AreaPersonal,
+  private async exigirZonalVigente(
     zonalId: number | null | undefined,
   ): Promise<void> {
-    if (area !== AreaPersonal.INSTRUCCION && zonalId == null) {
-      throw new ValidacionError(
-        'El personal de la DMIP debe tener una zonal asignada. Elíjala en la ficha.',
-        { area },
-      );
-    }
-
     if (
       zonalId != null &&
       !(await this.repositorio.existeZonalActiva(zonalId))

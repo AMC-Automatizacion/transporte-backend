@@ -498,8 +498,8 @@ model Funcionario {
   tipoContrato  TipoContrato     @map("func_tipo_contrato")
   direccion     RolDepartamental @map("func_direccion")
   /// Zonal de trabajo. Desde el 2026-09-21 la captura la FICHA para el personal DMIP
-  /// (OPERATIVOS/GENERAL/TECNICO), donde es obligatoria; para INSTRUCCION la fija la matriz de
-  /// cobertura mensual del DMIT (junto con `denominacion`). Nula solo si aun no se asigno.
+  /// (OPERATIVOS/GENERAL/TECNICO), donde es OPCIONAL; para INSTRUCCION la fija la matriz de
+  /// cobertura mensual del DMIT (junto con `denominacion`). Nula si aun no se asigno o se omitio.
   zonalId       Int?                     @map("func_zonal_id")
   denominacion  DenominacionInstruccion? @map("func_denominacion")
   /// Baja logica. La rotacion del personal es mensual.

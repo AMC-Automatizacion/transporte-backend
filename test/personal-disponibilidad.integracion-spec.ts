@@ -145,7 +145,7 @@ describe('Personal y disponibilidad · integración', () => {
     cargo: 'Inspector',
     area: AreaPersonal.GENERAL,
     tipoContrato: TipoContrato.NOMBRAMIENTO,
-    // Área DMIP: la zonal es obligatoria desde el 2026-09-21 (zona 1 existe en la base de pruebas).
+    // Área DMIP: la zonal es opcional (2026-09-21); se envía una válida (zona 1 existe en pruebas).
     zonalId: 1,
     // La dirección la deriva el servidor del `area` desde el 2026-08-27; el alta ya no la
     // acepta en el cuerpo (respondería «no permite modificar direccion»).

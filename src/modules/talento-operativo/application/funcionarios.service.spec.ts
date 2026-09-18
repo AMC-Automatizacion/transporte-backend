@@ -44,7 +44,7 @@ const funcionario = (parcial: Partial<Funcionario> = {}): Funcionario =>
     area: AreaPersonal.GENERAL,
     tipoContrato: TipoContrato.NOMBRAMIENTO,
     direccion: RolDepartamental.DMIP_INSPECCIONES,
-    // Personal DMIP: zonal obligatoria desde el 2026-09-21 (ver `exigirZonalSegunArea`).
+    // Personal DMIP: la zonal es opcional (2026-09-21); aquí va una válida (ver `exigirZonalVigente`).
     zonalId: 1,
     activo: true,
     creadoEn: new Date(),
@@ -152,7 +152,7 @@ const NUEVO = {
   cargo: 'Inspector',
   area: AreaPersonal.GENERAL,
   tipoContrato: TipoContrato.NOMBRAMIENTO,
-  // Área DMIP: la zonal es obligatoria (2026-09-21).
+  // Área DMIP: la zonal es opcional (2026-09-21); aquí va una válida.
   zonalId: 1,
 };
 
@@ -300,7 +300,7 @@ describe('FuncionariosService · modificación', () => {
 });
 
 describe('FuncionariosService · zonal en la ficha (2026-09-21)', () => {
-  it('exige la zonal al personal DMIP (GENERAL) y la persiste', async () => {
+  it('persiste la zonal del personal DMIP (GENERAL) cuando se envía', async () => {
     const { servicio, crear } = armar();
 
     await servicio.crear(
@@ -315,19 +315,21 @@ describe('FuncionariosService · zonal en la ficha (2026-09-21)', () => {
     );
   });
 
-  it('rechaza al personal DMIP sin zonal', async () => {
+  it('acepta al personal DMIP sin zonal (la zonal es opcional)', async () => {
     const { servicio, crear } = armar();
 
     const sinZonal = { ...NUEVO, zonalId: undefined };
-    const fallo = await servicio
-      .crear({ ...sinZonal, area: AreaPersonal.OPERATIVOS }, 6, [
-        RolDepartamental.ADMINISTRADOR_DMIP,
-      ])
-      .catch((error: unknown) => error);
+    await servicio.crear({ ...sinZonal, area: AreaPersonal.OPERATIVOS }, 6, [
+      RolDepartamental.ADMINISTRADOR_DMIP,
+    ]);
 
-    expect(fallo).toBeInstanceOf(ValidacionError);
-    expect((fallo as ValidacionError).message).toContain('zonal');
-    expect(crear).not.toHaveBeenCalled();
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        area: AreaPersonal.OPERATIVOS,
+        zonalId: undefined,
+      }),
+      CLIENTE,
+    );
   });
 
   it('NO exige zonal al personal de Instrucción (la fija su matriz)', async () => {
