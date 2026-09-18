@@ -20,7 +20,7 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { PersonalElegibleService } from '../application/personal-elegible.service';
@@ -31,7 +31,7 @@ import {
 } from './dto/personal.dto';
 
 @Controller('personal')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class PersonalController {
   constructor(private readonly elegibles: PersonalElegibleService) {}
 

@@ -32,10 +32,10 @@ import {
 } from '@nestjs/common';
 import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { UsuariosAdminService } from '../application/usuarios-admin.service';
 import type { CuentaAdministrada } from '../infrastructure/usuarios-admin.repository';
@@ -77,8 +77,8 @@ const aResponse = (cuenta: CuentaAdministrada): UsuarioResponseDto => ({
 });
 
 @Controller('administracion/usuarios')
-@UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
+@UseGuards(IdentidadGuard, PermisosGuard)
+@RequierePermiso('usuarios:administrar')
 export class AdministracionUsuariosController {
   constructor(private readonly servicio: UsuariosAdminService) {}
 

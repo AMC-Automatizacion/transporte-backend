@@ -349,7 +349,7 @@ describe('Solicitud de apoyo interdirección · integración', () => {
       }).expect(403);
 
       expect((respuesta.body as { codigo: string }).codigo).toBe(
-        'ROL_NO_AUTORIZADO',
+        'PERMISO_INSUFICIENTE',
       );
     });
 

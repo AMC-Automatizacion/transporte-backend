@@ -32,19 +32,18 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 import type { Response } from 'express';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { MatrizConsolidadaService } from '../application/matriz-consolidada.service';
 import { aMatrizResponse, type MatrizResponseDto } from './dto/matriz.dto';
 
 @Controller('matriz')
-@UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.DIRECTOR)
+@UseGuards(IdentidadGuard, PermisosGuard)
+@RequierePermiso('matriz:ver')
 export class MatrizController {
   constructor(private readonly matriz: MatrizConsolidadaService) {}
 

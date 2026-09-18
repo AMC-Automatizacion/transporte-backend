@@ -31,12 +31,11 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import { VentanaCargaGuard } from '../../../common/auth/guards/ventana-carga.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
@@ -49,21 +48,14 @@ import {
   type SolicitudApoyoResponseDto,
 } from './dto/solicitud-apoyo.dto';
 
-/** Los tres que cargan operativos. La solicitud de apoyo es suya (FASE2 §14). */
-const ROLES_DE_CARGA = [
-  RolDepartamental.DMIP_OPERATIVOS,
-  RolDepartamental.DMIP_INSPECCIONES,
-  RolDepartamental.DMIT_INSTRUCTOR,
-] as const;
-
 @Controller()
-@UseGuards(IdentidadGuard, RolesGuard, VentanaCargaGuard)
+@UseGuards(IdentidadGuard, PermisosGuard, VentanaCargaGuard)
 export class SolicitudesApoyoController {
   constructor(private readonly solicitudes: SolicitudApoyoService) {}
 
   /** CU-13. Se registra en estado `SOLICITADA` y ahí se queda (PV-12). */
   @Post('operativos/:id/apoyo')
-  @Roles(...ROLES_DE_CARGA)
+  @RequierePermiso('operativos:apoyo:solicitar')
   async solicitar(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: SolicitarApoyoDto,
@@ -76,12 +68,7 @@ export class SolicitudesApoyoController {
 
   /** Lo pedido para un operativo concreto. Lo ve quien puede ver el operativo. */
   @Get('operativos/:id/apoyo')
-  @Roles(
-    ...ROLES_DE_CARGA,
-    RolDepartamental.DAF,
-    RolDepartamental.DIRECTOR,
-    RolDepartamental.ADMINISTRADOR_DMIP,
-  )
+  @RequierePermiso('operativos:apoyo:ver')
   async listarDeOperativo(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -101,11 +88,7 @@ export class SolicitudesApoyoController {
    * no: el apoyo es de personal, no de transporte.
    */
   @Get('solicitudes-apoyo')
-  @Roles(
-    ...ROLES_DE_CARGA,
-    RolDepartamental.DIRECTOR,
-    RolDepartamental.ADMINISTRADOR_DMIP,
-  )
+  @RequierePermiso('operativos:apoyo:bandeja')
   async consultarBandeja(
     @Query() filtro: FiltroSolicitudesDto,
     @UsuarioActual() usuario: UsuarioAutenticado,

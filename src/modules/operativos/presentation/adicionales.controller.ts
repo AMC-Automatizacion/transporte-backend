@@ -45,12 +45,11 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { OperativosService } from '../application/operativos.service';
 import {
@@ -88,15 +87,8 @@ import {
  * dependiera de qué otros roles tenga esa persona, que es tanto como no tener regla.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
-const ROLES_ADMITIDOS = [
-  RolDepartamental.DIRECTOR,
-  RolDepartamental.DMIP_OPERATIVOS,
-  RolDepartamental.DMIP_INSPECCIONES,
-  RolDepartamental.DMIT_INSTRUCTOR,
-] as const;
-
 @Controller('operativos')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class AdicionalesController {
   constructor(private readonly operativos: OperativosService) {}
 
@@ -108,7 +100,7 @@ export class AdicionalesController {
    * de ahí. Ninguno de los tres viaja en el cuerpo, y enviarlos produce `400`.
    */
   @Post(':id/adicional')
-  @Roles(...ROLES_ADMITIDOS)
+  @RequierePermiso('operativos:adicional:crear')
   async registrar(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CrearAdicionalDto,

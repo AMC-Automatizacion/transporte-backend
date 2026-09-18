@@ -429,7 +429,7 @@ describe('Capacidad de flota · integración', () => {
       const respuesta = await consultar(OPERATIVOS_ROL).expect(403);
 
       expect((respuesta.body as { codigo: string }).codigo).toBe(
-        'ROL_NO_AUTORIZADO',
+        'PERMISO_INSUFICIENTE',
       );
     });
 

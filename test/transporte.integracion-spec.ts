@@ -384,7 +384,7 @@ describe('Asignación de transporte · integración', () => {
       }).expect(403);
 
       expect((respuesta.body as { codigo: string }).codigo).toBe(
-        'ROL_NO_AUTORIZADO',
+        'PERMISO_INSUFICIENTE',
       );
     });
 
@@ -405,7 +405,7 @@ describe('Asignación de transporte · integración', () => {
         .expect(403);
 
       expect((respuesta.body as { codigo: string }).codigo).toBe(
-        'ROL_NO_AUTORIZADO',
+        'PERMISO_INSUFICIENTE',
       );
     });
 

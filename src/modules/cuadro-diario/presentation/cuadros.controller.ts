@@ -31,12 +31,11 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { CuadroDiarioService } from '../application/cuadro-diario.service';
@@ -47,13 +46,13 @@ import {
 } from './dto/cuadro.dto';
 
 @Controller('cuadros')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class CuadrosController {
   constructor(private readonly cuadros: CuadroDiarioService) {}
 
   /** RN-05. Un solo cuadro por fecha. */
   @Post()
-  @Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
+  @RequierePermiso('cuadro:abrir')
   async abrir(
     @Body() dto: CrearCuadroDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -79,7 +78,7 @@ export class CuadrosController {
 
   /** CU-10. Solo la Dirección. */
   @Post(':fecha/cerrar')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('cuadro:cerrar-reabrir')
   @HttpCode(HttpStatus.OK)
   async cerrar(
     @Param('fecha') fecha: string,
@@ -92,7 +91,7 @@ export class CuadrosController {
 
   /** PV-11. Endpoint con verificación de rol, sin flujo de autorización adicional. */
   @Post(':fecha/reabrir')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('cuadro:cerrar-reabrir')
   @HttpCode(HttpStatus.OK)
   async reabrir(
     @Param('fecha') fecha: string,

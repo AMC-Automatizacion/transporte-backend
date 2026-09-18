@@ -31,7 +31,7 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import { CatalogosService } from '../application/catalogos.service';
 import {
   aZonalResponse,
@@ -39,7 +39,7 @@ import {
 } from './dto/catalogos-response.dto';
 
 @Controller('zonales')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class ZonalesController {
   constructor(private readonly catalogos: CatalogosService) {}
 

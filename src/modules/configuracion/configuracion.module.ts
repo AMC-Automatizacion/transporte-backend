@@ -28,6 +28,7 @@ import { RolesAuthService } from './application/roles-auth.service';
 import { AreasFormularioService } from './application/areas-formulario.service';
 import { FormulariosService } from './application/formularios.service';
 import { ParametroPoliticaService } from './application/parametro-politica.service';
+import { PermisosAdminService } from './application/permisos-admin.service';
 import { VentanaCargaService } from './application/ventana-carga.service';
 import { CatalogosRepository } from './infrastructure/catalogos.repository';
 import { RolesAuthRepository } from './infrastructure/roles-auth.repository';
@@ -40,6 +41,7 @@ import { AdministracionRolesAuthController } from './presentation/administracion
 import { AdministracionVentanasController } from './presentation/administracion-ventanas.controller';
 import { FormulariosController } from './presentation/formularios.controller';
 import { ParametrosController } from './presentation/parametros.controller';
+import { PermisosController } from './presentation/permisos.controller';
 import { RolesController } from './presentation/roles.controller';
 import { VentanasController } from './presentation/ventanas.controller';
 import { ZonalesController } from './presentation/zonales.controller';
@@ -47,6 +49,7 @@ import { ZonalesController } from './presentation/zonales.controller';
 @Module({
   controllers: [
     ParametrosController,
+    PermisosController,
     RolesController,
     FormulariosController,
     ZonalesController,
@@ -59,6 +62,7 @@ import { ZonalesController } from './presentation/zonales.controller';
   providers: [
     ParametroPoliticaService,
     ParametroPoliticaRepository,
+    PermisosAdminService,
     FormulariosService,
     FormulariosRepository,
     /**

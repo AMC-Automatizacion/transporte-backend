@@ -35,13 +35,12 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 import type { Response } from 'express';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { exportarOrden } from '../application/exportador-orden';
@@ -60,13 +59,13 @@ import {
 } from './dto/orden-servicio.dto';
 
 @Controller()
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class OrdenesServicioController {
   constructor(private readonly ordenes: OrdenServicioService) {}
 
   /** CU-09. Una orden por cada funcionario asignado. Solo la Dirección emite. */
   @Post('operativos/:id/ordenes-servicio')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('ordenes:gestionar')
   async emitir(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -80,7 +79,7 @@ export class OrdenesServicioController {
 
   /** Lo ya emitido para un operativo. Pantalla P-05. */
   @Get('operativos/:id/ordenes-servicio')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('ordenes:gestionar')
   async consultarDeOperativo(
     @Param('id', ParseIntPipe) id: number,
   ): Promise<OrdenServicioResponseDto[]> {
@@ -169,7 +168,7 @@ export class OrdenesServicioController {
    * solo para quien emite. Sigue siendo de ESA persona (RN-51): no menciona a las demás.
    */
   @Get('ordenes-servicio/:codigo/memorando')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('ordenes:gestionar')
   @Header('Content-Type', 'application/pdf')
   async memorando(
     @Param('codigo') codigo: string,
@@ -192,7 +191,7 @@ export class OrdenesServicioController {
    * (huecos `XXXX`, textos legales). El editor cambia lo editable y lo devuelve por POST.
    */
   @Get('ordenes-servicio/:codigo/memorando/datos')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('ordenes:gestionar')
   async datosMemorando(
     @Param('codigo') codigo: string,
   ): Promise<DatosOrdenMemorando> {
@@ -206,7 +205,7 @@ export class OrdenesServicioController {
    * código, así que editar el documento no permite inventar la asignación (RN-51).
    */
   @Post('ordenes-servicio/:codigo/memorando')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('ordenes:gestionar')
   @Header('Content-Type', 'application/pdf')
   async memorandoEditado(
     @Param('codigo') codigo: string,
@@ -230,13 +229,13 @@ export class OrdenesServicioController {
    * guarda con `PUT`. Se aplica a TODAS las órdenes que se generen después.
    */
   @Get('plantilla-orden')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('ordenes:gestionar')
   async obtenerPlantilla(): Promise<Apartado[]> {
     return this.ordenes.obtenerPlantilla();
   }
 
   @Put('plantilla-orden')
-  @Roles(RolDepartamental.DIRECTOR)
+  @RequierePermiso('ordenes:gestionar')
   async guardarPlantilla(
     @Body() dto: GuardarPlantillaDto,
     @UsuarioActual() usuario: UsuarioAutenticado,

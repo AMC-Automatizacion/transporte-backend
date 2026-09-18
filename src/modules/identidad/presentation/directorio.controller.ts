@@ -49,12 +49,11 @@
  */
 
 import { Controller, Get, UseGuards } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { DirectorioAuthService } from '../application/directorio-auth.service';
 import { AuthNoDisponibleError } from '../infrastructure/auth-usuarios.client';
@@ -65,12 +64,8 @@ import {
 } from './dto/directorio.dto';
 
 @Controller('administracion/directorio')
-@UseGuards(IdentidadGuard, RolesGuard)
-@Roles(
-  RolDepartamental.ADMINISTRADOR_DMIP,
-  RolDepartamental.ADMINISTRADOR_DMIT,
-  RolDepartamental.ADMINISTRADOR,
-)
+@UseGuards(IdentidadGuard, PermisosGuard)
+@RequierePermiso('personal:directorio:ver')
 export class DirectorioController {
   constructor(private readonly directorio: DirectorioAuthService) {}
 
