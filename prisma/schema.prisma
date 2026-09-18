@@ -497,8 +497,9 @@ model Funcionario {
   /// RN-26 y RN-27: determina la jornada admisible.
   tipoContrato  TipoContrato     @map("func_tipo_contrato")
   direccion     RolDepartamental @map("func_direccion")
-  /// Solo para el personal de INSTRUCCION: su zona y denominacion en la cobertura mensual
-  /// por turnos. Nulos para el resto (no participan de esa planificacion).
+  /// Zonal de trabajo. Desde el 2026-09-21 la captura la FICHA para el personal DMIP
+  /// (OPERATIVOS/GENERAL/TECNICO), donde es obligatoria; para INSTRUCCION la fija la matriz de
+  /// cobertura mensual del DMIT (junto con `denominacion`). Nula solo si aun no se asigno.
   zonalId       Int?                     @map("func_zonal_id")
   denominacion  DenominacionInstruccion? @map("func_denominacion")
   /// Baja logica. La rotacion del personal es mensual.

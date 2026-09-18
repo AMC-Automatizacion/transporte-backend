@@ -38,8 +38,10 @@ import {
 import {
   IsBoolean,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsOptional,
+  IsPositive,
   IsString,
   Matches,
   MaxLength,
@@ -104,6 +106,15 @@ export class CrearFuncionarioDto {
       'Indique el tipo de contrato. De él depende si la persona puede salir de noche o en fin de semana.',
   })
   tipoContrato: TipoContrato;
+
+  /**
+   * Zonal de trabajo. La exige el SERVICIO para el personal DMIP (OPERATIVOS/GENERAL/TECNICO);
+   * para INSTRUCCION no viaja (la fija la matriz de cobertura). 2026-09-21.
+   */
+  @IsPositive({ message: 'La zonal seleccionada no es válida.' })
+  @IsInt({ message: 'La zonal seleccionada no es válida.' })
+  @IsOptional()
+  zonalId?: number | null;
 
   /*
     ═══════════════════════════════════════════════════════════════════════════════
@@ -170,6 +181,12 @@ export class ActualizarFuncionarioDto {
   tipoContrato?: TipoContrato;
 
   /* La dirección tampoco se recibe al editar: cambia con el área. Ver el alta. */
+
+  /** Zonal de trabajo (personal DMIP). Ver `CrearFuncionarioDto`. 2026-09-21. */
+  @IsPositive({ message: 'La zonal seleccionada no es válida.' })
+  @IsInt({ message: 'La zonal seleccionada no es válida.' })
+  @IsOptional()
+  zonalId?: number | null;
 
   @IsBoolean({ message: 'El estado del funcionario es verdadero o falso.' })
   @IsOptional()
