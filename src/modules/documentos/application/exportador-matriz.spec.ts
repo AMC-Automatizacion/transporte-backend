@@ -202,4 +202,32 @@ describe('El PDF de la matriz nombra a todo el personal', () => {
     expect(texto).toContain('OCF-003');
     expect(texto).toContain('Sin asignar');
   });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * UN NOMBRE LARGO SE VE ENTERO, NO CORTADO NI PISADO POR LA RAYA. 2026-09-22.
+   *
+   * Es el defecto que reportó el usuario: nombres como «BAUTISTA MOREIRA MIRIAM GISELLA» que
+   * no cabían en un renglón se cortaban con «…» o cruzaban el filete de abajo. Ahora envuelven
+   * en su columna y la fila crece. El nombre no cabe en un renglón de 102 pt, así que se parte
+   * en dos renglones —dos operadores de texto—; al linealizarlos para la prueba, el salto de
+   * renglón queda como espacio, así que se normalizan los espacios antes de comparar. El nombre
+   * completo, en orden, debe aparecer (antes salía cortado con «…» y la segunda mitad se perdía).
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('un nombre que ocupa dos renglones aparece completo', async () => {
+    const LARGO = funcionario(
+      'VILLAVICENCIO MALDONADO',
+      'FRANCISCA GUADALUPE',
+      '0987654321',
+    );
+    const texto = await textoDelPdf(matrizCon([operativo('OCF-004', [LARGO])]));
+    const normalizado = texto.replace(/\s+/g, ' ');
+
+    expect(normalizado).toContain(
+      'VILLAVICENCIO MALDONADO FRANCISCA GUADALUPE',
+    );
+    // Y su teléfono sigue estando, no lo desplazó el nombre.
+    expect(normalizado).toContain('0987654321');
+  });
 });

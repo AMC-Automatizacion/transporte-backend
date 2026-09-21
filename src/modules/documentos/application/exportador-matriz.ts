@@ -110,6 +110,12 @@ const ANCHO_LOGO = 196;
 const ALTO_FILA = 16;
 const ALTO_BANNER = 20;
 
+/**
+ * Relleno vertical de una celda: el texto arranca a 5 pt del borde superior y deja ~4 pt abajo.
+ * La altura de cada celda es `heightOfString + RELLENO_VERTICAL`, nunca menos que `ALTO_FILA`.
+ */
+const RELLENO_VERTICAL = 9;
+
 /** Compone el documento y lo devuelve completo, listo para responder. */
 export async function exportarMatriz(matriz: MatrizCompuesta): Promise<Buffer> {
   const documento = new PDFDocument({
@@ -244,7 +250,7 @@ function imprimirSeccion(
     (filas === 0
       ? ALTO_FILA
       : seccion.operativos.reduce(
-          (suma, operativo) => suma + ALTO_FILA * renglonesDe(operativo),
+          (suma, operativo) => suma + medirFila(documento, operativo).alto,
           0,
         ));
 
@@ -263,7 +269,7 @@ function imprimirSeccion(
   let bandaImpresa = false;
 
   seccion.operativos.forEach((operativo, indice) => {
-    exigirEspacio(documento, ALTO_FILA * (renglonesDe(operativo) + 1));
+    exigirEspacio(documento, medirFila(documento, operativo).alto + ALTO_FILA);
 
     // La banda se imprime UNA vez, justo antes del primer adicional de la sección.
     if (operativo.origenId !== null && !bandaImpresa) {
@@ -429,7 +435,7 @@ function imprimirFila(
   let x = MARGEN;
 
   const personas = personasDe(operativo);
-  const alto = ALTO_FILA * personas.length;
+  const { alto, altosPersona } = medirFila(documento, operativo);
 
   /*
     CEBRA TENUE. Alterna el fondo de los operativos para seguir las once columnas a lo
@@ -440,42 +446,25 @@ function imprimirFila(
     documento.rect(MARGEN, y, ANCHO_UTIL, alto).fill(TINTA.cebra);
   }
 
-  /*
-    `null` EN LAS DOS COLUMNAS POR PERSONA, y no una cadena vacia: el bucle de abajo las
-    salta por identidad, de modo que una celda que de verdad quede vacia siga
-    imprimiendose. Con '' habria que distinguir dos vacios que significan cosas distintas.
-  */
-  const celdas: (string | null)[] = [
-    operativo.identificador,
-    `${comoHoraInstitucional(operativo.horaInicio)}–${comoHoraInstitucional(operativo.horaFin)}`,
-    null,
-    null,
-    operativo.zonales.map((fila) => fila.zonal.nombre).join(', ') || '—',
-    operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '—',
-    textoDeTipoControl(operativo, '—'),
-    operativo.instituciones.map((fila) => fila.institucion.sigla).join(', ') ||
-      '—',
-    operativo.conductor?.nombreCompleto ?? pendiente(operativo),
-    operativo.vehiculo?.placa ?? pendiente(operativo),
-    operativo.observaciones.map((nota) => nota.texto).join('\n') || '—',
-  ];
+  const celdas = celdasCompartidas(operativo);
 
   documento.font('Helvetica').fontSize(6.5).fillColor('#000000');
 
   /** Donde empieza cada columna, para poder volver a las dos que se parten. */
   const inicioDe: number[] = [];
 
-  for (const [indice, columna] of COLUMNAS.entries()) {
-    inicioDe[indice] = x;
-    const texto = celdas[indice];
+  for (const [posicion, columna] of COLUMNAS.entries()) {
+    inicioDe[posicion] = x;
+    const texto = celdas[posicion];
 
+    /*
+      SIN RECORTE (2026-09-22). Antes se pasaba `height: ALTO_FILA`, `ellipsis` y
+      `lineBreak: false`: un nombre o una observación que no cabía se cortaba con «…» o
+      cruzaba la raya de abajo, y el dato se perdía. Ahora el texto envuelve en su columna y
+      la fila crece (ver `medirFila`), así que todo el dato queda visible.
+    */
     if (texto !== null) {
-      documento.text(texto, x + 3, y + 5, {
-        width: columna.ancho - 6,
-        height: ALTO_FILA,
-        ellipsis: true,
-        lineBreak: false,
-      });
+      documento.text(texto, x + 3, y + 5, { width: columna.ancho - 6 });
     }
 
     x += columna.ancho;
@@ -489,22 +478,19 @@ function imprimirFila(
     tres y no daba ningun telefono. Es la columna 3 del cuadro segun FASE2 16.1 —PERSONAL
     ASIGNADO / TELEFONO— y RF-015 la pide con prioridad alta; HU-07 explica para que.
 
-    Las demas celdas se han impreso una sola vez arriba y el filete de cierre va al final
-    del grupo, que es lo que produce el efecto de celda combinada del Excel.
+    Cada renglón de persona mide lo que su nombre necesita (uno o dos renglones); el
+    siguiente arranca debajo. Las demas celdas se imprimen una sola vez arriba y el filete
+    de cierre va al final del grupo, que es lo que produce el efecto de celda combinada.
     ═══════════════════════════════════════════════════════════════════════════════
   */
-  personas.forEach((persona, indice) => {
-    const yPersona = y + ALTO_FILA * indice;
-
+  let yPersona = y;
+  personas.forEach((persona, posicion) => {
     documento.text(
       persona.nombre,
       inicioDe[COLUMNA_PERSONAL] + 3,
       yPersona + 5,
       {
         width: COLUMNAS[COLUMNA_PERSONAL].ancho - 6,
-        height: ALTO_FILA,
-        ellipsis: true,
-        lineBreak: false,
       },
     );
 
@@ -512,27 +498,25 @@ function imprimirFila(
       persona.telefono,
       inicioDe[COLUMNA_TELEFONO] + 3,
       yPersona + 5,
-      {
-        width: COLUMNAS[COLUMNA_TELEFONO].ancho - 6,
-        height: ALTO_FILA,
-        ellipsis: true,
-        lineBreak: false,
-      },
+      { width: COLUMNAS[COLUMNA_TELEFONO].ancho - 6 },
     );
 
     // Filete tenue entre personas, y SOLO bajo sus dos columnas: cruzar la fila entera
     // partiria visualmente las celdas que el grupo mantiene unidas.
-    if (indice < personas.length - 1) {
+    if (posicion < personas.length - 1) {
+      const yLinea = yPersona + altosPersona[posicion];
       documento
-        .moveTo(inicioDe[COLUMNA_PERSONAL], yPersona + ALTO_FILA)
+        .moveTo(inicioDe[COLUMNA_PERSONAL], yLinea)
         .lineTo(
           inicioDe[COLUMNA_TELEFONO] + COLUMNAS[COLUMNA_TELEFONO].ancho,
-          yPersona + ALTO_FILA,
+          yLinea,
         )
         .strokeColor('#eeeeee')
         .lineWidth(0.3)
         .stroke();
     }
+
+    yPersona += altosPersona[posicion];
   });
 
   /**
@@ -577,13 +561,77 @@ function pendiente(operativo: OperativoDeMatriz): string {
 }
 
 /**
- * Cuantos renglones ocupa el operativo. **Nunca cero.**
+ * Las once celdas del operativo, en orden de columna.
  *
- * Un operativo sin personal sigue ocupando su fila, y su celda vacia es la que lleva
- * ALV-01. Devolver 0 lo borraria del documento justo cuando mas falta hace verlo.
+ * `null` EN LAS DOS COLUMNAS POR PERSONA (personal y teléfono), y no una cadena vacía: quien
+ * las dibuja las salta por identidad, de modo que una celda que de verdad quede vacía siga
+ * imprimiéndose. Con '' habría que distinguir dos vacíos que significan cosas distintas.
  */
-function renglonesDe(operativo: OperativoDeMatriz): number {
-  return Math.max(1, operativo.personal.length);
+function celdasCompartidas(operativo: OperativoDeMatriz): (string | null)[] {
+  return [
+    operativo.identificador,
+    `${comoHoraInstitucional(operativo.horaInicio)}–${comoHoraInstitucional(operativo.horaFin)}`,
+    null,
+    null,
+    operativo.zonales.map((fila) => fila.zonal.nombre).join(', ') || '—',
+    operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '—',
+    textoDeTipoControl(operativo, '—'),
+    operativo.instituciones.map((fila) => fila.institucion.sigla).join(', ') ||
+      '—',
+    operativo.conductor?.nombreCompleto ?? pendiente(operativo),
+    operativo.vehiculo?.placa ?? pendiente(operativo),
+    operativo.observaciones.map((nota) => nota.texto).join('\n') || '—',
+  ];
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * CUÁNTO MIDE EL BLOQUE DE UN OPERATIVO. 2026-09-22.
+ *
+ * Un nombre largo —«BAUTISTA MOREIRA MIRIAM GISELLA»— no cabe en un renglón de la columna de
+ * personal: ocupa dos. Antes la fila medía `ALTO_FILA` fijo y el segundo renglón se perdía o
+ * cruzaba la raya de abajo. Ahora cada renglón de persona mide lo que su nombre (o su teléfono)
+ * necesita, y las columnas compartidas —un punto o una observación largos— también pueden crecer.
+ * El bloque mide lo que sea más alto: la suma de las personas o la celda compartida más alta.
+ *
+ * **NUNCA menos de una fila**: un operativo sin personal conserva su renglón (lleva ALV-01), y
+ * `personasDe` ya devuelve una persona «Sin asignar» en ese caso.
+ *
+ * FIJA LA FUENTE (Helvetica 6.5) porque `heightOfString` mide con la fuente activa.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function medirFila(
+  documento: PDFKit.PDFDocument,
+  operativo: OperativoDeMatriz,
+): { alto: number; altosPersona: number[] } {
+  documento.font('Helvetica').fontSize(6.5);
+
+  const personas = personasDe(operativo);
+  const anchoPersonal = COLUMNAS[COLUMNA_PERSONAL].ancho - 6;
+  const anchoTelefono = COLUMNAS[COLUMNA_TELEFONO].ancho - 6;
+
+  const altosPersona = personas.map((persona) =>
+    Math.max(
+      ALTO_FILA,
+      documento.heightOfString(persona.nombre, { width: anchoPersonal }) +
+        RELLENO_VERTICAL,
+      documento.heightOfString(persona.telefono, { width: anchoTelefono }) +
+        RELLENO_VERTICAL,
+    ),
+  );
+  const altoPersonas = altosPersona.reduce((suma, alto) => suma + alto, 0);
+
+  // Las columnas compartidas también pueden crecer (un punto o una observación largos).
+  let altoCompartidas = ALTO_FILA;
+  celdasCompartidas(operativo).forEach((texto, posicion) => {
+    if (texto === null) return;
+    const alto =
+      documento.heightOfString(texto, { width: COLUMNAS[posicion].ancho - 6 }) +
+      RELLENO_VERTICAL;
+    if (alto > altoCompartidas) altoCompartidas = alto;
+  });
+
+  return { alto: Math.max(altoPersonas, altoCompartidas), altosPersona };
 }
 
 /**
