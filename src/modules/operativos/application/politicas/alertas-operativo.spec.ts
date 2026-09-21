@@ -19,7 +19,6 @@ const COMPLETO: EstadoParaAlertas = {
   estadoTransporte: EstadoTransporte.ASIGNADO,
   condicionanteNocturno: false,
   esNocturno: false,
-  observaciones: ['Coordinado con la AMT.'],
   puntoLibre: null,
   tipoLibre: null,
 };
@@ -142,20 +141,6 @@ describe('ALV-04 · conductor obligatorio no asignado', () => {
   });
 });
 
-describe('ALV-05 · sin ninguna nota', () => {
-  it('se emite cuando no hay ninguna nota', () => {
-    expect(codigos({ ...COMPLETO, observaciones: [] })).toContain('ALV-05');
-  });
-
-  it('no se emite con al menos una nota', () => {
-    // Las notas en blanco se descartan antes de llegar aquí (bitácora): la alerta solo
-    // mira si hay alguna.
-    expect(codigos({ ...COMPLETO, observaciones: ['Algo'] })).not.toContain(
-      'ALV-05',
-    );
-  });
-});
-
 describe('ALV-06 · valor capturado como adicional', () => {
   it('marca el punto capturado libremente, nombrándolo', () => {
     const alertas = calcularAlertas({
@@ -204,17 +189,11 @@ describe('el cálculo es completo, no incremental (RN-55)', () => {
       estadoTransporte: EstadoTransporte.PENDIENTE,
       condicionanteNocturno: false,
       esNocturno: false,
-      observaciones: [],
       puntoLibre: null,
       tipoLibre: null,
     };
 
-    expect(codigos(recienRegistrado)).toEqual([
-      'ALV-01',
-      'ALV-02',
-      'ALV-03',
-      'ALV-05',
-    ]);
+    expect(codigos(recienRegistrado)).toEqual(['ALV-01', 'ALV-02', 'ALV-03']);
   });
 
   it('la función no recibe las alertas anteriores: no puede dejar residuos', () => {

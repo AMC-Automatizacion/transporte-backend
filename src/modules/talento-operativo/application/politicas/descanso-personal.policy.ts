@@ -28,13 +28,16 @@
  * resolver, y cuando se resuelva aparecerá el siguiente si lo hubiera.
  */
 
-import { TipoContrato } from '@prisma/client';
+import { EstadoTurno, TipoContrato } from '@prisma/client';
 
 import {
   CODIGOS_ERROR,
   type CodigoError,
 } from '../../../../common/errors/codigos-error';
-import type { RangoHorario } from '../../../operativos/domain/rango-horario';
+import type {
+  FranjaNocturna,
+  RangoHorario,
+} from '../../../operativos/domain/rango-horario';
 
 /** Lo único que sale de la política. **Ningún dato estructurado del funcionario.** */
 export interface VeredictoElegibilidad {
@@ -61,6 +64,13 @@ export interface UmbralesDescanso {
   diasDescansoPatrulla: number;
   topeSalidasPesadas: number;
   jornadaMaximaHoras: number;
+  /**
+   * Ventanas de los turnos de la cobertura de Instrucción, de los parámetros
+   * `HORA_TURNO_DIURNO_*` y `HORA_TURNO_NOCTURNO_*`. Opcionales: si no llegan, la regla
+   * del turno no se aplica (misma prudencia que con un umbral ausente).
+   */
+  ventanaDiurna?: FranjaNocturna;
+  ventanaNocturna?: FranjaNocturna;
 }
 
 /** Un operativo al que la persona ya está asignada ese día. */
@@ -88,6 +98,14 @@ export interface AntecedentesPersona {
   salidasPesadas: number;
   /** Operativos del mismo día a los que ya está asignada. RN-28 y RN-36. */
   asignacionesDelDia: AsignacionVigente[];
+  /**
+   * Turno de la cobertura de Instrucción para la fecha del operativo, si lo tiene.
+   *
+   * Opcional: solo el personal de Instrucción tiene cobertura, así que para el resto
+   * llega `undefined` y las dos reglas de cobertura no se disparan. DESCANSO excluye;
+   * DIURNO/NOCTURNO exigen que el horario del operativo caiga en su ventana.
+   */
+  turnoCobertura?: EstadoTurno;
 }
 
 const MILISEGUNDOS_POR_DIA = 24 * 60 * 60 * 1000;
@@ -95,7 +113,12 @@ const MILISEGUNDOS_POR_DIA = 24 * 60 * 60 * 1000;
 const ELEGIBLE: VeredictoElegibilidad = { elegible: true };
 
 /**
- * Aplica las seis reglas, en orden, y devuelve el primer motivo que impide asignar.
+ * Aplica las reglas, en orden, y devuelve el primer motivo que impide asignar.
+ *
+ * Son las seis reglas de descanso más el turno de descanso de la cobertura de
+ * Instrucción, que se comprueba junto a la disponibilidad porque es la misma idea —«ese
+ * día no trabaja»— desde otra fuente. La ausencia va primero: su mensaje trae la fecha de
+ * retorno, más útil que «está en descanso».
  *
  * @returns `{ elegible: true }` si ninguna la impide.
  */
@@ -106,6 +129,8 @@ export function verificarDescanso(
 ): VeredictoElegibilidad {
   return (
     reglaDisponibilidad(persona) ??
+    reglaCoberturaDescanso(persona) ??
+    reglaTurnoCobertura(persona, contexto, umbrales) ??
     reglaTipoContrato(persona, contexto) ??
     reglaPatrullaConsecutiva(persona, contexto, umbrales) ??
     reglaTopeSalidasPesadas(persona, contexto, umbrales) ??
@@ -133,6 +158,60 @@ function reglaDisponibilidad(
     elegible: false,
     codigo: CODIGOS_ERROR.PERSONA_NO_DISPONIBLE,
     motivo: `${persona.nombre} no está disponible: registra ${enPalabras(persona.ausencia.estado)} hasta el ${enFecha(persona.ausencia.hasta)}.`,
+  };
+}
+
+// ──────────────────── 1·bis · Descanso de la cobertura ────────────────────
+
+/**
+ * Cobertura por turnos (Instrucción). El turno DESCANSO ese día excluye a la persona.
+ *
+ * DIURNO, NOCTURNO y la ausencia de celda NO bloquean: solo el descanso explícito, que en
+ * el instrumento de Instrucción significa «ese día no trabaja». El resto del personal no
+ * tiene cobertura, así que `enDescanso` llega `undefined` y esta regla no le afecta.
+ */
+function reglaCoberturaDescanso(
+  persona: AntecedentesPersona,
+): VeredictoElegibilidad | undefined {
+  if (persona.turnoCobertura !== EstadoTurno.DESCANSO) return undefined;
+
+  return {
+    elegible: false,
+    codigo: CODIGOS_ERROR.PERSONA_EN_DESCANSO,
+    motivo: `${persona.nombre} tiene turno de descanso ese día en la cobertura por turnos de Instrucción. Cámbielo en «Cobertura por turnos» o asigne a otra persona.`,
+  };
+}
+
+// ─────────────────── 1·ter · Ventana del turno de cobertura ───────────────────
+
+/**
+ * Cobertura por turnos (Instrucción). Si la persona tiene turno DIURNO o NOCTURNO ese día,
+ * el horario del operativo debe caer ENTERO dentro de la ventana de ese turno, que fijan
+ * los parámetros `HORA_TURNO_DIURNO_*` y `HORA_TURNO_NOCTURNO_*`.
+ *
+ * Sin turno (celda vacía) no hay ventana que exigir, así que no se aplica; el turno
+ * nocturno puede cruzar la medianoche y `RangoHorario.estaDentroDe` lo contempla. Si la
+ * ventana no está configurada, la regla se abstiene en vez de bloquear.
+ */
+function reglaTurnoCobertura(
+  persona: AntecedentesPersona,
+  contexto: ContextoAsignacion,
+  umbrales: UmbralesDescanso,
+): VeredictoElegibilidad | undefined {
+  const esDiurno = persona.turnoCobertura === EstadoTurno.DIURNO;
+  const esNocturno = persona.turnoCobertura === EstadoTurno.NOCTURNO;
+  if (!esDiurno && !esNocturno) return undefined;
+
+  const ventana = esDiurno ? umbrales.ventanaDiurna : umbrales.ventanaNocturna;
+  if (!ventana) return undefined;
+  if (contexto.rango.estaDentroDe(ventana)) return undefined;
+
+  const nombreTurno = esDiurno ? 'diurno' : 'nocturno';
+
+  return {
+    elegible: false,
+    codigo: CODIGOS_ERROR.TURNO_FUERA_DE_RANGO,
+    motivo: `${persona.nombre} tiene turno ${nombreTurno} ese día (${institucional(ventana.inicio)} a ${institucional(ventana.fin)}) y el horario del operativo ${contexto.rango.toString()} no cae dentro de esa ventana. Ajuste el horario o el turno en «Cobertura por turnos».`,
   };
 }
 
@@ -315,6 +394,11 @@ function enHoras(horas: number): string {
 
 function enFecha(fecha: Date): string {
   return fecha.toISOString().slice(0, 10);
+}
+
+/** `HH:MM` a la forma institucional `HHhMM` (18:00 → 18H00), como el resto del sistema. */
+function institucional(hora: string): string {
+  return hora.replace(':', 'H');
 }
 
 /** El estado del enumerado, escrito como lo diría una persona. */

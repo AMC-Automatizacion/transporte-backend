@@ -48,6 +48,28 @@ const DOMINIO_TEXTO: Record<
     valido: (valor) => PATRON_HORA.test(valor),
     mensaje: 'El fin de la franja nocturna se escribe en formato HH:MM.',
   },
+  // Cobertura por turnos (Instrucción): las ventanas de los turnos diurno y nocturno.
+  // El horario del operativo al asignar debe caer dentro de la ventana de su turno.
+  HORA_TURNO_DIURNO_INICIO: {
+    valido: (valor) => PATRON_HORA.test(valor),
+    mensaje:
+      'El inicio del turno diurno se escribe en formato HH:MM, por ejemplo 08:00.',
+  },
+  HORA_TURNO_DIURNO_FIN: {
+    valido: (valor) => PATRON_HORA.test(valor),
+    mensaje:
+      'El fin del turno diurno se escribe en formato HH:MM, por ejemplo 16:30.',
+  },
+  HORA_TURNO_NOCTURNO_INICIO: {
+    valido: (valor) => PATRON_HORA.test(valor),
+    mensaje:
+      'El inicio del turno nocturno se escribe en formato HH:MM, por ejemplo 17:30.',
+  },
+  HORA_TURNO_NOCTURNO_FIN: {
+    valido: (valor) => PATRON_HORA.test(valor),
+    mensaje:
+      'El fin del turno nocturno se escribe en formato HH:MM, por ejemplo 02:00.',
+  },
 };
 
 /**

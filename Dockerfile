@@ -53,10 +53,13 @@ COPY --from=builder /app/prisma ./prisma
 
 # Membrete institucional para la matriz consolidada y las ordenes de servicio.
 #
-# YA NO SE COPIA /app/fonts, y el comentario anterior estaba desactualizado: hablaba de
-# "motor pdfmake" cuando M-19 eligio **pdfkit**, precisamente porque trae sus propias
-# fuentes incrustadas. Las cuatro Roboto de /app/fonts eran de pdfmake y no las lee nadie:
-# comprobado con `grep -rn "Roboto\|registerFont\|fonts/" src/`, sin una sola coincidencia.
+# LAS FUENTES ROBOTO VUELVEN A LA IMAGEN (2026-09-15). El comentario anterior decia que
+# /app/fonts no lo leia nadie: era cierto mientras solo existian los exportadores pdfkit
+# (matriz y orden de servicio corta), que traen sus fuentes incrustadas. La nueva Orden de
+# Servicio en formato memorando usa **pdfmake**, que exige registrar los .ttf desde disco
+# (ver reports/motor-documento.ts). Sin este COPY, ese documento falla en produccion por
+# fuente ausente. La matriz y la orden corta siguen en pdfkit y no dependen de esto.
+COPY fonts ./fonts
 #
 # EL LOGOTIPO INSTITUCIONAL VIVE AQUI, Y ESTA LINEA ES LA UNICA QUE LO METE EN LA IMAGEN.
 # Desde el 2026-08-25 `src/assets/logo-amc.png` es el bloque real entregado por la

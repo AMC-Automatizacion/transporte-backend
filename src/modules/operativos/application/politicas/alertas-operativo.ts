@@ -56,8 +56,6 @@ export interface EstadoParaAlertas {
   condicionanteNocturno: boolean;
   /** Derivado del horario y de la franja configurada. ALV-04. */
   esNocturno: boolean;
-  /** Textos de las notas del operativo (bitácora). ALV-05 avisa si no hay ninguna. */
-  observaciones: string[];
   /** RN-20. Informado cuando el punto se capturó como adicional. ALV-06. */
   puntoLibre: string | null;
   /** RN-20. Ídem para el tipo de control. ALV-06. */
@@ -73,7 +71,6 @@ export function calcularAlertas(estado: EstadoParaAlertas): Alerta[] {
   return [
     ...alertaPersonal(estado),
     ...alertasDeTransporte(estado),
-    ...alertaObservaciones(estado),
     ...alertasDeCapturaLibre(estado),
   ];
 }
@@ -132,20 +129,6 @@ function alertasDeTransporte(estado: EstadoParaAlertas): Alerta[] {
       codigo: 'ALV-03',
       campo: 'placa',
       mensaje: 'La placa del vehículo se completa junto con el conductor.',
-      critica: false,
-    },
-  ];
-}
-
-/** ALV-05. El operativo no registra ninguna nota (2026-09-09: antes un solo campo). */
-function alertaObservaciones(estado: EstadoParaAlertas): Alerta[] {
-  if (estado.observaciones.length > 0) return [];
-
-  return [
-    {
-      codigo: 'ALV-05',
-      campo: 'observaciones',
-      mensaje: 'Este operativo no tiene ninguna nota registrada.',
       critica: false,
     },
   ];

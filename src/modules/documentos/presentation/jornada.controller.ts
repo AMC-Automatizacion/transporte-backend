@@ -30,16 +30,16 @@
  * negocio la tomó: quien registra necesita una visión general del día para saber dónde
  * encaja lo suyo.
  *
- * NO ES LA MISMA APERTURA QUE LA DEL DMIT. Aquella, del 2026-08-26, entregaba la jornada
- * entera **con su personal**. Ésta va acompañada de un recorte que se aplica a los tres
- * por igual: **en una sección que el rol solo lee, el personal no viaja**. Lo hace
- * `sinPersonalAjeno`, en `jornada.service.ts`, contra `t_formulario_rol`.
+ * Y DESDE EL 2026-09-15, CADA ROL VE SOLO SUS FORMULARIOS. Al principio (2026-08-26/09-01) la
+ * jornada mostraba los nueve formularios «solo en lectura y sin el personal ajeno». El negocio
+ * revirtió esa apertura: `componer` descarta las secciones que el rol solo lee (contra
+ * `t_formulario_rol`), así que el resto no aparece. Pesa más el aislamiento que ver el volumen
+ * ajeno.
  *
- * PER-02 pasa así de una excepción a tres, y el recorte es lo que lo hace defendible: se
- * ve la rejilla del día —qué se carga, cuándo y dónde— y no quién va en lo ajeno. El
- * aislamiento de la información es el requisito que originó este encargo, no una cautela
- * genérica; ampliarlo sin recortar habría sido devolver el cuadro al WhatsApp con otro
- * envoltorio.
+ * PER-02 vuelve a ser casi la de siempre: cada departamento ve la rejilla del día **de lo
+ * suyo**, no la ajena. El aislamiento de la información es el requisito que originó este
+ * encargo —el cuadro circulaba por WhatsApp y los intervenidos se anticipaban—, no una cautela
+ * genérica.
  *
  * El Director sigue teniendo la suya en `/matriz`, con el documento completo.
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -74,9 +74,13 @@ export class JornadaController {
   /**
    * La jornada del día, con sus secciones marcadas como editables o de solo lectura.
    *
-   * EL ROL SALE DEL USUARIO, NUNCA DE LA PETICIÓN. `RolesGuard` ya lo estrechó al que el
-   * endpoint admite, así que `usuario.rol` es el sombrero con el que se está consultando.
-   * Aceptarlo por parámetro dejaría que cualquiera pidiera la jornada «como Director».
+   * LOS ROLES SALEN DEL USUARIO, NUNCA DE LA PETICIÓN. Aceptarlos por parámetro dejaría que
+   * cualquiera pidiera la jornada «como Director».
+   *
+   * SE USA LA UNIÓN `usuario.roles`, no `usuario.rol` (2026-09-14). El acceso de cada sección
+   * —y por tanto si se publica su personal— es el MÁS FUERTE entre todos los roles del usuario,
+   * igual que P-01 y P-02. Con un solo rol (`usuario.rol`, el primero que estrecha `RolesGuard`),
+   * quien tenía varios roles veía «No se publica» en los formularios que escriben sus OTROS roles.
    */
   @Get(':fecha')
   async consultar(
@@ -84,7 +88,7 @@ export class JornadaController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<JornadaResponseDto> {
     return aJornadaResponse(
-      await this.jornada.componer(exigirFecha(fecha), usuario.rol),
+      await this.jornada.componer(exigirFecha(fecha), usuario.roles),
     );
   }
 }

@@ -47,6 +47,15 @@ export type OrdenConOperativo = Prisma.OrdenServicioGetPayload<{
   };
 }>;
 
+/** Asignación de una persona con su operativo y zonales, para el memorando. */
+export type AsignacionParaMemorando = Prisma.AsignacionPersonalGetPayload<{
+  include: {
+    operativo: {
+      include: { zonales: { include: { zonal: true } }; cuadro: true };
+    };
+  };
+}>;
+
 export interface DatosOrden {
   operativoId: number;
   funcionarioId: number;
@@ -113,6 +122,36 @@ export class OrdenServicioRepository extends RepositorioPrisma {
     });
   }
 
+  // ─────────────────────── Plantilla del memorando ───────────────────────
+
+  /** La clave del único registro de plantilla (global). */
+  private static readonly CLAVE_PLANTILLA = 'orden-servicio';
+
+  /** Los apartados guardados, o `null` si aún no se ha sembrado la plantilla. */
+  async obtenerApartadosPlantilla(): Promise<Prisma.JsonValue | null> {
+    const fila = await this.prisma.plantillaOrden.findUnique({
+      where: { clave: OrdenServicioRepository.CLAVE_PLANTILLA },
+    });
+
+    return fila?.apartados ?? null;
+  }
+
+  /** Guarda (o crea) la plantilla global. */
+  async guardarApartadosPlantilla(
+    apartados: Prisma.InputJsonValue,
+    usuarioId: number | null,
+  ): Promise<void> {
+    await this.prisma.plantillaOrden.upsert({
+      where: { clave: OrdenServicioRepository.CLAVE_PLANTILLA },
+      create: {
+        clave: OrdenServicioRepository.CLAVE_PLANTILLA,
+        apartados,
+        actualizadoPor: usuarioId,
+      },
+      update: { apartados, actualizadoPor: usuarioId },
+    });
+  }
+
   async buscarPorCodigo(codigo: string): Promise<OrdenConOperativo | null> {
     return this.prisma.ordenServicio.findUnique({
       where: { codigo },
@@ -120,6 +159,32 @@ export class OrdenServicioRepository extends RepositorioPrisma {
         operativo: { include: { cuadro: true, formulario: true } },
         funcionario: true,
       },
+    });
+  }
+
+  /**
+   * Los operativos de UNA persona en una fecha, para el memorando (apartado cuarto).
+   *
+   * Se parte de `AsignacionPersonal` (el índice `idx_asignacion_funcionario` es este orden)
+   * porque el horario que interesa es el de la persona, no el del operativo. Solo la
+   * jornada de ESA fecha y operativos activos: es el mismo aislamiento por persona que rige
+   * la orden, solo que enumerado.
+   */
+  async operativosDeFuncionarioEnFecha(
+    funcionarioId: number,
+    fecha: Date,
+  ): Promise<AsignacionParaMemorando[]> {
+    return this.prisma.asignacionPersonal.findMany({
+      where: {
+        funcionarioId,
+        operativo: { activo: true, cuadro: { fecha } },
+      },
+      include: {
+        operativo: {
+          include: { zonales: { include: { zonal: true } }, cuadro: true },
+        },
+      },
+      orderBy: { operativo: { identificador: 'asc' } },
     });
   }
 

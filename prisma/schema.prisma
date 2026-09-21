@@ -128,6 +128,25 @@ enum AreaPersonal {
   @@map("e_area_personal")
 }
 
+/// Denominacion del personal de Instruccion en la cobertura mensual por turnos.
+enum DenominacionInstruccion {
+  LIDER_ZONAL
+  INSTRUCTOR_METROPOLITANO
+  AUXILIAR_FLAGRANCIA
+
+  @@map("e_denominacion_instruccion")
+}
+
+/// Estado de un dia en la cobertura por turnos. Las AUSENCIAS (vacaciones, reposo...) NO
+/// estan aqui: se derivan de t_disponibilidad, que es su fuente unica de verdad.
+enum EstadoTurno {
+  DIURNO
+  NOCTURNO
+  DESCANSO
+
+  @@map("e_estado_turno")
+}
+
 enum TipoContrato {
   NOMBRAMIENTO
   OCASIONAL
@@ -235,11 +254,21 @@ model Formulario {
   /// otro formulario es un UPDATE, no un despliegue.
   filtraPersonalPorRol Boolean        @default(true) @map("form_filtra_personal_por_rol")
 
-  /// Si el operativo admite VARIOS tipos de control a la vez (2026-09-07). Verdadero solo
-  /// en el 8 · INSPECCIONES: una inspeccion puede responder a varias razones. En los demas
-  /// es uno solo. Como `admiteAdicionales` o `capturaLibreTipo`: es un dato, no un `if` con
-  /// un codigo dentro; habilitarlo en otro formulario es un UPDATE, no un despliegue.
+  /// Si el operativo admite VARIOS tipos de control a la vez (2026-09-07). Nacio verdadero
+  /// solo en el 8 · INSPECCIONES; desde el 2026-09-14 lo es en LOS NUEVE formularios, a
+  /// peticion del negocio (migracion 20260914120000). Como `admiteAdicionales` o
+  /// `capturaLibreTipo`: es un dato, no un `if` con un codigo dentro; su valor se cambia por
+  /// UPDATE, no por despliegue —el `@default(false)` es solo el arranque de la columna—.
   tipoControlMultiple Boolean         @default(false) @map("form_tipo_control_multiple")
+  /// Si cada persona asignada genera SUS PROPIOS operativos (uno por unidad de su cantidad),
+  /// dividiendo su horario. Verdadero en el 8 y, desde el 2026-09-14, en el 5 (patrulla UIG/UIT):
+  /// asi cada persona sale con el prefijo de SU area y dos areas distintas no chocan. Es un dato,
+  /// no un `if` con un codigo dentro: habilitarlo en otro formulario es un UPDATE, no un despliegue.
+  variosPorPersona    Boolean         @default(false) @map("form_varios_por_persona")
+  /// Si el formulario OFRECE fijar cuantos operativos genera cada persona (cantidad > 1), con la
+  /// columna «Cantidad de operativos». Solo el 8 (2026-09-14). Es distinto de `variosPorPersona`:
+  /// ese es el SPLIT —un operativo por persona, tambien en el 5—; este es el control de cantidad.
+  cantidadPorPersona  Boolean         @default(false) @map("form_cantidad_por_persona")
   orden             Int               @map("form_orden")
   vigenciaDesde     DateTime?         @map("form_vigencia_desde") @db.Date
   vigenciaHasta     DateTime?         @map("form_vigencia_hasta") @db.Date
@@ -333,8 +362,9 @@ model Zonal {
   orden  Int     @map("zona_orden")
   activo Boolean @default(true) @map("zona_activo")
 
-  puntos     PuntoEncuentro[]
-  operativos OperativoZonal[]
+  puntos       PuntoEncuentro[]
+  operativos   OperativoZonal[]
+  funcionarios Funcionario[]
 
   @@map("t_zonal")
 }
@@ -467,6 +497,10 @@ model Funcionario {
   /// RN-26 y RN-27: determina la jornada admisible.
   tipoContrato  TipoContrato     @map("func_tipo_contrato")
   direccion     RolDepartamental @map("func_direccion")
+  /// Solo para el personal de INSTRUCCION: su zona y denominacion en la cobertura mensual
+  /// por turnos. Nulos para el resto (no participan de esa planificacion).
+  zonalId       Int?                     @map("func_zonal_id")
+  denominacion  DenominacionInstruccion? @map("func_denominacion")
   /// Baja logica. La rotacion del personal es mensual.
   activo        Boolean          @default(true) @map("func_activo")
   creadoEn      DateTime         @default(now()) @map("func_creado_en") @db.Timestamptz(3)
@@ -476,11 +510,32 @@ model Funcionario {
   disponibilidades Disponibilidad[]
   historial        HistorialJornada[]
   ordenes          OrdenServicio[]
+  coberturas       CoberturaTurno[]
+  zonal            Zonal?               @relation(fields: [zonalId], references: [id], onDelete: SetNull, map: "fk_funcionario_zonal")
   /// M-20. Cuenta de acceso de esta persona, si la tiene.
   usuario          Usuario?
 
   @@index([tipoContrato], map: "idx_funcionario_contrato")
   @@map("t_funcionario")
+}
+
+/// Un dia de la cobertura mensual por turnos de una persona de Instruccion. Uno por
+/// (funcionario, fecha). Las AUSENCIAS no viven aqui: se derivan de t_disponibilidad, para
+/// que vacaciones/reposo tengan una sola fuente de verdad y no se contradigan.
+model CoberturaTurno {
+  id            Int         @id @default(autoincrement()) @map("cotu_id")
+  funcionarioId Int         @map("cotu_funcionario_id")
+  fecha         DateTime    @map("cotu_fecha") @db.Date
+  estado        EstadoTurno @map("cotu_estado")
+  registradoPor Int?        @map("cotu_registrado_por")
+  creadoEn      DateTime    @default(now()) @map("cotu_creado_en") @db.Timestamptz(3)
+  actualizadoEn DateTime    @default(now()) @updatedAt @map("cotu_actualizado_en") @db.Timestamptz(3)
+
+  funcionario Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Cascade, map: "fk_cobertura_funcionario")
+
+  @@unique([funcionarioId, fecha], map: "uq_cobertura_funcionario_fecha")
+  @@index([fecha], map: "idx_cobertura_fecha")
+  @@map("t_cobertura_turno")
 }
 
 model Conductor {
@@ -798,9 +853,11 @@ model OperativoInstitucion {
   @@map("t_operativo_institucion")
 }
 
-/// Varios tipos de control por operativo, SOLO donde el formulario lo admite (form 8, flag
-/// `tipoControlMultiple`). Molde de `OperativoInstitucion`. En los demas formularios el tipo
-/// sigue viajando en `t_operativo.tico_id` (uno solo) y esta tabla queda vacia para ellos.
+/// Varios tipos de control por operativo, donde el formulario lo admite (flag
+/// `tipoControlMultiple`, verdadero en los nueve desde el 2026-09-14). Molde de
+/// `OperativoInstitucion`. El escalar `t_operativo.tico_id` se conserva para los operativos
+/// creados antes de que su formulario fuera multiple (el join se relleno desde el en la
+/// migracion 20260914120000); la lectura prefiere este join y cae al escalar si esta vacio.
 model OperativoTipoControl {
   operativoId Int @map("oper_id")
   tipoId      Int @map("tico_id")
@@ -1032,4 +1089,18 @@ model Usuario {
   // t_usuario_rol, que tiene el suyo propio.
   @@index([activo], map: "idx_usuario_activo")
   @@map("t_usuario")
+}
+
+/// La plantilla editable de la orden de servicio. Una sola, global (clave unica), compartida
+/// por todas las ordenes. `apartados` es la lista ordenada de secciones del documento
+/// ([{ id, titulo, tipo, contenido }]); se guarda como JSONB porque la Direccion puede
+/// anadir, quitar y reordenar apartados libremente, sin cambiar el esquema.
+model PlantillaOrden {
+  id             Int      @id @default(autoincrement()) @map("plor_id")
+  clave          String   @unique(map: "uq_plantilla_clave") @map("plor_clave") @db.VarChar(40)
+  apartados      Json     @map("plor_apartados") @db.JsonB
+  actualizadoEn  DateTime @updatedAt @map("plor_actualizado_en") @db.Timestamptz(3)
+  actualizadoPor Int?     @map("plor_actualizado_por")
+
+  @@map("t_plantilla_orden")
 }

@@ -69,7 +69,7 @@ describe('Jerarquía de errores', () => {
     });
   });
 
-  it('declara los quince códigos de la guía §11.3, más los seis que se agregaron después', () => {
+  it('declara los quince códigos de la guía §11.3, más los ocho que se agregaron después', () => {
     // La guía §11.3 enumera quince. `AREA_NO_ADMITIDA` es el decimosexto: el plan exige
     // responder 409 cuando la persona es de un área que el formulario no admite, y
     // ninguno de los quince describe ese rechazo. Ver M15_ASIGNACION_PERSONAL.md §4.
@@ -89,7 +89,16 @@ describe('Jerarquía de errores', () => {
     // Es el ESPEJO de `SOLAPAMIENTO_HORARIO` sobre un activo en lugar de una persona, y
     // se separa por lo mismo que los dos anteriores: uno se corrige cambiando de
     // conductor y el otro cambiando de vehículo, que son dos desplegables distintos.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(21);
+    // El veintidós, `PERSONA_EN_DESCANSO`, es del 2026-09-16: el turno DESCANSO de la
+    // cobertura por turnos de Instrucción excluye a la persona ese día. Va separado de
+    // `PERSONA_NO_DISPONIBLE` (ausencia de `t_disponibilidad`) porque es otra fuente y
+    // se corrige en otra pantalla: la matriz de cobertura, no el registro de ausencias.
+    // El veintitrés, `TURNO_FUERA_DE_RANGO`, es del mismo día: si la persona tiene turno
+    // diurno o nocturno, el horario del operativo debe caer dentro de esa ventana (los
+    // parámetros HORA_TURNO_*). Es otra regla distinta del descanso, con su propia pantalla.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(23);
+    expect(CODIGOS_ERROR.PERSONA_EN_DESCANSO).toBe('PERSONA_EN_DESCANSO');
+    expect(CODIGOS_ERROR.TURNO_FUERA_DE_RANGO).toBe('TURNO_FUERA_DE_RANGO');
     expect(CODIGOS_ERROR.VEHICULO_OCUPADO).toBe('VEHICULO_OCUPADO');
     expect(CODIGOS_ERROR.APORTE_COMPARTIDO_PENDIENTE).toBe(
       'APORTE_COMPARTIDO_PENDIENTE',

@@ -193,7 +193,7 @@ function imprimirCampos(
       documento
         .moveTo(MARGEN, y)
         .lineTo(MARGEN + ANCHO_UTIL, y)
-        .strokeColor('#d2d9e7')
+        .strokeColor(TINTA.filete)
         .lineWidth(0.6)
         .stroke();
     }
@@ -233,7 +233,7 @@ function imprimirAviso(
   documento.rect(MARGEN, y, ANCHO_UTIL, 46).fill(TINTA.reposo);
   documento
     .rect(MARGEN, y, ANCHO_UTIL, 46)
-    .strokeColor('#d2d9e7')
+    .strokeColor(TINTA.filete)
     .lineWidth(0.8)
     .stroke();
 

@@ -349,19 +349,14 @@ describe('Jornada del día · integración', () => {
     });
 
     /**
-     * LO QUE SÍ SIGUE VIAJANDO. La fila ajena existe, con su horario: se ve la forma del
-     * día, no quién va en él. Sin esto, un recorte que borrara los operativos enteros
-     * pasaría por bueno y la pantalla dejaría de servir para lo que se pidió.
+     * Y LA SECCIÓN AJENA YA NO VIAJA (2026-09-15). Giro respecto de 2026-08-26: el rol ya no
+     * ve la forma del día ajena. El formulario que solo leería no aparece en la respuesta.
      */
-    it('la fila ajena sigue estando, con su horario', async () => {
+    it('la sección ajena ya no viaja', async () => {
       const secciones = await jornadaDe(INSTRUCCION);
-      const ajena = secciones.find(
-        (seccion) => seccion.numero === 1,
-      );
+      const ajena = secciones.find((seccion) => seccion.numero === 1);
 
-      expect(ajena?.acceso).toBe('LECTURA');
-      expect(ajena?.filas).toHaveLength(1);
-      expect(ajena?.filas[0].horario).toContain('08H00');
+      expect(ajena).toBeUndefined();
     });
   });
 
@@ -400,7 +395,7 @@ describe('Jornada del día · integración', () => {
      * siempre, e incluso con uno que no devolviera nada. Aquí se concede el camino en una
      * sola fila y se exige que **esa** sección cambie y la otra no.
      */
-    it('y con la columna puesta, solo la sección de esa fila', async () => {
+    it('con la columna puesta, la sección propia trae la acción; la ajena ni aparece', async () => {
       await prisma.formularioRol.updateMany({
         where: {
           rol: RolDepartamental.DMIP_OPERATIVOS,
@@ -412,14 +407,15 @@ describe('Jornada del día · integración', () => {
       try {
         const secciones = await jornadaDe(OPERATIVOS);
 
+        // La sección donde OPERATIVOS escribe y tiene la columna: con acción.
         expect(
           secciones.find((seccion) => seccion.numero === 1)
             ?.puedeEditarPersonal,
         ).toBe(true);
+        // La sección ajena (form 2, de Inspecciones) ya no viaja (2026-09-15).
         expect(
-          secciones.find((seccion) => seccion.numero === 2)
-            ?.puedeEditarPersonal,
-        ).toBe(false);
+          secciones.find((seccion) => seccion.numero === 2),
+        ).toBeUndefined();
       } finally {
         // Se devuelve el dato a como estaba: las suites comparten base y una fila
         // alterada haría fallar a la anterior según el orden de ejecución.

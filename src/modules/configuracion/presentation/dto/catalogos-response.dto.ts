@@ -86,12 +86,24 @@ export interface CatalogosFormularioResponseDto {
   capturaLibrePunto: boolean;
   capturaLibreTipo: boolean;
   /**
-   * Si el formulario admite VARIOS tipos de control a la vez (form 8). El registro pinta
-   * un selector múltiple (`SelectorTokens`) en lugar del desplegable único cuando es true.
-   * Se serializa aquí a propósito: el servicio lo calcula, pero sin esta línea no llegaba
-   * al navegador y el 8 se quedaba en selección única.
+   * Si el formulario admite VARIOS tipos de control a la vez (los nueve desde 2026-09-14; al
+   * principio solo el 8). El registro pinta un selector múltiple (`SelectorTokens`) en lugar
+   * del desplegable único cuando es true. Se serializa aquí a propósito: el servicio lo
+   * calcula, pero sin esta línea no llegaba al navegador y quedaba en selección única.
    */
   tipoControlMultiple: boolean;
+  /**
+   * Si cada persona asignada genera su propio operativo —el SPLIT— (el 8 y el 5, este último
+   * para que cada área lleve su código). No implica la columna de cantidad: eso es
+   * `cantidadPorPersona`.
+   */
+  variosPorPersona: boolean;
+  /**
+   * Si el formulario OFRECE fijar cuántos operativos genera cada persona (cantidad > 1). Solo
+   * el 8. El registro pinta la columna «Cantidad de operativos» por persona cuando es true; el
+   * 5 divide por persona pero no la ofrece.
+   */
+  cantidadPorPersona: boolean;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -170,5 +182,7 @@ export function aCatalogosResponse(
     capturaLibrePunto: catalogos.capturaLibrePunto,
     capturaLibreTipo: catalogos.capturaLibreTipo,
     tipoControlMultiple: catalogos.tipoControlMultiple,
+    variosPorPersona: catalogos.variosPorPersona,
+    cantidadPorPersona: catalogos.cantidadPorPersona,
   };
 }

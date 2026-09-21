@@ -133,5 +133,18 @@ describe('motivoDeRechazo', () => {
       const libre = parametro({ clave: 'OTRO', tipo: TipoParametro.TEXTO });
       expect(motivoDeRechazo(libre, 'cualquier cosa')).toBeUndefined();
     });
+
+    it('las ventanas de los turnos de la cobertura se validan como hora', () => {
+      for (const clave of [
+        'HORA_TURNO_DIURNO_INICIO',
+        'HORA_TURNO_DIURNO_FIN',
+        'HORA_TURNO_NOCTURNO_INICIO',
+        'HORA_TURNO_NOCTURNO_FIN',
+      ]) {
+        const turno = parametro({ clave, tipo: TipoParametro.TEXTO });
+        expect(motivoDeRechazo(turno, '17:30')).toBeUndefined();
+        expect(motivoDeRechazo(turno, '17h30')).toContain('HH:MM');
+      }
+    });
   });
 });

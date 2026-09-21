@@ -83,6 +83,22 @@ export class PersonaConHorarioDto {
   @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
   @IsOptional()
   horaFin?: string;
+
+  /**
+   * Cuántos operativos genera ESTA persona (2026-09-10). Por defecto 1. Solo tiene efecto en
+   * los formularios con `form_varios_por_persona` (el 8 y el 5): la persona genera N operativos
+   * de una sola persona, con su horario dividido en N tramos consecutivos. En los demás
+   * formularios, una cantidad > 1 se rechaza. Tope de 50 por persona (sin tope total).
+   */
+  @Max(50, {
+    message: 'Una persona no puede generar más de 50 operativos.',
+  })
+  @Min(1, {
+    message: 'La cantidad de operativos de una persona debe ser al menos 1.',
+  })
+  @IsInt({ message: 'La cantidad de operativos debe ser un número entero.' })
+  @IsOptional()
+  cantidad?: number;
 }
 
 export class CrearOperativoDto {
@@ -111,20 +127,6 @@ export class CrearOperativoDto {
   @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
   @IsOptional()
   horaFin?: string;
-
-  /**
-   * Cuántos operativos IDÉNTICOS generar en un mismo registro (2026-09-09). Por defecto 1.
-   * Una persona puede atender varios en el mismo turno —p. ej. un Inspector General que cubre
-   * 14 inspecciones—; cada uno nace como un operativo propio, con su identificador
-   * consecutivo. Tope de 50, para no crear cientos por un error de tecleo.
-   */
-  @Max(50, {
-    message: 'No se pueden generar más de 50 operativos en un registro.',
-  })
-  @Min(1, { message: 'La cantidad de operativos debe ser al menos 1.' })
-  @IsInt({ message: 'La cantidad de operativos debe ser un número entero.' })
-  @IsOptional()
-  cantidad?: number;
 
   @IsInt({
     each: true,

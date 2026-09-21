@@ -483,7 +483,7 @@ describe('Asignación de transporte · integración', () => {
       expect(resultado.conductor?.id).toBe(conductor);
       expect(resultado.vehiculo?.placa).toBe('M17A001');
       expect(resultado.asignadoEn).not.toBeNull();
-      // ALV-02, ALV-03 y ALV-05 desaparecen; queda ALV-01, que es de personal.
+      // ALV-02 y ALV-03 desaparecen; queda ALV-01, que es de personal.
       expect(resultado.alertaActiva).toBe(true);
 
       const guardado = await prisma.operativo.findUnique({

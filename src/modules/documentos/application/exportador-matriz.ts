@@ -168,7 +168,7 @@ function imprimirCabecera(
 
   documento
     .font('Helvetica-Bold')
-    .fontSize(11)
+    .fontSize(12)
     .fillColor(TINTA.institucional)
     .text('MATRIZ CONSOLIDADA DEL DÍA', izquierda, MARGEN + 4, {
       characterSpacing: 1.6,
@@ -176,7 +176,7 @@ function imprimirCabecera(
 
   documento
     .font('Helvetica')
-    .fontSize(9)
+    .fontSize(8.5)
     .fillColor(TINTA.apoyo)
     .text('Dirección Nacional de Planificación', izquierda, documento.y + 2);
 
@@ -209,10 +209,15 @@ function imprimirCabecera(
     );
   }
 
+  /*
+    LOS TOTALES SON DATO CLAVE, NO NOTA AL PIE. Mismo texto exacto que antes; sube de peso,
+    tamaño y al azul de marca para que la cifra del día salte a la vista. No se altera el
+    contenido: sigue siendo `resumen.join`.
+  */
   documento
-    .font('Helvetica')
-    .fontSize(8)
-    .fillColor('#444444')
+    .font('Helvetica-Bold')
+    .fontSize(9)
+    .fillColor(TINTA.institucional)
     .text(resumen.join('  ·  '), izquierda, documento.y + 3);
 
   imprimirFilete(documento, MARGEN, documento.y + 10, ANCHO_UTIL, 1);
@@ -257,7 +262,7 @@ function imprimirSeccion(
   // `MatrizRepository.listarOperativos`.
   let bandaImpresa = false;
 
-  for (const operativo of seccion.operativos) {
+  seccion.operativos.forEach((operativo, indice) => {
     exigirEspacio(documento, ALTO_FILA * (renglonesDe(operativo) + 1));
 
     // La banda se imprime UNA vez, justo antes del primer adicional de la sección.
@@ -266,8 +271,8 @@ function imprimirSeccion(
       bandaImpresa = true;
     }
 
-    imprimirFila(documento, operativo);
-  }
+    imprimirFila(documento, operativo, indice);
+  });
 
   documento.moveDown(0.4);
 }
@@ -392,16 +397,25 @@ function imprimirEncabezadoDeTabla(documento: PDFKit.PDFDocument): void {
   const y = documento.y;
   let x = MARGEN;
 
-  documento.rect(MARGEN, y, ANCHO_UTIL, ALTO_FILA).fill('#e9e9e9');
-  documento.font('Helvetica-Bold').fontSize(6.5).fillColor('#000000');
+  documento.rect(MARGEN, y, ANCHO_UTIL, ALTO_FILA).fill(TINTA.reposo);
+  documento.font('Helvetica-Bold').fontSize(7).fillColor(TINTA.institucional);
 
   for (const columna of COLUMNAS) {
-    documento.text(columna.titulo, x + 3, y + 5, {
-      width: columna.ancho - 6,
+    documento.text(columna.titulo, x + 4, y + 5, {
+      width: columna.ancho - 7,
+      characterSpacing: 0.2,
       lineBreak: false,
     });
     x += columna.ancho;
   }
+
+  // Filete bajo la cabecera: la separa del cuerpo sin engordar la fila.
+  documento
+    .moveTo(MARGEN, y + ALTO_FILA)
+    .lineTo(MARGEN + ANCHO_UTIL, y + ALTO_FILA)
+    .strokeColor(TINTA.filete)
+    .lineWidth(0.6)
+    .stroke();
 
   documento.y = y + ALTO_FILA;
 }
@@ -409,12 +423,22 @@ function imprimirEncabezadoDeTabla(documento: PDFKit.PDFDocument): void {
 function imprimirFila(
   documento: PDFKit.PDFDocument,
   operativo: OperativoDeMatriz,
+  indice: number,
 ): void {
   const y = documento.y;
   let x = MARGEN;
 
   const personas = personasDe(operativo);
   const alto = ALTO_FILA * personas.length;
+
+  /*
+    CEBRA TENUE. Alterna el fondo de los operativos para seguir las once columnas a lo
+    ancho. Se pinta el bloque ENTERO del operativo (todas sus personas), así no rompe el
+    efecto de celda combinada. Va antes que el texto; el `fillColor` se repone abajo.
+  */
+  if (indice % 2 === 1) {
+    documento.rect(MARGEN, y, ANCHO_UTIL, alto).fill(TINTA.cebra);
+  }
 
   /*
     `null` EN LAS DOS COLUMNAS POR PERSONA, y no una cadena vacia: el bucle de abajo las
@@ -538,7 +562,7 @@ function imprimirFila(
   documento
     .moveTo(MARGEN, y + alto)
     .lineTo(MARGEN + ANCHO_UTIL, y + alto)
-    .strokeColor('#dddddd')
+    .strokeColor(TINTA.filete)
     .lineWidth(0.4)
     .stroke();
 

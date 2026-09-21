@@ -188,7 +188,7 @@ describe('MatrizConsolidadaService · composición', () => {
     const { servicio } = armar({
       operativos: [
         operativo(10, 1, [{ codigo: 'ALV-01' }, { codigo: 'ALV-02' }]),
-        operativo(11, 1, [{ codigo: 'ALV-05' }]),
+        operativo(11, 1, [{ codigo: 'ALV-03' }]),
       ],
     });
 
