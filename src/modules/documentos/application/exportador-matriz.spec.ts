@@ -230,4 +230,50 @@ describe('El PDF de la matriz nombra a todo el personal', () => {
     // Y su teléfono sigue estando, no lo desplazó el nombre.
     expect(normalizado).toContain('0987654321');
   });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LOS CÓDIGOS DE UN MISMO LOTE SALEN COMO UN BLOQUE. 2026-09-22.
+   *
+   * Un registro del 8 (o una patrulla) se reparte en varios operativos que comparten
+   * `grupoRegistro`. En el PDF, como en la pantalla, se pintan como UN bloque: cada código en su
+   * fila, el nombre por persona con «(n)», y el resto —punto, tipo…— fusionado UNA sola vez.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('agrupa los códigos del mismo lote en un solo bloque, con el nombre por persona', async () => {
+    const MARTINEZ = funcionario('MARTINEZ CORDERO', 'BRYAN ALEXANDER', null);
+    const AGUIRRE = funcionario('AGUIRRE CORNEJO', 'ALEX SEBASTIAN', null);
+    const LOTE = '01684fb8-ab13-474f-adee-7a98f865df21';
+    // Cada código es un operativo de UNA persona, con su propio funcionarioId, todos el mismo lote.
+    const codigo = (
+      identificador: string,
+      funcionarioId: number,
+      ficha: ReturnType<typeof funcionario>,
+    ) =>
+      ({
+        ...operativo(identificador, []),
+        grupoRegistro: LOTE,
+        personal: [{ funcionarioId, esResponsable: false, funcionario: ficha }],
+      }) as unknown as ReturnType<typeof operativo>;
+
+    const texto = await textoDelPdf(
+      matrizCon([
+        codigo('IG-001', 1, MARTINEZ),
+        codigo('IG-002', 1, MARTINEZ),
+        codigo('IT-003', 2, AGUIRRE),
+        codigo('IT-004', 2, AGUIRRE),
+      ]),
+    );
+    const normalizado = texto.replace(/\s+/g, ' ');
+
+    // Los cuatro códigos siguen visibles, uno por fila.
+    for (const identificador of ['IG-001', 'IG-002', 'IT-003', 'IT-004']) {
+      expect(normalizado).toContain(identificador);
+    }
+    // El nombre se agrupa por persona con «(2)».
+    expect(normalizado).toContain('MARTINEZ CORDERO BRYAN ALEXANDER (2)');
+    expect(normalizado).toContain('AGUIRRE CORNEJO ALEX SEBASTIAN (2)');
+    // El punto de encuentro se fusiona: aparece UNA sola vez para todo el bloque, no cuatro.
+    expect(normalizado.split('HCAM').length - 1).toBe(1);
+  });
 });

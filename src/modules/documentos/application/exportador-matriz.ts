@@ -237,20 +237,31 @@ function imprimirSeccion(
   documento: PDFKit.PDFDocument,
   seccion: SeccionMatriz,
 ): void {
-  const filas = seccion.operativos.length;
+  /*
+    ═══════════════════════════════════════════════════════════════════════════════
+    SE AGRUPA POR LOTE (`grupoRegistro`) COMO EN LA PANTALLA. 2026-09-22.
+
+    Un registro del 8 —o una patrulla del 5/6— se reparte en VARIOS operativos (uno por
+    persona/código) que comparten `oper_grupo_registro`. La pantalla los pinta como UN bloque
+    (identificador por código, personal por persona con «(n)», el resto fusionado) y raya
+    gris/blanco POR BLOQUE, no por código suelto. El PDF tiene que salir igual: se agrupan aquí
+    y la cebra alterna por índice de BLOQUE. Un operativo sin lote es su propio bloque de uno.
+    ═══════════════════════════════════════════════════════════════════════════════
+  */
+  const bloques = agruparPorLote(seccion.operativos);
 
   /*
-    ALTURA VARIABLE DESDE EL 2026-08-27. Un operativo ya no ocupa una fila: ocupa una
-    por persona asignada. Estimarla con una fila por operativo mandaría a otra página secciones que
+    ALTURA VARIABLE DESDE EL 2026-08-27. Un operativo ya no ocupa una fila: ocupa una por
+    persona (o por código, en un lote). Estimarla de menos mandaría a otra página secciones que
     caben, y —peor— dejaría a mitad de página las que no.
   */
   const alto =
     ALTO_BANNER +
     ALTO_FILA +
-    (filas === 0
+    (bloques.length === 0
       ? ALTO_FILA
-      : seccion.operativos.reduce(
-          (suma, operativo) => suma + medirFila(documento, operativo).alto,
+      : bloques.reduce(
+          (suma, bloque) => suma + altoDeBloque(documento, bloque),
           0,
         ));
 
@@ -268,19 +279,63 @@ function imprimirSeccion(
   // `MatrizRepository.listarOperativos`.
   let bandaImpresa = false;
 
-  seccion.operativos.forEach((operativo, indice) => {
-    exigirEspacio(documento, medirFila(documento, operativo).alto + ALTO_FILA);
+  bloques.forEach((bloque, indiceBloque) => {
+    exigirEspacio(documento, altoDeBloque(documento, bloque) + ALTO_FILA);
 
     // La banda se imprime UNA vez, justo antes del primer adicional de la sección.
-    if (operativo.origenId !== null && !bandaImpresa) {
+    if (bloque[0].origenId !== null && !bandaImpresa) {
       imprimirBandaDeAdicionales(documento);
       bandaImpresa = true;
     }
 
-    imprimirFila(documento, operativo, indice);
+    // CEBRA POR BLOQUE: par = gris, como `bandaGris = indiceGrupo % 2 === 0` de la pantalla.
+    const bandaGris = indiceBloque % 2 === 0;
+
+    if (bloque[0].grupoRegistro) {
+      imprimirBloque(documento, bloque, bandaGris);
+    } else {
+      imprimirFila(documento, bloque[0], bandaGris);
+    }
   });
 
   documento.moveDown(0.4);
+}
+
+/**
+ * Agrupa los operativos por lote (`grupoRegistro`), en orden de aparición: los de un mismo
+ * registro del 8 (o patrulla 5/6) quedan juntos en un bloque; los que no tienen lote —los
+ * formularios normales y los adicionales— quedan cada uno en su bloque de uno.
+ */
+function agruparPorLote(
+  operativos: OperativoDeMatriz[],
+): OperativoDeMatriz[][] {
+  const bloques: OperativoDeMatriz[][] = [];
+  const indicePorLote = new Map<string, number>();
+
+  for (const operativo of operativos) {
+    const lote = operativo.grupoRegistro;
+    if (lote) {
+      const existente = indicePorLote.get(lote);
+      if (existente !== undefined) {
+        bloques[existente].push(operativo);
+        continue;
+      }
+      indicePorLote.set(lote, bloques.length);
+    }
+    bloques.push([operativo]);
+  }
+
+  return bloques;
+}
+
+/** La altura del bloque: la de sus códigos si es un lote, o la del operativo si está solo. */
+function altoDeBloque(
+  documento: PDFKit.PDFDocument,
+  bloque: OperativoDeMatriz[],
+): number {
+  return bloque[0].grupoRegistro
+    ? medirBloque(documento, bloque).alto
+    : medirFila(documento, bloque[0]).alto;
 }
 
 /**
@@ -429,7 +484,7 @@ function imprimirEncabezadoDeTabla(documento: PDFKit.PDFDocument): void {
 function imprimirFila(
   documento: PDFKit.PDFDocument,
   operativo: OperativoDeMatriz,
-  indice: number,
+  bandaGris: boolean,
 ): void {
   const y = documento.y;
   let x = MARGEN;
@@ -438,11 +493,11 @@ function imprimirFila(
   const { alto, altosPersona } = medirFila(documento, operativo);
 
   /*
-    CEBRA TENUE. Alterna el fondo de los operativos para seguir las once columnas a lo
-    ancho. Se pinta el bloque ENTERO del operativo (todas sus personas), así no rompe el
-    efecto de celda combinada. Va antes que el texto; el `fillColor` se repone abajo.
+    CEBRA TENUE. Alterna el fondo POR BLOQUE (la decide `imprimirSeccion`) para seguir las
+    once columnas a lo ancho. Se pinta el bloque ENTERO del operativo (todas sus personas), así
+    no rompe el efecto de celda combinada. Va antes que el texto; el `fillColor` se repone abajo.
   */
-  if (indice % 2 === 1) {
+  if (bandaGris) {
     documento.rect(MARGEN, y, ANCHO_UTIL, alto).fill(TINTA.cebra);
   }
 
@@ -632,6 +687,197 @@ function medirFila(
   });
 
   return { alto: Math.max(altoPersonas, altoCompartidas), altosPersona };
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * UN BLOQUE DE LOTE (patrulla 5/6 o registro del 8). 2026-09-22, para que el PDF salga como
+ * la pantalla.
+ *
+ * Son VARIOS operativos de una persona cada uno que comparten `grupoRegistro`. Se pintan como UN
+ * bloque: el IDENTIFICADOR baja a la fila de cada código; la PERSONA y el TELÉFONO se fusionan POR
+ * PERSONA —con «(n)» cuando lleva varios códigos—; el resto —horario, zonal, punto…— se fusiona
+ * para todo el bloque. La cebra (gris/blanco) la decide `imprimirSeccion` por índice de bloque.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+type GrupoPersona = {
+  funcionarioId: number;
+  /** Índice de la primera fila (código) de la persona dentro del bloque ordenado. */
+  inicio: number;
+  /** Cuántos códigos lleva la persona. */
+  cantidad: number;
+  /** «APELLIDOS NOMBRES (R) (n)», ya con el «(R)» del responsable y el «(n)» del conteo. */
+  etiqueta: string;
+  telefono: string;
+};
+
+/** Ordena los códigos del bloque por identificador, como la pantalla, para que el `rowSpan` calce. */
+function ordenarBloque(bloque: OperativoDeMatriz[]): OperativoDeMatriz[] {
+  return [...bloque].sort((una, otra) =>
+    una.identificador.localeCompare(otra.identificador),
+  );
+}
+
+/**
+ * Agrupa los códigos del bloque POR PERSONA (contiguos, ya que van ordenados por identificador y
+ * el prefijo codifica el área de cada quien). Cada persona muestra su nombre una vez, con «(n)».
+ */
+function gruposDePersona(ordenados: OperativoDeMatriz[]): GrupoPersona[] {
+  const grupos: GrupoPersona[] = [];
+
+  ordenados.forEach((operativo, indice) => {
+    const asignacion = operativo.personal[0];
+    const funcionarioId = asignacion?.funcionarioId ?? -operativo.id;
+    const ultimo = grupos[grupos.length - 1];
+
+    if (ultimo && ultimo.funcionarioId === funcionarioId) {
+      ultimo.cantidad += 1;
+      return;
+    }
+
+    const funcionario = asignacion?.funcionario;
+    const nombre = funcionario
+      ? `${funcionario.apellidos} ${funcionario.nombres}`
+      : 'Sin asignar';
+    grupos.push({
+      funcionarioId,
+      inicio: indice,
+      cantidad: 1,
+      etiqueta: asignacion?.esResponsable ? `${nombre} (R)` : nombre,
+      telefono: funcionario?.telefono ?? 'Sin teléfono',
+    });
+  });
+
+  // El «(n)» se añade al final, cuando ya se sabe cuántos códigos lleva cada persona.
+  return grupos.map((grupo) => ({
+    ...grupo,
+    etiqueta:
+      grupo.cantidad > 1
+        ? `${grupo.etiqueta} (${grupo.cantidad})`
+        : grupo.etiqueta,
+  }));
+}
+
+/**
+ * Mide un bloque de lote: una fila por código, el nombre/teléfono fusionado por persona y el resto
+ * fusionado para todo el bloque. Devuelve la altura total y la de cada fila de código.
+ */
+function medirBloque(
+  documento: PDFKit.PDFDocument,
+  bloque: OperativoDeMatriz[],
+): { alto: number; alturas: number[] } {
+  documento.font('Helvetica').fontSize(6.5);
+
+  const ordenados = ordenarBloque(bloque);
+  const alturas = ordenados.map(() => ALTO_FILA);
+  const anchoPersonal = COLUMNAS[COLUMNA_PERSONAL].ancho - 6;
+  const anchoTelefono = COLUMNAS[COLUMNA_TELEFONO].ancho - 6;
+
+  // 1. El tramo de cada persona (sus códigos) debe caber su nombre y su teléfono.
+  for (const grupo of gruposDePersona(ordenados)) {
+    const necesita = Math.max(
+      documento.heightOfString(grupo.etiqueta, { width: anchoPersonal }) +
+        RELLENO_VERTICAL,
+      documento.heightOfString(grupo.telefono, { width: anchoTelefono }) +
+        RELLENO_VERTICAL,
+    );
+    let actual = 0;
+    for (let k = 0; k < grupo.cantidad; k += 1)
+      actual += alturas[grupo.inicio + k];
+    if (necesita > actual) alturas[grupo.inicio] += necesita - actual;
+  }
+
+  // 2. Las columnas fusionadas del bloque (un punto o una observación largos) pueden crecer.
+  let altoCompartidas = ALTO_FILA;
+  celdasCompartidas(ordenados[0]).forEach((texto, posicion) => {
+    if (texto === null || posicion === 0) return; // el identificador NO se fusiona
+    const alto =
+      documento.heightOfString(texto, { width: COLUMNAS[posicion].ancho - 6 }) +
+      RELLENO_VERTICAL;
+    if (alto > altoCompartidas) altoCompartidas = alto;
+  });
+  const total = alturas.reduce((suma, alto) => suma + alto, 0);
+  if (altoCompartidas > total) alturas[0] += altoCompartidas - total;
+
+  return { alto: alturas.reduce((suma, alto) => suma + alto, 0), alturas };
+}
+
+/** Pinta un bloque de lote. Ver `medirBloque` para el modelo de filas y alturas. */
+function imprimirBloque(
+  documento: PDFKit.PDFDocument,
+  bloque: OperativoDeMatriz[],
+  bandaGris: boolean,
+): void {
+  const ordenados = ordenarBloque(bloque);
+  const { alto, alturas } = medirBloque(documento, ordenados);
+  const y = documento.y;
+  let x = MARGEN;
+
+  // CEBRA POR BLOQUE: abarca todo el lote, así los códigos se leen como UN operativo.
+  if (bandaGris) {
+    documento.rect(MARGEN, y, ANCHO_UTIL, alto).fill(TINTA.cebra);
+  }
+
+  const celdas = celdasCompartidas(ordenados[0]);
+  documento.font('Helvetica').fontSize(6.5).fillColor('#000000');
+
+  // Columnas FUSIONADAS del bloque (todo menos identificador, personal y teléfono), una sola vez.
+  const inicioDe: number[] = [];
+  for (const [posicion, columna] of COLUMNAS.entries()) {
+    inicioDe[posicion] = x;
+    if (
+      posicion !== 0 &&
+      posicion !== COLUMNA_PERSONAL &&
+      posicion !== COLUMNA_TELEFONO
+    ) {
+      const texto = celdas[posicion];
+      if (texto !== null) {
+        documento.text(texto, x + 3, y + 5, { width: columna.ancho - 6 });
+      }
+    }
+    x += columna.ancho;
+  }
+
+  // IDENTIFICADOR por CÓDIGO: una fila por operativo del lote.
+  let yFila = y;
+  ordenados.forEach((operativo, indice) => {
+    documento.text(operativo.identificador, inicioDe[0] + 3, yFila + 5, {
+      width: COLUMNAS[0].ancho - 6,
+    });
+    yFila += alturas[indice];
+  });
+
+  // PERSONAL y TELÉFONO por PERSONA: una celda que abarca los códigos de esa persona.
+  for (const grupo of gruposDePersona(ordenados)) {
+    let yPersona = y;
+    for (let k = 0; k < grupo.inicio; k += 1) yPersona += alturas[k];
+    documento.text(
+      grupo.etiqueta,
+      inicioDe[COLUMNA_PERSONAL] + 3,
+      yPersona + 5,
+      {
+        width: COLUMNAS[COLUMNA_PERSONAL].ancho - 6,
+      },
+    );
+    documento.text(
+      grupo.telefono,
+      inicioDe[COLUMNA_TELEFONO] + 3,
+      yPersona + 5,
+      {
+        width: COLUMNAS[COLUMNA_TELEFONO].ancho - 6,
+      },
+    );
+  }
+
+  // Filete de cierre del bloque entero.
+  documento
+    .moveTo(MARGEN, y + alto)
+    .lineTo(MARGEN + ANCHO_UTIL, y + alto)
+    .strokeColor(TINTA.filete)
+    .lineWidth(0.4)
+    .stroke();
+
+  documento.y = y + alto;
 }
 
 /**
