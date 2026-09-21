@@ -67,7 +67,13 @@ const RELACIONES = {
   // Solo trae filas donde el formulario admite varios tipos (form 8); vacío en el resto.
   tiposControl: { include: { tipo: true } },
   zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
-  instituciones: { include: { institucion: true } },
+  // Orden DETERMINISTA por sigla (2026-09-21): sin `orderBy` el motor las devolvía en orden
+  // arbitrario, y dos copias del 8 con las MISMAS instituciones en distinto orden no se fundían
+  // en pantalla (la clave de fusión compara el arreglo). Con el orden fijo vuelven a agruparse.
+  instituciones: {
+    include: { institucion: true },
+    orderBy: { institucion: { sigla: 'asc' } },
+  },
   personal: {
     include: { funcionario: true },
     // El responsable primero: es el nombre que encabeza la fila del cuadro.

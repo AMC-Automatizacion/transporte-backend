@@ -60,7 +60,13 @@ const RELACIONES = {
   tipoControl: true,
   tiposControl: { include: { tipo: true } },
   zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
-  instituciones: { include: { institucion: true } },
+  // Orden DETERMINISTA por sigla (2026-09-21): sin `orderBy` el motor las devolvía en orden
+  // arbitrario, y dos copias del 8 con las MISMAS instituciones en distinto orden no se fundían
+  // (la clave de fusión compara el arreglo). Con el orden fijo, las copias vuelven a agruparse.
+  instituciones: {
+    include: { institucion: true },
+    orderBy: { institucion: { sigla: 'asc' } },
+  },
   personal: {
     include: { funcionario: true },
     orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
