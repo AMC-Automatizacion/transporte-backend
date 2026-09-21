@@ -276,4 +276,41 @@ describe('El PDF de la matriz nombra a todo el personal', () => {
     // El punto de encuentro se fusiona: aparece UNA sola vez para todo el bloque, no cuatro.
     expect(normalizado.split('HCAM').length - 1).toBe(1);
   });
+
+  /**
+   * SOLO SE FUSIONA LO QUE REPITE. 2026-09-22. En un bloque, un dato IGUAL en todos los códigos
+   * (el punto) se fusiona y sale una vez; uno que DIFIERE (la observación) baja a la fila de cada
+   * código, para no ocultar tras el primero el dato que no se repite.
+   */
+  it('en un bloque, lo que difiere baja por código y lo que repite se fusiona', async () => {
+    const MARTINEZ = funcionario('MARTINEZ', 'BRYAN', null);
+    const AGUIRRE = funcionario('AGUIRRE', 'ALEX', null);
+    const LOTE = 'lote-obs';
+    const codigo = (
+      identificador: string,
+      funcionarioId: number,
+      ficha: ReturnType<typeof funcionario>,
+      observacion: string,
+    ) =>
+      ({
+        ...operativo(identificador, []),
+        grupoRegistro: LOTE,
+        personal: [{ funcionarioId, esResponsable: false, funcionario: ficha }],
+        observaciones: [{ texto: observacion }],
+      }) as unknown as ReturnType<typeof operativo>;
+
+    const texto = await textoDelPdf(
+      matrizCon([
+        codigo('IG-001', 1, MARTINEZ, 'Nota General del bloque'),
+        codigo('IT-002', 2, AGUIRRE, 'Nota Tecnica distinta'),
+      ]),
+    );
+    const normalizado = texto.replace(/\s+/g, ' ');
+
+    // El punto REPITE (HCAM en los dos) → se fusiona: una sola vez.
+    expect(normalizado.split('HCAM').length - 1).toBe(1);
+    // Las observaciones DIFIEREN → cada una baja por su código: aparecen las dos.
+    expect(normalizado).toContain('Nota General del bloque');
+    expect(normalizado).toContain('Nota Tecnica distinta');
+  });
 });

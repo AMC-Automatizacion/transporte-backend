@@ -696,8 +696,9 @@ function medirFila(
  *
  * Son VARIOS operativos de una persona cada uno que comparten `grupoRegistro`. Se pintan como UN
  * bloque: el IDENTIFICADOR baja a la fila de cada código; la PERSONA y el TELÉFONO se fusionan POR
- * PERSONA —con «(n)» cuando lleva varios códigos—; el resto —horario, zonal, punto…— se fusiona
- * para todo el bloque. La cebra (gris/blanco) la decide `imprimirSeccion` por índice de bloque.
+ * PERSONA —con «(n)» cuando lleva varios códigos—; y cada columna general se fusiona SOLO si su
+ * dato repite en todos los códigos (ver `columnasFusionadas`); si difiere, baja por fila. La cebra
+ * (gris/blanco) la decide `imprimirSeccion` por índice de bloque.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 type GrupoPersona = {
@@ -759,22 +760,90 @@ function gruposDePersona(ordenados: OperativoDeMatriz[]): GrupoPersona[] {
 }
 
 /**
- * Mide un bloque de lote: una fila por código, el nombre/teléfono fusionado por persona y el resto
- * fusionado para todo el bloque. Devuelve la altura total y la de cada fila de código.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * SOLO SE FUSIONA LA COLUMNA CUYO DATO SE REPITE. 2026-09-22, a petición del negocio.
+ *
+ * Dentro de un lote, una columna general se fusiona (una celda que abarca el bloque) SOLO si su
+ * valor es el mismo en TODOS los códigos. Si difiere —dos observaciones distintas, dos horarios—,
+ * baja a la fila de cada código, para no ocultar el dato que no repite tras el valor del primero.
+ * El identificador siempre va por fila; el personal y el teléfono, por persona.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function columnasFusionadas(celdasPorCodigo: (string | null)[][]): Set<number> {
+  const fusionadas = new Set<number>();
+  const cabeza = celdasPorCodigo[0];
+
+  COLUMNAS.forEach((_columna, posicion) => {
+    // El identificador nunca se fusiona; personal y teléfono van por persona, no por columna.
+    if (
+      posicion === 0 ||
+      posicion === COLUMNA_PERSONAL ||
+      posicion === COLUMNA_TELEFONO
+    ) {
+      return;
+    }
+    if (
+      celdasPorCodigo.every((celdas) => celdas[posicion] === cabeza[posicion])
+    ) {
+      fusionadas.add(posicion);
+    }
+  });
+
+  return fusionadas;
+}
+
+type BloqueMedido = {
+  alto: number;
+  alturas: number[];
+  ordenados: OperativoDeMatriz[];
+  celdasPorCodigo: (string | null)[][];
+  fusionadas: Set<number>;
+  grupos: GrupoPersona[];
+};
+
+/**
+ * Mide un bloque de lote: una fila por código, el nombre/teléfono por persona, y cada columna
+ * general fusionada SOLO si repite (ver `columnasFusionadas`). Devuelve la altura total, la de cada
+ * fila y los datos ya calculados, para que `imprimirBloque` no los recompute.
  */
 function medirBloque(
   documento: PDFKit.PDFDocument,
   bloque: OperativoDeMatriz[],
-): { alto: number; alturas: number[] } {
+): BloqueMedido {
   documento.font('Helvetica').fontSize(6.5);
 
   const ordenados = ordenarBloque(bloque);
-  const alturas = ordenados.map(() => ALTO_FILA);
+  const celdasPorCodigo = ordenados.map((operativo) =>
+    celdasCompartidas(operativo),
+  );
+  const fusionadas = columnasFusionadas(celdasPorCodigo);
+  const grupos = gruposDePersona(ordenados);
   const anchoPersonal = COLUMNAS[COLUMNA_PERSONAL].ancho - 6;
   const anchoTelefono = COLUMNAS[COLUMNA_TELEFONO].ancho - 6;
 
-  // 1. El tramo de cada persona (sus códigos) debe caber su nombre y su teléfono.
-  for (const grupo of gruposDePersona(ordenados)) {
+  // 1. Cada fila de código debe caber su identificador y las columnas que NO se fusionan (van por
+  //    fila): su valor propio puede envolver en dos renglones.
+  const alturas = ordenados.map((operativo, indice) => {
+    let alto = ALTO_FILA;
+    COLUMNAS.forEach((columna, posicion) => {
+      if (posicion === COLUMNA_PERSONAL || posicion === COLUMNA_TELEFONO)
+        return;
+      if (posicion !== 0 && fusionadas.has(posicion)) return; // fusionada: no cuenta por fila
+      const texto =
+        posicion === 0
+          ? operativo.identificador
+          : celdasPorCodigo[indice][posicion];
+      if (texto === null) return;
+      const necesita =
+        documento.heightOfString(texto, { width: columna.ancho - 6 }) +
+        RELLENO_VERTICAL;
+      if (necesita > alto) alto = necesita;
+    });
+    return alto;
+  });
+
+  // 2. El tramo de cada persona (sus códigos) debe caber su nombre y su teléfono.
+  for (const grupo of grupos) {
     const necesita = Math.max(
       documento.heightOfString(grupo.etiqueta, { width: anchoPersonal }) +
         RELLENO_VERTICAL,
@@ -787,29 +856,37 @@ function medirBloque(
     if (necesita > actual) alturas[grupo.inicio] += necesita - actual;
   }
 
-  // 2. Las columnas fusionadas del bloque (un punto o una observación largos) pueden crecer.
-  let altoCompartidas = ALTO_FILA;
-  celdasCompartidas(ordenados[0]).forEach((texto, posicion) => {
-    if (texto === null || posicion === 0) return; // el identificador NO se fusiona
-    const alto =
+  // 3. Las columnas FUSIONADAS abarcan todo el bloque: su celda (la del primer código) debe caber.
+  let altoFusionadas = ALTO_FILA;
+  for (const posicion of fusionadas) {
+    const texto = celdasPorCodigo[0][posicion];
+    if (texto === null) continue;
+    const necesita =
       documento.heightOfString(texto, { width: COLUMNAS[posicion].ancho - 6 }) +
       RELLENO_VERTICAL;
-    if (alto > altoCompartidas) altoCompartidas = alto;
-  });
+    if (necesita > altoFusionadas) altoFusionadas = necesita;
+  }
   const total = alturas.reduce((suma, alto) => suma + alto, 0);
-  if (altoCompartidas > total) alturas[0] += altoCompartidas - total;
+  if (altoFusionadas > total) alturas[0] += altoFusionadas - total;
 
-  return { alto: alturas.reduce((suma, alto) => suma + alto, 0), alturas };
+  return {
+    alto: alturas.reduce((suma, alto) => suma + alto, 0),
+    alturas,
+    ordenados,
+    celdasPorCodigo,
+    fusionadas,
+    grupos,
+  };
 }
 
-/** Pinta un bloque de lote. Ver `medirBloque` para el modelo de filas y alturas. */
+/** Pinta un bloque de lote. Ver `medirBloque` para el modelo de filas, alturas y fusión. */
 function imprimirBloque(
   documento: PDFKit.PDFDocument,
   bloque: OperativoDeMatriz[],
   bandaGris: boolean,
 ): void {
-  const ordenados = ordenarBloque(bloque);
-  const { alto, alturas } = medirBloque(documento, ordenados);
+  const { alto, alturas, ordenados, celdasPorCodigo, fusionadas, grupos } =
+    medirBloque(documento, bloque);
   const y = documento.y;
   let x = MARGEN;
 
@@ -818,37 +895,51 @@ function imprimirBloque(
     documento.rect(MARGEN, y, ANCHO_UTIL, alto).fill(TINTA.cebra);
   }
 
-  const celdas = celdasCompartidas(ordenados[0]);
   documento.font('Helvetica').fontSize(6.5).fillColor('#000000');
 
-  // Columnas FUSIONADAS del bloque (todo menos identificador, personal y teléfono), una sola vez.
   const inicioDe: number[] = [];
   for (const [posicion, columna] of COLUMNAS.entries()) {
     inicioDe[posicion] = x;
-    if (
-      posicion !== 0 &&
-      posicion !== COLUMNA_PERSONAL &&
-      posicion !== COLUMNA_TELEFONO
-    ) {
-      const texto = celdas[posicion];
-      if (texto !== null) {
-        documento.text(texto, x + 3, y + 5, { width: columna.ancho - 6 });
-      }
-    }
     x += columna.ancho;
   }
 
-  // IDENTIFICADOR por CÓDIGO: una fila por operativo del lote.
+  // Columnas FUSIONADAS (las que repiten): una sola vez, al inicio del bloque.
+  for (const posicion of fusionadas) {
+    const texto = celdasPorCodigo[0][posicion];
+    if (texto !== null) {
+      documento.text(texto, inicioDe[posicion] + 3, y + 5, {
+        width: COLUMNAS[posicion].ancho - 6,
+      });
+    }
+  }
+
+  // POR FILA: el identificador y las columnas generales que NO se fusionan (su dato difiere).
   let yFila = y;
   ordenados.forEach((operativo, indice) => {
     documento.text(operativo.identificador, inicioDe[0] + 3, yFila + 5, {
       width: COLUMNAS[0].ancho - 6,
     });
+    COLUMNAS.forEach((columna, posicion) => {
+      if (
+        posicion === 0 ||
+        posicion === COLUMNA_PERSONAL ||
+        posicion === COLUMNA_TELEFONO ||
+        fusionadas.has(posicion)
+      ) {
+        return;
+      }
+      const texto = celdasPorCodigo[indice][posicion];
+      if (texto !== null) {
+        documento.text(texto, inicioDe[posicion] + 3, yFila + 5, {
+          width: columna.ancho - 6,
+        });
+      }
+    });
     yFila += alturas[indice];
   });
 
   // PERSONAL y TELÉFONO por PERSONA: una celda que abarca los códigos de esa persona.
-  for (const grupo of gruposDePersona(ordenados)) {
+  for (const grupo of grupos) {
     let yPersona = y;
     for (let k = 0; k < grupo.inicio; k += 1) yPersona += alturas[k];
     documento.text(
