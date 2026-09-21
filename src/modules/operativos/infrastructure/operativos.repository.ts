@@ -65,7 +65,13 @@ const RELACIONES = {
   puntoEncuentro: { include: { zonal: true } },
   tipoControl: true,
   // Solo trae filas donde el formulario admite varios tipos (form 8); vacío en el resto.
-  tiposControl: { include: { tipo: true } },
+  // Orden DETERMINISTA por nombre (2026-09-21): igual que las instituciones. El 8 admite varios
+  // tipos y la clave de fusión compara el arreglo; sin orden fijo, dos copias con los MISMOS tipos
+  // en distinto orden no se fundían y salían como operativos aparte.
+  tiposControl: {
+    include: { tipo: true },
+    orderBy: { tipo: { nombre: 'asc' } },
+  },
   zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
   // Orden DETERMINISTA por sigla (2026-09-21): sin `orderBy` el motor las devolvía en orden
   // arbitrario, y dos copias del 8 con las MISMAS instituciones en distinto orden no se fundían
