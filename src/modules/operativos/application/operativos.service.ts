@@ -442,13 +442,16 @@ export class OperativosService {
     );
 
     // Una PATRULLA (Form 5/6: split por persona SIN cantidad) numera POR PREFIJO —cada área desde
-    // 001— y enlaza sus operativos con un mismo `grupoRegistro`, para agruparlos como «una sola
-    // patrulla». Lleva lote SIEMPRE, aunque el DMIP registre una sola persona: el DMIT lo adopta al
-    // APORTAR su Instrucción (que crea su propio INECU en el mismo lote). El 8 (`cantidadPorPersona`)
-    // numera por formulario y no lleva lote (agrupa por persona). No cablea número de formulario.
+    // 001— y enlaza sus operativos con un mismo `grupoRegistro`. El DMIT lo adopta al APORTAR su
+    // Instrucción (que crea su propio INECU en el mismo lote).
     const esPatrulla =
       catalogos.variosPorPersona && !catalogos.cantidadPorPersona;
-    const grupoRegistro = esPatrulla ? randomUUID() : null;
+    // EL LOTE ENLAZA TODO UN REGISTRO, no solo la patrulla (2026-09-21). Los formularios
+    // `variosPorPersona` —la patrulla (5/6) Y el 8— reparten un mismo registro en varios operativos
+    // de una persona; el lote los agrupa en pantalla como UN operativo. Que sea PATRULLA (aporte,
+    // roster, numeración por prefijo) lo decide `esPatrulla`, NO el lote: el 8 lleva lote pero no es
+    // patrulla —numera por formulario y sus códigos se editan/retiran uno por uno—.
+    const grupoRegistro = catalogos.variosPorPersona ? randomUUID() : null;
 
     const operativo = await this.registrarConSecuencial(
       {

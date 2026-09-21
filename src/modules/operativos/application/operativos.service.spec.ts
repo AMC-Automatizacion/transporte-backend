@@ -784,9 +784,10 @@ describe('OperativosService · registro', () => {
     expect(crear).toHaveBeenCalledTimes(1);
   });
 
-  it('las copias del 8 (cantidad) NO llevan grupoRegistro: se agrupan por persona, no por patrulla', async () => {
-    // El lote-patrulla del 5/6 (varios SIN cantidad, personas distintas) sí lo lleva; se verifica
-    // extremo a extremo en `test/operativos.integracion-spec.ts`. Aquí se cubre la exclusión del 8.
+  it('las copias del 8 (cantidad) COMPARTEN un mismo grupoRegistro: se agrupan como un solo registro', async () => {
+    // 2026-09-21: los `variosPorPersona` —patrulla (5/6) Y el 8— enlazan su registro con un lote,
+    // para pintarlo como UN operativo. Que sea patrulla (aporte, roster) lo decide `esPatrulla`, no
+    // el lote; el lote-patrulla del 5/6 se cubre extremo a extremo en la integración.
     const { servicio, enviados } = armar({
       catalogos: { variosPorPersona: true, cantidadPorPersona: true },
     });
@@ -797,7 +798,9 @@ describe('OperativosService · registro', () => {
     );
 
     expect(enviados).toHaveLength(2);
-    expect(enviados.every((datos) => datos.grupoRegistro === null)).toBe(true);
+    // Ambas copias llevan el MISMO lote, no nulo: en pantalla se agrupan como un solo operativo.
+    expect(enviados[0].grupoRegistro).not.toBeNull();
+    expect(enviados[0].grupoRegistro).toBe(enviados[1].grupoRegistro);
   });
 
   it('un registro de un solo operativo tampoco lleva grupoRegistro', async () => {
