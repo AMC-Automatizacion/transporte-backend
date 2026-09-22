@@ -71,6 +71,12 @@ export interface UmbralesDescanso {
    */
   ventanaDiurna?: FranjaNocturna;
   ventanaNocturna?: FranjaNocturna;
+  /**
+   * Ventana de la jornada del personal de NOMBRAMIENTO (RN-26): de los parámetros
+   * `HORA_NOMBRAMIENTO_INICIO` / `HORA_NOMBRAMIENTO_FIN` (por omisión 08:00–16:00). Opcional: si
+   * no llega, la regla del contrato cae al criterio antiguo (solo noche y fin de semana).
+   */
+  ventanaNombramiento?: FranjaNocturna;
 }
 
 /** Un operativo al que la persona ya está asignada ese día. */
@@ -131,7 +137,7 @@ export function verificarDescanso(
     reglaDisponibilidad(persona) ??
     reglaCoberturaDescanso(persona) ??
     reglaTurnoCobertura(persona, contexto, umbrales) ??
-    reglaTipoContrato(persona, contexto) ??
+    reglaTipoContrato(persona, contexto, umbrales) ??
     reglaPatrullaConsecutiva(persona, contexto, umbrales) ??
     reglaTopeSalidasPesadas(persona, contexto, umbrales) ??
     reglaSolapamiento(persona, contexto) ??
@@ -218,30 +224,49 @@ function reglaTurnoCobertura(
 // ───────────────────────── 2 · Tipo de contrato ─────────────────────────
 
 /**
- * RN-26, RN-33 y VAL-13. El personal de nombramiento cumple jornada de lunes a viernes
- * de 08H00 a 16H30, y no participa en patrullas nocturnas ni en fines de semana.
+ * RN-26, RN-33 y VAL-13. El personal de NOMBRAMIENTO cumple jornada de lunes a viernes DENTRO de la
+ * ventana `HORA_NOMBRAMIENTO_INICIO`–`HORA_NOMBRAMIENTO_FIN` (por omisión 08H00 a 16H00), y no
+ * participa fuera de ella: ni de noche, ni en fin de semana, ni en horas extra.
  *
- * SE COMPRUEBA LO QUE VAL-13 DECLARA —turno nocturno o fin de semana— y no el horario
- * completo de RN-26. Rechazar además un operativo de 17H00 a 19H00 en día laborable
- * sería una regla que la validación aprobada no enuncia, y las horas extra ordinarias
- * son parte del trabajo. Queda anotado en M12_POLITICAS_DESCANSO.md §8.
+ * VENTANA ESTRICTA DESDE EL 2026-09-22, por decisión del negocio. Antes se comprobaba SOLO lo que
+ * VAL-13 declaraba —turno nocturno o fin de semana— y un operativo de 17H00 a 19H00 en día
+ * laborable SÍ se permitía (horas extra, ver M12_POLITICAS_DESCANSO.md §8). El negocio pidió
+ * endurecerlo: ahora se rechaza TODO lo que no caiga en la ventana. La ventana es un PARÁMETRO
+ * (regla 2 de CLAUDE.md); si faltara, la regla cae al criterio antiguo (solo noche y fin de semana).
  */
 function reglaTipoContrato(
   persona: AntecedentesPersona,
   contexto: ContextoAsignacion,
+  umbrales: UmbralesDescanso,
 ): VeredictoElegibilidad | undefined {
   if (persona.tipoContrato !== TipoContrato.NOMBRAMIENTO) return undefined;
-  if (!contexto.esNocturno && !contexto.esFinDeSemana) return undefined;
 
-  const situacion = contexto.esNocturno
-    ? 'un turno nocturno'
-    : 'un operativo de fin de semana';
+  // Con ventana configurada, «fuera de horario» es que el operativo NO cabe en 08:00–16:00 (lo que
+  // abarca la noche y las horas extra). Sin ventana, se cae al criterio antiguo (solo la noche).
+  const fueraDeHorario = umbrales.ventanaNombramiento
+    ? !contexto.rango.estaDentroDe(umbrales.ventanaNombramiento)
+    : contexto.esNocturno;
+
+  if (!contexto.esFinDeSemana && !fueraDeHorario) return undefined;
+
+  const situacion = contexto.esFinDeSemana
+    ? 'un operativo de fin de semana'
+    : contexto.esNocturno
+      ? 'un turno nocturno'
+      : 'un operativo fuera de su horario';
 
   return {
     elegible: false,
     codigo: CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO,
-    motivo: `${persona.nombre} es personal de nombramiento y no puede asignarse a ${situacion}. El personal de nombramiento cumple jornada de lunes a viernes de 08H00 a 16H30.`,
+    motivo: `${persona.nombre} es personal de nombramiento y no puede asignarse a ${situacion}. El personal de nombramiento cumple jornada de lunes a viernes de ${jornadaNombramiento(umbrales)}.`,
   };
+}
+
+/** El texto de la jornada del nombramiento, «08H00 a 16H00», tomado de la ventana configurada. */
+function jornadaNombramiento(umbrales: UmbralesDescanso): string {
+  const ventana = umbrales.ventanaNombramiento;
+  if (!ventana) return '08H00 a 16H30';
+  return `${ventana.inicio.replace(':', 'H')} a ${ventana.fin.replace(':', 'H')}`;
 }
 
 // ─────────────────────── 3 · Patrulla consecutiva ───────────────────────

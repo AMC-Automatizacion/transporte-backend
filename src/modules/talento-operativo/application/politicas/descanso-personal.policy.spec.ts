@@ -31,6 +31,7 @@ const UMBRALES: UmbralesDescanso = {
   jornadaMaximaHoras: 12,
   ventanaDiurna: { inicio: '08:00', fin: '16:30' },
   ventanaNocturna: { inicio: '17:30', fin: '02:00' },
+  ventanaNombramiento: { inicio: '08:00', fin: '16:00' },
 };
 
 const MIERCOLES = dia('2026-08-05');
@@ -195,12 +196,27 @@ describe('2 · Tipo de contrato (RN-26 y RN-33)', () => {
   it('caso 2 del plan · nombramiento en turno nocturno', () => {
     const veredicto = verificarDescanso(
       persona({ tipoContrato: TipoContrato.NOMBRAMIENTO }),
-      contexto({ esNocturno: true }),
+      contexto({ rango: RangoHorario.de('22:00', '01:00'), esNocturno: true }),
       UMBRALES,
     );
 
     expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
     expect(veredicto.motivo).toContain('nocturno');
+  });
+
+  it('VENTANA ESTRICTA (2026-09-22) · nombramiento en horas extra de día laborable se bloquea', () => {
+    // Antes (VAL-13) un operativo de 17H00 a 19H00 en día laborable SÍ se permitía. Ahora cae
+    // fuera de la jornada del nombramiento (08H00–16H00) y se rechaza, sin ser noche ni fin de
+    // semana. Es la reversa que pidió el negocio.
+    const veredicto = verificarDescanso(
+      persona({ tipoContrato: TipoContrato.NOMBRAMIENTO }),
+      contexto({ rango: RangoHorario.de('17:00', '19:00') }),
+      UMBRALES,
+    );
+
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.motivo).toContain('fuera de su horario');
+    expect(veredicto.motivo).toContain('08H00 a 16H00');
   });
 
   it('caso 3 del plan · nombramiento en sábado', () => {
@@ -481,7 +497,11 @@ describe('el orden de las reglas', () => {
         tipoContrato: TipoContrato.NOMBRAMIENTO,
         ultimaPatrulla: dia('2026-08-04'),
       }),
-      contexto({ esPatrulla: true, esNocturno: true }),
+      contexto({
+        esPatrulla: true,
+        rango: RangoHorario.de('22:00', '01:00'),
+        esNocturno: true,
+      }),
       UMBRALES,
     );
 

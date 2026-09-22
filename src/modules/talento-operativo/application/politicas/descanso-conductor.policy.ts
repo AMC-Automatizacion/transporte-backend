@@ -45,7 +45,10 @@ import {
   CODIGOS_ERROR,
   type CodigoError,
 } from '../../../../common/errors/codigos-error';
-import type { RangoHorario } from '../../../operativos/domain/rango-horario';
+import type {
+  FranjaNocturna,
+  RangoHorario,
+} from '../../../operativos/domain/rango-horario';
 import type { VeredictoElegibilidad } from './descanso-personal.policy';
 
 const MILISEGUNDOS_POR_DIA = 24 * 60 * 60 * 1000;
@@ -84,6 +87,11 @@ export interface ContextoConduccion {
   esNocturno?: boolean;
   esFinDeSemana?: boolean;
   topeSalidasPesadas?: number;
+  /**
+   * Ventana de la jornada del NOMBRAMIENTO (RN-26), por omisión 08:00–16:00. Opcional: si no
+   * llega, la regla del contrato cae al criterio antiguo (solo noche y fin de semana).
+   */
+  ventanaNombramiento?: FranjaNocturna;
 }
 
 /**
@@ -124,11 +132,12 @@ export function verificarDescansoConductor(
 }
 
 /**
- * RN-26 y RN-33. El conductor de nombramiento no sale de noche ni en fin de semana.
+ * RN-26 y RN-33. El conductor de NOMBRAMIENTO cumple jornada de lunes a viernes DENTRO de la
+ * ventana (por omisión 08H00 a 16H00): no sale de noche, ni en fin de semana, ni en horas extra.
  *
- * ES LA MISMA REGLA DEL PERSONAL, con el mismo código de error y el mismo criterio: se
- * comprueba lo que VAL-13 declara —turno nocturno o fin de semana— y no el horario
- * completo, porque las horas extra ordinarias en día laborable son parte del trabajo.
+ * ES LA MISMA REGLA DEL PERSONAL, con el mismo código de error. VENTANA ESTRICTA DESDE EL
+ * 2026-09-22 (ver `descanso-personal.policy.ts`): antes se permitían las horas extra en día
+ * laborable; el negocio pidió endurecerlo. Sin ventana configurada cae al criterio antiguo.
  *
  * SIN CONTRATO NO SE APLICA. `cond_tipo_contrato` es nulable porque la flota se carga a
  * mano; suponer «nombramiento» impediría asignar de noche a medio catálogo por un dato
@@ -139,15 +148,29 @@ function reglaTipoContrato(
   contexto: ContextoConduccion,
 ): VeredictoElegibilidad | undefined {
   if (conductor.tipoContrato !== TipoContrato.NOMBRAMIENTO) return undefined;
-  if (!contexto.esNocturno && !contexto.esFinDeSemana) return undefined;
 
-  const situacion = contexto.esNocturno
-    ? 'un turno nocturno'
-    : 'un operativo de fin de semana';
+  // Fuera de horario: con ventana, que el operativo no caiga en 08:00–16:00 (abarca noche y horas
+  // extra); sin ventana, el criterio antiguo (solo la noche). El rango es opcional en el conductor.
+  const fueraDeHorario =
+    contexto.ventanaNombramiento && contexto.rango
+      ? !contexto.rango.estaDentroDe(contexto.ventanaNombramiento)
+      : contexto.esNocturno;
+
+  if (!contexto.esFinDeSemana && !fueraDeHorario) return undefined;
+
+  const situacion = contexto.esFinDeSemana
+    ? 'un operativo de fin de semana'
+    : contexto.esNocturno
+      ? 'un turno nocturno'
+      : 'un operativo fuera de su horario';
+
+  const jornada = contexto.ventanaNombramiento
+    ? `${contexto.ventanaNombramiento.inicio.replace(':', 'H')} a ${contexto.ventanaNombramiento.fin.replace(':', 'H')}`
+    : '08H00 a 16H30';
 
   return sinElegir(
     CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO,
-    `${conductor.nombre} es conductor de nombramiento y no puede asignarse a ${situacion}. El personal de nombramiento cumple jornada de lunes a viernes de 08H00 a 16H30.`,
+    `${conductor.nombre} es conductor de nombramiento y no puede asignarse a ${situacion}. El personal de nombramiento cumple jornada de lunes a viernes de ${jornada}.`,
   );
 }
 
