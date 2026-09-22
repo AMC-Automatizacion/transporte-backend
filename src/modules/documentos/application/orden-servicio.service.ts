@@ -38,6 +38,7 @@ import {
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
 import { construirDatoAislado } from '../domain/dato-aislado';
+import { FirmaDigitalClient } from '../infrastructure/firma-digital.client';
 import {
   OrdenServicioRepository,
   type OperativoParaOrden,
@@ -104,6 +105,7 @@ export class OrdenServicioService {
     private readonly repositorio: OrdenServicioRepository,
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
+    private readonly firma: FirmaDigitalClient,
   ) {}
 
   /**
@@ -118,9 +120,13 @@ export class OrdenServicioService {
     codigo: string,
     editables?: EditablesMemorando,
   ): Promise<Buffer> {
-    return exportarOrdenMemorando(
+    const pdf = await exportarOrdenMemorando(
       await this.datosDeMemorando(codigo, editables),
     );
+
+    // FIRMA DIGITAL (2026-09-22). Si está configurada (variables FIRMA_*), devuelve el memorando
+    // firmado; si no, lo devuelve tal cual. Ver `firma-digital.client.ts`.
+    return this.firma.firmar(pdf);
   }
 
   /**

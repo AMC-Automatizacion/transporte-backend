@@ -16,6 +16,7 @@ import {
   ReglaNegocioError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
+import type { FirmaDigitalClient } from '../infrastructure/firma-digital.client';
 import type { DatoAislado } from '../domain/dato-aislado';
 import type {
   DatosOrden,
@@ -100,6 +101,10 @@ const armar = (
     } as unknown as OrdenServicioRepository,
     { registrar } as unknown as AuditoriaService,
     { log } as unknown as LoggerService,
+    // La firma no se ejercita aquí (estas pruebas no componen el memorando); stub que no firma.
+    {
+      firmar: jest.fn((pdf: Buffer) => Promise.resolve(pdf)),
+    } as unknown as FirmaDigitalClient,
   );
 
   return {

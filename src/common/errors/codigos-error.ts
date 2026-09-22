@@ -112,6 +112,12 @@ export const CODIGOS_ERROR = {
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   VEHICULO_OCUPADO: 'VEHICULO_OCUPADO',
+  /**
+   * 502 · El servicio externo de firma digital (.p12) no respondió o falló al firmar el
+   * memorando. Solo se emite cuando la firma está CONFIGURADA (variables FIRMA_*): sin
+   * configurar, el memorando se entrega sin firmar y no hay error. Ver `firma-digital.client.ts`.
+   */
+  SERVICIO_FIRMA_NO_DISPONIBLE: 'SERVICIO_FIRMA_NO_DISPONIBLE',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];
