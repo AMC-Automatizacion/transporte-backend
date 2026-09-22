@@ -245,6 +245,31 @@ export class OrdenesServicioController {
       usuario.usuarioId,
     );
   }
+
+  /**
+   * El PDF de la plantilla EN EDICIÓN, con datos de muestra, para la vista previa real del editor.
+   *
+   * Recibe los apartados que la Dirección tiene en pantalla (aún sin guardar) y devuelve el
+   * memorando renderizado con ejemplos, para verlo tal cual saldrá. No se persiste ni se firma.
+   */
+  @Post('plantilla-orden/previsualizar')
+  @RequierePermiso('ordenes:gestionar')
+  @Header('Content-Type', 'application/pdf')
+  async previsualizarPlantilla(
+    @Body() dto: GuardarPlantillaDto,
+    @Res({ passthrough: true }) respuesta: Response,
+  ): Promise<StreamableFile> {
+    const contenido = await this.ordenes.previsualizarPlantilla(
+      dto.apartados as Apartado[],
+    );
+
+    respuesta.setHeader(
+      'Content-Disposition',
+      'inline; filename="plantilla-orden.pdf"',
+    );
+
+    return new StreamableFile(contenido);
+  }
 }
 
 /** Mismo criterio que en el resto del módulo: `@db.Date` se interpreta en UTC. */

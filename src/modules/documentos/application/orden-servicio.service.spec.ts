@@ -340,3 +340,22 @@ describe('RN-49 · la consulta propia', () => {
     expect(listarDeFuncionario).toHaveBeenCalledWith(101, JORNADA);
   });
 });
+
+describe('OrdenServicioService · previsualizar la plantilla', () => {
+  it('genera un PDF de muestra con los apartados en edición (para la vista previa del editor)', async () => {
+    const { servicio } = armar();
+
+    const pdf = await servicio.previsualizarPlantilla([
+      {
+        id: 'a',
+        titulo: 'PRIMERO',
+        tipo: 'texto',
+        contenido: 'Para {{nombre}}.',
+      },
+      { id: 'b', titulo: 'CUARTO', tipo: 'operativos', contenido: '' },
+    ]);
+
+    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(1000);
+  });
+});

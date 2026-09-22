@@ -130,6 +130,68 @@ export class OrdenServicioService {
   }
 
   /**
+   * El PDF de la plantilla que se está editando, con DATOS DE MUESTRA (2026-09-22).
+   *
+   * Es la vista previa REAL del editor de plantilla: renderiza el memorando con los apartados que
+   * la Dirección tiene en pantalla —aún sin guardar— y datos de ejemplo, para que vea cómo saldrá.
+   * Los `{{tokens}}` se resuelven a valores de muestra; los huecos del sistema quedan como `XXXX`.
+   * NO se firma (es una vista previa, no un documento emitido).
+   */
+  async previsualizarPlantilla(apartados: Apartado[]): Promise<Buffer> {
+    const hoy = new Date();
+    const ciudadFecha = `Quito, D.M., ${enLenguajeNatural(hoy)}`;
+    const [anio, mes, dia] = hoy.toISOString().slice(0, 10).split('-');
+    const fechaEmision = `${dia}/${mes}/${anio}`;
+    const nombre = 'APELLIDOS NOMBRES (ejemplo)';
+    const direccionResponsable = 'Dirección Metropolitana de Inspección';
+    const cargo = 'Agente de control metropolitano';
+
+    const tokens: Record<string, string> = {
+      nombre,
+      cargo,
+      dependencia: direccionResponsable,
+      fechaEmision,
+      ciudadFecha,
+      direccionResponsable,
+      numeroMemorando: HUECO,
+      numeroOrden: HUECO,
+      nut: HUECO,
+      firmante: HUECO,
+      elaboradoPor: HUECO,
+      siglasUnidad: HUECO,
+    };
+
+    return exportarOrdenMemorando({
+      numeroMemorando: HUECO,
+      ciudadFecha,
+      para: { nombre, cargo, dependencia: HUECO },
+      numeroOrden: HUECO,
+      fechaEmision,
+      direccionResponsable,
+      operativos: [
+        {
+          identificador: 'IG-001-EJEMPLO',
+          horario: '08H00 A 16H30',
+          zonal: 'DMQ',
+        },
+        {
+          identificador: 'IT-002-EJEMPLO',
+          horario: '08H00 A 16H30',
+          zonal: 'DMQ',
+        },
+      ],
+      firmante: { nombre: HUECO, cargo: HUECO, dependencia: HUECO },
+      nut: HUECO,
+      elaboradoPor: HUECO,
+      siglasUnidad: HUECO,
+      apartados: apartados.map((apartado) => ({
+        ...apartado,
+        contenido: resolverTokens(apartado.contenido, tokens),
+      })),
+    });
+  }
+
+  /**
    * Los datos base del memorando: lo que el sistema conoce + los valores por omisión.
    *
    * Es lo que el editor de la Dirección precarga para completar. Los operativos y el nombre
