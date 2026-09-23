@@ -662,3 +662,37 @@ describe('JornadaService · quién asigna personal desde la jornada', () => {
     expect(puedePorNumero(jornada.secciones)[1]).toBeUndefined();
   });
 });
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * PROPIOS MEDIOS SE DICE CON PALABRAS (RN-41 y RN-42). 2026-09-21.
+ *
+ * Un formulario `NO_APLICA` no lleva conductor ni placa por definición. La celda quedaba en
+ * blanco —indistinguible de «aún no asignado»—; ahora dice «Propios medios» / «No se activa»,
+ * como en P-02. Solo cuando de verdad no hay conductor/placa asignados.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('JornadaService · propios medios (NO_APLICA)', () => {
+  const FIJOS_PROPIOS = {
+    ...formulario(1, 'OPERATIVOS DE CONTROL FIJOS', [
+      { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' },
+    ]),
+    politicaVehiculo: 'NO_APLICA',
+  } as unknown as FormularioDeJornada;
+
+  it('el conductor y la placa lo dicen con palabras, no dejan la celda en blanco', async () => {
+    const { servicio } = armar({
+      formularios: [FIJOS_PROPIOS],
+      operativos: [operativo(1, 1, [AreaPersonal.OPERATIVOS])],
+    });
+
+    const respuesta = aJornadaResponse(
+      await servicio.componer(JORNADA, [RolDepartamental.DMIP_OPERATIVOS]),
+    );
+    const fila = respuesta.secciones.find((seccion) => seccion.numero === 1)
+      ?.filas[0];
+
+    expect(fila?.conductor).toBe('Propios medios');
+    expect(fila?.placa).toBe('No se activa');
+  });
+});

@@ -33,6 +33,8 @@ import { join } from 'node:path';
 
 import { RolDepartamental } from '@prisma/client';
 
+import { SEMILLA_ROL_PERMISO } from '../roles/matriz-permisos';
+
 /** Los roles que hoy no abren ningún endpoint del módulo. */
 const SIN_ACCESOS: RolDepartamental[] = [
   /*
@@ -146,38 +148,20 @@ describe('los roles sin accesos', () => {
     // Si esto fuera cero, la prueba pasaría sin comprobar nada.
     expect(controladores.length).toBeGreaterThan(10);
 
-    const infractores: string[] = [];
+    // 1) La migración a RBAC retiró los `@Roles`: el acceso vive en la matriz
+    //    `t_rol_permiso`, no en decoradores de rol. Si un controlador vuelve a importar el
+    //    decorador `@Roles`, alguien clavó el acceso en código de nuevo.
+    const conRolesViejos = controladores.filter((ruta) =>
+      /from '[^']*\/roles\.decorator'/.test(readFileSync(ruta, 'utf8')),
+    );
+    expect(conRolesViejos).toEqual([]);
 
-    for (const ruta of controladores) {
-      const fuente = readFileSync(ruta, 'utf8');
-
-      for (const rol of SIN_ACCESOS) {
-        // Se busca dentro de un `@Roles(...)`, no en cualquier sitio: un comentario que
-        // explique por qué ese rol no está no debe hacer caer la prueba.
-        const decoradores = fuente.match(/@Roles\([^)]*\)/g) ?? [];
-
-        /*
-         * ═══════════════════════════════════════════════════════════════════════════
-         * NO VALE `includes`, Y ESTA PRUEBA LO DEMOSTRÓ SOBRE SÍ MISMA.
-         *
-         * `ADMINISTRADOR` es prefijo de los otros tres, así que un `includes` daba por
-         * infractor a todo `@Roles(ADMINISTRADOR_DMIP)` —es decir, a los quince
-         * controladores que acababan de migrar correctamente—. Pasó desapercibido
-         * mientras la lista solo tenía los dos sufijados, que no son prefijo de nada.
-         *
-         * El `\b` final resuelve justo eso: el guion bajo es carácter de palabra, de
-         * modo que `ADMINISTRADOR\b` **no** casa dentro de `ADMINISTRADOR_DMIP`.
-         * ═══════════════════════════════════════════════════════════════════════════
-         */
-        const mencion = new RegExp(`RolDepartamental\\.${rol}\\b`);
-
-        if (decoradores.some((decorador) => mencion.test(decorador))) {
-          infractores.push(`${ruta}: ${rol}`);
-        }
-      }
-    }
-
-    expect(infractores).toEqual([]);
+    // 2) Los roles retirados no tienen NINGÚN permiso en la semilla: quien no debe entrar a
+    //    ninguna parte tampoco recibe accesos por la matriz.
+    const conPermiso = SIN_ACCESOS.filter((rol) =>
+      Object.values(SEMILLA_ROL_PERMISO).some((roles) => roles.includes(rol)),
+    );
+    expect(conPermiso).toEqual([]);
   });
 });
 
@@ -203,26 +187,21 @@ describe('los roles sin accesos', () => {
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 describe('el directorio de Auth y el maestro de personal', () => {
-  const rolesDeclaradosEn = (ruta: string): Set<string> => {
+  /** El permiso que el controlador exige a nivel de clase (`@RequierePermiso('...')`). */
+  const permisoDeClase = (ruta: string): string | undefined => {
     const fuente = readFileSync(ruta, 'utf8');
-    const decorador = /@Roles\(([\s\S]*?)\)\s*(?:export\s+)?class/.exec(fuente);
-
-    if (!decorador) return new Set();
-
-    return new Set(
-      [...decorador[1].matchAll(/RolDepartamental\.(\w+)/g)].map(
-        (coincidencia) => coincidencia[1],
-      ),
-    );
+    const decorador =
+      /@RequierePermiso\('([^']+)'\)\s*(?:export\s+)?class/.exec(fuente);
+    return decorador?.[1];
   };
 
-  it('admiten exactamente los mismos roles', () => {
+  it('los abren los MISMOS roles, ahora vía permisos otorgados al mismo conjunto', () => {
     const modulos = join(__dirname, '..', '..', 'modules');
 
-    const delDirectorio = rolesDeclaradosEn(
+    const permDirectorio = permisoDeClase(
       join(modulos, 'identidad', 'presentation', 'directorio.controller.ts'),
     );
-    const delPersonal = rolesDeclaradosEn(
+    const permPersonal = permisoDeClase(
       join(
         modulos,
         'talento-operativo',
@@ -231,8 +210,15 @@ describe('el directorio de Auth y el maestro de personal', () => {
       ),
     );
 
-    // Si alguno saliera vacío, la comparación pasaría sin comprobar nada.
-    expect(delPersonal.size).toBeGreaterThan(0);
-    expect([...delDirectorio].sort()).toEqual([...delPersonal].sort());
+    expect(permDirectorio).toBe('personal:directorio:ver');
+    expect(permPersonal).toBe('personal:administrar');
+
+    // LA GARANTÍA NO CAMBIÓ: ambos permisos los tienen los MISMOS roles. Si divergieran,
+    // «Nuevo funcionario» abriría el directorio con un 403 (el defecto del 2026-09-02).
+    const rolesDirectorio = [...SEMILLA_ROL_PERMISO[permDirectorio!]].sort();
+    const rolesPersonal = [...SEMILLA_ROL_PERMISO[permPersonal!]].sort();
+
+    expect(rolesPersonal.length).toBeGreaterThan(0);
+    expect(rolesDirectorio).toEqual(rolesPersonal);
   });
 });

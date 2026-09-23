@@ -29,12 +29,11 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import { VentanaCargaGuard } from '../../../common/auth/guards/ventana-carga.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
@@ -59,7 +58,7 @@ import {
 } from './dto/transporte.dto';
 
 @Controller('transporte')
-@UseGuards(IdentidadGuard, RolesGuard, VentanaCargaGuard)
+@UseGuards(IdentidadGuard, PermisosGuard, VentanaCargaGuard)
 export class TransporteController {
   constructor(
     private readonly transporte: TransporteService,
@@ -76,7 +75,7 @@ export class TransporteController {
    * dos veces el orden, el filtro por política de vehículo y el mapeo de respuesta.
    */
   @Get('pendientes/:fecha')
-  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @RequierePermiso('transporte:pendientes:ver')
   async pendientes(
     @Param('fecha') fecha: string,
     @Query('incluirResueltos') incluirResueltos?: string,
@@ -102,11 +101,7 @@ export class TransporteController {
    * contra el servidor, no las pruebas: es un cruce entre dos controladores.
    */
   @Get('vehiculos')
-  @Roles(
-    RolDepartamental.DAF,
-    RolDepartamental.DIRECTOR,
-    RolDepartamental.ADMINISTRADOR_DAF,
-  )
+  @RequierePermiso('transporte:vehiculos:ver')
   async vehiculos(
     @Query('fecha') fecha: string,
   ): Promise<VehiculoDeLaFlotaDto[]> {
@@ -120,7 +115,7 @@ export class TransporteController {
    * propone la placa (caso 9 del plan).
    */
   @Get('conductores')
-  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @RequierePermiso('transporte:conductores:ver')
   async conductoresDisponibles(
     @Query('fecha') fecha: string,
   ): Promise<ConductorDisponibleDto[]> {
@@ -134,7 +129,7 @@ export class TransporteController {
    * PATCH /transporte/operativos/:id, con todas sus reglas.
    */
   @Get('jornada-conductores/:fecha')
-  @Roles(RolDepartamental.DAF)
+  @RequierePermiso('transporte:jornada:ver')
   async jornadaConductores(
     @Param('fecha') fecha: string,
   ): Promise<JornadaDeConductor[]> {
@@ -143,7 +138,7 @@ export class TransporteController {
 
   /** RN-DAF-03. Lo declarado para esa fecha, con placa y zonal resueltas. */
   @Get('destinos/:fecha')
-  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @RequierePermiso('transporte:destinos:ver')
   async destinos(@Param('fecha') fecha: string): Promise<DestinoResponseDto[]> {
     const filas = await this.destino.consultarDeLaFecha(exigirFecha(fecha));
     return filas.map(aDestinoResponse);
@@ -169,7 +164,7 @@ export class TransporteController {
    * a declarar.
    */
   @Put('vehiculos/:id/destino/:fecha')
-  @Roles(RolDepartamental.DAF)
+  @RequierePermiso('transporte:destino:fijar')
   async declararDestino(
     @Param('id', ParseIntPipe) id: number,
     @Param('fecha') fecha: string,
@@ -192,7 +187,7 @@ export class TransporteController {
 
   /** RN-40. Los dos únicos campos que la DAF escribe. */
   @Patch('operativos/:id')
-  @Roles(RolDepartamental.DAF)
+  @RequierePermiso('transporte:asignar')
   async asignar(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ActualizarTransporteDto,
@@ -218,7 +213,7 @@ export class TransporteController {
    * vacío es una superficie menos que vigilar.
    */
   @Patch('operativos/:id/propios-medios')
-  @Roles(RolDepartamental.DAF)
+  @RequierePermiso('transporte:propios-medios')
   async declararPropiosMedios(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -238,7 +233,7 @@ export class TransporteController {
    * es una superficie menos que vigilar.
    */
   @Patch('operativos/:id/desasignar')
-  @Roles(RolDepartamental.DAF)
+  @RequierePermiso('transporte:desasignar')
   async desasignar(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,

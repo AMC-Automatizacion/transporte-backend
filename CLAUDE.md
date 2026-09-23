@@ -58,7 +58,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 33 tablas, 13 enums, 33 CHECK, 12 índices parciales
+npm run prisma:verificar        # 39 tablas, 15 enums, 33 CHECK, 10 índices parciales
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
@@ -127,9 +127,10 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 > pendiente de ese equipo. El día que lo transmita, la tabla sigue valiendo.
 >
 > **`usuario.rol` cambió de significado**: ya no es «el rol del usuario» sino **el rol bajo
-> el que se hace esta petición**, que la cadena de guardas estrecha —`RolesGuard` al que el
-> endpoint admite, `FormularioRolGuard` al dueño del formulario—. Es lo que se graba en
-> `oper_creado_por_rol` y `audi_rol`. Para preguntar «¿tiene este rol?» se usa
+> el que se hace esta petición**, que la cadena de guardas estrecha —`PermisosGuard` al rol
+> que otorga el permiso exigido, `FormularioRolGuard` al dueño del formulario— (desde el RBAC
+> del 2026-09-16; antes lo estrechaba `RolesGuard` al rol que el endpoint admitía). Es lo que
+> se graba en `oper_creado_por_rol` y `audi_rol`. Para preguntar «¿tiene este rol?» se usa
 > `usuario.roles`.
 >
 > **Los operativos se leen Y se escriben con la UNIÓN de los roles, no con `usuario.rol`
@@ -196,6 +197,22 @@ Seis departamentales, que escriben en el cuadro, y uno que no.
 entra por Auth sin un rol de Transporte asignado ya no recibía un fallback —nunca lo hubo en la
 sesión—: `perfilVigente` lo rechaza con un mensaje claro si su cuenta no tiene ningún rol.
 
+> **El Formulario 6 · Patrulla Reacción Nocturna, cada persona con su código (2026-09-17).** El
+> `DMIP_INSPECCIONES` **registra** la patrulla con Inspector General y Técnico → `IGNECU` / `ITNECU`
+> (un operativo por persona, `form_varios_por_persona`), enlazados por un `oper_grupo_registro`. La
+> patrulla queda **pendiente de Instrucción**: solo el `DMIT_INSTRUCTOR`, que **APORTA** (no es
+> dueño), agrega su persona de Instrucción con un único botón «Agregar personal». Ese aporte **no
+> suma** al operativo del inspector: **crea su propio operativo de una persona** con código `INECU`,
+> enlazado al **mismo** `grupoRegistro`, de modo que el frontend los reagrupa como una sola patrulla.
+> Vive en `asignarPersonal` (rama de formularios de patrulla: `variosPorPersona` sin
+> `cantidadPorPersona`) → `aportarComoOperativoPropio`, **no** en el acceso del rol. La restricción de
+> área del que aporta la impone **`reglaCupoCompartido`** (solo áreas `esCompartida` = Instrucción); el
+> **cupo (1) no acota**: como el aporte crea operativo y no suma al destino, nunca bloquea → aportes
+> **ilimitados**. Las patrullas (5 y 6) numeran **por prefijo** (cada área desde 001): `IGNECU-001`,
+> `ITNECU-001`, `INECU-001`; un 2.º General sería `IGNECU-002`. Son dos migraciones de solo datos del
+> 2026-09-17 (revert del DMIT a APORTA; drop de `uq_operativo_cuad_form_sec` y su gemelo). El ejemplo
+> de aporte con cupo sigue siendo la ECU / Form 4.
+
 ### De dónde sale la identidad
 
 De **la cookie de sesión que emite el canje con Auth central**, y de ningún otro sitio.
@@ -239,11 +256,89 @@ Dos consecuencias al escribir código aquí:
 ### Cadena de autorización
 
 ```
-IdentidadGuard → RolesGuard → FormularioRolGuard → VentanaCargaGuard → ValidationPipe → Service
-     401             403              403                423              400          409
+IdentidadGuard → PermisosGuard → FormularioRolGuard → VentanaCargaGuard → ValidationPipe → Service
+     401             403               403                423              400          409
 ```
 
 `FormularioRolGuard` consulta `t_formulario`, **nunca confía en el cuerpo de la petición**.
+
+### RBAC por permisos atómicos (2026-09-16)
+
+> **El acceso a un endpoint es un PERMISO, no una lista de roles.** Antes cada endpoint
+> declaraba `@Roles(RolDepartamental.X)` y `RolesGuard` comparaba contra el enum en memoria.
+> Ahora declara **`@RequierePermiso('modulo:accion')`** (p. ej. `transporte:asignar`,
+> `matriz:ver`, `personal:administrar`) y **`PermisosGuard`** lo valida contra la matriz
+> `t_rol_permiso` de la base, cacheada en `PermisosService` e invalidada al editarla.
+
+- **Tres tablas nuevas:** `t_rol` (catálogo: nombre/orden/asignable; reemplaza el mapa
+  `catalogo-roles.ts`), `t_permiso` (36 permisos atómicos, `modulo:accion`) y
+  `t_rol_permiso` (matriz rol↔permiso, editable en caliente). El **enum `RolDepartamental`
+  sigue siendo la identidad física** del rol; migrar sus 15 columnas a FK era desproporcionado.
+- **`RolesGuard` y `@Roles` quedaron retirados** de los controladores (la clase sigue en el
+  repo, sin uso). El decorador es `common/auth/decorators/requiere-permiso.decorator.ts`; el
+  guard, `common/auth/guards/permisos.guard.ts`; el servicio de lectura+caché,
+  `common/auth/application/permisos.service.ts`; el repositorio, `.../infrastructure/permisos.repository.ts`.
+  Los tres se proveen y exportan desde el `@Global()` `auth.module.ts`.
+- **El «sombrero» de auditoría se conserva:** `PermisosGuard` estrecha `usuario.rol` al rol
+  del perfil que otorga el permiso; para las escrituras de operativo, `FormularioRolGuard` lo
+  fija después (dueño del formulario), como antes.
+- **La sesión (`GET /auth/session`) devuelve `permisos: string[]`** —la unión de los de sus
+  roles— re-derivados de la base en cada respuesta (NO viajan en el JWT). Los usa el frontend
+  para gatear la UI.
+- **Administración de la matriz (sin desplegar):** `GET /administracion/permisos`,
+  `GET/PUT /administracion/roles/:rol/permisos` (`@RequierePermiso('permisos:administrar')`,
+  `PermisosController`/`PermisosAdminService`). Al guardar se invalida la caché → rige en la
+  siguiente petición. La pantalla es «Permisos por rol» (P-36).
+- **Los 6 controladores sin permiso** (`app`, `formularios`, `sesion`, `ventanas`, `zonales`,
+  `personal`) siguen **solo autenticados**: `PermisosGuard` sin `@RequierePermiso` deja pasar.
+- **Red de paridad:** `t_rol_permiso` se sembró 1:1 con los `@Roles` de antes, y la integración
+  (319 pruebas) lo verifica endpoint por endpoint. La semilla vive espejada en
+  `common/roles/matriz-permisos.ts` (`SEMILLA_ROL_PERMISO`), que usan las pruebas.
+- **Sigue en código, a propósito** (no es permiso de acceso, es regla de negocio): el enum,
+  el «sombrero» de auditoría, `ROL_DEL_AREA` (organigrama), la máquina de estados del cuadro
+  por ventanas y la composición multi-rol. Un rol nuevo se agrega con **una** migración de
+  enum (`ADD VALUE`); desde ahí su nombre, asignación y accesos son datos.
+- **Agregar un endpoint protegido:** decláralo con `@RequierePermiso('...')` y `@UseGuards(...,
+  PermisosGuard)`, crea el permiso en `t_permiso` (migración) y otórgalo a los roles que toque
+  en `t_rol_permiso`. Si es un permiso nuevo, súmalo también a `SEMILLA_ROL_PERMISO` y al
+  espejo del frontend (`pruebas/permisos.ts`).
+
+### Endurecimiento de arranque y despliegue (auditoría E2E, 2026-09-17)
+
+Una auditoría E2E de 8 capas confirmó una postura sólida (RBAC en servidor, cookie `HttpOnly`,
+sin XSS/SQLi, sin secretos en código/git/bundle, PII suprimida). Lo accionable en código+config
+se cerró así; lo que sigue es el estado, no historia.
+
+- **IDOR cerrado en las ausencias (H-01).** `DisponibilidadService.listarDe(funcionarioId, roles)`
+  exige `exigirSuDepartamento` —la **misma vara** que `registrar`/`retirar`—: un administrador de
+  otra dirección recibe **403** en `GET /administracion/personal/:id/disponibilidad` en vez de
+  leer el `motivo` (posible dato de salud) de personal ajeno. El controlador le pasa
+  `usuario.roles`. Lo fija `test/personal-disponibilidad.integracion-spec.ts` (ajeno→403,
+  alcance→200) y el unit del servicio.
+- **`helmet` en `main.ts`** (aprobado, fuera del «Prohibido» de §2): CSP mínima (`default-src
+  'self'`, `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`), `nosniff`,
+  anti-clickjacking y `crossOriginResourcePolicy: 'cross-origin'` (el frontend descarga la
+  matriz/órdenes desde otro origen). **HSTS solo en producción.**
+- **CORS sin reflejo abierto.** Se retiró el respaldo `origin: true` (devolvía el origen de quien
+  preguntara con `credentials:true`). En producción `CORS_ORIGINS` es **obligatorio**; en
+  desarrollo el respaldo es una lista local explícita, nunca «cualquiera».
+- **Validación de entorno al arranque** (`src/config/validar-entorno.ts`, función propia, sin
+  librerías). Se invoca al inicio del `bootstrap()`. **Detiene** el arranque si falta
+  `DATABASE_URL` o si `SESSION_JWT_SECRET` está vacía o mide < 32; **advierte** (no detiene) por
+  las variables de integración con Auth central (`AUTH_JWT_SECRET`, `AUTH_SUBSYSTEM_ID`), cuya
+  etapa 1 sigue abierta. **No** corre en las pruebas (usan `Test.createTestingModule`, no `main.ts`).
+- **Flag `produccion`** (`appConfig.produccion` = `NODE_ENV === 'production'`). Enciende HSTS y los
+  chequeos de producción de `validarEntorno`: con `produccion`, `CORS_ORIGINS` y
+  `AUTH_COOKIE_SECURE=true` pasan a ser **obligatorios**. Se deja apagado mientras se sirva por
+  HTTP: activarlo sin TLS detendría el arranque (la cookie `Secure` exige HTTPS). Al pasar a
+  HTTPS se ponen `NODE_ENV=production` **y** `AUTH_COOKIE_SECURE=true` juntas. Ver `DESPLIEGUE.md` §10.
+- **Puerto de la base.** El `docker-compose.yml` de desarrollo publica la BD solo en
+  `127.0.0.1:5434:5432` (no en todas las interfaces). El `docker-compose.prod.yml` **no** publica
+  el puerto: la app usa la red interna (`transportedb:5432`).
+- **Ops (no código):** rotar `DB_PASSWORD` y `SESSION_JWT_SECRET` antes de producción (rotar el de
+  sesión invalida las sesiones vivas → ventana de mantenimiento).
+- **Fuera de alcance (depende de Auth central):** RS256 en vez de HS256 con secreto compartido
+  (H-10) y revocación server-side del logout (H-11). Se dejan como recomendación.
 
 ---
 

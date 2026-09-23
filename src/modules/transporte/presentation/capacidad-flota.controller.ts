@@ -22,12 +22,11 @@
  */
 
 import { Body, Controller, Get, Param, Put, UseGuards } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { CapacidadFlotaService } from '../application/capacidad-flota.service';
@@ -38,13 +37,13 @@ import {
 } from './dto/capacidad.dto';
 
 @Controller('transporte/capacidad')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class CapacidadFlotaController {
   constructor(private readonly capacidad: CapacidadFlotaService) {}
 
   /** POL-07. El indicador de P-03 y de la cabecera de P-04. */
   @Get(':fecha')
-  @Roles(RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @RequierePermiso('flota:capacidad:ver')
   async consultar(
     @Param('fecha') fecha: string,
   ): Promise<CapacidadResponseDto> {
@@ -55,11 +54,7 @@ export class CapacidadFlotaController {
 
   /** RF-057. La DAF declara cuántos vehículos y conductores tiene hábiles. */
   @Put(':fecha')
-  @Roles(
-    RolDepartamental.DAF,
-    RolDepartamental.ADMINISTRADOR_DMIP,
-    RolDepartamental.ADMINISTRADOR,
-  )
+  @RequierePermiso('flota:capacidad:declarar')
   async declarar(
     @Param('fecha') fecha: string,
     @Body() dto: DeclararCapacidadDto,

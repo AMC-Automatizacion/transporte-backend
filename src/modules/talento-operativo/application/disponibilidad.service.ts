@@ -65,8 +65,19 @@ export class DisponibilidadService {
 
   // ─────────────────────────── Consulta ───────────────────────────
 
-  async listarDe(funcionarioId: number): Promise<Disponibilidad[]> {
-    await this.funcionarios.obtener(funcionarioId);
+  /**
+   * Ausencias de una persona, acotadas al alcance de quien consulta.
+   *
+   * El `motivo` puede describir una condición de salud (RN-30), así que leer las
+   * ausencias de personal ajeno es una fuga de datos sensibles: la misma vara que
+   * `registrar`/`retirar` —`exigirSuDepartamento`— cierra aquí el IDOR por `:id`.
+   */
+  async listarDe(
+    funcionarioId: number,
+    roles: readonly RolDepartamental[],
+  ): Promise<Disponibilidad[]> {
+    const funcionario = await this.funcionarios.obtener(funcionarioId);
+    await this.exigirSuDepartamento(funcionario, roles);
     return this.repositorio.listarDeFuncionario(funcionarioId);
   }
 

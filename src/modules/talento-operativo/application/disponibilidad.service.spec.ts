@@ -366,6 +366,33 @@ describe('DisponibilidadService · consulta (RN-30)', () => {
     expect(await servicio.estaAusente(1, dia('2026-08-15'))).toBe(true);
     expect(await servicio.estaAusente(1, dia('2026-08-16'))).toBe(false);
   });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LISTAR LAS AUSENCIAS SE ACOTA CON LA MISMA VARA QUE REGISTRARLAS. H-01.
+   *
+   * La ficha del doble es de `DMIP_OPERATIVOS`. `ADMINISTRADOR_DMIP` la alcanza y ve el
+   * periodo; `ADMINISTRADOR_DAF` administra solo la DAF, así que el `motivo` —posible dato
+   * de salud— no le llega: el IDOR por `:id` se cierra en el servicio, no en el endpoint.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('las devuelve a quien alcanza la dirección de la ficha', async () => {
+    const { servicio } = armar([periodo()]);
+
+    const periodos = await servicio.listarDe(1, COMO_ADMIN);
+
+    expect(periodos).toHaveLength(1);
+  });
+
+  it('las niega al administrador de otra dirección', async () => {
+    const { servicio } = armar([periodo()]);
+
+    const fallo: unknown = await servicio
+      .listarDe(1, [RolDepartamental.ADMINISTRADOR_DAF])
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+  });
 });
 
 describe('DisponibilidadService · retiro', () => {

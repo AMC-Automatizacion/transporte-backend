@@ -44,6 +44,8 @@ const funcionario = (parcial: Partial<Funcionario> = {}): Funcionario =>
     area: AreaPersonal.GENERAL,
     tipoContrato: TipoContrato.NOMBRAMIENTO,
     direccion: RolDepartamental.DMIP_INSPECCIONES,
+    // Personal DMIP: la zonal es opcional (2026-09-21); aquí va una válida (ver `exigirZonalVigente`).
+    zonalId: 1,
     activo: true,
     creadoEn: new Date(),
     actualizadoEn: new Date(),
@@ -65,6 +67,8 @@ const armar = (
     asignaciones?: number;
     /** Lo que `t_rol_direccion` devuelve para quien opera. */
     administra?: RolDepartamental[];
+    /** Si la zonal enviada está vigente en el catálogo (2026-09-21). */
+    zonalVigente?: boolean;
   } = {},
 ) => {
   const {
@@ -74,6 +78,7 @@ const armar = (
       RolDepartamental.DMIP_OPERATIVOS,
       RolDepartamental.DMIP_INSPECCIONES,
     ],
+    zonalVigente = true,
   } = opciones;
   const filas = [...existentes];
 
@@ -123,6 +128,7 @@ const armar = (
       crear,
       actualizar,
       contarAsignaciones: jest.fn().mockResolvedValue(asignaciones),
+      existeZonalActiva: jest.fn().mockResolvedValue(zonalVigente),
       ejecutarEnTransaccion: jest
         .fn()
         .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
@@ -146,6 +152,8 @@ const NUEVO = {
   cargo: 'Inspector',
   area: AreaPersonal.GENERAL,
   tipoContrato: TipoContrato.NOMBRAMIENTO,
+  // Área DMIP: la zonal es opcional (2026-09-21); aquí va una válida.
+  zonalId: 1,
 };
 
 describe('FuncionariosService · alta', () => {
@@ -288,6 +296,72 @@ describe('FuncionariosService · modificación', () => {
     await expect(
       servicio.actualizar(999, { cargo: 'X' }, 6, COMO_DMIP),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+});
+
+describe('FuncionariosService · zonal en la ficha (2026-09-21)', () => {
+  it('persiste la zonal del personal DMIP (GENERAL) cuando se envía', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.crear(
+      { ...NUEVO, area: AreaPersonal.GENERAL, zonalId: 3 },
+      6,
+      [RolDepartamental.ADMINISTRADOR_DMIP],
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ zonalId: 3 }),
+      CLIENTE,
+    );
+  });
+
+  it('acepta al personal DMIP sin zonal (la zonal es opcional)', async () => {
+    const { servicio, crear } = armar();
+
+    const sinZonal = { ...NUEVO, zonalId: undefined };
+    await servicio.crear({ ...sinZonal, area: AreaPersonal.OPERATIVOS }, 6, [
+      RolDepartamental.ADMINISTRADOR_DMIP,
+    ]);
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        area: AreaPersonal.OPERATIVOS,
+        zonalId: undefined,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('NO exige zonal al personal de Instrucción (la fija su matriz)', async () => {
+    const { servicio, crear } = armar({
+      administra: [RolDepartamental.DMIT_INSTRUCTOR],
+    });
+
+    const sinZonal = { ...NUEVO, zonalId: undefined };
+    await servicio.crear(
+      { ...sinZonal, area: AreaPersonal.INSTRUCCION },
+      6,
+      SOLO_INSTRUCCION_GLOBAL,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ area: AreaPersonal.INSTRUCCION }),
+      CLIENTE,
+    );
+  });
+
+  it('rechaza una zonal que no está vigente', async () => {
+    const { servicio, crear } = armar({ zonalVigente: false });
+
+    const fallo = await servicio
+      .crear({ ...NUEVO, area: AreaPersonal.GENERAL, zonalId: 999 }, 6, [
+        RolDepartamental.ADMINISTRADOR_DMIP,
+      ])
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('vigente');
+    expect(crear).not.toHaveBeenCalled();
   });
 });
 

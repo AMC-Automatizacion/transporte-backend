@@ -566,3 +566,36 @@ no había nada en el registro que lo explicara.
   entre otras— y `AUTH_COOKIE_SECURE=true` exige TLS para que la cookie viaje.
 - **Los cinco bloqueantes del negocio** —PV-01, PV-02, PV-03, PV-25 y PV-26— siguen abiertos: el
   sistema se despliega y se recorre, pero no se puede usar con datos reales.
+
+---
+
+## 10. Endurecimiento de seguridad · auditoría E2E
+
+Cambios aplicados en código/configuración y los pasos que quedan del lado de operaciones.
+
+### Ya en el código (no requieren acción en el despliegue)
+
+- **Cabeceras de seguridad (helmet).** `main.ts` emite `nosniff`, anti-clickjacking y una CSP
+  restrictiva en toda respuesta. **HSTS solo con `NODE_ENV=production`**, para no forzar HTTPS
+  sobre el HTTP de hoy.
+- **CORS sin reflejo abierto.** Se retiró el respaldo `origin: true`, que devolvía el origen de
+  quien preguntara con `credentials: true`. En producción `CORS_ORIGINS` es obligatorio; en
+  desarrollo el respaldo es una lista local explícita.
+- **Validación de entorno al arranque.** `validar-entorno.ts` detiene el proceso si falta
+  `DATABASE_URL` o si `SESSION_JWT_SECRET` está vacía o es corta (< 32). Las variables de Auth
+  central se advierten, no detienen (su etapa 1 sigue abierta).
+- **Ausencias acotadas por dirección (IDOR).** Listar las ausencias de una persona exige alcanzar
+  su dirección, con la misma vara que registrarlas: un administrador de otra dirección recibe 403.
+
+### Pasos de operación
+
+- **Rotar los secretos antes de la puesta en producción.** El `.env.prod` de plantilla trae
+  `DB_PASSWORD`, `APP_DB_PASSWORD`, `AUTH_JWT_SECRET` y `SESSION_JWT_SECRET` en blanco: se
+  completan con valores fuertes y únicos, **nunca** los de desarrollo (`admin`, `..._cambiar_en_produccion`).
+  `SESSION_JWT_SECRET` debe tener al menos 32 caracteres o el arranque se detiene. **Rotar
+  `SESSION_JWT_SECRET` invalida las sesiones vivas** → hacerlo en ventana de mantenimiento.
+- **Puerto de la base.** El compose de producción (§7.4) ya **no** publica `5434`. El de
+  desarrollo lo publica solo en `127.0.0.1`, no en todas las interfaces del host.
+- **Al pasar a HTTPS.** Descomentar `NODE_ENV=production` **y** poner `AUTH_COOKIE_SECURE=true` en
+  el `.env.prod`, las dos a la vez: `validar-entorno.ts` exige la cookie `Secure` cuando se declara
+  producción, y helmet añade entonces HSTS.

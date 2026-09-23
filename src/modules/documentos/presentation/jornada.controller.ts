@@ -50,24 +50,19 @@
  */
 
 import { Controller, Get, Param, UseGuards } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { JornadaService } from '../application/jornada.service';
 import { aJornadaResponse, type JornadaResponseDto } from './dto/jornada.dto';
 
 @Controller('jornada')
-@UseGuards(IdentidadGuard, RolesGuard)
-@Roles(
-  RolDepartamental.DMIT_INSTRUCTOR,
-  RolDepartamental.DMIP_OPERATIVOS,
-  RolDepartamental.DMIP_INSPECCIONES,
-)
+@UseGuards(IdentidadGuard, PermisosGuard)
+@RequierePermiso('jornada:ver')
 export class JornadaController {
   constructor(private readonly jornada: JornadaService) {}
 

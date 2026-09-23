@@ -85,10 +85,10 @@ import {
 } from '@nestjs/common';
 import { AreaPersonal, RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { interpretarEnumerado } from '../../../common/utilidades/enumerado';
@@ -145,12 +145,8 @@ interface BajaPersonalResponseDto {
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 @Controller('administracion/personal')
-@UseGuards(IdentidadGuard, RolesGuard)
-@Roles(
-  RolDepartamental.ADMINISTRADOR_DMIP,
-  RolDepartamental.ADMINISTRADOR_DMIT,
-  RolDepartamental.ADMINISTRADOR,
-)
+@UseGuards(IdentidadGuard, PermisosGuard)
+@RequierePermiso('personal:administrar')
 export class AdministracionPersonalController {
   constructor(
     private readonly funcionarios: FuncionariosService,
@@ -432,8 +428,9 @@ export class AdministracionPersonalController {
   @Get(':id/disponibilidad')
   async listarAusencias(
     @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<DisponibilidadResponseDto[]> {
-    const periodos = await this.disponibilidad.listarDe(id);
+    const periodos = await this.disponibilidad.listarDe(id, usuario.roles);
     return periodos.map(aDisponibilidadResponse);
   }
 

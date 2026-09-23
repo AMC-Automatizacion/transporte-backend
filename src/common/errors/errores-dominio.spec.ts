@@ -69,7 +69,7 @@ describe('Jerarquía de errores', () => {
     });
   });
 
-  it('declara los quince códigos de la guía §11.3, más los ocho que se agregaron después', () => {
+  it('declara los quince códigos de la guía §11.3, más los nueve que se agregaron después', () => {
     // La guía §11.3 enumera quince. `AREA_NO_ADMITIDA` es el decimosexto: el plan exige
     // responder 409 cuando la persona es de un área que el formulario no admite, y
     // ninguno de los quince describe ese rechazo. Ver M15_ASIGNACION_PERSONAL.md §4.
@@ -96,7 +96,11 @@ describe('Jerarquía de errores', () => {
     // El veintitrés, `TURNO_FUERA_DE_RANGO`, es del mismo día: si la persona tiene turno
     // diurno o nocturno, el horario del operativo debe caer dentro de esa ventana (los
     // parámetros HORA_TURNO_*). Es otra regla distinta del descanso, con su propia pantalla.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(23);
+    // El veinticuatro, `PERMISO_INSUFICIENTE`, es del 2026-09-16 (RBAC): el perfil no tiene
+    // el permiso atómico que el endpoint exige. Lo lanza `PermisosGuard` en lugar del 403
+    // genérico, para que el frontend distinga «sin permiso» de otros rechazos.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(24);
+    expect(CODIGOS_ERROR.PERMISO_INSUFICIENTE).toBe('PERMISO_INSUFICIENTE');
     expect(CODIGOS_ERROR.PERSONA_EN_DESCANSO).toBe('PERSONA_EN_DESCANSO');
     expect(CODIGOS_ERROR.TURNO_FUERA_DE_RANGO).toBe('TURNO_FUERA_DE_RANGO');
     expect(CODIGOS_ERROR.VEHICULO_OCUPADO).toBe('VEHICULO_OCUPADO');

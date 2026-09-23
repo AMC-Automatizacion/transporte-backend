@@ -65,9 +65,21 @@ const RELACIONES = {
   puntoEncuentro: { include: { zonal: true } },
   tipoControl: true,
   // Solo trae filas donde el formulario admite varios tipos (form 8); vacío en el resto.
-  tiposControl: { include: { tipo: true } },
+  // Orden DETERMINISTA por nombre (2026-09-21): igual que las instituciones. El 8 admite varios
+  // tipos y la clave de fusión compara el arreglo; sin orden fijo, dos copias con los MISMOS tipos
+  // en distinto orden no se fundían y salían como operativos aparte.
+  tiposControl: {
+    include: { tipo: true },
+    orderBy: { tipo: { nombre: 'asc' } },
+  },
   zonales: { include: { zonal: true }, orderBy: { orden: 'asc' } },
-  instituciones: { include: { institucion: true } },
+  // Orden DETERMINISTA por sigla (2026-09-21): sin `orderBy` el motor las devolvía en orden
+  // arbitrario, y dos copias del 8 con las MISMAS instituciones en distinto orden no se fundían
+  // en pantalla (la clave de fusión compara el arreglo). Con el orden fijo vuelven a agruparse.
+  instituciones: {
+    include: { institucion: true },
+    orderBy: { institucion: { sigla: 'asc' } },
+  },
   personal: {
     include: { funcionario: true },
     // El responsable primero: es el nombre que encabeza la fila del cuadro.
@@ -113,6 +125,8 @@ export interface DatosOperativo {
   institucionIds: number[];
   /** Operativo del que nace, si es un adicional. Nulo en un registro ordinario. */
   origenId: number | null;
+  /** Lote del registro-patrulla (Form 5/6). El mismo para los N; nulo en el resto. */
+  grupoRegistro: string | null;
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
    * TRANSPORTE HEREDADO DE OTRO OPERATIVO. Solo para adicionales. 2026-08-21.
@@ -197,6 +211,22 @@ export class OperativosRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Todos los operativos ACTIVOS de una misma patrulla (`grupoRegistro`), en el orden en que
+   * se crearon (`id` ascendente). El primero es el que abrió el lote —el registrante—, dato con
+   * el que `editarPatrulla` decide quién puede editar los campos generales. 2026-09-18.
+   */
+  async buscarPorGrupoRegistro(
+    grupoRegistro: string,
+    cliente?: Prisma.TransactionClient,
+  ): Promise<OperativoCompleto[]> {
+    return (cliente ?? this.prisma).operativo.findMany({
+      where: { grupoRegistro, activo: true },
+      include: RELACIONES,
+      orderBy: { id: 'asc' },
+    });
+  }
+
   async listar(
     filtro: FiltroOperativos,
   ): Promise<{ datos: OperativoCompleto[]; total: number }> {
@@ -255,6 +285,31 @@ export class OperativosRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Cuenta los operativos de un PREFIJO en el cuadro (numeración por área de las patrullas 5/6).
+   *
+   * Cada prefijo lleva su propia serie: `IGNECU-001`, `ITNECU-001`, `INECU-001`. Se cuenta por el
+   * identificador (`startsWith '${prefijo}-'`): el guion desambigua (`IG-` no cuenta a `IGA-` ni a
+   * `IGNECU-`; `INECU-` no cuenta a `IGNECU-`), y subsume ordinario/adicional porque el prefijo del
+   * adicional ya es distinto. Como la fecha es constante por cuadro, contar el prefijo es contar su
+   * serie del día. Se cuenta también a los dados de baja, igual que `contarDelFormulario`: su
+   * identificador sigue ocupado (`uq_operativo_cuad_ident`) y reutilizarlo lo duplicaría.
+   */
+  async contarDelPrefijo(
+    cuadroId: number,
+    formularioId: number,
+    prefijo: string,
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    return cliente.operativo.count({
+      where: {
+        cuadroId,
+        formularioId,
+        identificador: { startsWith: `${prefijo}-` },
+      },
+    });
+  }
+
   // ─────────────────────────── Escritura ───────────────────────────
 
   async crear(
@@ -285,6 +340,7 @@ export class OperativosRepository extends RepositorioPrisma {
           })),
         },
         origenId: datos.origenId,
+        grupoRegistro: datos.grupoRegistro,
         // Sin transporte heredado, los tres campos quedan como nacen siempre (RN-40):
         // conductor y vehículo nulos, estado PENDIENTE. Es el valor por defecto del
         // esquema, y se escribe explícito para que la alternativa se lea de un vistazo.

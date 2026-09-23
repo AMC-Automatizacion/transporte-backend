@@ -48,7 +48,7 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { AutorizacionError } from '../../../common/errors/errores-dominio';
@@ -60,7 +60,7 @@ import {
 } from './dto/ventana.dto';
 
 @Controller('ventanas')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class VentanasController {
   constructor(private readonly ventanas: VentanaCargaService) {}
 

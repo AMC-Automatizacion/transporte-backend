@@ -44,6 +44,11 @@ export interface CambiosFuncionario {
   area?: AreaPersonal;
   tipoContrato?: Funcionario['tipoContrato'];
   direccion?: RolDepartamental;
+  /**
+   * Zonal de trabajo. Para el personal DMIP (OPERATIVOS/GENERAL/TECNICO) se captura en la ficha
+   * (2026-09-21); para INSTRUCCION la fija la matriz de cobertura del DMIT. Nulo para el resto.
+   */
+  zonalId?: number | null;
   activo?: boolean;
 }
 
@@ -128,10 +133,19 @@ export class FuncionariosRepository extends RepositorioPrisma {
   }
 
   async crear(
-    datos: Prisma.FuncionarioCreateInput,
+    datos: Prisma.FuncionarioUncheckedCreateInput,
     cliente: Prisma.TransactionClient,
   ): Promise<Funcionario> {
     return cliente.funcionario.create({ data: datos });
+  }
+
+  /** Existe una zonal ACTIVA con ese id. Para validar la zonal de la ficha (2026-09-21). */
+  async existeZonalActiva(zonalId: number): Promise<boolean> {
+    const zonal = await this.prisma.zonal.findFirst({
+      where: { id: zonalId, activo: true },
+      select: { id: true },
+    });
+    return zonal !== null;
   }
 
   async actualizar(

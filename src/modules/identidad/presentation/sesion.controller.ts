@@ -45,6 +45,7 @@ import { obtenerContexto } from '../../../common/contexto/contexto-peticion';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
+import { PermisosService } from '../../../common/auth/application/permisos.service';
 import { SesionService } from '../application/sesion.service';
 import {
   CanjearCodigoDto,
@@ -58,7 +59,10 @@ const CABECERA_PETICION = 'x-request-id';
 
 @Controller('auth')
 export class SesionController {
-  constructor(private readonly sesion: SesionService) {}
+  constructor(
+    private readonly sesion: SesionService,
+    private readonly permisos: PermisosService,
+  ) {}
 
   /**
    * Canjea el código de un solo uso que entregó Auth central.
@@ -102,6 +106,9 @@ export class SesionController {
         // PLURAL DESDE EL 2026-08-19. El frontend monta las pantallas según el rol, y
         // ahora puede haber varios: se le entregan todos y él calcula la unión.
         rolCodes: perfil.roles,
+        // RBAC: los permisos efectivos (unión de los de sus roles). El frontend gatea la
+        // UI con ellos; NO viajan en el JWT, se derivan de la base en cada respuesta.
+        permisos: [...(await this.permisos.permisosDeRoles(perfil.roles))],
       },
       peticionId,
     );
@@ -136,6 +143,8 @@ export class SesionController {
         // PLURAL DESDE EL 2026-08-19. El frontend monta las pantallas según el rol, y
         // ahora puede haber varios: se le entregan todos y él calcula la unión.
         rolCodes: perfil.roles,
+        // RBAC: permisos efectivos, re-derivados de la base (reflejan cambios de la matriz).
+        permisos: [...(await this.permisos.permisosDeRoles(perfil.roles))],
       },
       peticionId,
     );

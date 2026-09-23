@@ -55,6 +55,8 @@ export interface PerfilSesionDto {
   username: string;
   displayName: string;
   rolCodes: RolDepartamental[];
+  /** RBAC: permisos atómicos efectivos del perfil. El frontend gatea la UI con ellos. */
+  permisos: string[];
 }
 
 /** Sobre de respuesta que fija el contrato compartido. */

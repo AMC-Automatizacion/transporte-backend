@@ -63,6 +63,12 @@ export interface DatosFuncionario {
   cargo?: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
+  /**
+   * Zonal de trabajo. OPCIONAL en la ficha (2026-09-21); se ofrece al personal DMIP
+   * (OPERATIVOS/GENERAL/TECNICO). Para INSTRUCCION la fija la matriz de cobertura del DMIT (no
+   * viaja por aquí). Ver `exigirZonalVigente`.
+   */
+  zonalId?: number | null;
 }
 
 /**
@@ -264,6 +270,8 @@ export class FuncionariosService {
     // puede crear fichas del área OPERATIVOS, porque no es suya.
     await this.exigirEnSuAlcance(direccion, roles);
 
+    await this.exigirZonalVigente(limpio.zonalId);
+
     // Caso 1 del plan. La base lo respalda con `uq_funcionario_cedula`; comprobarlo
     // antes permite decir de quién se trata en lugar de devolver un error del motor.
     const existente = await this.repositorio.buscarPorCedula(limpio.cedula);
@@ -348,6 +356,8 @@ export class FuncionariosService {
       propuesto.telefono,
       propuesto.correo,
     );
+
+    await this.exigirZonalVigente(propuesto.zonalId);
 
     if (propuesto.cedula !== actual.cedula) {
       const otro = await this.repositorio.buscarPorCedula(propuesto.cedula);
@@ -520,6 +530,9 @@ export class FuncionariosService {
       cargo: cambios.cargo === undefined ? actual.cargo : cambios.cargo,
       area,
       tipoContrato: cambios.tipoContrato ?? actual.tipoContrato,
+      // `=== undefined` (no `??`): al editar una ficha de INSTRUCCION la ficha no envía zonal, y
+      // se conserva la que fijó la matriz de cobertura, no se pisa con null.
+      zonalId: cambios.zonalId === undefined ? actual.zonalId : cambios.zonalId,
     });
 
     return {
@@ -568,8 +581,29 @@ export class FuncionariosService {
       func_area: funcionario.area,
       func_tipo_contrato: funcionario.tipoContrato,
       func_direccion: funcionario.direccion,
+      func_zonal_id: funcionario.zonalId,
       func_activo: funcionario.activo,
     };
+  }
+
+  /**
+   * La zonal de la ficha es OPCIONAL (2026-09-21). Se ofrece al personal de la DMIP
+   * (OPERATIVOS/GENERAL/TECNICO); para INSTRUCCION la fija la matriz de cobertura del DMIT, no la
+   * ficha. Cuando LLEGA una zonal se exige que esté vigente en el catálogo; si no llega, se deja
+   * nula sin más.
+   */
+  private async exigirZonalVigente(
+    zonalId: number | null | undefined,
+  ): Promise<void> {
+    if (
+      zonalId != null &&
+      !(await this.repositorio.existeZonalActiva(zonalId))
+    ) {
+      throw new ValidacionError(
+        'La zonal seleccionada no está vigente. Vuelva a elegirla en la lista.',
+        { zonalId },
+      );
+    }
   }
 
   private exigirIdentidadValida(

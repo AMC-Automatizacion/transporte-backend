@@ -28,7 +28,7 @@ import {
 
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { CatalogosService } from '../application/catalogos.service';
 import { FormulariosService } from '../application/formularios.service';
@@ -44,7 +44,7 @@ import {
 } from './dto/formulario-response.dto';
 
 @Controller('formularios')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 export class FormulariosController {
   constructor(
     private readonly formularios: FormulariosService,

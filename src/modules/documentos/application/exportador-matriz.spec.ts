@@ -202,4 +202,115 @@ describe('El PDF de la matriz nombra a todo el personal', () => {
     expect(texto).toContain('OCF-003');
     expect(texto).toContain('Sin asignar');
   });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * UN NOMBRE LARGO SE VE ENTERO, NO CORTADO NI PISADO POR LA RAYA. 2026-09-22.
+   *
+   * Es el defecto que reportó el usuario: nombres como «BAUTISTA MOREIRA MIRIAM GISELLA» que
+   * no cabían en un renglón se cortaban con «…» o cruzaban el filete de abajo. Ahora envuelven
+   * en su columna y la fila crece. El nombre no cabe en un renglón de 102 pt, así que se parte
+   * en dos renglones —dos operadores de texto—; al linealizarlos para la prueba, el salto de
+   * renglón queda como espacio, así que se normalizan los espacios antes de comparar. El nombre
+   * completo, en orden, debe aparecer (antes salía cortado con «…» y la segunda mitad se perdía).
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('un nombre que ocupa dos renglones aparece completo', async () => {
+    const LARGO = funcionario(
+      'VILLAVICENCIO MALDONADO',
+      'FRANCISCA GUADALUPE',
+      '0987654321',
+    );
+    const texto = await textoDelPdf(matrizCon([operativo('OCF-004', [LARGO])]));
+    const normalizado = texto.replace(/\s+/g, ' ');
+
+    expect(normalizado).toContain(
+      'VILLAVICENCIO MALDONADO FRANCISCA GUADALUPE',
+    );
+    // Y su teléfono sigue estando, no lo desplazó el nombre.
+    expect(normalizado).toContain('0987654321');
+  });
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LOS CÓDIGOS DE UN MISMO LOTE SALEN COMO UN BLOQUE. 2026-09-22.
+   *
+   * Un registro del 8 (o una patrulla) se reparte en varios operativos que comparten
+   * `grupoRegistro`. En el PDF, como en la pantalla, se pintan como UN bloque: cada código en su
+   * fila, el nombre por persona con «(n)», y el resto —punto, tipo…— fusionado UNA sola vez.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  it('agrupa los códigos del mismo lote en un solo bloque, con el nombre por persona', async () => {
+    const MARTINEZ = funcionario('MARTINEZ CORDERO', 'BRYAN ALEXANDER', null);
+    const AGUIRRE = funcionario('AGUIRRE CORNEJO', 'ALEX SEBASTIAN', null);
+    const LOTE = '01684fb8-ab13-474f-adee-7a98f865df21';
+    // Cada código es un operativo de UNA persona, con su propio funcionarioId, todos el mismo lote.
+    const codigo = (
+      identificador: string,
+      funcionarioId: number,
+      ficha: ReturnType<typeof funcionario>,
+    ) =>
+      ({
+        ...operativo(identificador, []),
+        grupoRegistro: LOTE,
+        personal: [{ funcionarioId, esResponsable: false, funcionario: ficha }],
+      }) as unknown as ReturnType<typeof operativo>;
+
+    const texto = await textoDelPdf(
+      matrizCon([
+        codigo('IG-001', 1, MARTINEZ),
+        codigo('IG-002', 1, MARTINEZ),
+        codigo('IT-003', 2, AGUIRRE),
+        codigo('IT-004', 2, AGUIRRE),
+      ]),
+    );
+    const normalizado = texto.replace(/\s+/g, ' ');
+
+    // Los cuatro códigos siguen visibles, uno por fila.
+    for (const identificador of ['IG-001', 'IG-002', 'IT-003', 'IT-004']) {
+      expect(normalizado).toContain(identificador);
+    }
+    // El nombre se agrupa por persona con «(2)».
+    expect(normalizado).toContain('MARTINEZ CORDERO BRYAN ALEXANDER (2)');
+    expect(normalizado).toContain('AGUIRRE CORNEJO ALEX SEBASTIAN (2)');
+    // El punto de encuentro se fusiona: aparece UNA sola vez para todo el bloque, no cuatro.
+    expect(normalizado.split('HCAM').length - 1).toBe(1);
+  });
+
+  /**
+   * SOLO SE FUSIONA LO QUE REPITE. 2026-09-22. En un bloque, un dato IGUAL en todos los códigos
+   * (el punto) se fusiona y sale una vez; uno que DIFIERE (la observación) baja a la fila de cada
+   * código, para no ocultar tras el primero el dato que no se repite.
+   */
+  it('en un bloque, lo que difiere baja por código y lo que repite se fusiona', async () => {
+    const MARTINEZ = funcionario('MARTINEZ', 'BRYAN', null);
+    const AGUIRRE = funcionario('AGUIRRE', 'ALEX', null);
+    const LOTE = 'lote-obs';
+    const codigo = (
+      identificador: string,
+      funcionarioId: number,
+      ficha: ReturnType<typeof funcionario>,
+      observacion: string,
+    ) =>
+      ({
+        ...operativo(identificador, []),
+        grupoRegistro: LOTE,
+        personal: [{ funcionarioId, esResponsable: false, funcionario: ficha }],
+        observaciones: [{ texto: observacion }],
+      }) as unknown as ReturnType<typeof operativo>;
+
+    const texto = await textoDelPdf(
+      matrizCon([
+        codigo('IG-001', 1, MARTINEZ, 'Nota General del bloque'),
+        codigo('IT-002', 2, AGUIRRE, 'Nota Tecnica distinta'),
+      ]),
+    );
+    const normalizado = texto.replace(/\s+/g, ' ');
+
+    // El punto REPITE (HCAM en los dos) → se fusiona: una sola vez.
+    expect(normalizado.split('HCAM').length - 1).toBe(1);
+    // Las observaciones DIFIEREN → cada una baja por su código: aparecen las dos.
+    expect(normalizado).toContain('Nota General del bloque');
+    expect(normalizado).toContain('Nota Tecnica distinta');
+  });
 });

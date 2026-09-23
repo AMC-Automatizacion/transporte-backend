@@ -32,10 +32,10 @@ import {
 } from '@nestjs/common';
 import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { RolesAuthService } from '../application/roles-auth.service';
 import {
@@ -87,8 +87,8 @@ const aResponse = (fila: {
 });
 
 @Controller('administracion/roles-auth')
-@UseGuards(IdentidadGuard, RolesGuard)
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
+@UseGuards(IdentidadGuard, PermisosGuard)
+@RequierePermiso('roles-auth:administrar')
 export class AdministracionRolesAuthController {
   constructor(private readonly servicio: RolesAuthService) {}
 

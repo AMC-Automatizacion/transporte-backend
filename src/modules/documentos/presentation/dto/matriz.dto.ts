@@ -18,6 +18,7 @@
  */
 
 import type { EstadoCuadro, EstadoTransporte } from '@prisma/client';
+import { PoliticaVehiculo } from '@prisma/client';
 
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
 import type { MatrizCompuesta } from '../../application/matriz-consolidada.service';
@@ -29,6 +30,8 @@ import { comoHoraInstitucional } from '../../application/reglas-matriz';
 export interface FilaMatrizDto {
   id: number;
   identificador: string;
+  /** Lote del registro-patrulla (Form 5/6): agrupa los N en la matriz. Nulo en el resto. */
+  grupoRegistro: string | null;
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
    * DE QUÉ OPERATIVO NACE, SI ES UN ADICIONAL. Agregado el 2026-08-20.
@@ -181,6 +184,7 @@ function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
   return {
     id: operativo.id,
     identificador: operativo.identificador,
+    grupoRegistro: operativo.grupoRegistro,
     // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
     // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
     esAdicional: operativo.origenId !== null,
@@ -201,8 +205,19 @@ function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
     instituciones: operativo.instituciones.map(
       (fila) => fila.institucion.sigla,
     ),
-    conductor: operativo.conductor?.nombreCompleto ?? null,
-    placa: operativo.vehiculo?.placa ?? null,
+    // RN-41 y RN-42. Un formulario `NO_APLICA` opera por PROPIOS MEDIOS: no lleva conductor ni
+    // placa por definición. Se dice con palabras, como en P-02: «Propios medios» / «No se activa»,
+    // en vez de dejar la celda en blanco. Solo cuando no hay conductor/placa asignados.
+    conductor:
+      operativo.conductor?.nombreCompleto ??
+      (operativo.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
+        ? 'Propios medios'
+        : null),
+    placa:
+      operativo.vehiculo?.placa ??
+      (operativo.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
+        ? 'No se activa'
+        : null),
     observaciones: operativo.observaciones.map((nota) => nota.texto),
     estadoTransporte: operativo.estadoTransporte,
     esNocturno: operativo.esNocturno,

@@ -20,6 +20,8 @@ export const CODIGOS_ERROR = {
   FORMULARIO_NO_AUTORIZADO: 'FORMULARIO_NO_AUTORIZADO',
   /** PER-05 · El rol no figura entre los autorizados para el endpoint. */
   ROL_NO_AUTORIZADO: 'ROL_NO_AUTORIZADO',
+  /** RBAC · El perfil no tiene el permiso atómico que el endpoint exige. */
+  PERMISO_INSUFICIENTE: 'PERMISO_INSUFICIENTE',
   /** RN-38 · La DAF envió campos distintos de conductor y vehículo. */
   CAMPOS_NO_PERMITIDOS: 'CAMPOS_NO_PERMITIDOS',
   /** RN-30 · La persona registra una ausencia vigente. */

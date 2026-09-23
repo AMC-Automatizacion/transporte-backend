@@ -24,9 +24,12 @@ import { RolesGuard } from './guards/roles.guard';
 import { IdentidadGuard } from './guards/identidad.guard';
 import { FormularioRolGuard } from './guards/formulario-rol.guard';
 import { VentanaCargaGuard } from './guards/ventana-carga.guard';
+import { PermisosGuard } from './guards/permisos.guard';
 import { VentanaCargaEvaluador } from './application/ventana-carga.evaluador';
+import { PermisosService } from './application/permisos.service';
 import { FormularioAutorizacionRepository } from './infrastructure/formulario-autorizacion.repository';
 import { VentanaCargaRepository } from './infrastructure/ventana-carga.repository';
+import { PermisosRepository } from './infrastructure/permisos.repository';
 
 @Global()
 @Module({
@@ -35,9 +38,12 @@ import { VentanaCargaRepository } from './infrastructure/ventana-carga.repositor
     RolesGuard,
     FormularioRolGuard,
     VentanaCargaGuard,
+    PermisosGuard,
     VentanaCargaEvaluador,
+    PermisosService,
     FormularioAutorizacionRepository,
     VentanaCargaRepository,
+    PermisosRepository,
   ],
   /**
    * Los DOS REPOSITORIOS se exportan además de las guardas, y hace falta.
@@ -56,9 +62,12 @@ import { VentanaCargaRepository } from './infrastructure/ventana-carga.repositor
     RolesGuard,
     FormularioRolGuard,
     VentanaCargaGuard,
+    PermisosGuard,
     VentanaCargaEvaluador,
+    PermisosService,
     FormularioAutorizacionRepository,
     VentanaCargaRepository,
+    PermisosRepository,
   ],
 })
 export class AuthModule {}

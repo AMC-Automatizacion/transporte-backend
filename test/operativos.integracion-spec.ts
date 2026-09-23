@@ -877,7 +877,7 @@ describe('Operativos · integración', () => {
       const respuesta = await registrar(DIRECTOR, registroValido()).expect(403);
 
       expect((respuesta.body as { codigo: string }).codigo).toBe(
-        'ROL_NO_AUTORIZADO',
+        'PERMISO_INSUFICIENTE',
       );
     });
 
@@ -1468,6 +1468,12 @@ describe('Operativos · integración', () => {
     // contaminar el conteo de FECHA_VARIOS2). Día de semana (miércoles): un fin de semana
     // dispararía la restricción de contrato (RN-26) antes de llegar a la división.
     const FECHA_VARIOS3 = '2026-10-14';
+    // Fecha aparte para el APORTE a la patrulla (2026-09-17): el DMIP registra la patrulla con un
+    // inspector y luego se aporta una persona de otra área, que debe crear su propio operativo en
+    // el mismo grupo. Viernes (día de semana), sin cruzar el conteo de los demás casos.
+    const FECHA_APORTE = '2026-10-16';
+    // Fecha aparte para EDITAR la patrulla y REEMPLAZAR una persona (2026-09-18). Martes.
+    const FECHA_PATRULLA_EDIT = '2026-10-20';
 
     beforeAll(async () => {
       await prisma.cuadroDiario.createMany({
@@ -1476,6 +1482,18 @@ describe('Operativos · integración', () => {
             fecha: comoFecha(FECHA_VARIOS),
             ordenTrabajo: `${PREFIJO}-OT-VARIOS`,
             nroSemana: 41,
+            anioSemana: 2026,
+          },
+          {
+            fecha: comoFecha(FECHA_APORTE),
+            ordenTrabajo: `${PREFIJO}-OT-APORTE`,
+            nroSemana: 42,
+            anioSemana: 2026,
+          },
+          {
+            fecha: comoFecha(FECHA_PATRULLA_EDIT),
+            ordenTrabajo: `${PREFIJO}-OT-PATED`,
+            nroSemana: 43,
             anioSemana: 2026,
           },
           {
@@ -1638,6 +1656,212 @@ describe('Operativos · integración', () => {
       );
       expect(deA).toHaveLength(2);
       expect(deB).toHaveLength(3);
+    });
+
+    it('la patrulla (varios SIN cantidad, personas distintas) enlaza sus operativos con un mismo grupoRegistro', async () => {
+      // Como el Form 5/6: split por persona pero SIN cantidad. Dos inspectores de áreas distintas
+      // en un mismo registro → dos operativos con códigos distintos (por área), enlazados por
+      // `grupoRegistro` para agruparlos como «una sola patrulla». El 8 (cantidad) NO lo lleva, por
+      // eso se apaga el flag aquí y se restaura al terminar.
+      await prisma.formulario.updateMany({
+        where: { codigo: `${PREFIJO}_IAREA` },
+        data: { cantidadPorPersona: false },
+      });
+
+      try {
+        await registrar(INSPECCIONES, {
+          cuadroFecha: FECHA_VARIOS,
+          formularioCodigo: `${PREFIJO}_IAREA`,
+          zonalesIds: [zonalA],
+          puntoEncuentroId: puntoDeA,
+          tipoControlId: tipoControlPorArea,
+          institucionesIds: [institucion],
+          personal: [
+            { funcionarioId: inspectorGeneralB, horaInicio: '08:00', horaFin: '12:00' },
+            { funcionarioId: inspectorTecnicoA, horaInicio: '08:00', horaFin: '12:00' },
+          ],
+        }).expect(201);
+
+        const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
+          where: { fecha: comoFecha(FECHA_VARIOS) },
+        });
+        // Los del split-patrulla llevan grupoRegistro; los del primer caso (cantidad) lo llevan
+        // nulo, así que se filtran por «no nulo» para aislar la patrulla de esta prueba.
+        const patrulla = await prisma.operativo.findMany({
+          where: { cuadroId: cuadro.id, grupoRegistro: { not: null } },
+          orderBy: { secuencial: 'asc' },
+        });
+
+        expect(patrulla).toHaveLength(2);
+        expect(patrulla[0].grupoRegistro).not.toBeNull();
+        expect(patrulla[0].grupoRegistro).toBe(patrulla[1].grupoRegistro);
+        expect(patrulla[0].identificador).not.toBe(patrulla[1].identificador);
+      } finally {
+        await prisma.formulario.updateMany({
+          where: { codigo: `${PREFIJO}_IAREA` },
+          data: { cantidadPorPersona: true },
+        });
+      }
+    });
+
+    it('aportar personal a una patrulla CREA un operativo propio, por área, en el mismo grupo (2026-09-17)', async () => {
+      // Como el Form 5/6: el DMIP registra la patrulla con UN inspector (General → IG-001), que ya
+      // nace con su grupo aunque sea un solo operativo. Después se AGREGA una persona de otra área
+      // (Técnico) con el botón «Agregar personal» (POST /personal): no se suma al operativo del
+      // General, sino que se crea un operativo NUEVO (Técnico → IT-001, su serie por prefijo desde
+      // 001), enlazado al MISMO grupo. El frontend los reagrupa como una sola patrulla.
+      await prisma.formulario.updateMany({
+        where: { codigo: `${PREFIJO}_IAREA` },
+        data: { cantidadPorPersona: false },
+      });
+
+      try {
+        const registro = await registrar(INSPECCIONES, {
+          cuadroFecha: FECHA_APORTE,
+          formularioCodigo: `${PREFIJO}_IAREA`,
+          zonalesIds: [zonalA],
+          puntoEncuentroId: puntoDeA,
+          tipoControlId: tipoControlPorArea,
+          institucionesIds: [institucion],
+          personal: [
+            { funcionarioId: inspectorGeneralA, horaInicio: '08:00', horaFin: '12:00' },
+          ],
+        }).expect(201);
+
+        const patrulla = registro.body as OperativoRespuesta;
+        // El registro de un solo inspector ya lleva grupo (para que el aporte lo adopte).
+        const registrado = await prisma.operativo.findUniqueOrThrow({
+          where: { id: patrulla.id },
+        });
+        expect(registrado.grupoRegistro).not.toBeNull();
+
+        const aporte = await request(servidor())
+          .post(`${API}/operativos/${patrulla.id}/personal`)
+          .set(como(INSPECCIONES))
+          .send({
+            funcionarioId: inspectorTecnicoA,
+            horaInicio: '08:00',
+            horaFin: '12:00',
+          })
+          .expect(201);
+
+        const nuevo = aporte.body as OperativoRespuesta;
+        // El aporte devolvió un operativo DISTINTO del destino, con su propia persona.
+        expect(nuevo.id).not.toBe(patrulla.id);
+        expect(nuevo.personal.map((p) => p.funcionarioId)).toEqual([
+          inspectorTecnicoA,
+        ]);
+
+        const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
+          where: { fecha: comoFecha(FECHA_APORTE) },
+        });
+        const operativos = await prisma.operativo.findMany({
+          where: { cuadroId: cuadro.id },
+          orderBy: { id: 'asc' },
+          include: { personal: true },
+        });
+
+        // Dos operativos de UNA persona cada uno, en el MISMO grupo, con prefijos distintos por
+        // área y ambos con secuencial 1 (numeración por prefijo, cada serie desde 001).
+        expect(operativos).toHaveLength(2);
+        expect(operativos.every((o) => o.personal.length === 1)).toBe(true);
+        expect(operativos[0].grupoRegistro).toBe(operativos[1].grupoRegistro);
+        expect(operativos[0].grupoRegistro).toBe(registrado.grupoRegistro);
+        expect(operativos.map((o) => o.secuencial)).toEqual([1, 1]);
+        const general = operativos.find(
+          (o) => o.personal[0].funcionarioId === inspectorGeneralA,
+        );
+        const tecnico = operativos.find(
+          (o) => o.personal[0].funcionarioId === inspectorTecnicoA,
+        );
+        expect(general?.identificador.startsWith('IG-')).toBe(true);
+        expect(tecnico?.identificador.startsWith('IT-')).toBe(true);
+      } finally {
+        await prisma.formulario.updateMany({
+          where: { codigo: `${PREFIJO}_IAREA` },
+          data: { cantidadPorPersona: true },
+        });
+      }
+    });
+
+    it('editar los generales de la patrulla los aplica a TODOS sus códigos, y reemplazar una persona conserva el código (2026-09-18)', async () => {
+      await prisma.formulario.updateMany({
+        where: { codigo: `${PREFIJO}_IAREA` },
+        data: { cantidadPorPersona: false },
+      });
+
+      try {
+        // El DMIP registra la patrulla con un General y un Técnico → dos códigos, mismo grupo.
+        await registrar(INSPECCIONES, {
+          cuadroFecha: FECHA_PATRULLA_EDIT,
+          formularioCodigo: `${PREFIJO}_IAREA`,
+          zonalesIds: [zonalA],
+          puntoEncuentroId: puntoDeA,
+          tipoControlId: tipoControlPorArea,
+          institucionesIds: [institucion],
+          personal: [
+            { funcionarioId: inspectorGeneralA, horaInicio: '08:00', horaFin: '12:00' },
+            { funcionarioId: inspectorTecnicoA, horaInicio: '08:00', horaFin: '12:00' },
+          ],
+        }).expect(201);
+
+        const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
+          where: { fecha: comoFecha(FECHA_PATRULLA_EDIT) },
+        });
+        const patrulla = await prisma.operativo.findMany({
+          where: { cuadroId: cuadro.id, grupoRegistro: { not: null } },
+          orderBy: { id: 'asc' },
+        });
+        expect(patrulla).toHaveLength(2);
+        const grupo = patrulla[0].grupoRegistro as string;
+
+        // Editar un campo GENERAL de la patrulla (una nota de coordinación): se aplica a los DOS
+        // códigos a la vez, no a uno solo.
+        const nota = 'Coordinación general de toda la patrulla';
+        await request(servidor())
+          .patch(`${API}/operativos/patrulla/${grupo}`)
+          .set(como(INSPECCIONES))
+          .send({ observacionesNuevas: [nota] })
+          .expect(200);
+
+        const despues = await prisma.operativo.findMany({
+          where: { cuadroId: cuadro.id, grupoRegistro: { not: null } },
+          include: { observaciones: true },
+          orderBy: { id: 'asc' },
+        });
+        expect(
+          despues.every((o) =>
+            o.observaciones.some((n) => n.texto === nota),
+          ),
+        ).toBe(true);
+
+        // Reemplazar al Técnico por OTRO Técnico (misma área): el código IT no cambia.
+        const codigoTecnico = await prisma.operativo.findFirstOrThrow({
+          where: { cuadroId: cuadro.id, identificador: { startsWith: 'IT-' } },
+          include: { personal: true },
+        });
+
+        await request(servidor())
+          .put(`${API}/operativos/${codigoTecnico.id}/personal`)
+          .set(como(INSPECCIONES))
+          .send({ funcionarioId: inspectorTecnicoB })
+          .expect(200);
+
+        const reemplazado = await prisma.operativo.findUniqueOrThrow({
+          where: { id: codigoTecnico.id },
+          include: { personal: true },
+        });
+        // Mismo id y mismo identificador; la persona cambió de A a B.
+        expect(reemplazado.identificador).toBe(codigoTecnico.identificador);
+        expect(reemplazado.personal.map((p) => p.funcionarioId)).toEqual([
+          inspectorTecnicoB,
+        ]);
+      } finally {
+        await prisma.formulario.updateMany({
+          where: { codigo: `${PREFIJO}_IAREA` },
+          data: { cantidadPorPersona: true },
+        });
+      }
     });
   });
 });

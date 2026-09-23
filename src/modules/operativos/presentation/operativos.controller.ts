@@ -37,21 +37,21 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
 import {
   componerPaginada,
   type RespuestaPaginada,
 } from '../../../common/dto/respuesta.dto';
 import { FormularioDesde } from '../../../common/auth/decorators/formulario-desde.decorator';
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { FormularioRolGuard } from '../../../common/auth/guards/formulario-rol.guard';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import { VentanaCargaGuard } from '../../../common/auth/guards/ventana-carga.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
@@ -65,26 +65,21 @@ import {
   aOperativoResponse,
   AsignacionPersonalDto,
   CrearOperativoDto,
+  EditarPatrullaDto,
   FiltroOperativosDto,
+  ReemplazarPersonalDto,
   RetirarOperativoDto,
   type OperativoResponseDto,
 } from './dto/operativo.dto';
 
-/** Los tres roles que cargan operativos. La DAF y la Dirección no escriben aquí. */
-const ROLES_DE_CARGA = [
-  RolDepartamental.DMIP_OPERATIVOS,
-  RolDepartamental.DMIP_INSPECCIONES,
-  RolDepartamental.DMIT_INSTRUCTOR,
-] as const;
-
 @Controller('operativos')
-@UseGuards(IdentidadGuard, RolesGuard, FormularioRolGuard, VentanaCargaGuard)
+@UseGuards(IdentidadGuard, PermisosGuard, FormularioRolGuard, VentanaCargaGuard)
 export class OperativosController {
   constructor(private readonly operativos: OperativosService) {}
 
   /** PER-02. Cada perfil recibe ya filtrado lo que le corresponde. */
   @Get()
-  @Roles(...ROLES_DE_CARGA, RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @RequierePermiso('operativos:leer')
   async consultar(
     @Query() filtro: FiltroOperativosDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -113,7 +108,7 @@ export class OperativosController {
   }
 
   @Get(':id')
-  @Roles(...ROLES_DE_CARGA, RolDepartamental.DAF, RolDepartamental.DIRECTOR)
+  @RequierePermiso('operativos:leer')
   async obtener(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -125,7 +120,7 @@ export class OperativosController {
 
   /** RN-09 a RN-20. El identificador y el secuencial los pone el servidor. */
   @Post()
-  @Roles(...ROLES_DE_CARGA)
+  @RequierePermiso('operativos:registrar')
   @FormularioDesde('body', 'formularioCodigo')
   async registrar(
     @Body() dto: CrearOperativoDto,
@@ -144,7 +139,7 @@ export class OperativosController {
 
   /** RN-13. El identificador no cambia; el resto sí. */
   @Patch(':id')
-  @Roles(...ROLES_DE_CARGA)
+  @RequierePermiso('operativos:editar')
   async editar(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: ActualizarOperativoDto,
@@ -156,6 +151,28 @@ export class OperativosController {
   }
 
   /**
+   * Editar los campos GENERALES de toda una patrulla (Form 5/6), en un solo paso. 2026-09-18.
+   *
+   * Los aplica a TODOS los códigos del `grupoRegistro`. Solo el registrante (DMIP) puede; el
+   * servicio lo comprueba con el mismo 403 que `editar`. Devuelve los operativos ya actualizados.
+   */
+  @Patch('patrulla/:grupoRegistro')
+  @RequierePermiso('operativos:editar')
+  async editarPatrulla(
+    @Param('grupoRegistro') grupoRegistro: string,
+    @Body() dto: EditarPatrullaDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto[]> {
+    const operativos = await this.operativos.editarPatrulla(
+      grupoRegistro,
+      dto,
+      comoAutor(usuario),
+      usuario.roles,
+    );
+    return operativos.map(aOperativoResponse);
+  }
+
+  /**
    * PER-06. Asigna una persona. El rol COMPARTIDO también, dentro de su cupo.
    *
    * La verificación del cupo **no puede ir en una guarda**: depende del área de la
@@ -163,7 +180,7 @@ export class OperativosController {
    * petición no trae. Va en la capa de aplicación, como dice el plan.
    */
   @Post(':id/personal')
-  @Roles(...ROLES_DE_CARGA)
+  @RequierePermiso('operativos:personal:gestionar')
   async asignarPersonal(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: AsignacionPersonalDto,
@@ -187,7 +204,7 @@ export class OperativosController {
    * depende de sus otras asignaciones del día.
    */
   @Patch(':id/personal/:funcionarioId')
-  @Roles(...ROLES_DE_CARGA)
+  @RequierePermiso('operativos:personal:gestionar')
   async actualizarTurnoPersonal(
     @Param('id', ParseIntPipe) id: number,
     @Param('funcionarioId', ParseIntPipe) funcionarioId: number,
@@ -205,9 +222,32 @@ export class OperativosController {
     );
   }
 
+  /**
+   * Reemplazar a la persona de un operativo de una sola persona (patrulla). 2026-09-18.
+   *
+   * Conserva el código y su horario; el servicio exige que la persona nueva sea de la misma área
+   * que la saliente. La propiedad se comprueba por departamento, como en el retiro.
+   */
+  @Put(':id/personal')
+  @RequierePermiso('operativos:personal:gestionar')
+  async reemplazarPersonal(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ReemplazarPersonalDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto> {
+    return aOperativoResponse(
+      await this.operativos.reemplazarPersonal(
+        id,
+        dto.funcionarioId,
+        comoAutor(usuario),
+        usuario.roles,
+      ),
+    );
+  }
+
   /** Caso 7 del plan: al retirar al último, la alerta de personal vuelve sola. */
   @Delete(':id/personal/:funcionarioId')
-  @Roles(...ROLES_DE_CARGA)
+  @RequierePermiso('operativos:personal:gestionar')
   @HttpCode(HttpStatus.OK)
   async retirarPersonal(
     @Param('id', ParseIntPipe) id: number,
@@ -230,7 +270,7 @@ export class OperativosController {
    * se podría explicar. `eliminado` dice cuál de las dos ocurrió.
    */
   @Delete(':id')
-  @Roles(...ROLES_DE_CARGA)
+  @RequierePermiso('operativos:retirar')
   @HttpCode(HttpStatus.OK)
   async retirar(
     @Param('id', ParseIntPipe) id: number,

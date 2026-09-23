@@ -25,24 +25,23 @@
  */
 
 import { Controller, Get, UseGuards } from '@nestjs/common';
-import { RolDepartamental } from '@prisma/client';
 
-import { Roles } from '../../../common/auth/decorators/roles.decorator';
+import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
-import { RolesGuard } from '../../../common/auth/guards/roles.guard';
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import {
   catalogoDeRoles,
   type RolDelCatalogo,
 } from '../../../common/roles/catalogo-roles';
 
 @Controller('administracion/roles')
-@UseGuards(IdentidadGuard, RolesGuard)
+@UseGuards(IdentidadGuard, PermisosGuard)
 /**
  * SOLO EL ADMINISTRADOR, y no por cautela genérica: las pantallas que lo consumen —P-11
  * «Cuentas del cuadro» y «Roles de Auth central»— son suyas. Abrirlo a más roles sería
  * ensanchar el contrato antes de que nadie lo necesite.
  */
-@Roles(RolDepartamental.ADMINISTRADOR_DMIP, RolDepartamental.ADMINISTRADOR)
+@RequierePermiso('roles:ver')
 export class RolesController {
   /**
    * El catálogo de roles del módulo.
