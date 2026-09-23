@@ -59,6 +59,12 @@ export interface PersonaElegible {
   nombres: string;
   area: AreaPersonal;
   cargo: string | null;
+  /**
+   * Zona que la persona gestiona. Viaja para que la pantalla de registro proponga la zonal
+   * del operativo al asignarla (2026-09-24). Nula si no tiene. No es un dato de contacto, así
+   * que no cae en la reserva de la cédula/teléfono (RN-34).
+   */
+  zonalId: number | null;
   /** Si puede recibir la asignación en el horario consultado. */
   elegible: boolean;
   /** Por qué no puede, redactado para el funcionario. Nulo si puede. */
@@ -263,6 +269,7 @@ function conVeredicto(
     nombres: funcionario.nombres,
     area: funcionario.area,
     cargo: funcionario.cargo,
+    zonalId: funcionario.zonalId,
     elegible: motivo === null,
     motivo,
   };

@@ -257,6 +257,8 @@ export interface PersonaElegibleResponseDto {
   nombres: string;
   area: AreaPersonal;
   cargo: string | null;
+  /** Zona que la persona gestiona; la pantalla la propone como zonal del operativo al asignarla. */
+  zonalId: number | null;
   elegible: boolean;
   motivo: string | null;
 }
@@ -299,6 +301,7 @@ export function aPersonaElegibleResponse(
     nombres: persona.nombres,
     area: persona.area,
     cargo: persona.cargo,
+    zonalId: persona.zonalId,
     elegible: persona.elegible,
     motivo: persona.motivo,
   };

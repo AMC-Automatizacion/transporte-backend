@@ -182,6 +182,7 @@ describe('PersonalElegibleService', () => {
       'id',
       'motivo',
       'nombres',
+      'zonalId',
     ]);
     expect(JSON.stringify(primero)).not.toContain('98 514');
   });

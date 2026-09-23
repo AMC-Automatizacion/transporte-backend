@@ -63,6 +63,11 @@ export interface DatosParaSeleccion {
   nombres: string;
   area: AreaPersonal;
   cargo: string | null;
+  /**
+   * Zona que la persona gestiona (`func_zonal_id`). Viaja para que la pantalla de registro
+   * pueda proponer la zonal del operativo al asignarla (2026-09-24). Nula si no tiene.
+   */
+  zonalId: number | null;
 }
 
 export interface FiltroPersonal {
@@ -119,6 +124,7 @@ export class FuncionariosRepository extends RepositorioPrisma {
         nombres: true,
         area: true,
         cargo: true,
+        zonalId: true,
       },
       orderBy: [{ apellidos: 'asc' }, { nombres: 'asc' }],
     });
