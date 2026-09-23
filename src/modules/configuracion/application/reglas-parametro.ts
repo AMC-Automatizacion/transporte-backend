@@ -70,6 +70,17 @@ const DOMINIO_TEXTO: Record<
     mensaje:
       'El fin del turno nocturno se escribe en formato HH:MM, por ejemplo 02:00.',
   },
+  // Jornada del personal de NOMBRAMIENTO (RN-26): fuera de esta ventana no se le asigna.
+  HORA_NOMBRAMIENTO_INICIO: {
+    valido: (valor) => PATRON_HORA.test(valor),
+    mensaje:
+      'El inicio de la jornada del nombramiento se escribe en formato HH:MM, por ejemplo 08:00.',
+  },
+  HORA_NOMBRAMIENTO_FIN: {
+    valido: (valor) => PATRON_HORA.test(valor),
+    mensaje:
+      'El fin de la jornada del nombramiento se escribe en formato HH:MM, por ejemplo 16:00.',
+  },
 };
 
 /**

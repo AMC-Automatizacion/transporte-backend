@@ -277,24 +277,48 @@ function filasDeApartado(
 
 // ─────────────────────── Documento ───────────────────────
 
-/** Cabecera de página (membrete): el logotipo institucional, repetido en cada hoja. */
+/**
+ * Cabecera de página (membrete): el logotipo institucional —el bloque completo Agencia · escudo ·
+ * Quito— repetido en cada hoja, SELLADO con un filete institucional debajo.
+ *
+ * EL FILETE (2026-09-22) es lo que convierte el logotipo suelto en un membrete de carta oficial,
+ * como el documento de resolución: cierra la banda superior en cada página. El logo mide 44.7 pt a
+ * 200 de ancho, así que el membrete cabe holgado en el margen superior (92 pt) sin pisar el cuerpo.
+ */
 function membrete(): Content {
-  if (HAY_LOGOTIPO()) {
-    return {
-      image: RUTA_LOGOTIPO,
-      width: 200,
-      alignment: 'center',
-      margin: [0, 18, 0, 0],
-    };
-  }
+  const marca: Content = HAY_LOGOTIPO()
+    ? {
+        image: RUTA_LOGOTIPO,
+        width: 200,
+        alignment: 'center',
+        margin: [0, 16, 0, 6],
+      }
+    : {
+        text: 'AGENCIA METROPOLITANA DE CONTROL',
+        bold: true,
+        alignment: 'center',
+        color: TINTA.institucional,
+        margin: [0, 22, 0, 6],
+      };
 
-  return {
-    text: 'AGENCIA METROPOLITANA DE CONTROL',
-    bold: true,
-    alignment: 'center',
-    color: TINTA.institucional,
-    margin: [0, 24, 0, 0],
+  // Filete a lo ancho del cuerpo (56 pt de margen a cada lado, igual que la caja del documento).
+  const filete: Content = {
+    table: {
+      widths: ['*'],
+      body: [[{ text: '', border: [false, false, false, true] }]],
+    },
+    layout: {
+      hLineWidth: () => 0.8,
+      hLineColor: () => TINTA.filete,
+      paddingLeft: () => 0,
+      paddingRight: () => 0,
+      paddingTop: () => 0,
+      paddingBottom: () => 0,
+    },
+    margin: [56, 0, 56, 0],
   };
+
+  return { stack: [marca, filete] };
 }
 
 /** Compone el memorando y lo devuelve completo. */

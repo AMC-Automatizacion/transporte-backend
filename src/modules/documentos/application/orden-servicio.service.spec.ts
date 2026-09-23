@@ -16,6 +16,7 @@ import {
   ReglaNegocioError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
+import type { FirmaDigitalClient } from '../infrastructure/firma-digital.client';
 import type { DatoAislado } from '../domain/dato-aislado';
 import type {
   DatosOrden,
@@ -100,6 +101,10 @@ const armar = (
     } as unknown as OrdenServicioRepository,
     { registrar } as unknown as AuditoriaService,
     { log } as unknown as LoggerService,
+    // La firma no se ejercita aquí (estas pruebas no componen el memorando); stub que no firma.
+    {
+      firmar: jest.fn((pdf: Buffer) => Promise.resolve(pdf)),
+    } as unknown as FirmaDigitalClient,
   );
 
   return {
@@ -333,5 +338,24 @@ describe('RN-49 · la consulta propia', () => {
     await servicio.consultarPropias(7, JORNADA);
 
     expect(listarDeFuncionario).toHaveBeenCalledWith(101, JORNADA);
+  });
+});
+
+describe('OrdenServicioService · previsualizar la plantilla', () => {
+  it('genera un PDF de muestra con los apartados en edición (para la vista previa del editor)', async () => {
+    const { servicio } = armar();
+
+    const pdf = await servicio.previsualizarPlantilla([
+      {
+        id: 'a',
+        titulo: 'PRIMERO',
+        tipo: 'texto',
+        contenido: 'Para {{nombre}}.',
+      },
+      { id: 'b', titulo: 'CUARTO', tipo: 'operativos', contenido: '' },
+    ]);
+
+    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(1000);
   });
 });

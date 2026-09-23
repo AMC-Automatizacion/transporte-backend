@@ -99,7 +99,13 @@ describe('Jerarquía de errores', () => {
     // El veinticuatro, `PERMISO_INSUFICIENTE`, es del 2026-09-16 (RBAC): el perfil no tiene
     // el permiso atómico que el endpoint exige. Lo lanza `PermisosGuard` en lugar del 403
     // genérico, para que el frontend distinga «sin permiso» de otros rechazos.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(24);
+    // El veinticinco, `SERVICIO_FIRMA_NO_DISPONIBLE`, es del 2026-09-22: un 502 cuando la firma
+    // digital está CONFIGURADA y el servicio externo (.p12) falla al firmar el memorando. No
+    // habla del negocio sino de una dependencia, como `AUTH_NO_DISPONIBLE`.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(25);
+    expect(CODIGOS_ERROR.SERVICIO_FIRMA_NO_DISPONIBLE).toBe(
+      'SERVICIO_FIRMA_NO_DISPONIBLE',
+    );
     expect(CODIGOS_ERROR.PERMISO_INSUFICIENTE).toBe('PERMISO_INSUFICIENTE');
     expect(CODIGOS_ERROR.PERSONA_EN_DESCANSO).toBe('PERSONA_EN_DESCANSO');
     expect(CODIGOS_ERROR.TURNO_FUERA_DE_RANGO).toBe('TURNO_FUERA_DE_RANGO');

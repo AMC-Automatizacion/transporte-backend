@@ -33,6 +33,8 @@ const PARAMETROS: Record<string, string> = {
   HORA_TURNO_DIURNO_FIN: '16:30',
   HORA_TURNO_NOCTURNO_INICIO: '17:30',
   HORA_TURNO_NOCTURNO_FIN: '02:00',
+  HORA_NOMBRAMIENTO_INICIO: '08:00',
+  HORA_NOMBRAMIENTO_FIN: '16:00',
 };
 
 const funcionario = (
@@ -192,19 +194,21 @@ describe('ElegibilidadService · veredicto', () => {
     expect((await servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
   });
 
-  it('si la franja se mueve, el mismo horario deja de ser nocturno', async () => {
+  it('el nombramiento fuera de su ventana se bloquea aunque la franja diga que no es nocturno', async () => {
     const { servicio } = armar({
       personas: [funcionario(1, { tipoContrato: TipoContrato.NOMBRAMIENTO })],
       parametros: { FRANJA_NOCTURNA_INICIO: '23:00' },
     });
 
+    // 21H00 a 22H30 ya NO es nocturno (la franja arranca a las 23H00), pero cae FUERA de la
+    // jornada del nombramiento (08H00–16H00): la ventana estricta lo bloquea igual (2026-09-22).
     const veredicto = await servicio.verificar(1, {
       ...CONTEXTO,
       horaInicio: '21:00',
       horaFin: '22:30',
     });
 
-    expect(veredicto.elegible).toBe(true);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
   });
 
   it('DERIVA el fin de semana de la fecha', async () => {

@@ -44,6 +44,7 @@ import { TransporteModule } from '../transporte/transporte.module';
 import { JornadaService } from './application/jornada.service';
 import { MatrizConsolidadaService } from './application/matriz-consolidada.service';
 import { OrdenServicioService } from './application/orden-servicio.service';
+import { FirmaDigitalClient } from './infrastructure/firma-digital.client';
 import { JornadaRepository } from './infrastructure/jornada.repository';
 import { MatrizRepository } from './infrastructure/matriz.repository';
 import { JornadaController } from './presentation/jornada.controller';
@@ -61,6 +62,7 @@ import { OrdenServicioRepository } from './infrastructure/orden-servicio.reposit
     MatrizRepository,
     JornadaRepository,
     OrdenServicioRepository,
+    FirmaDigitalClient,
   ],
   /**
    * Lo consumirán las pantallas de M-25 y M-26.

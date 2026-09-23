@@ -272,8 +272,9 @@ describe('RN-26 y RN-33 · el conductor de nombramiento', () => {
   });
 
   /**
-   * VAL-13 declara turno nocturno o fin de semana, no el horario completo de RN-26. Las
-   * horas extra ordinarias en día laborable son parte del trabajo.
+   * Sin ventana configurada (aquí `contexto(false)` no la trae), la regla cae al criterio
+   * antiguo: solo bloquea noche y fin de semana. En producción SÍ llega la ventana y gobierna
+   * (ver la prueba de abajo).
    */
   it('sí puede conducir un diurno de día laborable', () => {
     const veredicto = verificarDescansoConductor(
@@ -282,6 +283,26 @@ describe('RN-26 y RN-33 · el conductor de nombramiento', () => {
     );
 
     expect(veredicto.elegible).toBe(true);
+  });
+
+  /**
+   * VENTANA ESTRICTA (2026-09-22). Con la ventana del nombramiento (08H00–16H00) configurada, un
+   * operativo de día laborable FUERA de ella —17H00 a 19H00— se rechaza aunque no sea noche ni fin
+   * de semana. Antes se permitía (horas extra); el negocio pidió endurecerlo.
+   */
+  it('con la ventana, un diurno FUERA de horario ya no puede', () => {
+    const veredicto = verificarDescansoConductor(
+      { nombre: 'MERA CARLOS', tipoContrato: 'NOMBRAMIENTO' },
+      {
+        ...contexto(false),
+        rango: RangoHorario.de('17:00', '19:00'),
+        ventanaNombramiento: { inicio: '08:00', fin: '16:00' },
+      },
+    );
+
+    expect(veredicto.elegible).toBe(false);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.motivo).toContain('fuera de su horario');
   });
 
   it('el de contrato ocasional sí conduce de noche', () => {
