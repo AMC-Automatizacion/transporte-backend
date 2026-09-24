@@ -37,7 +37,9 @@ import {
   AuditoriaService,
   type CambioCampo,
 } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
+  ReglaNegocioError,
   RecursoNoEncontradoError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
@@ -808,6 +810,134 @@ export class CatalogosService {
       return `${denominacion} se retiró del catálogo. Los valores de catálogo no se eliminan: se conservan para que los cuadros anteriores sigan siendo legibles.`;
     }
     return `${denominacion} se retiró del catálogo y ya no se ofrecerá al registrar. No se elimina porque está registrado en ${usos} operativo${usos === 1 ? '' : 's'} anterior${usos === 1 ? '' : 'es'}.`;
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * BAJA FÍSICA (ELIMINAR), y SOLO para lo que NUNCA se usó. 2026-09-24.
+   *
+   * A diferencia de la baja lógica (desactivar), esto BORRA la fila. Solo se permite si el
+   * valor no está registrado en ningún operativo: las FK hacia el catálogo son `RESTRICT`
+   * (INV-22), así que borrar lo usado corrompería el historial y además fallaría en la base.
+   * Cuando está en uso se responde 409 con el motivo, y el administrador desactiva en su lugar.
+   * Una zonal con puntos tampoco se borra: primero hay que eliminar/mover sus puntos.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async eliminarZonal(
+    id: number,
+    usuarioId: number,
+  ): Promise<{ id: number; mensaje: string }> {
+    return this.eliminarPermanente(usuarioId, {
+      entidad: 't_zonal',
+      buscar: () => this.exigirZonal(id),
+      denominacion: (zonal: Zonal) => zonal.nombre,
+      contarUsos: () => this.repositorio.contarOperativosConZonal(id),
+      bloqueoExtra: async () => {
+        const puntos = await this.repositorio.contarPuntosDeZonal(id);
+        return puntos > 0
+          ? `No se puede eliminar la zonal: todavía tiene ${puntos} punto${puntos === 1 ? '' : 's'} de encuentro. Elimine o mueva sus puntos primero.`
+          : null;
+      },
+      eliminar: (cliente) => this.repositorio.eliminarZonal(id, cliente),
+    });
+  }
+
+  async eliminarPunto(
+    id: number,
+    usuarioId: number,
+  ): Promise<{ id: number; mensaje: string }> {
+    return this.eliminarPermanente(usuarioId, {
+      entidad: 't_punto_encuentro',
+      buscar: () => this.exigirPunto(id),
+      denominacion: (punto: PuntoEncuentro) => punto.nombre,
+      contarUsos: () => this.repositorio.contarOperativosConPunto(id),
+      eliminar: (cliente) => this.repositorio.eliminarPunto(id, cliente),
+    });
+  }
+
+  async eliminarTipoControl(
+    id: number,
+    usuarioId: number,
+  ): Promise<{ id: number; mensaje: string }> {
+    return this.eliminarPermanente(usuarioId, {
+      entidad: 't_tipo_control',
+      buscar: () => this.exigirTipoControl(id),
+      denominacion: (tipo: TipoControl) => tipo.nombre,
+      contarUsos: () => this.repositorio.contarOperativosConTipoControl(id),
+      eliminar: (cliente) => this.repositorio.eliminarTipoControl(id, cliente),
+    });
+  }
+
+  async eliminarInstitucion(
+    id: number,
+    usuarioId: number,
+  ): Promise<{ id: number; mensaje: string }> {
+    return this.eliminarPermanente(usuarioId, {
+      entidad: 't_institucion',
+      buscar: () => this.exigirInstitucion(id),
+      denominacion: (institucion: Institucion) => institucion.sigla,
+      contarUsos: () => this.repositorio.contarOperativosConInstitucion(id),
+      eliminar: (cliente) => this.repositorio.eliminarInstitucion(id, cliente),
+    });
+  }
+
+  /** El borrado físico compartido por los cuatro catálogos. Ver la nota de arriba. */
+  private async eliminarPermanente<T extends { id: number }>(
+    usuarioId: number,
+    catalogo: {
+      entidad: string;
+      buscar: () => Promise<T>;
+      denominacion: (registro: T) => string;
+      contarUsos: () => Promise<number>;
+      bloqueoExtra?: () => Promise<string | null>;
+      eliminar: (cliente: Prisma.TransactionClient) => Promise<void>;
+    },
+  ): Promise<{ id: number; mensaje: string }> {
+    const registro = await catalogo.buscar();
+    const denominacion = catalogo.denominacion(registro);
+
+    const usos = await catalogo.contarUsos();
+    if (usos > 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CATALOGO_EN_USO,
+        `No se puede eliminar ${denominacion}: está registrado en ${usos} operativo${usos === 1 ? '' : 's'} anterior${usos === 1 ? '' : 'es'}. Desactívelo en su lugar para conservar el historial.`,
+        { id: registro.id, usos },
+      );
+    }
+
+    if (catalogo.bloqueoExtra) {
+      const motivo = await catalogo.bloqueoExtra();
+      if (motivo) {
+        throw new ReglaNegocioError(CODIGOS_ERROR.CATALOGO_EN_USO, motivo, {
+          id: registro.id,
+        });
+      }
+    }
+
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await catalogo.eliminar(cliente);
+      await this.auditoria.registrar(
+        {
+          entidad: catalogo.entidad,
+          entidadId: registro.id,
+          accion: AccionAuditoria.ELIMINAR,
+          cambios: [
+            {
+              campo: 'eliminado',
+              valorAnterior: denominacion,
+              valorNuevo: '(borrado definitivo)',
+            },
+          ],
+          usuario: usuarioId,
+        },
+        cliente,
+      );
+    });
+
+    return {
+      id: registro.id,
+      mensaje: `${denominacion} se eliminó definitivamente del catálogo.`,
+    };
   }
 
   /**

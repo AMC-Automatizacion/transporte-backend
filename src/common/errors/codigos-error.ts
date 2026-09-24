@@ -118,6 +118,13 @@ export const CODIGOS_ERROR = {
    * configurar, el memorando se entrega sin firmar y no hay error. Ver `firma-digital.client.ts`.
    */
   SERVICIO_FIRMA_NO_DISPONIBLE: 'SERVICIO_FIRMA_NO_DISPONIBLE',
+
+  /**
+   * 409 · Se intentó ELIMINAR (baja física) un valor de catálogo que ya se usó en operativos
+   * anteriores, o una zonal que aún tiene puntos. No se borra para conservar el historial
+   * (INV-22); en su lugar se desactiva. Ver `catalogos.service.ts`.
+   */
+  CATALOGO_EN_USO: 'CATALOGO_EN_USO',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

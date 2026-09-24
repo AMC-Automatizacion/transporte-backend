@@ -69,6 +69,12 @@ interface BajaResponseDto {
   mensaje: string;
 }
 
+/** Respuesta de una baja FÍSICA (eliminación definitiva). */
+interface EliminacionResponseDto {
+  id: number;
+  mensaje: string;
+}
+
 @Controller('administracion/catalogos')
 @UseGuards(IdentidadGuard, PermisosGuard)
 @RequierePermiso('catalogos:administrar')
@@ -132,6 +138,16 @@ export class AdministracionCatalogosController {
     };
   }
 
+  /** Baja FÍSICA. Solo si la zonal nunca se usó y no tiene puntos; si no, 409. */
+  @Delete('zonales/:id/permanente')
+  @HttpCode(HttpStatus.OK)
+  async eliminarZonal(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<EliminacionResponseDto> {
+    return this.catalogos.eliminarZonal(id, usuario.usuarioId);
+  }
+
   // ─────────────────────────── Puntos ───────────────────────────
 
   @Post('puntos')
@@ -168,6 +184,16 @@ export class AdministracionCatalogosController {
       usosHistoricos: baja.usosHistoricos,
       mensaje: baja.mensaje,
     };
+  }
+
+  /** Baja FÍSICA. Solo si el punto nunca se usó; si no, 409. */
+  @Delete('puntos/:id/permanente')
+  @HttpCode(HttpStatus.OK)
+  async eliminarPunto(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<EliminacionResponseDto> {
+    return this.catalogos.eliminarPunto(id, usuario.usuarioId);
   }
 
   // ─────────────────────── Tipos de control ───────────────────────
@@ -211,6 +237,16 @@ export class AdministracionCatalogosController {
     };
   }
 
+  /** Baja FÍSICA. Solo si el tipo de control nunca se usó; si no, 409. */
+  @Delete('tipos-control/:id/permanente')
+  @HttpCode(HttpStatus.OK)
+  async eliminarTipoControl(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<EliminacionResponseDto> {
+    return this.catalogos.eliminarTipoControl(id, usuario.usuarioId);
+  }
+
   // ─────────────────────── Instituciones ───────────────────────
 
   @Post('instituciones')
@@ -250,5 +286,15 @@ export class AdministracionCatalogosController {
       usosHistoricos: baja.usosHistoricos,
       mensaje: baja.mensaje,
     };
+  }
+
+  /** Baja FÍSICA. Solo si la institución nunca se usó; si no, 409. */
+  @Delete('instituciones/:id/permanente')
+  @HttpCode(HttpStatus.OK)
+  async eliminarInstitucion(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<EliminacionResponseDto> {
+    return this.catalogos.eliminarInstitucion(id, usuario.usuarioId);
   }
 }

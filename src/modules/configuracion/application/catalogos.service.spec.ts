@@ -13,6 +13,7 @@ import { AccionAuditoria, type Zonal } from '@prisma/client';
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
   RecursoNoEncontradoError,
+  ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { CatalogosRepository } from '../infrastructure/catalogos.repository';
@@ -189,6 +190,11 @@ const armar = (opciones: Opciones = {}) => {
     contarOperativosConTipoControl: jest.fn().mockResolvedValue(usos),
     contarOperativosConInstitucion: jest.fn().mockResolvedValue(usos),
     contarOperativosConZonal: jest.fn().mockResolvedValue(usos),
+    contarPuntosDeZonal: jest.fn().mockResolvedValue(puntosDeZonal.length),
+    eliminarZonal: jest.fn().mockResolvedValue(undefined),
+    eliminarPunto: jest.fn().mockResolvedValue(undefined),
+    eliminarTipoControl: jest.fn().mockResolvedValue(undefined),
+    eliminarInstitucion: jest.fn().mockResolvedValue(undefined),
     puntosActivosDeZonal: jest.fn().mockResolvedValue(puntosDeZonal),
     crearZonal,
     actualizarZonal,
@@ -847,5 +853,49 @@ describe('CatalogosService · zonales', () => {
     expect(baja.mensaje).toContain('ya estaba fuera de uso');
     expect(actualizarZonal).not.toHaveBeenCalled();
     expect(registrar).not.toHaveBeenCalled();
+  });
+});
+
+describe('ELIMINAR (baja física), y solo lo que nunca se usó', () => {
+  it('un tipo de control SIN uso se borra de verdad, con su traza', async () => {
+    const { servicio, repositorio, registrar } = armar({ usos: 0 });
+
+    const resultado = await servicio.eliminarTipoControl(20, 7);
+
+    expect(repositorio.eliminarTipoControl).toHaveBeenCalledWith(
+      20,
+      expect.anything(),
+    );
+    expect(registrar).toHaveBeenCalled();
+    expect(resultado.mensaje).toContain('se eliminó definitivamente');
+  });
+
+  it('un tipo de control USADO no se borra: 409 y no toca la base', async () => {
+    const { servicio, repositorio } = armar({ usos: 3 });
+
+    await expect(servicio.eliminarTipoControl(20, 7)).rejects.toBeInstanceOf(
+      ReglaNegocioError,
+    );
+    expect(repositorio.eliminarTipoControl).not.toHaveBeenCalled();
+  });
+
+  it('una zonal CON puntos no se borra: primero hay que quitarlos (409)', async () => {
+    const { servicio, repositorio } = armar({
+      usos: 0,
+      puntosDeZonal: [{ id: 1, nombre: 'AMC Norte' }],
+    });
+
+    await expect(servicio.eliminarZonal(2, 7)).rejects.toBeInstanceOf(
+      ReglaNegocioError,
+    );
+    expect(repositorio.eliminarZonal).not.toHaveBeenCalled();
+  });
+
+  it('una zonal sin puntos ni uso se borra', async () => {
+    const { servicio, repositorio } = armar({ usos: 0, puntosDeZonal: [] });
+
+    await servicio.eliminarZonal(2, 7);
+
+    expect(repositorio.eliminarZonal).toHaveBeenCalledWith(2, expect.anything());
   });
 });
