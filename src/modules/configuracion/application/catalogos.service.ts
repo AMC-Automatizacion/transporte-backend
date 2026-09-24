@@ -833,9 +833,12 @@ export class CatalogosService {
       denominacion: (zonal: Zonal) => zonal.nombre,
       contarUsos: () => this.repositorio.contarOperativosConZonal(id),
       bloqueoExtra: async () => {
+        // Cuenta TODOS los puntos de la zonal, de cualquier formulario y aunque estén
+        // desactivados: la zonal es global y la FK del punto es RESTRICT. Por eso una zonal
+        // que en ESTE formulario se ve con «0 puntos» puede tenerlos en otro y no borrarse.
         const puntos = await this.repositorio.contarPuntosDeZonal(id);
         return puntos > 0
-          ? `No se puede eliminar la zonal: todavía tiene ${puntos} punto${puntos === 1 ? '' : 's'} de encuentro. Elimine o mueva sus puntos primero.`
+          ? `No se puede eliminar la zonal: todavía tiene ${puntos} punto${puntos === 1 ? '' : 's'} de encuentro asociado${puntos === 1 ? '' : 's'}, contando los de TODOS los formularios y los desactivados. Elimine primero esos puntos.`
           : null;
       },
       eliminar: (cliente) => this.repositorio.eliminarZonal(id, cliente),
