@@ -50,6 +50,8 @@ interface Opciones {
   activo?: boolean;
   /** Puntos vigentes de la zonal, para la baja en cascada. */
   puntosDeZonal?: { id: number; nombre: string }[];
+  /** Si el formulario permite agregar un punto al catálogo desde el registro (1-4). */
+  puntoManual?: boolean;
 }
 
 const armar = (opciones: Opciones = {}) => {
@@ -60,6 +62,7 @@ const armar = (opciones: Opciones = {}) => {
     usos = 0,
     activo = true,
     puntosDeZonal = [],
+    puntoManual = false,
   } = opciones;
 
   const crearPunto = jest
@@ -211,7 +214,9 @@ const armar = (opciones: Opciones = {}) => {
   } as unknown as CatalogosRepository;
 
   const formularios = {
-    obtenerDefinicion: jest.fn().mockResolvedValue(FORMULARIO),
+    obtenerDefinicion: jest
+      .fn()
+      .mockResolvedValue({ ...FORMULARIO, puntoManual }),
     verificarExisten: jest.fn().mockResolvedValue([]),
     describir: jest.fn().mockResolvedValue(
       new Map([
@@ -896,5 +901,77 @@ describe('ELIMINAR (baja física), y solo lo que nunca se usó', () => {
 
     expect(registrar).toHaveBeenCalled();
     expect(resultado.mensaje).toContain('se eliminó definitivamente');
+  });
+});
+
+describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', () => {
+  it('validarPuntoDeRegistro: con el formulario que lo permite devuelve el nombre recortado, sin escribir', async () => {
+    const { servicio, crearPunto, vincularPunto } = armar({
+      puntoManual: true,
+    });
+
+    const nombre = await servicio.validarPuntoDeRegistro('FIJOS', {
+      nombre: '  Plaza Nueva  ',
+      zonalId: 2,
+    });
+
+    expect(nombre).toBe('Plaza Nueva');
+    // Solo valida: la escritura la hace `crearPuntoEnTransaccion`, dentro de la transacción del registro.
+    expect(crearPunto).not.toHaveBeenCalled();
+    expect(vincularPunto).not.toHaveBeenCalled();
+  });
+
+  it('validarPuntoDeRegistro: si el formulario NO lo permite, rechaza', async () => {
+    const { servicio } = armar({ puntoManual: false });
+
+    await expect(
+      servicio.validarPuntoDeRegistro('INSP', {
+        nombre: 'Plaza Nueva',
+        zonalId: 2,
+      }),
+    ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  it('validarPuntoDeRegistro: si el nombre ya existe en la zonal, rechaza', async () => {
+    const { servicio } = armar({
+      puntoManual: true,
+      puntos: [{ id: 5, nombre: 'Plaza Nueva' }],
+    });
+
+    await expect(
+      servicio.validarPuntoDeRegistro('FIJOS', {
+        nombre: 'plaza nueva',
+        zonalId: 2,
+      }),
+    ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  it('crearPuntoEnTransaccion: crea el punto, lo liga al formulario y deja traza, con el cliente recibido', async () => {
+    const { servicio, crearPunto, vincularPunto, registrar } = armar({
+      puntoManual: true,
+    });
+    const cliente = { marca: 'tx-del-registro' } as never;
+
+    const punto = await servicio.crearPuntoEnTransaccion(
+      cliente,
+      { nombre: 'Plaza Nueva', zonalId: 2, formularioId: 8 },
+      6,
+    );
+
+    expect(punto.id).toBe(100);
+    expect(crearPunto).toHaveBeenCalledWith(
+      expect.objectContaining({ nombre: 'Plaza Nueva', zonalId: 2 }),
+      cliente,
+    );
+    expect(vincularPunto).toHaveBeenCalledWith(100, [8], cliente);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_punto_encuentro',
+        entidadId: 100,
+        accion: AccionAuditoria.CREAR,
+        usuario: 6,
+      }),
+      cliente,
+    );
   });
 });

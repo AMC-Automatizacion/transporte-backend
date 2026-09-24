@@ -246,6 +246,12 @@ model Formulario {
   capturaLibrePunto Boolean           @default(false) @map("form_captura_libre_punto")
   capturaLibreTipo  Boolean           @default(false) @map("form_captura_libre_tipo")
 
+  /// Si al REGISTRAR se puede AGREGAR un punto de encuentro al catálogo, ligado a la zonal
+  /// elegida (2026-09-24, a pedido de Unidad de Operativos). Distinto de `capturaLibrePunto`
+  /// (que solo teclea texto en el operativo): esto CREA el punto y queda para todos. Verdadero
+  /// solo en el 1,2,3,4 (los de Unidad de Operativos); es un dato, se cambia por UPDATE.
+  puntoManual       Boolean           @default(false) @map("form_punto_manual")
+
   /// Si la lista de personal elegible se acota ademas al area del rol que consulta.
   ///
   /// Falso solo en el 7 · OPERATIVO DMIT, el de eventuales: reune gente de las cuatro

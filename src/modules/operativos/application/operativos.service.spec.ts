@@ -380,6 +380,18 @@ const armar = (
   // tenerlas separadas obligaría a preparar dos veces el mismo caso en cada prueba.
   const verificarConductor = jest.fn().mockResolvedValue(veredictoDescanso);
 
+  // PUNTO NUEVO al registrar (Unidad de Operativos, 2026-09-24). `validar…` corre antes de la
+  // transacción y devuelve el nombre recortado; `crear…EnTransaccion` escribe dentro de ella y
+  // devuelve el punto con su id, que el registro usa como punto de encuentro del operativo.
+  const validarPuntoDeRegistro = jest
+    .fn()
+    .mockImplementation((_codigo: string, datos: { nombre: string }) =>
+      Promise.resolve(datos.nombre.trim()),
+    );
+  const crearPuntoEnTransaccion = jest
+    .fn()
+    .mockResolvedValue({ id: 77, nombre: 'Plaza Nueva', zonalId: 1, activo: true });
+
   const servicio = new OperativosService(
     {
       buscarPorId: jest.fn().mockResolvedValue(existente),
@@ -428,6 +440,8 @@ const armar = (
       obtenerCatalogos: jest
         .fn()
         .mockResolvedValue({ ...CATALOGOS, ...catalogos }),
+      validarPuntoDeRegistro,
+      crearPuntoEnTransaccion,
     } as unknown as CatalogosService,
     {
       obtenerTexto: jest
@@ -495,6 +509,8 @@ const armar = (
     eliminar,
     evaluarVentana,
     exigirQueAdmitaAdicionales,
+    validarPuntoDeRegistro,
+    crearPuntoEnTransaccion,
     warn,
   };
 };
@@ -510,6 +526,79 @@ describe('OperativosService · registro', () => {
       expect.objectContaining({ secuencial: 1, cuadroId: 9, formularioId: 8 }),
       CLIENTE,
     );
+  });
+
+  /**
+   * PUNTO NUEVO al registrar (Unidad de Operativos, 2026-09-24). Se crea DENTRO de la MISMA
+   * transacción del operativo (mismo `CLIENTE`): si el operativo no se creara, el punto tampoco
+   * quedaría. Su identificador pasa a ser el punto de encuentro del operativo.
+   */
+  it('punto nuevo · lo crea en la transacción del operativo y lo usa como su punto', async () => {
+    const { servicio, crear, validarPuntoDeRegistro, crearPuntoEnTransaccion } =
+      armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        puntoEncuentroId: undefined,
+        puntoNuevo: { nombre: 'Plaza Nueva', zonalId: 1 },
+      },
+      AUTOR,
+    );
+
+    // Se valida ANTES de abrir la transacción.
+    expect(validarPuntoDeRegistro).toHaveBeenCalledWith('INSP', {
+      nombre: 'Plaza Nueva',
+      zonalId: 1,
+    });
+    // Se crea DENTRO de la transacción (mismo cliente que el operativo) y ligado al formulario.
+    expect(crearPuntoEnTransaccion).toHaveBeenCalledWith(
+      CLIENTE,
+      { nombre: 'Plaza Nueva', zonalId: 1, formularioId: 8 },
+      AUTOR.usuarioId,
+    );
+    // El operativo usa el id del punto recién creado, sin punto libre.
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ puntoEncuentroId: 77, puntoLibre: null }),
+      CLIENTE,
+    );
+  });
+
+  it('punto nuevo · es excluyente con elegir uno del catálogo', async () => {
+    const { servicio, crear, crearPuntoEnTransaccion } = armar();
+
+    await expect(
+      servicio.registrar(
+        {
+          ...REGISTRO_VALIDO,
+          puntoEncuentroId: 10,
+          puntoNuevo: { nombre: 'Plaza Nueva', zonalId: 1 },
+        },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+
+    expect(crearPuntoEnTransaccion).not.toHaveBeenCalled();
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('punto nuevo · su zonal debe estar entre las seleccionadas del operativo', async () => {
+    const { servicio, crear, crearPuntoEnTransaccion } = armar();
+
+    await expect(
+      servicio.registrar(
+        {
+          ...REGISTRO_VALIDO,
+          puntoEncuentroId: undefined,
+          zonalesIds: [1],
+          puntoNuevo: { nombre: 'Plaza Nueva', zonalId: 2 },
+        },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+
+    expect(crearPuntoEnTransaccion).not.toHaveBeenCalled();
+    expect(crear).not.toHaveBeenCalled();
   });
 
   /**

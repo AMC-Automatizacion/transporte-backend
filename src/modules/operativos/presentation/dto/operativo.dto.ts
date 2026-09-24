@@ -45,6 +45,7 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -101,6 +102,36 @@ export class PersonaConHorarioDto {
   cantidad?: number;
 }
 
+/**
+ * PUNTO DE ENCUENTRO NUEVO, capturado al registrar (Unidad de Operativos, 2026-09-24).
+ *
+ * Lo pidió Unidad de Operativos: teclear un punto que no está en el catálogo y que quede
+ * registrado ligado a la zonal elegida. **Se crea DENTRO de la transacción del registro**, de
+ * modo que si el operativo no se crea (personal rechazado, catálogo inválido…), el punto tampoco
+ * queda: entran juntos o no entra ninguno (regla 5 de CLAUDE.md). Es excluyente con
+ * `puntoEncuentroId` (uno del catálogo) y con `puntoLibre` (ADICIONALES): o se elige uno, o se
+ * teclea uno adicional suelto, o se crea uno nuevo. Solo lo admiten los formularios con
+ * `form_punto_manual` (los de Unidad de Operativos, 1-4); el servicio lo verifica.
+ */
+export class PuntoNuevoDto {
+  @MaxLength(200, {
+    message:
+      'El nombre del punto de encuentro no puede superar los 200 caracteres.',
+  })
+  @MinLength(3, {
+    message:
+      'El nombre del punto de encuentro debe tener al menos 3 caracteres.',
+  })
+  @IsString({ message: 'El nombre del punto de encuentro es un texto.' })
+  @IsNotEmpty({ message: 'Escriba el nombre del punto de encuentro.' })
+  nombre: string;
+
+  @IsPositive({ message: 'La zonal del punto de encuentro no es válida.' })
+  @IsInt({ message: 'La zonal del punto de encuentro no es válida.' })
+  @IsNotEmpty({ message: 'Indique la zonal del nuevo punto de encuentro.' })
+  zonalId: number;
+}
+
 export class CrearOperativoDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: 'La fecha de la jornada se escribe como AAAA-MM-DD.',
@@ -147,6 +178,16 @@ export class CrearOperativoDto {
   })
   @IsOptional()
   puntoLibre?: string;
+
+  /**
+   * PUNTO NUEVO que se crea al registrar (Unidad de Operativos, 2026-09-24). Excluyente con
+   * `puntoEncuentroId` y `puntoLibre`. El servicio lo crea DENTRO de la transacción del registro
+   * y solo si el formulario lo permite. Ver `PuntoNuevoDto`.
+   */
+  @ValidateNested()
+  @Type(() => PuntoNuevoDto)
+  @IsOptional()
+  puntoNuevo?: PuntoNuevoDto;
 
   @IsPositive({ message: 'El tipo de control seleccionado no es válido.' })
   @IsInt({ message: 'El tipo de control seleccionado no es válido.' })

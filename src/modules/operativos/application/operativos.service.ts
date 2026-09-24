@@ -108,6 +108,13 @@ export interface DatosRegistro {
   zonalesIds: number[];
   puntoEncuentroId?: number;
   puntoLibre?: string;
+  /**
+   * PUNTO NUEVO capturado al registrar (Unidad de Operativos, 2026-09-24). Excluyente con
+   * `puntoEncuentroId`/`puntoLibre`. Se crea en el catálogo DENTRO de la transacción del registro,
+   * ligado a este formulario: si el operativo no se crea, el punto tampoco. Solo en los formularios
+   * con `puntoManual`. Ver `registrar`.
+   */
+  puntoNuevo?: { nombre: string; zonalId: number };
   tipoControlId?: number;
   /** Varios tipos, SOLO donde el formulario lo admite (form 8). */
   tipoControlIds?: number[];
@@ -391,12 +398,51 @@ export class OperativosService {
     // el tipo de control. RN-20 es propiedad de cada catálogo.
     const catalogos = await this.catalogos.obtenerCatalogos(formulario.codigo);
 
-    const ubicacion = UbicacionOperativa.de({
-      zonalIds: datos.zonalesIds,
-      puntoId: datos.puntoEncuentroId,
-      puntoLibre: datos.puntoLibre,
-      capturaLibrePermitida: catalogos.capturaLibrePunto,
-    });
+    // PUNTO NUEVO (Unidad de Operativos, 2026-09-24): se teclea uno que no está en el catálogo y
+    // se crea DENTRO de la transacción del registro, ligado a la zonal elegida. Excluyente con
+    // elegir uno del catálogo o teclear un adicional suelto. Aquí se VALIDA —formulario que lo
+    // permita, zonal, nombre libre— y se pospone su creación a la transacción: si el operativo se
+    // rechaza, el punto tampoco queda (regla 5), que es lo que pidió Unidad de Operativos.
+    let ubicacion: UbicacionOperativa;
+    let puntoNuevo:
+      | { nombre: string; zonalId: number; formularioId: number }
+      | undefined;
+    if (datos.puntoNuevo) {
+      if (
+        datos.puntoEncuentroId !== undefined ||
+        datos.puntoLibre !== undefined
+      ) {
+        throw new ValidacionError(
+          'Elija un punto del catálogo o cree uno nuevo, pero no las dos cosas.',
+          { puntoNuevo: datos.puntoNuevo },
+        );
+      }
+      // INV-07. El punto pertenece a UNA de las zonales del operativo: sin esto quedaría ligado a
+      // una zonal que el operativo no cubre.
+      if (!datos.zonalesIds.includes(datos.puntoNuevo.zonalId)) {
+        throw new ValidacionError(
+          'El punto nuevo debe pertenecer a una de las zonales seleccionadas para el operativo.',
+          { zonalId: datos.puntoNuevo.zonalId },
+        );
+      }
+      const nombre = await this.catalogos.validarPuntoDeRegistro(
+        formulario.codigo,
+        datos.puntoNuevo,
+      );
+      ubicacion = UbicacionOperativa.conPuntoPorCrear(datos.zonalesIds);
+      puntoNuevo = {
+        nombre,
+        zonalId: datos.puntoNuevo.zonalId,
+        formularioId: formulario.id,
+      };
+    } else {
+      ubicacion = UbicacionOperativa.de({
+        zonalIds: datos.zonalesIds,
+        puntoId: datos.puntoEncuentroId,
+        puntoLibre: datos.puntoLibre,
+        capturaLibrePermitida: catalogos.capturaLibrePunto,
+      });
+    }
 
     const clasificacion = ClasificacionControl.de({
       tipoId: datos.tipoControlId,
@@ -461,6 +507,7 @@ export class OperativosService {
         rango,
         esNocturno,
         ubicacion,
+        puntoNuevo,
         clasificacion,
         institucionIds,
         observaciones: notasLimpias(datos.observaciones),
@@ -2390,6 +2437,22 @@ export class OperativosService {
           // operativos ordinarios, y cada serie tiene su propio índice único parcial.
           const esAdicional = contexto.origen !== undefined;
 
+          // PUNTO NUEVO (Unidad de Operativos, 2026-09-24): se crea AQUÍ, dentro de la transacción
+          // del registro, antes de los operativos. Si algo más abajo falla, la transacción se
+          // deshace y el punto tampoco queda. Su identificador se usa como punto de encuentro de
+          // los operativos del registro (uno solo en los formularios 1-4). Ya se validó antes de
+          // abrir la transacción (formulario, zonal, nombre libre): aquí solo se escribe.
+          const puntoCreado = contexto.puntoNuevo
+            ? await this.catalogos.crearPuntoEnTransaccion(
+                cliente,
+                contexto.puntoNuevo,
+                autor.usuarioId,
+              )
+            : null;
+          const puntoEncuentroId =
+            puntoCreado?.id ?? contexto.ubicacion.puntoId;
+          const puntoLibre = puntoCreado ? null : contexto.ubicacion.puntoLibre;
+
           // La lista de operativos a crear. Si no llegó (el adicional y el caso de siempre), UNO
           // con la ventana del contexto y todo el personal, cada persona con su horario propio.
           const ops: OperativoACrear[] = operativos ?? [
@@ -2460,8 +2523,8 @@ export class OperativosService {
                 esNocturno: op.esNocturno,
                 cruzaMedianoche: op.rango.cruzaMedianoche,
                 duracionHoras: op.rango.duracionHoras,
-                puntoEncuentroId: contexto.ubicacion.puntoId,
-                puntoLibre: contexto.ubicacion.puntoLibre,
+                puntoEncuentroId,
+                puntoLibre,
                 tipoControlId: contexto.clasificacion.tipoId,
                 tipoControlIds: contexto.clasificacion.tipoIds,
                 tipoLibre: contexto.clasificacion.tipoLibre,
@@ -2771,6 +2834,13 @@ interface ContextoRegistro {
   rango: RangoHorario;
   esNocturno: boolean;
   ubicacion: UbicacionOperativa;
+  /**
+   * PUNTO NUEVO a crear DENTRO de la transacción del registro (Unidad de Operativos, 2026-09-24).
+   * Cuando está presente, `ubicacion` viaja SIN punto (`conPuntoPorCrear`) y el identificador del
+   * punto se rellena al crearlo, en la misma transacción. Solo en el registro ordinario; el
+   * adicional y la edición no lo usan. Ver `registrarConSecuencial`.
+   */
+  puntoNuevo?: { nombre: string; zonalId: number; formularioId: number };
   clasificacion: ClasificacionControl;
   institucionIds: number[];
   observaciones: string[];

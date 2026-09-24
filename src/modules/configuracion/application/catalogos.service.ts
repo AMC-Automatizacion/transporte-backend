@@ -63,6 +63,8 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   variosPorPersona: boolean;
   /** Si el formulario OFRECE fijar la cantidad de operativos por persona (> 1). Solo el 8. */
   cantidadPorPersona: boolean;
+  /** Si al registrar se puede AGREGAR un punto al catálogo (Unidad de Operativos, 1-4). */
+  puntoManual: boolean;
 }
 
 /** Resultado de una baja lógica, con el motivo que se le muestra al administrador. */
@@ -109,6 +111,7 @@ export class CatalogosService {
       tipoControlMultiple: formulario.tipoControlMultiple,
       variosPorPersona: formulario.variosPorPersona,
       cantidadPorPersona: formulario.cantidadPorPersona,
+      puntoManual: formulario.puntoManual,
     };
   }
 
@@ -133,6 +136,7 @@ export class CatalogosService {
       tipoControlMultiple: formulario.tipoControlMultiple,
       variosPorPersona: formulario.variosPorPersona,
       cantidadPorPersona: formulario.cantidadPorPersona,
+      puntoManual: formulario.puntoManual,
     };
   }
 
@@ -183,6 +187,77 @@ export class CatalogosService {
         return punto;
       },
     );
+  }
+
+  /**
+   * VALIDA un punto NUEVO que se va a crear al REGISTRAR un operativo (Unidad de Operativos,
+   * 2026-09-24), ANTES de abrir la transacción del registro. Comprueba lo que no depende de
+   * escribir: que el formulario lo permita (`puntoManual`, hoy los de Unidad de Operativos 1-4),
+   * que la zonal exista y que el nombre esté libre en esa zonal. Devuelve el nombre ya recortado.
+   *
+   * NO crea nada: el punto se escribe con `crearPuntoEnTransaccion`, DENTRO de la transacción del
+   * operativo, para que entren juntos o no entre ninguno (regla 5). Si el operativo se rechaza, el
+   * punto tampoco queda —que es justo lo que pidió Unidad de Operativos—.
+   */
+  async validarPuntoDeRegistro(
+    codigoFormulario: string,
+    datos: { nombre: string; zonalId: number },
+  ): Promise<string> {
+    const formulario =
+      await this.formularios.obtenerDefinicion(codigoFormulario);
+    if (!formulario.puntoManual) {
+      throw new ValidacionError(
+        'Este formulario no permite agregar puntos de encuentro al registrar.',
+        { formulario: codigoFormulario },
+      );
+    }
+
+    await this.exigirZonal(datos.zonalId);
+
+    const nombre = datos.nombre.trim();
+    const existentes = await this.repositorio.nombresDePuntosDeZonal(
+      datos.zonalId,
+    );
+    this.exigirDenominacionLibre(
+      nombre,
+      existentes.map((fila) => fila.nombre),
+      'punto de encuentro',
+    );
+
+    return nombre;
+  }
+
+  /**
+   * CREA el punto NUEVO del registro DENTRO de una transacción ajena (la del operativo), con el
+   * `cliente` recibido: lo inserta, lo vincula a ESTE formulario y deja su traza, todo en esa
+   * misma transacción. Lo que valida —zonal, formulario, nombre libre— ya se comprobó en
+   * `validarPuntoDeRegistro` antes de abrir la transacción; aquí solo se escribe. Ver
+   * `OperativosService.registrar`.
+   */
+  async crearPuntoEnTransaccion(
+    cliente: Prisma.TransactionClient,
+    datos: { nombre: string; zonalId: number; formularioId: number },
+    usuarioId: number,
+  ): Promise<PuntoEncuentro> {
+    const punto = await this.repositorio.crearPunto(
+      { nombre: datos.nombre.trim(), zonalId: datos.zonalId },
+      cliente,
+    );
+    await this.repositorio.vincularPunto(
+      punto.id,
+      [datos.formularioId],
+      cliente,
+    );
+    await this.auditoria.registrar(
+      {
+        entidad: 't_punto_encuentro',
+        entidadId: punto.id,
+        accion: AccionAuditoria.CREAR,
+        usuario: usuarioId,
+      },
+      cliente,
+    );
+    return punto;
   }
 
   async actualizarPunto(
