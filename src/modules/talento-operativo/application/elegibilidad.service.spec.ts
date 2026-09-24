@@ -77,6 +77,14 @@ const armar = (
     conduccionesDelDia?: AsignacionDelDia[];
     /** RN-25 del conductor: sus conducciones del período, para contar las pesadas. */
     salidasPesadasConductor?: { fecha: Date; esNocturno: boolean }[];
+    /** Semáforo de carga por lote (advisory): horas del día por conductor. */
+    horasConductor?: Map<number, number>;
+    /** Semáforo de carga por lote (advisory): salidas del período de los conductores. */
+    salidasConductores?: {
+      conductorId: number;
+      fecha: Date;
+      esNocturno: boolean;
+    }[];
   } = {},
 ) => {
   const valores = { ...PARAMETROS, ...(opciones.parametros ?? {}) };
@@ -131,6 +139,12 @@ const armar = (
     salidasPesadasDeConductor: jest
       .fn()
       .mockResolvedValue(opciones.salidasPesadasConductor ?? []),
+    horasConducidasDelDiaDeVarios: jest
+      .fn()
+      .mockResolvedValue(opciones.horasConductor ?? new Map()),
+    salidasDeConductoresEnPeriodo: jest
+      .fn()
+      .mockResolvedValue(opciones.salidasConductores ?? []),
   } as unknown as ElegibilidadRepository;
 
   const parametros = {
@@ -575,5 +589,50 @@ describe('ElegibilidadService · conductor (POL-02)', () => {
     await expect(
       servicio.verificarConductor(99, CONTEXTO),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+});
+
+describe('ElegibilidadService · carga del conductor (advisory)', () => {
+  it('sin carga, el índice es 0 y VERDE', async () => {
+    const { servicio } = armar();
+
+    const cargas = await servicio.calcularCargasConductores([1], MIERCOLES);
+
+    expect(cargas.get(1)).toMatchObject({
+      indiceCarga: 0,
+      nivelFatiga: 'VERDE',
+    });
+  });
+
+  it('suma las horas ya conducidas ese día', async () => {
+    const { servicio } = armar({ horasConductor: new Map([[1, 7]]) });
+
+    const cargas = await servicio.calcularCargasConductores([1], MIERCOLES);
+
+    expect(cargas.get(1)?.indiceCarga).toBe(7); // 7 h · peso 1
+    expect(cargas.get(1)?.nivelFatiga).toBe('AMBAR'); // ≥ 6
+  });
+
+  it('cuenta las salidas pesadas del período (nocturnas o de fin de semana)', async () => {
+    const { servicio } = armar({
+      salidasConductores: [
+        { conductorId: 1, fecha: MIERCOLES, esNocturno: true },
+        { conductorId: 1, fecha: MIERCOLES, esNocturno: true },
+        // Una diurna en día laborable NO es pesada: no suma.
+        { conductorId: 1, fecha: MIERCOLES, esNocturno: false },
+      ],
+    });
+
+    const cargas = await servicio.calcularCargasConductores([1], MIERCOLES);
+
+    expect(cargas.get(1)?.indiceCarga).toBe(4); // 2 pesadas · peso 2
+  });
+
+  it('con la lista vacía no calcula nada', async () => {
+    const { servicio } = armar();
+
+    expect((await servicio.calcularCargasConductores([], MIERCOLES)).size).toBe(
+      0,
+    );
   });
 });

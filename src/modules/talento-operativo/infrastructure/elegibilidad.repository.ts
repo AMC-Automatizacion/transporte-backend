@@ -400,4 +400,71 @@ export class ElegibilidadRepository extends RepositorioPrisma {
       esNocturno: fila.esNocturno,
     }));
   }
+
+  // ─────────────── Conductores · carga por lote (advisory) ───────────────
+  //
+  // Para el semáforo de carga del conductor (FRMS, 2026-09-24), que la DAF ve al asignar. Son
+  // consultas POR LOTE —una por señal para todos los conductores del desplegable, no una por
+  // conductor— por el mismo motivo que las del personal: el desplegable de flota es largo.
+
+  /** Horas ya asignadas a cada conductor ESE día (suma de duraciones de sus operativos vigentes). */
+  async horasConducidasDelDiaDeVarios(
+    conductorIds: number[],
+    fecha: Date,
+  ): Promise<Map<number, number>> {
+    if (conductorIds.length === 0) return new Map();
+
+    const filas = await this.prisma.operativo.groupBy({
+      by: ['conductorId'],
+      where: {
+        conductorId: { in: conductorIds },
+        activo: true,
+        cuadro: { fecha },
+      },
+      _sum: { duracionHoras: true },
+    });
+
+    return new Map(
+      filas
+        .filter((fila) => fila.conductorId !== null)
+        .map((fila) => [
+          fila.conductorId as number,
+          Number(fila._sum.duracionHoras ?? 0),
+        ]),
+    );
+  }
+
+  /**
+   * Salidas de cada conductor en el período, con su fecha y si fueron nocturnas. El servicio
+   * cuenta las PESADAS (nocturnas o de fin de semana) con `esFinDeSemana`, igual que en el
+   * veredicto individual: una sola definición de «fin de semana».
+   */
+  async salidasDeConductoresEnPeriodo(
+    conductorIds: number[],
+    desde: Date,
+    hasta: Date,
+  ): Promise<{ conductorId: number; fecha: Date; esNocturno: boolean }[]> {
+    if (conductorIds.length === 0) return [];
+
+    const filas = await this.prisma.operativo.findMany({
+      where: {
+        conductorId: { in: conductorIds },
+        activo: true,
+        cuadro: { fecha: { gte: desde, lte: hasta } },
+      },
+      select: {
+        conductorId: true,
+        esNocturno: true,
+        cuadro: { select: { fecha: true } },
+      },
+    });
+
+    return filas
+      .filter((fila) => fila.conductorId !== null)
+      .map((fila) => ({
+        conductorId: fila.conductorId as number,
+        fecha: fila.cuadro.fecha,
+        esNocturno: fila.esNocturno,
+      }));
+  }
 }

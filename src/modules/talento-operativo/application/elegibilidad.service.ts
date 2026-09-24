@@ -281,6 +281,62 @@ export class ElegibilidadService {
     });
   }
 
+  /**
+   * ÍNDICE DE CARGA / SEMÁFORO DE FATIGA por CONDUCTOR (FRMS / ISO 39001+45001, 2026-09-24).
+   * ADVISORY, para el desplegable de asignación de la DAF. Lo consume `transporte` (regla 1: la
+   * fatiga se calcula aquí y se publica; `transporte` no la reimplementa).
+   *
+   * Por lote y sin N+1: dos consultas para todo el desplegable (horas del día y salidas del
+   * período), no una por conductor. Reutiliza la MISMA política y los MISMOS umbrales que el
+   * personal. La patrulla reciente NO entra en el índice del conductor: la regla RN-44 ya la
+   * bloquea al asignar, y aquí solo se pondera la carga (horas del día y salidas pesadas).
+   */
+  async calcularCargasConductores(
+    conductorIds: number[],
+    fecha: Date,
+  ): Promise<Map<number, IndiceCarga>> {
+    if (conductorIds.length === 0) return new Map();
+
+    const periodo = await this.periodoDeComputo(fecha);
+    const [horas, salidas, umbrales] = await Promise.all([
+      this.repositorio.horasConducidasDelDiaDeVarios(conductorIds, fecha),
+      this.repositorio.salidasDeConductoresEnPeriodo(
+        conductorIds,
+        periodo.desde,
+        periodo.hasta,
+      ),
+      this.umbralesFatiga(),
+    ]);
+
+    const salidasPesadasPorConductor = new Map<number, number>();
+    for (const salida of salidas) {
+      if (salida.esNocturno || esFinDeSemana(salida.fecha)) {
+        salidasPesadasPorConductor.set(
+          salida.conductorId,
+          (salidasPesadasPorConductor.get(salida.conductorId) ?? 0) + 1,
+        );
+      }
+    }
+
+    const resultado = new Map<number, IndiceCarga>();
+    for (const conductorId of conductorIds) {
+      const { indice, nivel, factores } = calcularFatiga(
+        {
+          horasDia: horas.get(conductorId) ?? 0,
+          salidasPesadas: salidasPesadasPorConductor.get(conductorId) ?? 0,
+          patrullaReciente: false,
+        },
+        umbrales,
+      );
+      resultado.set(conductorId, {
+        indiceCarga: indice,
+        nivelFatiga: nivel,
+        factores,
+      });
+    }
+    return resultado;
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
 
   private async umbrales(): Promise<UmbralesDescanso> {
