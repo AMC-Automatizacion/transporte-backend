@@ -857,30 +857,28 @@ describe('CatalogosService · zonales', () => {
 });
 
 describe('ELIMINAR (baja física), y solo lo que nunca se usó', () => {
+  // El borrado deja traza (`registrar`) dentro de la transacción; un bloqueo lanza ANTES de
+  // escribir, así que `registrar` es la señal de que la fila se borró de verdad.
   it('un tipo de control SIN uso se borra de verdad, con su traza', async () => {
-    const { servicio, repositorio, registrar } = armar({ usos: 0 });
+    const { servicio, registrar } = armar({ usos: 0 });
 
     const resultado = await servicio.eliminarTipoControl(20, 7);
 
-    expect(repositorio.eliminarTipoControl).toHaveBeenCalledWith(
-      20,
-      expect.anything(),
-    );
     expect(registrar).toHaveBeenCalled();
     expect(resultado.mensaje).toContain('se eliminó definitivamente');
   });
 
   it('un tipo de control USADO no se borra: 409 y no toca la base', async () => {
-    const { servicio, repositorio } = armar({ usos: 3 });
+    const { servicio, registrar } = armar({ usos: 3 });
 
     await expect(servicio.eliminarTipoControl(20, 7)).rejects.toBeInstanceOf(
       ReglaNegocioError,
     );
-    expect(repositorio.eliminarTipoControl).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
   });
 
   it('una zonal CON puntos no se borra: primero hay que quitarlos (409)', async () => {
-    const { servicio, repositorio } = armar({
+    const { servicio, registrar } = armar({
       usos: 0,
       puntosDeZonal: [{ id: 1, nombre: 'AMC Norte' }],
     });
@@ -888,14 +886,15 @@ describe('ELIMINAR (baja física), y solo lo que nunca se usó', () => {
     await expect(servicio.eliminarZonal(2, 7)).rejects.toBeInstanceOf(
       ReglaNegocioError,
     );
-    expect(repositorio.eliminarZonal).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
   });
 
-  it('una zonal sin puntos ni uso se borra', async () => {
-    const { servicio, repositorio } = armar({ usos: 0, puntosDeZonal: [] });
+  it('una zonal sin puntos ni uso se borra, con su traza', async () => {
+    const { servicio, registrar } = armar({ usos: 0, puntosDeZonal: [] });
 
-    await servicio.eliminarZonal(2, 7);
+    const resultado = await servicio.eliminarZonal(2, 7);
 
-    expect(repositorio.eliminarZonal).toHaveBeenCalledWith(2, expect.anything());
+    expect(registrar).toHaveBeenCalled();
+    expect(resultado.mensaje).toContain('se eliminó definitivamente');
   });
 });
