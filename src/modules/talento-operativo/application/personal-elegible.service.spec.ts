@@ -59,6 +59,16 @@ const armar = (
     enDescanso?: number[];
     /** `form_filtra_personal_por_rol`. Falso solo en el formulario de eventuales. */
     filtraPersonalPorRol?: boolean;
+    /** Índice de carga/fatiga por persona, para las pruebas de sugerencia (advisory). */
+    cargas?: Map<
+      number,
+      { indiceCarga: number; nivelFatiga: string; factores: string[] }
+    >;
+    /** Veredictos por lote, cuando la consulta lleva horario. */
+    veredictos?: {
+      funcionarioId: number;
+      veredicto: { elegible: boolean; motivo?: string };
+    }[];
   } = {},
 ) => {
   const {
@@ -67,15 +77,20 @@ const armar = (
     ausentes = [],
     enDescanso = [],
     filtraPersonalPorRol = true,
+    cargas = new Map(),
+    veredictos = [],
   } = opciones;
 
   const listarPorAreas = jest.fn().mockResolvedValue(candidatos);
+  const calcularCargas = jest.fn().mockResolvedValue(cargas);
+  const verificarVarios = jest.fn().mockResolvedValue(veredictos);
 
   const servicio = new PersonalElegibleService(
     {
       obtenerDefinicion: jest.fn().mockResolvedValue({
         id: 8,
         codigo: 'INSP',
+        esPatrulla: false,
         filtraPersonalPorRol,
         areas: areas.map((area) => ({ area, esCompartida: false })),
       }),
@@ -86,10 +101,12 @@ const armar = (
     } as unknown as DisponibilidadService,
     {
       descansosEnFecha: jest.fn().mockResolvedValue(new Set(enDescanso)),
+      calcularCargas,
+      verificarVarios,
     } as unknown as ElegibilidadService,
   );
 
-  return { servicio, listarPorAreas };
+  return { servicio, listarPorAreas, calcularCargas };
 };
 
 const CONSULTA = {
@@ -356,5 +373,107 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
     expect(elegibles).toEqual([]);
     expect(listarPorAreas).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * ÍNDICE DE CARGA Y SUGERENCIA DE EQUIDAD (FRMS / ISO 45001). ES ADVISORY.
+ *
+ * El índice y el semáforo se AÑADEN a la respuesta; `sugerido` marca a los elegibles de menor
+ * carga. Nada de esto cambia `elegible`: un ROJO sigue siendo asignable, y un no elegible nunca se
+ * sugiere. Sin cargas calculadas, el contrato anterior queda intacto (lo fija la prueba de claves).
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('PersonalElegibleService · índice de carga y sugerencia', () => {
+  const carga = (indiceCarga: number, nivelFatiga: string) => ({
+    indiceCarga,
+    nivelFatiga,
+    factores: [],
+  });
+
+  it('el índice y el semáforo viajan en la respuesta cuando se calculan', async () => {
+    const { servicio } = armar({
+      cargas: new Map([
+        [1, carga(2, 'VERDE')],
+        [2, carga(8, 'AMBAR')],
+        [3, carga(4, 'VERDE')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const segundo = candidatos.find((persona) => persona.id === 2);
+
+    expect(segundo?.indiceCarga).toBe(8);
+    expect(segundo?.nivelFatiga).toBe('AMBAR');
+  });
+
+  it('sugiere a los elegibles de MENOR carga (por debajo o en la mediana)', async () => {
+    const { servicio } = armar({
+      cargas: new Map([
+        [1, carga(2, 'VERDE')],
+        [2, carga(8, 'AMBAR')],
+        [3, carga(4, 'VERDE')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const sugeridos = (id: number) =>
+      candidatos.find((persona) => persona.id === id)?.sugerido;
+
+    // Mediana de {2,4,8} = 4: se sugiere a los de índice ≤ 4 (ids 1 y 3), no al de 8 (id 2).
+    expect(sugeridos(1)).toBe(true);
+    expect(sugeridos(3)).toBe(true);
+    expect(sugeridos(2)).toBe(false);
+  });
+
+  it('no sugiere a nadie si todos los elegibles cargan lo mismo', async () => {
+    const { servicio } = armar({
+      cargas: new Map([
+        [1, carga(5, 'VERDE')],
+        [2, carga(5, 'VERDE')],
+        [3, carga(5, 'VERDE')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+
+    expect(candidatos.every((persona) => persona.sugerido === false)).toBe(
+      true,
+    );
+  });
+
+  it('un NO elegible nunca es sugerido, aunque su carga sea la más baja', async () => {
+    // El ausente 1 tiene la carga más baja, pero no puede salir: no se sugiere.
+    const { servicio } = armar({
+      ausentes: [1],
+      cargas: new Map([
+        [1, carga(0, 'VERDE')],
+        [2, carga(3, 'VERDE')],
+        [3, carga(9, 'ROJO')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const ausente = candidatos.find((persona) => persona.id === 1);
+
+    expect(ausente?.elegible).toBe(false);
+    expect(ausente?.sugerido).not.toBe(true);
+  });
+
+  it('un elegible con fatiga ROJA sigue siendo elegible (no bloquea)', async () => {
+    const { servicio } = armar({
+      cargas: new Map([
+        [1, carga(2, 'VERDE')],
+        [2, carga(3, 'VERDE')],
+        [3, carga(12, 'ROJO')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const rojo = candidatos.find((persona) => persona.id === 3);
+
+    expect(rojo?.nivelFatiga).toBe('ROJO');
+    expect(rojo?.elegible).toBe(true);
   });
 });

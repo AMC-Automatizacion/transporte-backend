@@ -32,6 +32,7 @@ import type { DatosParaSeleccion } from '../infrastructure/funcionarios.reposito
 import { DisponibilidadService } from './disponibilidad.service';
 import { ElegibilidadService } from './elegibilidad.service';
 import { FuncionariosService } from './funcionarios.service';
+import type { NivelFatiga } from './politicas/indice-fatiga.policy';
 
 /**
  * Candidato del formulario, **con su veredicto**.
@@ -69,6 +70,16 @@ export interface PersonaElegible {
   elegible: boolean;
   /** Por qué no puede, redactado para el funcionario. Nulo si puede. */
   motivo: string | null;
+  /**
+   * ÍNDICE DE CARGA / SEMÁFORO DE FATIGA (FRMS / ISO 45001, 2026-09-24). **Advisory**: NO
+   * cambian `elegible` ni bloquean. Dan visibilidad de cuánta carga acumula la persona para
+   * repartir de forma equitativa; `sugerido` marca a los elegibles de menor carga. Opcionales:
+   * si no se calcularon, no viajan y el contrato anterior queda intacto. Ver `ElegibilidadService.calcularCargas`.
+   */
+  indiceCarga?: number;
+  nivelFatiga?: NivelFatiga;
+  /** Elegible de menor carga, propuesto para equilibrar (no obliga: el operador decide). */
+  sugerido?: boolean;
 }
 
 /**
@@ -167,50 +178,85 @@ export class PersonalElegibleService {
     // descanso necesitan el rango para decidir si el turno es nocturno, si se solapa con
     // otro o cuántas horas sumaría. Quien esté ausente o en descanso ya se dice; el resto
     // se ofrece.
+    let base: PersonaElegible[];
     if (!consulta.horaInicio || !consulta.horaFin) {
-      return candidatos.map((candidato) =>
+      base = candidatos.map((candidato) =>
         ausentes.has(candidato.id)
           ? conVeredicto(candidato, motivoDeAusencia(nombreDe(candidato)))
           : enDescanso.has(candidato.id)
             ? conVeredicto(candidato, motivoDeDescanso(nombreDe(candidato)))
             : conVeredicto(candidato, null),
       );
+    } else {
+      const disponibles = candidatos.filter(
+        (candidato) => !ausentes.has(candidato.id),
+      );
+
+      // `verificarVarios` en lugar de `filtrarElegibles`: el primero conserva el motivo de
+      // cada rechazo, que es justo lo que PV-37 echaba en falta. Sigue siendo una consulta
+      // de antecedentes para todo el grupo, no una por persona.
+      const veredictos = await this.elegibilidad.verificarVarios(
+        disponibles.map((candidato) => candidato.id),
+        {
+          fecha: consulta.desde,
+          horaInicio: consulta.horaInicio,
+          horaFin: consulta.horaFin,
+          esPatrulla: formulario.esPatrulla,
+        },
+      );
+
+      const porFuncionario = new Map(
+        veredictos.map((fila) => [fila.funcionarioId, fila.veredicto]),
+      );
+
+      base = candidatos.map((candidato) => {
+        if (ausentes.has(candidato.id)) {
+          return conVeredicto(candidato, motivoDeAusencia(nombreDe(candidato)));
+        }
+
+        const veredicto = porFuncionario.get(candidato.id);
+        return conVeredicto(
+          candidato,
+          veredicto && !veredicto.elegible
+            ? (veredicto.motivo ?? 'no puede recibir esta asignación.')
+            : null,
+        );
+      });
     }
 
-    const disponibles = candidatos.filter(
-      (candidato) => !ausentes.has(candidato.id),
+    // ÍNDICE DE CARGA / FATIGA (advisory) y sugerencia. Se hace igual en las dos ramas —con y sin
+    // horario—: el índice no depende del rango. No altera `elegible`; solo enriquece y ordena.
+    return this.enriquecerConCarga(base, consulta.desde);
+  }
+
+  /**
+   * Añade a cada persona su índice de carga y su semáforo de fatiga, y marca como `sugerido` a
+   * los ELEGIBLES de menor carga (equidad, sugerencia activa). No cambia `elegible` ni el orden:
+   * es advisory. Si `calcularCargas` no devuelve nada (p. ej. sin candidatos), la lista vuelve
+   * tal cual, sin los campos nuevos, y el contrato anterior queda intacto.
+   */
+  private async enriquecerConCarga(
+    base: PersonaElegible[],
+    fecha: Date,
+  ): Promise<PersonaElegible[]> {
+    const cargas = await this.elegibilidad.calcularCargas(
+      base.map((persona) => persona.id),
+      fecha,
     );
 
-    // `verificarVarios` en lugar de `filtrarElegibles`: el primero conserva el motivo de
-    // cada rechazo, que es justo lo que PV-37 echaba en falta. Sigue siendo una consulta
-    // de antecedentes para todo el grupo, no una por persona.
-    const veredictos = await this.elegibilidad.verificarVarios(
-      disponibles.map((candidato) => candidato.id),
-      {
-        fecha: consulta.desde,
-        horaInicio: consulta.horaInicio,
-        horaFin: consulta.horaFin,
-        esPatrulla: formulario.esPatrulla,
-      },
-    );
-
-    const porFuncionario = new Map(
-      veredictos.map((fila) => [fila.funcionarioId, fila.veredicto]),
-    );
-
-    return candidatos.map((candidato) => {
-      if (ausentes.has(candidato.id)) {
-        return conVeredicto(candidato, motivoDeAusencia(nombreDe(candidato)));
-      }
-
-      const veredicto = porFuncionario.get(candidato.id);
-      return conVeredicto(
-        candidato,
-        veredicto && !veredicto.elegible
-          ? (veredicto.motivo ?? 'no puede recibir esta asignación.')
-          : null,
-      );
+    const conCarga = base.map((persona) => {
+      const carga = cargas.get(persona.id);
+      return carga
+        ? {
+            ...persona,
+            indiceCarga: carga.indiceCarga,
+            nivelFatiga: carga.nivelFatiga,
+            sugerido: false,
+          }
+        : persona;
     });
+
+    return marcarSugeridos(conCarga);
   }
 
   /**
@@ -273,4 +319,41 @@ function conVeredicto(
     elegible: motivo === null,
     motivo,
   };
+}
+
+/**
+ * SUGERENCIA ACTIVA DE EQUIDAD. Marca `sugerido` a los ELEGIBLES cuya carga está en la mitad más
+ * baja (por debajo o en la mediana). Solo sugiere cuando hay DIFERENCIA de carga: si todos los
+ * elegibles cargan lo mismo no hay a quién preferir, así que no se sugiere a nadie —una sugerencia
+ * que señala a todos no ayuda—. No reordena la lista ni toca `elegible`: es advisory.
+ */
+function marcarSugeridos(personas: PersonaElegible[]): PersonaElegible[] {
+  const indices = personas
+    .filter((persona) => persona.elegible && persona.indiceCarga !== undefined)
+    .map((persona) => persona.indiceCarga as number);
+
+  if (indices.length === 0) return personas;
+
+  const minimo = Math.min(...indices);
+  const maximo = Math.max(...indices);
+  if (minimo === maximo) return personas;
+
+  const corte = mediana(indices);
+
+  return personas.map((persona) =>
+    persona.elegible &&
+    persona.indiceCarga !== undefined &&
+    persona.indiceCarga <= corte
+      ? { ...persona, sugerido: true }
+      : persona,
+  );
+}
+
+/** Mediana de una lista no vacía. El corte de «carga baja» para la sugerencia. */
+function mediana(valores: number[]): number {
+  const ordenados = [...valores].sort((uno, otro) => uno - otro);
+  const medio = Math.floor(ordenados.length / 2);
+  return ordenados.length % 2 === 0
+    ? (ordenados[medio - 1] + ordenados[medio]) / 2
+    : ordenados[medio];
 }

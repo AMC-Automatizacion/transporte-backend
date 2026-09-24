@@ -43,7 +43,19 @@ import {
   type UmbralesDescanso,
   type VeredictoElegibilidad,
 } from './politicas/descanso-personal.policy';
+import {
+  calcularFatiga,
+  type NivelFatiga,
+  type UmbralesFatiga,
+} from './politicas/indice-fatiga.policy';
 import { esFinDeSemana } from './reglas-historial';
+
+const MS_POR_DIA = 24 * 60 * 60 * 1000;
+
+/** Días de calendario transcurridos entre dos fechas (UTC), truncados a entero. */
+function diasEntre(desde: Date, hasta: Date): number {
+  return Math.floor((hasta.getTime() - desde.getTime()) / MS_POR_DIA);
+}
 
 /** Lo que el submódulo que pregunta sabe de la asignación que pretende hacer. */
 export interface ContextoOperativo {
@@ -54,6 +66,18 @@ export interface ContextoOperativo {
   esPatrulla: boolean;
   /** Al editar, el operativo que se está modificando: no se solapa consigo mismo. */
   operativoId?: number;
+}
+
+/**
+ * Índice de carga y semáforo de fatiga de una persona (FRMS / ISO 45001). Es ADVISORY: no
+ * decide `elegible`, solo da visibilidad y ordena la sugerencia. Lo calcula `calcularCargas`
+ * reutilizando los antecedentes que ya se reúnen por lote. Ver `indice-fatiga.policy.ts`.
+ */
+export interface IndiceCarga {
+  indiceCarga: number;
+  nivelFatiga: NivelFatiga;
+  /** Los factores que suman al índice, en palabras (regla 6). */
+  factores: string[];
 }
 
 @Injectable()
@@ -133,6 +157,56 @@ export class ElegibilidadService {
       if (turno === EstadoTurno.DESCANSO) enDescanso.add(id);
     }
     return enDescanso;
+  }
+
+  /**
+   * ÍNDICE DE CARGA / SEMÁFORO DE FATIGA por persona (FRMS / ISO 45001, 2026-09-24). ADVISORY.
+   *
+   * Reutiliza EL MISMO LOTE de antecedentes que el veredicto (`reunirAntecedentes`, que solo usa
+   * la fecha) más los umbrales/pesos de `t_parametro_politica`: no añade consultas por persona ni
+   * depende del horario, así que la lista de elegibles del registro —que se pide SIN horario— puede
+   * enriquecerse igual. NO decide `elegible`: solo puntúa la carga y la sitúa en el semáforo, para
+   * que la pantalla la muestre y sugiera a quién asignar. Ver `indice-fatiga.policy.ts`.
+   */
+  async calcularCargas(
+    funcionarioIds: number[],
+    fecha: Date,
+  ): Promise<Map<number, IndiceCarga>> {
+    if (funcionarioIds.length === 0) return new Map();
+
+    const [antecedentes, umbrales, diasDescansoPatrulla] = await Promise.all([
+      this.reunirAntecedentes(funcionarioIds, { fecha }),
+      this.umbralesFatiga(),
+      this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
+    ]);
+
+    const resultado = new Map<number, IndiceCarga>();
+    for (const [id, persona] of antecedentes) {
+      const horasDia = persona.asignacionesDelDia.reduce(
+        (suma, asignacion) => suma + asignacion.horas,
+        0,
+      );
+      // «Reciente» = dentro del descanso de patrulla (RN-24), el parámetro que ya existe: no se
+      // introduce una ventana nueva. Quien salió dentro de esa ventana carga fatiga de patrulla.
+      const patrullaReciente =
+        persona.ultimaPatrulla != null &&
+        diasEntre(persona.ultimaPatrulla, fecha) <= diasDescansoPatrulla;
+
+      const { indice, nivel, factores } = calcularFatiga(
+        {
+          horasDia,
+          salidasPesadas: persona.salidasPesadas,
+          patrullaReciente,
+        },
+        umbrales,
+      );
+      resultado.set(id, {
+        indiceCarga: indice,
+        nivelFatiga: nivel,
+        factores,
+      });
+    }
+    return resultado;
   }
 
   /**
@@ -245,6 +319,34 @@ export class ElegibilidadService {
   }
 
   /**
+   * Umbrales y pesos del índice de fatiga, de `t_parametro_politica` (regla 2). Cambiar
+   * `FATIGA_UMBRAL_*` o los `PESO_*` calibra el semáforo sin recompilar.
+   */
+  private async umbralesFatiga(): Promise<UmbralesFatiga> {
+    const [
+      umbralAmbar,
+      umbralRojo,
+      pesoHorasDia,
+      pesoSalidasPesadas,
+      pesoPatrullaReciente,
+    ] = await Promise.all([
+      this.parametros.obtenerDecimal('FATIGA_UMBRAL_AMBAR'),
+      this.parametros.obtenerDecimal('FATIGA_UMBRAL_ROJO'),
+      this.parametros.obtenerDecimal('PESO_HORAS_DIA'),
+      this.parametros.obtenerDecimal('PESO_SALIDAS_PESADAS'),
+      this.parametros.obtenerDecimal('PESO_PATRULLA_RECIENTE'),
+    ]);
+
+    return {
+      umbralAmbar,
+      umbralRojo,
+      pesoHorasDia,
+      pesoSalidasPesadas,
+      pesoPatrullaReciente,
+    };
+  }
+
+  /**
    * Deriva lo que la política necesita saber de la asignación.
    *
    * `esNocturno` NO llega del que pregunta: se calcula aquí con la franja configurada.
@@ -271,7 +373,10 @@ export class ElegibilidadService {
 
   private async reunirAntecedentes(
     funcionarioIds: number[],
-    contexto: ContextoOperativo,
+    // Solo necesita la fecha y, al editar, el operativo que no debe contarse. NO el rango: el
+    // horario lo usa el veredicto, no los antecedentes. Así `calcularCargas` puede reunirlos sin
+    // horario (la lista de elegibles del registro se pide sin él).
+    contexto: { fecha: Date; operativoId?: number },
   ): Promise<Map<number, AntecedentesPersona>> {
     const periodo = await this.periodoDeComputo(contexto.fecha);
 

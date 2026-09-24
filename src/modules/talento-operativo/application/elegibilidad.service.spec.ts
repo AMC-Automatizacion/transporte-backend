@@ -35,6 +35,12 @@ const PARAMETROS: Record<string, string> = {
   HORA_TURNO_NOCTURNO_FIN: '02:00',
   HORA_NOMBRAMIENTO_INICIO: '08:00',
   HORA_NOMBRAMIENTO_FIN: '16:00',
+  // Índice de carga / fatiga (los mismos valores que siembra la migración 20260924140000).
+  FATIGA_UMBRAL_AMBAR: '6',
+  FATIGA_UMBRAL_ROJO: '10',
+  PESO_HORAS_DIA: '1',
+  PESO_SALIDAS_PESADAS: '2',
+  PESO_PATRULLA_RECIENTE: '3',
 };
 
 const funcionario = (
@@ -462,6 +468,82 @@ describe('ElegibilidadService · período de cómputo (RN-37)', () => {
       '2026-08-16',
       '2026-08-31',
     ]);
+  });
+});
+
+describe('ElegibilidadService · índice de carga y fatiga (calcularCargas)', () => {
+  it('sin antecedentes, el índice es 0 y el nivel VERDE', async () => {
+    const { servicio } = armar();
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)).toMatchObject({
+      indiceCarga: 0,
+      nivelFatiga: 'VERDE',
+    });
+  });
+
+  it('pondera las salidas pesadas del período', async () => {
+    // 3 salidas · peso 2 = 6 → cae en el corte ámbar.
+    const { servicio } = armar({ salidas: new Map([[1, 3]]) });
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.indiceCarga).toBe(6);
+    expect(cargas.get(1)?.nivelFatiga).toBe('AMBAR');
+  });
+
+  it('suma las horas ya asignadas en el día', async () => {
+    const { servicio } = armar({
+      asignaciones: [
+        {
+          funcionarioId: 1,
+          operativoId: 10,
+          identificador: 'OCF-001',
+          horaInicio: '08:00',
+          horaFin: '13:00',
+          horas: 5,
+        },
+      ],
+    });
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.indiceCarga).toBe(5); // 5 h · peso 1
+  });
+
+  it('una patrulla reciente (dentro del descanso) suma; una antigua no', async () => {
+    const reciente = armar({ patrullas: new Map([[1, dia('2026-08-04')]]) });
+    const antigua = armar({ patrullas: new Map([[1, dia('2026-08-01')]]) });
+
+    // Ayer respecto del miércoles 5: 1 día ≤ DIAS_DESCANSO_PATRULLA (1) → reciente, +3.
+    expect(
+      (await reciente.servicio.calcularCargas([1], MIERCOLES)).get(1)
+        ?.indiceCarga,
+    ).toBe(3);
+    // Cuatro días atrás: fuera de la ventana → no suma.
+    expect(
+      (await antigua.servicio.calcularCargas([1], MIERCOLES)).get(1)
+        ?.indiceCarga,
+    ).toBe(0);
+  });
+
+  it('reúne los antecedentes UNA vez para todo el grupo (sin N+1)', async () => {
+    const { servicio, buscarFuncionarios, salidasPesadasEnPeriodo } = armar({
+      personas: [funcionario(1), funcionario(2), funcionario(3)],
+    });
+
+    await servicio.calcularCargas([1, 2, 3], MIERCOLES);
+
+    expect(buscarFuncionarios).toHaveBeenCalledTimes(1);
+    expect(salidasPesadasEnPeriodo).toHaveBeenCalledTimes(1);
+  });
+
+  it('con la lista vacía no consulta nada', async () => {
+    const { servicio, buscarFuncionarios } = armar();
+
+    expect((await servicio.calcularCargas([], MIERCOLES)).size).toBe(0);
+    expect(buscarFuncionarios).not.toHaveBeenCalled();
   });
 });
 
