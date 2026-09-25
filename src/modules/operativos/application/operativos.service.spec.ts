@@ -388,9 +388,12 @@ const armar = (
     .mockImplementation((_codigo: string, datos: { nombre: string }) =>
       Promise.resolve(datos.nombre.trim()),
     );
-  const crearPuntoEnTransaccion = jest
-    .fn()
-    .mockResolvedValue({ id: 77, nombre: 'Plaza Nueva', zonalId: 1, activo: true });
+  const crearPuntoEnTransaccion = jest.fn().mockResolvedValue({
+    id: 77,
+    nombre: 'Plaza Nueva',
+    zonalId: 1,
+    activo: true,
+  });
 
   const servicio = new OperativosService(
     {
