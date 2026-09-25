@@ -212,6 +212,53 @@ export class ElegibilidadRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Horas que cada persona ya tiene asignadas en el PERÍODO [desde, hasta] (equidad de carga,
+   * 2026-09-25). Por lote, como el resto. Usa la ventana PROPIA de la persona cuando la tiene
+   * (igual que `asignacionesDelDia`), para que las horas sean las reales. El servicio le resta las
+   * del día que se registra, para no contarlas dos veces.
+   */
+  async horasAsignadasEnPeriodo(
+    funcionarioIds: number[],
+    desde: Date,
+    hasta: Date,
+  ): Promise<Map<number, number>> {
+    if (funcionarioIds.length === 0) return new Map();
+
+    const filas = await this.prisma.asignacionPersonal.findMany({
+      where: {
+        funcionarioId: { in: funcionarioIds },
+        operativo: {
+          activo: true,
+          cuadro: { fecha: { gte: desde, lte: hasta } },
+        },
+      },
+      select: {
+        funcionarioId: true,
+        horaInicio: true,
+        horaFin: true,
+        operativo: {
+          select: { horaInicio: true, horaFin: true, duracionHoras: true },
+        },
+      },
+    });
+
+    const porPersona = new Map<number, number>();
+    for (const fila of filas) {
+      const tienePropio = fila.horaInicio !== null && fila.horaFin !== null;
+      const horaInicio = fila.horaInicio ?? fila.operativo.horaInicio;
+      const horaFin = fila.horaFin ?? fila.operativo.horaFin;
+      const horas = tienePropio
+        ? RangoHorario.de(horaInicio, horaFin).duracionHoras
+        : Number(fila.operativo.duracionHoras);
+      porPersona.set(
+        fila.funcionarioId,
+        (porPersona.get(fila.funcionarioId) ?? 0) + horas,
+      );
+    }
+    return porPersona;
+  }
+
   /** RN-24. Última patrulla de cada persona, del historial consolidado. */
   async ultimasPatrullas(
     funcionarioIds: number[],

@@ -41,6 +41,9 @@ const PARAMETROS: Record<string, string> = {
   PESO_HORAS_DIA: '1',
   PESO_SALIDAS_PESADAS: '2',
   PESO_PATRULLA_RECIENTE: '3',
+  // Acumulación por período de equidad (migración 20260925120000).
+  PERIODO_EQUIDAD: 'SEMANAL',
+  PESO_CARGA_PERIODO: '1',
 };
 
 const funcionario = (
@@ -85,6 +88,8 @@ const armar = (
       fecha: Date;
       esNocturno: boolean;
     }[];
+    /** Horas acumuladas en el período de equidad por persona (arrastre de carga). */
+    horasPeriodo?: Map<number, number>;
   } = {},
 ) => {
   const valores = { ...PARAMETROS, ...(opciones.parametros ?? {}) };
@@ -145,6 +150,9 @@ const armar = (
     salidasDeConductoresEnPeriodo: jest
       .fn()
       .mockResolvedValue(opciones.salidasConductores ?? []),
+    horasAsignadasEnPeriodo: jest
+      .fn()
+      .mockResolvedValue(opciones.horasPeriodo ?? new Map()),
   } as unknown as ElegibilidadRepository;
 
   const parametros = {
@@ -540,6 +548,38 @@ describe('ElegibilidadService · índice de carga y fatiga (calcularCargas)', ()
       (await antigua.servicio.calcularCargas([1], MIERCOLES)).get(1)
         ?.indiceCarga,
     ).toBe(0);
+  });
+
+  it('acumula las horas del PERÍODO (otros días) al índice — el "arrastre"', async () => {
+    // Ese día no tiene operativo (horasDia 0), pero la semana suma 9 h → 9 → media. Es el caso
+    // del 25 (9 h) que se refleja el 26.
+    const { servicio } = armar({ horasPeriodo: new Map([[1, 9]]) });
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.indiceCarga).toBe(9);
+    expect(cargas.get(1)?.nivelFatiga).toBe('AMBAR');
+  });
+
+  it('NO cuenta dos veces las horas de hoy en el período', async () => {
+    // Hoy: 8,5 h. El total del período es 8,5 (solo hoy) → horasPeriodo = 0. Índice = 8,5, no 17.
+    const { servicio } = armar({
+      asignaciones: [
+        {
+          funcionarioId: 1,
+          operativoId: 10,
+          identificador: 'OCF-001',
+          horaInicio: '08:00',
+          horaFin: '16:30',
+          horas: 8.5,
+        },
+      ],
+      horasPeriodo: new Map([[1, 8.5]]),
+    });
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.indiceCarga).toBe(8.5);
   });
 
   it('reúne los antecedentes UNA vez para todo el grupo (sin N+1)', async () => {

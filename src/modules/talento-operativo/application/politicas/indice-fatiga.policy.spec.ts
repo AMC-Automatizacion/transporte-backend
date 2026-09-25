@@ -19,6 +19,7 @@ const UMBRALES: UmbralesFatiga = {
   umbralAmbar: 6,
   umbralRojo: 10,
   pesoHorasDia: 1,
+  pesoCargaPeriodo: 1,
   pesoSalidasPesadas: 2,
   pesoPatrullaReciente: 3,
 };
@@ -87,6 +88,39 @@ describe('calcularFatiga · índice y semáforo', () => {
     expect(calcularFatiga({ ...SIN_CARGA, horasDia: 12 }, UMBRALES).nivel).toBe(
       'ROJO',
     );
+  });
+
+  it('suma las horas del PERÍODO (otros días) por su peso', () => {
+    // 2 h hoy + 5 h de otros días de la semana = 7 (con pesos 1).
+    const resultado = calcularFatiga(
+      {
+        horasDia: 2,
+        horasPeriodo: 5,
+        salidasPesadas: 0,
+        patrullaReciente: false,
+      },
+      UMBRALES,
+    );
+
+    expect(resultado.indice).toBe(7);
+    expect(resultado.nivel).toBe('AMBAR'); // ≥ 6
+  });
+
+  it('las horas del período arrastran aunque hoy no tenga ninguna', () => {
+    // 0 h hoy pero 9 h en la semana → 9 → media (el caso de "arrastre" del 25 al 26).
+    const resultado = calcularFatiga(
+      {
+        horasDia: 0,
+        horasPeriodo: 9,
+        salidasPesadas: 0,
+        patrullaReciente: false,
+      },
+      UMBRALES,
+    );
+
+    expect(resultado.indice).toBe(9);
+    expect(resultado.nivel).toBe('AMBAR');
+    expect(resultado.factores).toContain('9 h más en el período (otros días)');
   });
 
   it('la patrulla reciente solo suma cuando es verdadera', () => {

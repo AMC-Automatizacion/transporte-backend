@@ -38,6 +38,14 @@ export type NivelFatiga = 'VERDE' | 'AMBAR' | 'ROJO';
 export interface FactoresCarga {
   /** Horas ya asignadas a la persona en el día del operativo. Fatiga inmediata. */
   horasDia: number;
+  /**
+   * Horas que la persona ya tiene asignadas en el PERÍODO de equidad (semana/mes), en días
+   * DISTINTOS al que se registra (2026-09-25). Refleja la carga acumulada del período: por eso
+   * la carga de otros días de la semana "arrastra" al día que se ve. No incluye las de hoy (esas
+   * ya están en `horasDia`), para no contarlas dos veces. Opcional: si no se aporta, es 0 (un
+   * llamador que no mide el período —p. ej. el conductor— simplemente no lo pasa).
+   */
+  horasPeriodo?: number;
   /** Salidas pesadas (nocturnas o de fin de semana) acumuladas en el período de equidad. RN-25. */
   salidasPesadas: number;
   /** Si la persona salió en patrulla recientemente. Fatiga acumulada por patrulla (RN-24). */
@@ -52,6 +60,8 @@ export interface UmbralesFatiga {
   umbralAmbar: number;
   umbralRojo: number;
   pesoHorasDia: number;
+  /** Peso de cada hora acumulada en el período de equidad (en días distintos al de hoy). */
+  pesoCargaPeriodo: number;
   pesoSalidasPesadas: number;
   pesoPatrullaReciente: number;
 }
@@ -87,13 +97,15 @@ export function calcularFatiga(
   carga: FactoresCarga,
   umbrales: UmbralesFatiga,
 ): IndiceFatiga {
+  const horasPeriodo = carga.horasPeriodo ?? 0;
   const porHoras = umbrales.pesoHorasDia * carga.horasDia;
+  const porPeriodo = umbrales.pesoCargaPeriodo * horasPeriodo;
   const porSalidas = umbrales.pesoSalidasPesadas * carga.salidasPesadas;
   const porPatrulla = carga.patrullaReciente
     ? umbrales.pesoPatrullaReciente
     : 0;
 
-  const indice = redondear(porHoras + porSalidas + porPatrulla);
+  const indice = redondear(porHoras + porPeriodo + porSalidas + porPatrulla);
 
   const nivel: NivelFatiga =
     indice >= umbrales.umbralRojo
@@ -105,6 +117,11 @@ export function calcularFatiga(
   const factores: string[] = [];
   if (carga.horasDia > 0) {
     factores.push(`${formatearHoras(carga.horasDia)} h ya asignadas hoy`);
+  }
+  if (horasPeriodo > 0) {
+    factores.push(
+      `${formatearHoras(horasPeriodo)} h más en el período (otros días)`,
+    );
   }
   if (carga.salidasPesadas > 0) {
     factores.push(

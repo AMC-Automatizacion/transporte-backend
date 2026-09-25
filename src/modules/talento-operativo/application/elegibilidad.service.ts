@@ -174,17 +174,31 @@ export class ElegibilidadService {
   ): Promise<Map<number, IndiceCarga>> {
     if (funcionarioIds.length === 0) return new Map();
 
-    const [antecedentes, umbrales, diasDescansoPatrulla] = await Promise.all([
-      this.reunirAntecedentes(funcionarioIds, { fecha }),
-      this.umbralesFatiga(),
-      this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
-    ]);
+    const equidad = await this.periodoDeEquidad(fecha);
+    const [antecedentes, umbrales, diasDescansoPatrulla, horasPeriodoMapa] =
+      await Promise.all([
+        this.reunirAntecedentes(funcionarioIds, { fecha }),
+        this.umbralesFatiga(),
+        this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
+        // Horas acumuladas en el período de equidad (semana/mes): la carga de otros días.
+        this.repositorio.horasAsignadasEnPeriodo(
+          funcionarioIds,
+          equidad.desde,
+          equidad.hasta,
+        ),
+      ]);
 
     const resultado = new Map<number, IndiceCarga>();
     for (const [id, persona] of antecedentes) {
       const horasDia = persona.asignacionesDelDia.reduce(
         (suma, asignacion) => suma + asignacion.horas,
         0,
+      );
+      // Horas del PERÍODO en días DISTINTOS al de hoy: el total del período menos las de hoy, para
+      // no contar dos veces la jornada actual. Nunca negativo (por redondeos de horas propias).
+      const horasPeriodo = Math.max(
+        0,
+        (horasPeriodoMapa.get(id) ?? 0) - horasDia,
       );
       // «Reciente» = dentro del descanso de patrulla (RN-24), el parámetro que ya existe: no se
       // introduce una ventana nueva. Quien salió dentro de esa ventana carga fatiga de patrulla.
@@ -195,6 +209,7 @@ export class ElegibilidadService {
       const { indice, nivel, factores } = calcularFatiga(
         {
           horasDia,
+          horasPeriodo,
           salidasPesadas: persona.salidasPesadas,
           patrullaReciente,
         },
@@ -323,6 +338,8 @@ export class ElegibilidadService {
       const { indice, nivel, factores } = calcularFatiga(
         {
           horasDia: horas.get(conductorId) ?? 0,
+          // La acumulación por período de equidad es del personal; el conductor no la usa aún.
+          horasPeriodo: 0,
           salidasPesadas: salidasPesadasPorConductor.get(conductorId) ?? 0,
           patrullaReciente: false,
         },
@@ -383,12 +400,14 @@ export class ElegibilidadService {
       umbralAmbar,
       umbralRojo,
       pesoHorasDia,
+      pesoCargaPeriodo,
       pesoSalidasPesadas,
       pesoPatrullaReciente,
     ] = await Promise.all([
       this.parametros.obtenerDecimal('FATIGA_UMBRAL_AMBAR'),
       this.parametros.obtenerDecimal('FATIGA_UMBRAL_ROJO'),
       this.parametros.obtenerDecimal('PESO_HORAS_DIA'),
+      this.parametros.obtenerDecimal('PESO_CARGA_PERIODO'),
       this.parametros.obtenerDecimal('PESO_SALIDAS_PESADAS'),
       this.parametros.obtenerDecimal('PESO_PATRULLA_RECIENTE'),
     ]);
@@ -397,6 +416,7 @@ export class ElegibilidadService {
       umbralAmbar,
       umbralRojo,
       pesoHorasDia,
+      pesoCargaPeriodo,
       pesoSalidasPesadas,
       pesoPatrullaReciente,
     };
@@ -496,10 +516,34 @@ export class ElegibilidadService {
   private async periodoDeComputo(
     fecha: Date,
   ): Promise<{ desde: Date; hasta: Date }> {
-    const periodo = await this.parametros.obtenerTexto(
-      'PERIODO_COMPUTO_SALIDAS',
+    return this.rangoDelPeriodo(
+      await this.parametros.obtenerTexto('PERIODO_COMPUTO_SALIDAS'),
+      fecha,
     );
+  }
 
+  /**
+   * Ventana de EQUIDAD sobre la que se acumula la carga (2026-09-25), del parámetro
+   * `PERIODO_EQUIDAD` (SEMANAL por omisión). Es un período de calendario, igual que RN-37.
+   */
+  private async periodoDeEquidad(
+    fecha: Date,
+  ): Promise<{ desde: Date; hasta: Date }> {
+    return this.rangoDelPeriodo(
+      await this.parametros.obtenerTexto('PERIODO_EQUIDAD'),
+      fecha,
+    );
+  }
+
+  /**
+   * El rango de calendario de un período nombrado (SEMANAL, QUINCENAL o MENSUAL) que contiene la
+   * fecha. Lo comparten el cómputo de salidas (RN-37) y la equidad de carga. «Mensual» es el mes
+   * en curso, no los últimos treinta días.
+   */
+  private rangoDelPeriodo(
+    periodo: string,
+    fecha: Date,
+  ): { desde: Date; hasta: Date } {
     const anio = fecha.getUTCFullYear();
     const mes = fecha.getUTCMonth();
     const dia = fecha.getUTCDate();
