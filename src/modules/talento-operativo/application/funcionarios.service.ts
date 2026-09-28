@@ -48,7 +48,7 @@ import {
 } from '../infrastructure/funcionarios.repository';
 import { RolDireccionRepository } from '../infrastructure/rol-direccion.repository';
 import {
-  esCedulaValida,
+  tieneFormatoCedula,
   esCorreoValido,
   esTelefonoValido,
 } from './reglas-personal';
@@ -611,9 +611,9 @@ export class FuncionariosService {
     telefono: string | null | undefined,
     correo?: string | null,
   ): void {
-    if (!esCedulaValida(cedula)) {
+    if (!tieneFormatoCedula(cedula)) {
       throw new ValidacionError(
-        `La cédula ${cedula} no es válida. Debe tener diez dígitos y su dígito verificador debe corresponder.`,
+        `La cédula ${cedula} no es válida. Debe tener diez dígitos.`,
         { cedula },
       );
     }

@@ -35,7 +35,7 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import {
-  esCedulaValida,
+  tieneFormatoCedula,
   esTelefonoValido,
 } from '../../talento-operativo/application/reglas-personal';
 import {
@@ -78,9 +78,9 @@ export class FlotaService {
   ): Promise<Conductor> {
     const cedula = datos.cedula.trim();
 
-    if (!esCedulaValida(cedula)) {
+    if (!tieneFormatoCedula(cedula)) {
       throw new ValidacionError(
-        `La cédula ${cedula} no es válida: el dígito verificador no corresponde.`,
+        `La cédula ${cedula} no es válida: debe tener diez dígitos.`,
         { cedula },
       );
     }

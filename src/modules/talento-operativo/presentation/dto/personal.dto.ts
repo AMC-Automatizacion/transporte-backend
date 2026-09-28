@@ -49,14 +49,18 @@ import {
 
 import type { PersonaElegible } from '../../application/personal-elegible.service';
 import type { NivelFatiga } from '../../application/politicas/indice-fatiga.policy';
-import { comoFechaIso } from '../../application/reglas-personal';
+import {
+  comoFechaIso,
+  LONGITUD_CEDULA,
+  PATRON_CEDULA,
+} from '../../application/reglas-personal';
 
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MENSAJE_FECHA = 'La fecha se escribe como AAAA-MM-DD.';
 
 export class CrearFuncionarioDto {
-  @Matches(/^\d{10}$/, {
-    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  @Matches(PATRON_CEDULA, {
+    message: `La cédula son ${LONGITUD_CEDULA} dígitos, sin guiones ni espacios.`,
   })
   @IsNotEmpty({ message: 'Indique la cédula del funcionario.' })
   cedula: string;
@@ -136,8 +140,8 @@ export class CrearFuncionarioDto {
 
 /** Todo opcional: se modifica lo que llega y se conserva lo demás. */
 export class ActualizarFuncionarioDto {
-  @Matches(/^\d{10}$/, {
-    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  @Matches(PATRON_CEDULA, {
+    message: `La cédula son ${LONGITUD_CEDULA} dígitos, sin guiones ni espacios.`,
   })
   @IsOptional()
   cedula?: string;

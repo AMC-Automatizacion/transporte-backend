@@ -186,12 +186,24 @@ describe('FuncionariosService · alta', () => {
     expect(crear).not.toHaveBeenCalled();
   });
 
-  it('rechaza una cédula con dígito verificador incorrecto', async () => {
-    const { servicio } = armar();
+  it('acepta una cédula de diez dígitos aunque el dígito verificador no cuadre', async () => {
+    // Desde el 2026-09-28 la validación del módulo 10 está desactivada por decisión del
+    // negocio: basta con que sean diez dígitos. '1710034066' no cuadra el verificador y aun
+    // así se acepta.
+    const { servicio, crear } = armar();
+
+    await servicio.crear({ ...NUEVO, cedula: '1710034066' }, 6, COMO_DMIP);
+
+    expect(crear).toHaveBeenCalled();
+  });
+
+  it('rechaza una cédula que no tiene diez dígitos', async () => {
+    const { servicio, crear } = armar();
 
     await expect(
-      servicio.crear({ ...NUEVO, cedula: '1710034066' }, 6, COMO_DMIP),
+      servicio.crear({ ...NUEVO, cedula: '17100' }, 6, COMO_DMIP),
     ).rejects.toBeInstanceOf(ValidacionError);
+    expect(crear).not.toHaveBeenCalled();
   });
 
   it('rechaza un teléfono que no puede serlo', async () => {
