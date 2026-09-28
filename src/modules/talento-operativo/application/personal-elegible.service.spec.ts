@@ -380,9 +380,10 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
  * ═══════════════════════════════════════════════════════════════════════════════
  * ÍNDICE DE CARGA Y SUGERENCIA DE EQUIDAD (FRMS / ISO 45001). ES ADVISORY.
  *
- * El índice y el semáforo se AÑADEN a la respuesta; `sugerido` marca a los elegibles de menor
- * carga. Nada de esto cambia `elegible`: un ROJO sigue siendo asignable, y un no elegible nunca se
- * sugiere. Sin cargas calculadas, el contrato anterior queda intacto (lo fija la prueba de claves).
+ * El índice y el semáforo se AÑADEN a la respuesta; el semáforo es RELATIVO por tercios del grupo
+ * de elegibles (menor carga → VERDE, mayor → ROJO), y `sugerido` marca a los de menor carga. Nada
+ * de esto cambia `elegible`: un ROJO sigue siendo asignable, y un no elegible nunca se sugiere. Sin
+ * cargas calculadas, el contrato anterior queda intacto (lo fija la prueba de claves).
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 describe('PersonalElegibleService · índice de carga y sugerencia', () => {
@@ -392,20 +393,42 @@ describe('PersonalElegibleService · índice de carga y sugerencia', () => {
     factores: [],
   });
 
-  it('el índice y el semáforo viajan en la respuesta cuando se calculan', async () => {
+  it('el semáforo es RELATIVO por tercios: menor → VERDE, intermedio → ÁMBAR, mayor → ROJO', async () => {
+    // El nivel que trae `calcularCargas` (aquí todos 'VERDE') se IGNORA: se recalcula por la
+    // posición de cada carga en el grupo de elegibles. Entre {2, 4, 8}: 2 el más bajo, 8 el más alto.
     const { servicio } = armar({
       cargas: new Map([
         [1, carga(2, 'VERDE')],
-        [2, carga(8, 'AMBAR')],
+        [2, carga(8, 'VERDE')],
         [3, carga(4, 'VERDE')],
       ]),
     });
 
     const candidatos = await servicio.consultar(CONSULTA);
-    const segundo = candidatos.find((persona) => persona.id === 2);
+    const nivel = (id: number) =>
+      candidatos.find((persona) => persona.id === id)?.nivelFatiga;
 
-    expect(segundo?.indiceCarga).toBe(8);
-    expect(segundo?.nivelFatiga).toBe('AMBAR');
+    expect(nivel(1)).toBe('VERDE');
+    expect(nivel(3)).toBe('AMBAR');
+    expect(nivel(2)).toBe('ROJO');
+    expect(candidatos.find((persona) => persona.id === 2)?.indiceCarga).toBe(8);
+  });
+
+  it('si todos los elegibles cargan lo mismo, el semáforo es VERDE para todos', async () => {
+    // Sin desbalance no hay a quién señalar: nadie sale en rojo aunque `calcularCargas` lo dijera.
+    const { servicio } = armar({
+      cargas: new Map([
+        [1, carga(5, 'ROJO')],
+        [2, carga(5, 'ROJO')],
+        [3, carga(5, 'ROJO')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+
+    expect(candidatos.every((persona) => persona.nivelFatiga === 'VERDE')).toBe(
+      true,
+    );
   });
 
   it('sugiere a los elegibles de MENOR carga (por debajo o en la mediana)', async () => {

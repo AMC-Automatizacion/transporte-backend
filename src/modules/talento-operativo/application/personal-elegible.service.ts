@@ -230,10 +230,14 @@ export class PersonalElegibleService {
   }
 
   /**
-   * Añade a cada persona su índice de carga y su semáforo de fatiga, y marca como `sugerido` a
-   * los ELEGIBLES de menor carga (equidad, sugerencia activa). No cambia `elegible` ni el orden:
-   * es advisory. Si `calcularCargas` no devuelve nada (p. ej. sin candidatos), la lista vuelve
-   * tal cual, sin los campos nuevos, y el contrato anterior queda intacto.
+   * Añade a cada persona su índice de carga, la sitúa en el semáforo POR TERCIOS del grupo y marca
+   * como `sugerido` a los ELEGIBLES de menor carga. No cambia `elegible` ni el orden: es advisory.
+   * Si `calcularCargas` no devuelve nada (p. ej. sin candidatos), la lista vuelve tal cual, sin los
+   * campos nuevos, y el contrato anterior queda intacto.
+   *
+   * EL SEMÁFORO SE CALCULA AL FINAL, SOBRE TODO EL LOTE, porque es RELATIVO (ver
+   * `semaforizarPorTercios`): el color de una persona depende de cómo está su carga frente a la de
+   * los demás disponibles, no de un umbral fijo. Solo aquí se tiene el grupo completo.
    */
   private async enriquecerConCarga(
     base: PersonaElegible[],
@@ -244,19 +248,14 @@ export class PersonalElegibleService {
       fecha,
     );
 
-    const conCarga = base.map((persona) => {
+    const conIndice = base.map((persona) => {
       const carga = cargas.get(persona.id);
       return carga
-        ? {
-            ...persona,
-            indiceCarga: carga.indiceCarga,
-            nivelFatiga: carga.nivelFatiga,
-            sugerido: false,
-          }
+        ? { ...persona, indiceCarga: carga.indiceCarga, sugerido: false }
         : persona;
     });
 
-    return marcarSugeridos(conCarga);
+    return marcarSugeridos(semaforizarPorTercios(conIndice));
   }
 
   /**
@@ -356,4 +355,69 @@ function mediana(valores: number[]): number {
   return ordenados.length % 2 === 0
     ? (ordenados[medio - 1] + ordenados[medio]) / 2
     : ordenados[medio];
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * SEMÁFORO RELATIVO POR TERCIOS (equidad semanal, 2026-09-28).
+ *
+ * El color YA NO usa umbrales absolutos: se decide por la POSICIÓN de cada persona respecto a TODO
+ * el personal disponible según su carga acumulada de la semana (`indiceCarga`, que ya suma las
+ * horas de la semana ISO por `PERIODO_EQUIDAD = SEMANAL`). El grupo de referencia son los
+ * ELEGIBLES —entre quienes de verdad se reparte—; el tercio de MENOR carga queda VERDE, el
+ * intermedio ÁMBAR y el de MAYOR carga ROJO. Así, quien más ha trabajado esta semana frente a sus
+ * compañeros sale en rojo, y el operador reparte parejo.
+ *
+ * SI TODOS CARGAN (CASI) LO MISMO, no hay desbalance que señalar y todos quedan VERDE. Sigue siendo
+ * ADVISORY: un ROJO no bloquea. Los umbrales `FATIGA_UMBRAL_*` dejan de gobernar el color (siguen en
+ * `t_parametro_politica` por si se quisiera volver a lo absoluto); los pesos `PESO_*` siguen dando
+ * forma al `indiceCarga` que aquí se ordena.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+function semaforizarPorTercios(personas: PersonaElegible[]): PersonaElegible[] {
+  const cargasElegibles = personas
+    .filter((persona) => persona.elegible && persona.indiceCarga !== undefined)
+    .map((persona) => persona.indiceCarga as number);
+
+  // Sin elegibles con carga, se compara contra quien la tenga; si nadie la trae, no se semaforiza.
+  const referencia =
+    cargasElegibles.length > 0
+      ? cargasElegibles
+      : personas
+          .filter((persona) => persona.indiceCarga !== undefined)
+          .map((persona) => persona.indiceCarga as number);
+
+  if (referencia.length === 0) return personas;
+
+  const nivelDe = clasificadorPorTercios(referencia);
+
+  return personas.map((persona) =>
+    persona.indiceCarga === undefined
+      ? persona
+      : { ...persona, nivelFatiga: nivelDe(persona.indiceCarga) },
+  );
+}
+
+/**
+ * Sitúa una carga en VERDE/ÁMBAR/ROJO según los TERCIOS de la lista de referencia. Sin dispersión
+ * (todos iguales) todo es VERDE. Los empates caen en el mismo nivel porque el corte se compara por
+ * valor, no por posición: dos personas con la misma carga nunca reciben colores distintos.
+ */
+function clasificadorPorTercios(
+  cargas: number[],
+): (indice: number) => NivelFatiga {
+  const minimo = Math.min(...cargas);
+  const maximo = Math.max(...cargas);
+  if (minimo === maximo) return () => 'VERDE';
+
+  const ordenadas = [...cargas].sort((una, otra) => una - otra);
+  const posBaja = Math.floor((ordenadas.length - 1) / 3);
+  const corteBajo = ordenadas[posBaja];
+  const corteAlto = ordenadas[ordenadas.length - 1 - posBaja];
+
+  return (indice: number): NivelFatiga => {
+    if (indice <= corteBajo) return 'VERDE';
+    if (indice >= corteAlto && corteAlto > corteBajo) return 'ROJO';
+    return 'AMBAR';
+  };
 }
