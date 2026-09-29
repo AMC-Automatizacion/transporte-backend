@@ -10,6 +10,7 @@
 
 import {
   calcularFatiga,
+  clasificarEquidad,
   type FactoresCarga,
   type UmbralesFatiga,
 } from './indice-fatiga.policy';
@@ -175,5 +176,53 @@ describe('calcularFatiga · factores en palabras (regla 6)', () => {
     const resultado = calcularFatiga({ ...SIN_CARGA, horasDia: 6.5 }, UMBRALES);
 
     expect(resultado.factores[0]).toBe('6.5 h ya asignadas hoy');
+  });
+});
+
+describe('clasificarEquidad · reparto frente a la cuota justa', () => {
+  const MARGEN = 0.25; // banda [0.75, 1.25]·cuota, como siembra EQUIDAD_MARGEN.
+
+  it('sin carga en el grupo (cuota 0): todos EQUILIBRADO, no hay parte que repartir', () => {
+    const equidad = clasificarEquidad(0, 0, MARGEN);
+
+    expect(equidad.nivel).toBe('EQUILIBRADO');
+    expect(equidad.cuotaJusta).toBe(0);
+    expect(equidad.desviacion).toBe(0);
+  });
+
+  it('muy por debajo de la cuota → DEBAJO, con desviación negativa', () => {
+    const equidad = clasificarEquidad(2, 10, MARGEN);
+
+    expect(equidad.nivel).toBe('DEBAJO');
+    expect(equidad.desviacion).toBe(-8);
+  });
+
+  it('en su cuota → EQUILIBRADO, desviación 0', () => {
+    const equidad = clasificarEquidad(10, 10, MARGEN);
+
+    expect(equidad.nivel).toBe('EQUILIBRADO');
+    expect(equidad.desviacion).toBe(0);
+  });
+
+  it('muy por encima de la cuota → ENCIMA, con desviación positiva', () => {
+    const equidad = clasificarEquidad(20, 10, MARGEN);
+
+    expect(equidad.nivel).toBe('ENCIMA');
+    expect(equidad.desviacion).toBe(10);
+  });
+
+  it('en el borde exacto de la banda es EQUILIBRADO (usa > y <, no >= ni <=)', () => {
+    // ratio 1.25 justo y ratio 0.75 justo: ninguno cruza la banda.
+    expect(clasificarEquidad(12.5, 10, MARGEN).nivel).toBe('EQUILIBRADO');
+    expect(clasificarEquidad(7.5, 10, MARGEN).nivel).toBe('EQUILIBRADO');
+  });
+
+  it('redondea la cuota y la desviación a un decimal', () => {
+    // cuota 14/3 ≈ 4.6667 → 4.7; 8 − 4.6667 ≈ 3.3333 → 3.3.
+    const equidad = clasificarEquidad(8, 14 / 3, MARGEN);
+
+    expect(equidad.cuotaJusta).toBe(4.7);
+    expect(equidad.desviacion).toBe(3.3);
+    expect(equidad.nivel).toBe('ENCIMA');
   });
 });

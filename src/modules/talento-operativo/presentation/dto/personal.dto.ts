@@ -48,7 +48,10 @@ import {
 } from 'class-validator';
 
 import type { PersonaElegible } from '../../application/personal-elegible.service';
-import type { NivelFatiga } from '../../application/politicas/indice-fatiga.policy';
+import type {
+  NivelEquidad,
+  NivelFatiga,
+} from '../../application/politicas/indice-fatiga.policy';
 import {
   comoFechaIso,
   LONGITUD_CEDULA,
@@ -267,12 +270,22 @@ export interface PersonaElegibleResponseDto {
   elegible: boolean;
   motivo: string | null;
   /**
-   * Índice de carga y semáforo de fatiga (FRMS / ISO 45001). **Advisory**: no cambian el
-   * filtrado por `elegible`. Opcionales: solo viajan si se calcularon. `sugerido` marca a los
-   * elegibles de menor carga para repartir de forma equitativa.
+   * DOS SEÑALES ADVISORY DISTINTAS, ambas opcionales (solo viajan si se calcularon) y ninguna
+   * cambia el filtrado por `elegible`.
+   *
+   * 1) FATIGA (seguridad, FRMS / ISO 45001): `indiceCarga` + `nivelFatiga`, por umbrales ABSOLUTOS.
+   *    ¿La persona está cerca de un límite de fatiga? No depende del grupo.
+   * 2) EQUIDAD (reparto): `cuotaJusta` (media del grupo), `desviacionCarga` (carga − cuota) y
+   *    `nivelEquidad` (DEBAJO/EQUILIBRADO/ENCIMA). ¿Carga más o menos que su parte justa?
+   *
+   * `sugerido` marca a los elegibles por DEBAJO de su cuota: candidatos a recibir más para repartir.
    */
   indiceCarga?: number;
   nivelFatiga?: NivelFatiga;
+  operativosAsignados?: number;
+  cuotaJusta?: number;
+  desviacionCarga?: number;
+  nivelEquidad?: NivelEquidad;
   sugerido?: boolean;
 }
 
@@ -321,6 +334,10 @@ export function aPersonaElegibleResponse(
     // (cuando no se calcularon) queda idéntico al anterior.
     indiceCarga: persona.indiceCarga,
     nivelFatiga: persona.nivelFatiga,
+    operativosAsignados: persona.operativosAsignados,
+    cuotaJusta: persona.cuotaJusta,
+    desviacionCarga: persona.desviacionCarga,
+    nivelEquidad: persona.nivelEquidad,
     sugerido: persona.sugerido,
   };
 }

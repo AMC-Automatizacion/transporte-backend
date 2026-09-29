@@ -90,6 +90,8 @@ const armar = (
     }[];
     /** Horas acumuladas en el período de equidad por persona (arrastre de carga). */
     horasPeriodo?: Map<number, number>;
+    /** Operativos asignados en el período de equidad por persona (conteo, junto a las horas). */
+    operativosPeriodo?: Map<number, number>;
   } = {},
 ) => {
   const valores = { ...PARAMETROS, ...(opciones.parametros ?? {}) };
@@ -153,6 +155,9 @@ const armar = (
     horasAsignadasEnPeriodo: jest
       .fn()
       .mockResolvedValue(opciones.horasPeriodo ?? new Map()),
+    operativosAsignadosEnPeriodo: jest
+      .fn()
+      .mockResolvedValue(opciones.operativosPeriodo ?? new Map()),
   } as unknown as ElegibilidadRepository;
 
   const parametros = {
@@ -503,6 +508,24 @@ describe('ElegibilidadService · índice de carga y fatiga (calcularCargas)', ()
       indiceCarga: 0,
       nivelFatiga: 'VERDE',
     });
+  });
+
+  it('trae el conteo de operativos asignados en el período (junto a las horas)', async () => {
+    // El conteo acompaña al índice: 4 operativos en la semana. No cambia el índice (son horas),
+    // solo se expone para mostrarlo en el reparto.
+    const { servicio } = armar({ operativosPeriodo: new Map([[1, 4]]) });
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.operativos).toBe(4);
+  });
+
+  it('sin operativos en el período, el conteo es 0', async () => {
+    const { servicio } = armar();
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.operativos).toBe(0);
   });
 
   it('pondera las salidas pesadas del período', async () => {

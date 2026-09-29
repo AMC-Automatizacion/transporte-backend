@@ -64,6 +64,8 @@ const armar = (
       number,
       { indiceCarga: number; nivelFatiga: string; factores: string[] }
     >;
+    /** Banda relativa de la cuota justa para la señal de equidad (`EQUIDAD_MARGEN`). */
+    margen?: number;
     /** Veredictos por lote, cuando la consulta lleva horario. */
     veredictos?: {
       funcionarioId: number;
@@ -78,11 +80,13 @@ const armar = (
     enDescanso = [],
     filtraPersonalPorRol = true,
     cargas = new Map(),
+    margen = 0.25,
     veredictos = [],
   } = opciones;
 
   const listarPorAreas = jest.fn().mockResolvedValue(candidatos);
   const calcularCargas = jest.fn().mockResolvedValue(cargas);
+  const margenEquidad = jest.fn().mockResolvedValue(margen);
   const verificarVarios = jest.fn().mockResolvedValue(veredictos);
 
   const servicio = new PersonalElegibleService(
@@ -102,6 +106,7 @@ const armar = (
     {
       descansosEnFecha: jest.fn().mockResolvedValue(new Set(enDescanso)),
       calcularCargas,
+      margenEquidad,
       verificarVarios,
     } as unknown as ElegibilidadService,
   );
@@ -378,24 +383,46 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
- * ÍNDICE DE CARGA Y SUGERENCIA DE EQUIDAD (FRMS / ISO 45001). ES ADVISORY.
+ * DOS SEÑALES ADVISORY DISTINTAS (FRMS / ISO 45001 + equidad de reparto). NINGUNA cambia `elegible`.
  *
- * El índice y el semáforo se AÑADEN a la respuesta; el semáforo es RELATIVO por tercios del grupo
- * de elegibles (menor carga → VERDE, mayor → ROJO), y `sugerido` marca a los de menor carga. Nada
- * de esto cambia `elegible`: un ROJO sigue siendo asignable, y un no elegible nunca se sugiere. Sin
- * cargas calculadas, el contrato anterior queda intacto (lo fija la prueba de claves).
+ *   1) FATIGA (seguridad): `indiceCarga` + `nivelFatiga`, por umbrales ABSOLUTOS. El servicio COPIA
+ *      el nivel que ya resolvió la política; no lo recalcula ni depende del grupo.
+ *   2) EQUIDAD (reparto): `cuotaJusta` (media del grupo de elegibles), `desviacionCarga` y
+ *      `nivelEquidad` (DEBAJO/EQUILIBRADO/ENCIMA). `sugerido` marca a los elegibles por DEBAJO de su
+ *      parte. Un no elegible nunca se sugiere. Sin cargas, el contrato anterior queda intacto.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
-describe('PersonalElegibleService · índice de carga y sugerencia', () => {
+describe('PersonalElegibleService · señales de fatiga y equidad', () => {
   const carga = (indiceCarga: number, nivelFatiga: string) => ({
     indiceCarga,
     nivelFatiga,
     factores: [],
   });
 
-  it('el semáforo es RELATIVO por tercios: menor → VERDE, intermedio → ÁMBAR, mayor → ROJO', async () => {
-    // El nivel que trae `calcularCargas` (aquí todos 'VERDE') se IGNORA: se recalcula por la
-    // posición de cada carga en el grupo de elegibles. Entre {2, 4, 8}: 2 el más bajo, 8 el más alto.
+  it('la señal de FATIGA es ABSOLUTA: se respeta el nivel que trae la política, no se recalcula', async () => {
+    // Cada quien conserva el nivel que `calcularCargas` resolvió por sus umbrales; el grupo no lo
+    // altera. Es lo contrario al viejo semáforo por tercios, que lo recalculaba por posición.
+    const { servicio } = armar({
+      cargas: new Map([
+        [1, carga(2, 'VERDE')],
+        [2, carga(8, 'ROJO')],
+        [3, carga(4, 'AMBAR')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const nivel = (id: number) =>
+      candidatos.find((persona) => persona.id === id)?.nivelFatiga;
+
+    expect(nivel(1)).toBe('VERDE');
+    expect(nivel(2)).toBe('ROJO');
+    expect(nivel(3)).toBe('AMBAR');
+    expect(candidatos.find((persona) => persona.id === 2)?.indiceCarga).toBe(8);
+  });
+
+  it('la señal de EQUIDAD sitúa a cada persona frente a la cuota justa (media del grupo)', async () => {
+    // Cargas {2, 8, 4} → cuota justa = 14/3 ≈ 4.7. Con margen 0.25 (banda [0.75, 1.25]·cuota):
+    // 2 muy por debajo → DEBAJO; 8 muy por encima → ENCIMA; 4 dentro de la banda → EQUILIBRADO.
     const { servicio } = armar({
       cargas: new Map([
         [1, carga(2, 'VERDE')],
@@ -405,52 +432,37 @@ describe('PersonalElegibleService · índice de carga y sugerencia', () => {
     });
 
     const candidatos = await servicio.consultar(CONSULTA);
-    const nivel = (id: number) =>
-      candidatos.find((persona) => persona.id === id)?.nivelFatiga;
+    const persona = (id: number) => candidatos.find((quien) => quien.id === id);
 
-    expect(nivel(1)).toBe('VERDE');
-    expect(nivel(3)).toBe('AMBAR');
-    expect(nivel(2)).toBe('ROJO');
-    expect(candidatos.find((persona) => persona.id === 2)?.indiceCarga).toBe(8);
+    expect(persona(1)?.nivelEquidad).toBe('DEBAJO');
+    expect(persona(2)?.nivelEquidad).toBe('ENCIMA');
+    expect(persona(3)?.nivelEquidad).toBe('EQUILIBRADO');
+    // La cuota es la misma para todos; la desviación es carga − cuota.
+    expect(persona(1)?.cuotaJusta).toBe(4.7);
+    expect(persona(2)?.desviacionCarga).toBe(3.3);
   });
 
-  it('si todos los elegibles cargan lo mismo, el semáforo es VERDE para todos', async () => {
-    // Sin desbalance no hay a quién señalar: nadie sale en rojo aunque `calcularCargas` lo dijera.
+  it('sugiere a los elegibles por DEBAJO de su cuota justa, no a los equilibrados ni a los de encima', async () => {
+    // Cargas {0, 10, 20} → cuota = 10. 0 por debajo → sugerido; 10 en su parte → no; 20 encima → no.
     const { servicio } = armar({
       cargas: new Map([
-        [1, carga(5, 'ROJO')],
-        [2, carga(5, 'ROJO')],
-        [3, carga(5, 'ROJO')],
+        [1, carga(0, 'VERDE')],
+        [2, carga(10, 'AMBAR')],
+        [3, carga(20, 'ROJO')],
       ]),
     });
 
     const candidatos = await servicio.consultar(CONSULTA);
-
-    expect(candidatos.every((persona) => persona.nivelFatiga === 'VERDE')).toBe(
-      true,
-    );
-  });
-
-  it('sugiere a los elegibles de MENOR carga (por debajo o en la mediana)', async () => {
-    const { servicio } = armar({
-      cargas: new Map([
-        [1, carga(2, 'VERDE')],
-        [2, carga(8, 'AMBAR')],
-        [3, carga(4, 'VERDE')],
-      ]),
-    });
-
-    const candidatos = await servicio.consultar(CONSULTA);
-    const sugeridos = (id: number) =>
+    const sugerido = (id: number) =>
       candidatos.find((persona) => persona.id === id)?.sugerido;
 
-    // Mediana de {2,4,8} = 4: se sugiere a los de índice ≤ 4 (ids 1 y 3), no al de 8 (id 2).
-    expect(sugeridos(1)).toBe(true);
-    expect(sugeridos(3)).toBe(true);
-    expect(sugeridos(2)).toBe(false);
+    expect(sugerido(1)).toBe(true);
+    expect(sugerido(2)).toBe(false);
+    expect(sugerido(3)).toBe(false);
   });
 
-  it('no sugiere a nadie si todos los elegibles cargan lo mismo', async () => {
+  it('si todos cargan lo mismo, todos quedan EQUILIBRADO y no se sugiere a nadie', async () => {
+    // Cargas iguales → cada uno está en su cuota (ratio 1). No hay desbalance que repartir.
     const { servicio } = armar({
       cargas: new Map([
         [1, carga(5, 'VERDE')],
@@ -461,19 +473,22 @@ describe('PersonalElegibleService · índice de carga y sugerencia', () => {
 
     const candidatos = await servicio.consultar(CONSULTA);
 
+    expect(
+      candidatos.every((persona) => persona.nivelEquidad === 'EQUILIBRADO'),
+    ).toBe(true);
     expect(candidatos.every((persona) => persona.sugerido === false)).toBe(
       true,
     );
   });
 
-  it('un NO elegible nunca es sugerido, aunque su carga sea la más baja', async () => {
-    // El ausente 1 tiene la carga más baja, pero no puede salir: no se sugiere.
+  it('un NO elegible nunca es sugerido, aunque esté por debajo de su cuota', async () => {
+    // El ausente 1 está muy por debajo de la cuota, pero no puede salir: no se sugiere.
     const { servicio } = armar({
       ausentes: [1],
       cargas: new Map([
         [1, carga(0, 'VERDE')],
-        [2, carga(3, 'VERDE')],
-        [3, carga(9, 'ROJO')],
+        [2, carga(10, 'VERDE')],
+        [3, carga(20, 'ROJO')],
       ]),
     });
 

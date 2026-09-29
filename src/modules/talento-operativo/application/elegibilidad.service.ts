@@ -78,6 +78,8 @@ export interface IndiceCarga {
   nivelFatiga: NivelFatiga;
   /** Los factores que suman al índice, en palabras (regla 6). */
   factores: string[];
+  /** Cuántos operativos tiene asignados la persona en el período de equidad (semana/mes). */
+  operativos: number;
 }
 
 @Injectable()
@@ -175,18 +177,29 @@ export class ElegibilidadService {
     if (funcionarioIds.length === 0) return new Map();
 
     const equidad = await this.periodoDeEquidad(fecha);
-    const [antecedentes, umbrales, diasDescansoPatrulla, horasPeriodoMapa] =
-      await Promise.all([
-        this.reunirAntecedentes(funcionarioIds, { fecha }),
-        this.umbralesFatiga(),
-        this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
-        // Horas acumuladas en el período de equidad (semana/mes): la carga de otros días.
-        this.repositorio.horasAsignadasEnPeriodo(
-          funcionarioIds,
-          equidad.desde,
-          equidad.hasta,
-        ),
-      ]);
+    const [
+      antecedentes,
+      umbrales,
+      diasDescansoPatrulla,
+      horasPeriodoMapa,
+      operativosMapa,
+    ] = await Promise.all([
+      this.reunirAntecedentes(funcionarioIds, { fecha }),
+      this.umbralesFatiga(),
+      this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
+      // Horas acumuladas en el período de equidad (semana/mes): la carga de otros días.
+      this.repositorio.horasAsignadasEnPeriodo(
+        funcionarioIds,
+        equidad.desde,
+        equidad.hasta,
+      ),
+      // Cuántos operativos, para mostrarlo junto a las horas (mismo período).
+      this.repositorio.operativosAsignadosEnPeriodo(
+        funcionarioIds,
+        equidad.desde,
+        equidad.hasta,
+      ),
+    ]);
 
     const resultado = new Map<number, IndiceCarga>();
     for (const [id, persona] of antecedentes) {
@@ -219,6 +232,7 @@ export class ElegibilidadService {
         indiceCarga: indice,
         nivelFatiga: nivel,
         factores,
+        operativos: operativosMapa.get(id) ?? 0,
       });
     }
     return resultado;
@@ -349,6 +363,9 @@ export class ElegibilidadService {
         indiceCarga: indice,
         nivelFatiga: nivel,
         factores,
+        // El conteo de operativos es del personal (se muestra en su reparto); el conductor mide su
+        // carga por horas de conducción, así que aquí no aplica y va en cero.
+        operativos: 0,
       });
     }
     return resultado;
@@ -420,6 +437,16 @@ export class ElegibilidadService {
       pesoSalidasPesadas,
       pesoPatrullaReciente,
     };
+  }
+
+  /**
+   * SEÑAL DE EQUIDAD. Banda (fracción) alrededor de la cuota justa dentro de la cual la carga se
+   * considera EQUILIBRADA, de `EQUIDAD_MARGEN` (regla 2). Fuera de ella, la persona queda por
+   * DEBAJO o por ENCIMA de su parte. Es distinta de los umbrales de fatiga (seguridad): esto mide
+   * reparto. La usa `PersonalElegibleService` sobre el grupo completo de elegibles.
+   */
+  async margenEquidad(): Promise<number> {
+    return this.parametros.obtenerDecimal('EQUIDAD_MARGEN');
   }
 
   /**

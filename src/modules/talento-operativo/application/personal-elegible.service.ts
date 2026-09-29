@@ -32,7 +32,11 @@ import type { DatosParaSeleccion } from '../infrastructure/funcionarios.reposito
 import { DisponibilidadService } from './disponibilidad.service';
 import { ElegibilidadService } from './elegibilidad.service';
 import { FuncionariosService } from './funcionarios.service';
-import type { NivelFatiga } from './politicas/indice-fatiga.policy';
+import { clasificarEquidad } from './politicas/indice-fatiga.policy';
+import type {
+  NivelEquidad,
+  NivelFatiga,
+} from './politicas/indice-fatiga.policy';
 
 /**
  * Candidato del formulario, **con su veredicto**.
@@ -71,14 +75,24 @@ export interface PersonaElegible {
   /** Por qué no puede, redactado para el funcionario. Nulo si puede. */
   motivo: string | null;
   /**
-   * ÍNDICE DE CARGA / SEMÁFORO DE FATIGA (FRMS / ISO 45001, 2026-09-24). **Advisory**: NO
-   * cambian `elegible` ni bloquean. Dan visibilidad de cuánta carga acumula la persona para
-   * repartir de forma equitativa; `sugerido` marca a los elegibles de menor carga. Opcionales:
-   * si no se calcularon, no viajan y el contrato anterior queda intacto. Ver `ElegibilidadService.calcularCargas`.
+   * DOS SEÑALES ADVISORY DISTINTAS (2026-09-29). NO cambian `elegible` ni bloquean; si no se
+   * calcularon, no viajan y el contrato anterior queda intacto. Ver `ElegibilidadService`.
+   *
+   * 1) FATIGA (seguridad, FRMS / ISO 45001): `indiceCarga` + `nivelFatiga`, por umbrales ABSOLUTOS.
+   *    Mide si la persona se acerca a un límite de fatiga; no depende del grupo.
+   * 2) EQUIDAD (reparto): `cuotaJusta` (media del grupo), `desviacionCarga` (carga − cuota) y
+   *    `nivelEquidad`. Mide si carga más o menos que su parte justa; es relativa al grupo.
    */
   indiceCarga?: number;
   nivelFatiga?: NivelFatiga;
-  /** Elegible de menor carga, propuesto para equilibrar (no obliga: el operador decide). */
+  /** Cuántos operativos tiene asignados la persona en el período de equidad (semana/mes). */
+  operativosAsignados?: number;
+  /** Cuota justa del grupo (media de las cargas de los elegibles): la «parte» de cada persona. */
+  cuotaJusta?: number;
+  /** Carga de la persona menos su cuota justa. Positivo = por encima de su parte. */
+  desviacionCarga?: number;
+  nivelEquidad?: NivelEquidad;
+  /** Elegible por DEBAJO de su cuota justa, propuesto para equilibrar (no obliga: decide el operador). */
   sugerido?: boolean;
 }
 
@@ -230,32 +244,43 @@ export class PersonalElegibleService {
   }
 
   /**
-   * Añade a cada persona su índice de carga, la sitúa en el semáforo POR TERCIOS del grupo y marca
-   * como `sugerido` a los ELEGIBLES de menor carga. No cambia `elegible` ni el orden: es advisory.
-   * Si `calcularCargas` no devuelve nada (p. ej. sin candidatos), la lista vuelve tal cual, sin los
-   * campos nuevos, y el contrato anterior queda intacto.
+   * Añade a cada persona sus DOS señales advisory y marca `sugerido`. No cambia `elegible` ni el
+   * orden. Si `calcularCargas` no devuelve nada (p. ej. sin candidatos), la lista vuelve tal cual,
+   * sin los campos nuevos, y el contrato anterior queda intacto.
    *
-   * EL SEMÁFORO SE CALCULA AL FINAL, SOBRE TODO EL LOTE, porque es RELATIVO (ver
-   * `semaforizarPorTercios`): el color de una persona depende de cómo está su carga frente a la de
-   * los demás disponibles, no de un umbral fijo. Solo aquí se tiene el grupo completo.
+   * SON DOS PREGUNTAS DISTINTAS Y SE RESUELVEN POR SEPARADO:
+   *  · FATIGA (seguridad): el `nivelFatiga` que ya trae la política, por umbrales ABSOLUTOS. No
+   *    depende del grupo, así que se copia tal cual de `calcularCargas`.
+   *  · EQUIDAD (reparto): se calcula AL FINAL, sobre todo el lote, porque necesita la CUOTA JUSTA
+   *    —la media del grupo de elegibles—; solo aquí se tiene el grupo completo. Ver `equilibrar`.
    */
   private async enriquecerConCarga(
     base: PersonaElegible[],
     fecha: Date,
   ): Promise<PersonaElegible[]> {
-    const cargas = await this.elegibilidad.calcularCargas(
-      base.map((persona) => persona.id),
-      fecha,
-    );
+    const [cargas, margen] = await Promise.all([
+      this.elegibilidad.calcularCargas(
+        base.map((persona) => persona.id),
+        fecha,
+      ),
+      this.elegibilidad.margenEquidad(),
+    ]);
 
+    // SEÑAL 1 · FATIGA (absoluta): el nivel de seguridad que ya resolvió la política.
     const conIndice = base.map((persona) => {
       const carga = cargas.get(persona.id);
       return carga
-        ? { ...persona, indiceCarga: carga.indiceCarga, sugerido: false }
+        ? {
+            ...persona,
+            indiceCarga: carga.indiceCarga,
+            nivelFatiga: carga.nivelFatiga,
+            operativosAsignados: carga.operativos,
+          }
         : persona;
     });
 
-    return marcarSugeridos(semaforizarPorTercios(conIndice));
+    // SEÑAL 2 · EQUIDAD (relativa a la cuota justa) y sugerencia de reparto.
+    return equilibrar(conIndice, margen);
   }
 
   /**
@@ -321,103 +346,50 @@ function conVeredicto(
 }
 
 /**
- * SUGERENCIA ACTIVA DE EQUIDAD. Marca `sugerido` a los ELEGIBLES cuya carga está en la mitad más
- * baja (por debajo o en la mediana). Solo sugiere cuando hay DIFERENCIA de carga: si todos los
- * elegibles cargan lo mismo no hay a quién preferir, así que no se sugiere a nadie —una sugerencia
- * que señala a todos no ayuda—. No reordena la lista ni toca `elegible`: es advisory.
- */
-function marcarSugeridos(personas: PersonaElegible[]): PersonaElegible[] {
-  const indices = personas
-    .filter((persona) => persona.elegible && persona.indiceCarga !== undefined)
-    .map((persona) => persona.indiceCarga as number);
-
-  if (indices.length === 0) return personas;
-
-  const minimo = Math.min(...indices);
-  const maximo = Math.max(...indices);
-  if (minimo === maximo) return personas;
-
-  const corte = mediana(indices);
-
-  return personas.map((persona) =>
-    persona.elegible &&
-    persona.indiceCarga !== undefined &&
-    persona.indiceCarga <= corte
-      ? { ...persona, sugerido: true }
-      : persona,
-  );
-}
-
-/** Mediana de una lista no vacía. El corte de «carga baja» para la sugerencia. */
-function mediana(valores: number[]): number {
-  const ordenados = [...valores].sort((uno, otro) => uno - otro);
-  const medio = Math.floor(ordenados.length / 2);
-  return ordenados.length % 2 === 0
-    ? (ordenados[medio - 1] + ordenados[medio]) / 2
-    : ordenados[medio];
-}
-
-/**
  * ═══════════════════════════════════════════════════════════════════════════════
- * SEMÁFORO RELATIVO POR TERCIOS (equidad semanal, 2026-09-28).
+ * SEÑAL DE EQUIDAD Y SUGERENCIA DE REPARTO (2026-09-29).
  *
- * El color YA NO usa umbrales absolutos: se decide por la POSICIÓN de cada persona respecto a TODO
- * el personal disponible según su carga acumulada de la semana (`indiceCarga`, que ya suma las
- * horas de la semana ISO por `PERIODO_EQUIDAD = SEMANAL`). El grupo de referencia son los
- * ELEGIBLES —entre quienes de verdad se reparte—; el tercio de MENOR carga queda VERDE, el
- * intermedio ÁMBAR y el de MAYOR carga ROJO. Así, quien más ha trabajado esta semana frente a sus
- * compañeros sale en rojo, y el operador reparte parejo.
+ * Calcula la CUOTA JUSTA del grupo de elegibles —la MEDIA de sus cargas— y sitúa a cada persona
+ * frente a ella con `clasificarEquidad`: DEBAJO / EQUILIBRADO / ENCIMA de su parte. Marca `sugerido`
+ * a los ELEGIBLES que están por DEBAJO de su cuota, que son los candidatos a recibir más para
+ * equilibrar el reparto. No cambia `elegible` ni el orden: es advisory.
  *
- * SI TODOS CARGAN (CASI) LO MISMO, no hay desbalance que señalar y todos quedan VERDE. Sigue siendo
- * ADVISORY: un ROJO no bloquea. Los umbrales `FATIGA_UMBRAL_*` dejan de gobernar el color (siguen en
- * `t_parametro_politica` por si se quisiera volver a lo absoluto); los pesos `PESO_*` siguen dando
- * forma al `indiceCarga` que aquí se ordena.
+ * ES DISTINTA DE LA FATIGA A PROPÓSITO. La fatiga es SEGURIDAD: absoluta, por umbrales, ya resuelta
+ * en el `nivelFatiga` que trae la política. La equidad es REPARTO: relativa a la media del grupo.
+ * Antes un único «semáforo por tercios» mezclaba ambas y daba resultados engañosos con grupos
+ * pequeños o cargas concentradas (el máximo podía quedar en ámbar, o alguien con una salida en
+ * rojo). Separarlas resuelve las dos preguntas sin que una contamine a la otra.
+ *
+ * SI NADIE CARGA (cuota 0), no hay parte que repartir: `clasificarEquidad` deja a todos EQUILIBRADO
+ * y no se sugiere a nadie. La cuota se toma solo de los ELEGIBLES —entre quienes de verdad se
+ * reparte—; a un no elegible se le informa su nivel, pero nunca se le sugiere.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
-function semaforizarPorTercios(personas: PersonaElegible[]): PersonaElegible[] {
+function equilibrar(
+  personas: PersonaElegible[],
+  margen: number,
+): PersonaElegible[] {
   const cargasElegibles = personas
     .filter((persona) => persona.elegible && persona.indiceCarga !== undefined)
     .map((persona) => persona.indiceCarga as number);
 
-  // Sin elegibles con carga, se compara contra quien la tenga; si nadie la trae, no se semaforiza.
-  const referencia =
-    cargasElegibles.length > 0
-      ? cargasElegibles
-      : personas
-          .filter((persona) => persona.indiceCarga !== undefined)
-          .map((persona) => persona.indiceCarga as number);
+  if (cargasElegibles.length === 0) return personas;
 
-  if (referencia.length === 0) return personas;
+  const cuotaJusta =
+    cargasElegibles.reduce((suma, carga) => suma + carga, 0) /
+    cargasElegibles.length;
 
-  const nivelDe = clasificadorPorTercios(referencia);
+  return personas.map((persona) => {
+    if (persona.indiceCarga === undefined) return persona;
 
-  return personas.map((persona) =>
-    persona.indiceCarga === undefined
-      ? persona
-      : { ...persona, nivelFatiga: nivelDe(persona.indiceCarga) },
-  );
-}
-
-/**
- * Sitúa una carga en VERDE/ÁMBAR/ROJO según los TERCIOS de la lista de referencia. Sin dispersión
- * (todos iguales) todo es VERDE. Los empates caen en el mismo nivel porque el corte se compara por
- * valor, no por posición: dos personas con la misma carga nunca reciben colores distintos.
- */
-function clasificadorPorTercios(
-  cargas: number[],
-): (indice: number) => NivelFatiga {
-  const minimo = Math.min(...cargas);
-  const maximo = Math.max(...cargas);
-  if (minimo === maximo) return () => 'VERDE';
-
-  const ordenadas = [...cargas].sort((una, otra) => una - otra);
-  const posBaja = Math.floor((ordenadas.length - 1) / 3);
-  const corteBajo = ordenadas[posBaja];
-  const corteAlto = ordenadas[ordenadas.length - 1 - posBaja];
-
-  return (indice: number): NivelFatiga => {
-    if (indice <= corteBajo) return 'VERDE';
-    if (indice >= corteAlto && corteAlto > corteBajo) return 'ROJO';
-    return 'AMBAR';
-  };
+    const equidad = clasificarEquidad(persona.indiceCarga, cuotaJusta, margen);
+    return {
+      ...persona,
+      cuotaJusta: equidad.cuotaJusta,
+      desviacionCarga: equidad.desviacion,
+      nivelEquidad: equidad.nivel,
+      // Sugerido = elegible y por DEBAJO de su cuota justa (candidato a recibir más).
+      sugerido: persona.elegible && equidad.nivel === 'DEBAJO',
+    };
+  });
 }
