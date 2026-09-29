@@ -25,19 +25,9 @@ import type {
 
 import type { CatalogosDeFormulario } from '../../application/catalogos.service';
 import type {
-  InstitucionDelimitada,
   PuntoConZonal,
   TipoControlDelimitado,
 } from '../../infrastructure/catalogos.repository';
-
-/**
- * A qué formularios pertenece un valor de catálogo. Viaja solo cuando la consulta lo
- * trae —el alta y la corrección devuelven la fila suelta, sin sus puentes—, y es lo que
- * permite a P-08 presentar la delimitación antes de dejar cambiarla (L-07).
- */
-const formulariosDe = (valor: {
-  formularios: { formularioId: number }[];
-}): number[] => valor.formularios.map((puente) => puente.formularioId);
 
 export interface ZonalResponseDto {
   id: number;
@@ -59,7 +49,8 @@ export interface PuntoResponseDto {
   zonalNombre?: string;
   /** PV-36. Vigente o desactivado; solo el camino de administración lo trae. */
   activo?: boolean;
-  formularioIds?: number[];
+  /** El punto de encuentro pertenece a UN formulario (2026-09-29). */
+  formularioId: number;
 }
 
 export interface TipoControlResponseDto {
@@ -75,7 +66,8 @@ export interface InstitucionResponseDto {
   sigla: string;
   nombre: string;
   activo?: boolean;
-  formularioIds?: number[];
+  /** La institución pertenece a UN formulario (2026-09-29). */
+  formularioId: number;
 }
 
 export interface CatalogosFormularioResponseDto {
@@ -127,6 +119,7 @@ export function aPuntoResponse(punto: PuntoEncuentro): PuntoResponseDto {
     nombre: punto.nombre,
     zonalId: punto.zonalId,
     activo: punto.activo,
+    formularioId: punto.formularioId,
   };
 }
 
@@ -134,7 +127,6 @@ export function aPuntoConZonalResponse(punto: PuntoConZonal): PuntoResponseDto {
   return {
     ...aPuntoResponse(punto),
     zonalNombre: punto.zonal.nombre,
-    formularioIds: formulariosDe(punto),
   };
 }
 
@@ -143,15 +135,6 @@ export function aTipoControlDelimitadoResponse(
 ): TipoControlResponseDto {
   // El tipo ya lleva su `formularioId`; no hay lista de delimitación que anexar.
   return aTipoControlResponse(tipo);
-}
-
-export function aInstitucionDelimitadaResponse(
-  institucion: InstitucionDelimitada,
-): InstitucionResponseDto {
-  return {
-    ...aInstitucionResponse(institucion),
-    formularioIds: formulariosDe(institucion),
-  };
 }
 
 export function aTipoControlResponse(
@@ -173,6 +156,7 @@ export function aInstitucionResponse(
     sigla: institucion.sigla,
     nombre: institucion.nombre,
     activo: institucion.activo,
+    formularioId: institucion.formularioId,
   };
 }
 
@@ -183,7 +167,7 @@ export function aCatalogosResponse(
     zonales: catalogos.zonales.map(aZonalResponse),
     puntos: catalogos.puntos.map(aPuntoConZonalResponse),
     tiposControl: catalogos.tiposControl.map(aTipoControlDelimitadoResponse),
-    instituciones: catalogos.instituciones.map(aInstitucionDelimitadaResponse),
+    instituciones: catalogos.instituciones.map(aInstitucionResponse),
     capturaLibrePunto: catalogos.capturaLibrePunto,
     capturaLibreTipo: catalogos.capturaLibreTipo,
     tipoControlMultiple: catalogos.tipoControlMultiple,

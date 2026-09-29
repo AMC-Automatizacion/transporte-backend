@@ -17,8 +17,6 @@
  */
 
 import {
-  ArrayNotEmpty,
-  IsArray,
   IsBoolean,
   IsInt,
   IsNotEmpty,
@@ -29,36 +27,11 @@ import {
   MinLength,
 } from 'class-validator';
 
-/**
- * RF-051 a RF-053. Formularios a los que se delimita el valor.
- *
- * DESDE EL 2026-09-02 TAMBIÉN AL ACTUALIZAR, y eso cierra L-07. Hasta entonces solo las
- * tres clases de alta lo heredaban, de modo que la delimitación se escribía una vez y
- * ya no había forma de cambiarla: un punto creado en el formulario 1 no podía
- * compartirse después con el 5 sin volver a crearlo, y volver a crearlo chocaba con
- * `uq_punto_nombre_zonal`. El modelo siempre previó la relación de muchos a muchos
- * —«AMC Matriz» sirve hoy a tres formularios con una sola fila—; lo que faltaba era la
- * operación.
- *
- * AL ACTUALIZAR, LA LISTA REEMPLAZA: lo que no venga en ella se retira. Omitirla deja
- * la delimitación como está, que es lo que hacen las pantallas que solo corrigen el
- * nombre. Por eso sigue siendo opcional y por eso, si viene, no puede ir vacía:
- * un valor sin ningún formulario no aparece en ninguna cascada y se vuelve inalcanzable.
- */
-class ConDelimitacion {
-  @IsOptional()
-  @IsInt({
-    each: true,
-    message: 'Los formularios se indican por su identificador.',
-  })
-  @ArrayNotEmpty({
-    message: 'Si envía la lista de formularios, no puede ir vacía.',
-  })
-  @IsArray({ message: 'Los formularios se envían como lista.' })
-  formularioIds?: number[];
-}
-
-export class CrearPuntoDto extends ConDelimitacion {
+// Un punto de encuentro pertenece a UN formulario (2026-09-29): lleva su `formularioId`,
+// igual que el tipo de control. Ya no hay delimitación de varios formularios ni tabla
+// puente. El formulario queda fijo tras crearse (lo referencian los operativos), así que
+// solo el alta lo pide.
+export class CrearPuntoDto {
   @MaxLength(200, {
     message: 'El nombre del punto no puede superar los 200 caracteres.',
   })
@@ -71,9 +44,13 @@ export class CrearPuntoDto extends ConDelimitacion {
   @IsInt({ message: 'La zonal se indica por su identificador.' })
   @IsNotEmpty({ message: 'Indique a qué zonal pertenece el punto.' })
   zonalId: number;
+
+  @IsPositive({ message: 'El formulario se indica por su identificador.' })
+  @IsInt({ message: 'El formulario se indica por su identificador.' })
+  formularioId: number;
 }
 
-export class ActualizarPuntoDto extends ConDelimitacion {
+export class ActualizarPuntoDto {
   @MaxLength(200, {
     message: 'El nombre del punto no puede superar los 200 caracteres.',
   })
@@ -161,7 +138,9 @@ export class ActualizarTipoControlDto {
   activo?: boolean;
 }
 
-export class CrearInstitucionDto extends ConDelimitacion {
+// Una institución pertenece a UN formulario (2026-09-29): lleva su `formularioId`, igual
+// que el punto y el tipo de control. El formulario queda fijo tras crearse.
+export class CrearInstitucionDto {
   @MaxLength(40, { message: 'La sigla no puede superar los 40 caracteres.' })
   @MinLength(2, { message: 'La sigla es demasiado corta.' })
   @IsString({ message: 'La sigla debe ser texto.' })
@@ -177,9 +156,13 @@ export class CrearInstitucionDto extends ConDelimitacion {
     message: 'Indique la denominación completa de la institución.',
   })
   nombre: string;
+
+  @IsPositive({ message: 'El formulario se indica por su identificador.' })
+  @IsInt({ message: 'El formulario se indica por su identificador.' })
+  formularioId: number;
 }
 
-export class ActualizarInstitucionDto extends ConDelimitacion {
+export class ActualizarInstitucionDto {
   @MaxLength(40, { message: 'La sigla no puede superar los 40 caracteres.' })
   @MinLength(2, { message: 'La sigla es demasiado corta.' })
   @IsString({ message: 'La sigla debe ser texto.' })

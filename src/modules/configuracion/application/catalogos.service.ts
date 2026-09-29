@@ -3,15 +3,16 @@
  * Módulo: Cuadro de Colores
  * Feature: Formularios y catálogos
  * Archivo: catalogos.service.ts
- * Responsabilidad: Publicar los catálogos delimitados y gobernar su administración.
+ * Responsabilidad: Publicar los catálogos de cada formulario y gobernar su administración.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
  * TRES REGLAS GOBIERNAN ESTE ARCHIVO.
  *
- * RN-16 · Cada formulario despliega SUS catálogos. La consulta pasa siempre por las
- * tablas puente. Un formulario sin delimitación devuelve listas vacías; nunca el
- * catálogo completo.
+ * RN-16 · Cada formulario despliega SUS catálogos. Puntos, instituciones y tipos de
+ * control PERTENECEN a un formulario (columna `form_id` propia, 2026-09-29); la consulta
+ * filtra por él. Un formulario sin catálogos devuelve listas vacías; nunca el catálogo
+ * de otro. Las zonales siguen siendo globales.
  *
  * RN-18 · Cada formulario ofrece las zonales donde tiene puntos. Revisada el 2026-09-02:
  * antes se ofrecian siempre las once. Ver `zonalesDeFormulario` en el repositorio.
@@ -47,7 +48,6 @@ import { normalizarParaComparar } from '../../../common/utilidades/texto';
 import {
   CatalogosRepository,
   type CatalogosDelimitados,
-  type UsoPorFormulario,
 } from '../infrastructure/catalogos.repository';
 import { FormulariosService } from './formularios.service';
 
@@ -154,14 +154,16 @@ export class CatalogosService {
   // ─────────────────── Administración · puntos ───────────────────
 
   async crearPunto(
-    datos: { nombre: string; zonalId: number; formularioIds?: number[] },
+    datos: { nombre: string; zonalId: number; formularioId: number },
     usuarioId: number,
   ): Promise<PuntoEncuentro> {
     const nombre = datos.nombre.trim();
     await this.exigirZonal(datos.zonalId);
-    await this.exigirFormulariosExistentes(datos.formularioIds);
+    // Cada punto pertenece a UN formulario (2026-09-29): ya no se delimita a una lista.
+    await this.exigirFormulariosExistentes([datos.formularioId]);
 
-    const existentes = await this.repositorio.nombresDePuntosDeZonal(
+    const existentes = await this.repositorio.nombresDePuntosDeFormularioYZonal(
+      datos.formularioId,
       datos.zonalId,
     );
     this.exigirDenominacionLibre(
@@ -174,18 +176,11 @@ export class CatalogosService {
       't_punto_encuentro',
       AccionAuditoria.CREAR,
       usuarioId,
-      async (cliente) => {
-        const punto = await this.repositorio.crearPunto(
-          { nombre, zonalId: datos.zonalId },
+      async (cliente) =>
+        this.repositorio.crearPunto(
+          { nombre, zonalId: datos.zonalId, formularioId: datos.formularioId },
           cliente,
-        );
-        await this.repositorio.vincularPunto(
-          punto.id,
-          datos.formularioIds ?? [],
-          cliente,
-        );
-        return punto;
-      },
+        ),
     );
   }
 
@@ -215,7 +210,8 @@ export class CatalogosService {
     await this.exigirZonal(datos.zonalId);
 
     const nombre = datos.nombre.trim();
-    const existentes = await this.repositorio.nombresDePuntosDeZonal(
+    const existentes = await this.repositorio.nombresDePuntosDeFormularioYZonal(
+      formulario.id,
       datos.zonalId,
     );
     this.exigirDenominacionLibre(
@@ -240,12 +236,11 @@ export class CatalogosService {
     usuarioId: number,
   ): Promise<PuntoEncuentro> {
     const punto = await this.repositorio.crearPunto(
-      { nombre: datos.nombre.trim(), zonalId: datos.zonalId },
-      cliente,
-    );
-    await this.repositorio.vincularPunto(
-      punto.id,
-      [datos.formularioId],
+      {
+        nombre: datos.nombre.trim(),
+        zonalId: datos.zonalId,
+        formularioId: datos.formularioId,
+      },
       cliente,
     );
     await this.auditoria.registrar(
@@ -266,7 +261,6 @@ export class CatalogosService {
       nombre?: string;
       zonalId?: number;
       activo?: boolean;
-      formularioIds?: number[];
     },
     usuarioId: number,
   ): Promise<PuntoEncuentro> {
@@ -279,8 +273,8 @@ export class CatalogosService {
     // UN PUNTO NO SE REACTIVA BAJO UNA ZONAL INACTIVA. La baja de la zonal arrastró la del
     // punto; devolverlo mientras su zonal sigue desactivada lo dejaría vigente en una zonal
     // que no se ofrece al registrar. Primero se reactiva la zonal —y desde entonces sus
-    // puntos se reactivan uno a uno—. Se comprueba solo al REACTIVAR: renombrar o cambiar
-    // la delimitación de un punto ya inactivo sigue permitido.
+    // puntos se reactivan uno a uno—. Se comprueba solo al REACTIVAR: renombrar o mover de
+    // zonal un punto ya inactivo sigue permitido.
     if (datos.activo === true && !punto.activo) {
       const zonal = await this.exigirZonal(zonalId);
       if (!zonal.activo) {
@@ -291,15 +285,19 @@ export class CatalogosService {
       }
     }
 
-    // La comprobación se hace si cambia el nombre O LA ZONAL. `uq_punto_nombre_zonal`
-    // es compuesto: mover un punto a otra zonal donde ya existe esa denominación
+    // La comprobación se hace si cambia el nombre O LA ZONAL. `uq_punto_form_zona_nombre`
+    // es compuesto: mover un punto a otra zonal donde SU formulario ya tiene esa denominación
     // infringe la restricción igual que renombrarlo, y sin esta rama el fallo llegaba
-    // desde la base como error no controlado.
+    // desde la base como error no controlado. El formulario del punto es inmutable.
     const cambiaDenominacion = nombre !== undefined && nombre !== punto.nombre;
     const cambiaZonal = zonalId !== punto.zonalId;
 
     if (cambiaDenominacion || cambiaZonal) {
-      const existentes = await this.repositorio.nombresDePuntosDeZonal(zonalId);
+      const existentes =
+        await this.repositorio.nombresDePuntosDeFormularioYZonal(
+          punto.formularioId,
+          zonalId,
+        );
       this.exigirDenominacionLibre(
         nombre ?? punto.nombre,
         existentes.filter((fila) => fila.id !== id).map((fila) => fila.nombre),
@@ -322,37 +320,18 @@ export class CatalogosService {
         pcto_activo: datos.activo ?? punto.activo,
       },
     );
-    // L-07. Se resuelve ANTES de escribir: si la delimitación no se puede cambiar, el
-    // nombre tampoco debe cambiar, o la corrección quedaría hecha a medias.
-    const vigentes = await this.repositorio.formulariosDePunto(id);
-    const delimitacion = await this.delimitacionResultante({
-      formularioIds: datos.formularioIds,
-      vigentes,
-      usos: () => this.repositorio.usosDePuntoPorFormulario(id),
-      denominacion: punto.nombre,
-      catalogo: 'punto de encuentro',
-    });
-
-    cambios.push(
-      ...this.trazaDeDelimitacion('t_formulario_punto', vigentes, delimitacion),
-    );
     if (cambios.length === 0) return punto;
 
     return this.escribirConTraza(
       't_punto_encuentro',
       AccionAuditoria.ACTUALIZAR,
       usuarioId,
-      async (cliente) => {
-        const actualizado = await this.repositorio.actualizarPunto(
+      async (cliente) =>
+        this.repositorio.actualizarPunto(
           id,
           { nombre, zonalId: datos.zonalId, activo: datos.activo },
           cliente,
-        );
-        if (delimitacion !== null) {
-          await this.repositorio.redelimitarPunto(id, delimitacion, cliente);
-        }
-        return actualizado;
-      },
+        ),
       cambios,
     );
   }
@@ -669,14 +648,17 @@ export class CatalogosService {
   // ─────────────── Administración · instituciones ───────────────
 
   async crearInstitucion(
-    datos: { sigla: string; nombre: string; formularioIds?: number[] },
+    datos: { sigla: string; nombre: string; formularioId: number },
     usuarioId: number,
   ): Promise<Institucion> {
     const sigla = datos.sigla.trim();
     const nombre = datos.nombre.trim();
-    await this.exigirFormulariosExistentes(datos.formularioIds);
+    // Cada institución pertenece a UN formulario (2026-09-29): ya no se delimita a una lista.
+    await this.exigirFormulariosExistentes([datos.formularioId]);
 
-    const existentes = await this.repositorio.siglasDeInstituciones();
+    const existentes = await this.repositorio.siglasDeInstitucionesDeFormulario(
+      datos.formularioId,
+    );
     this.exigirDenominacionLibre(
       sigla,
       existentes.map((fila) => fila.sigla),
@@ -687,18 +669,11 @@ export class CatalogosService {
       't_institucion',
       AccionAuditoria.CREAR,
       usuarioId,
-      async (cliente) => {
-        const institucion = await this.repositorio.crearInstitucion(
-          { sigla, nombre },
+      async (cliente) =>
+        this.repositorio.crearInstitucion(
+          { sigla, nombre, formularioId: datos.formularioId },
           cliente,
-        );
-        await this.repositorio.vincularInstitucion(
-          institucion.id,
-          datos.formularioIds ?? [],
-          cliente,
-        );
-        return institucion;
-      },
+        ),
     );
   }
 
@@ -708,7 +683,6 @@ export class CatalogosService {
       sigla?: string;
       nombre?: string;
       activo?: boolean;
-      formularioIds?: number[];
     },
     usuarioId: number,
   ): Promise<Institucion> {
@@ -716,8 +690,12 @@ export class CatalogosService {
     const sigla = datos.sigla?.trim();
     const nombre = datos.nombre?.trim();
 
+    // La sigla es unica por formulario (2026-09-29): se compara solo con las del mismo.
     if (sigla !== undefined && sigla !== institucion.sigla) {
-      const existentes = await this.repositorio.siglasDeInstituciones();
+      const existentes =
+        await this.repositorio.siglasDeInstitucionesDeFormulario(
+          institucion.formularioId,
+        );
       this.exigirDenominacionLibre(
         sigla,
         existentes.filter((fila) => fila.id !== id).map((fila) => fila.sigla),
@@ -737,43 +715,18 @@ export class CatalogosService {
         inst_activo: datos.activo ?? institucion.activo,
       },
     );
-    const vigentes = await this.repositorio.formulariosDeInstitucion(id);
-    const delimitacion = await this.delimitacionResultante({
-      formularioIds: datos.formularioIds,
-      vigentes,
-      usos: () => this.repositorio.usosDeInstitucionPorFormulario(id),
-      denominacion: institucion.sigla,
-      catalogo: 'institución',
-    });
-
-    cambios.push(
-      ...this.trazaDeDelimitacion(
-        't_formulario_institucion',
-        vigentes,
-        delimitacion,
-      ),
-    );
     if (cambios.length === 0) return institucion;
 
     return this.escribirConTraza(
       't_institucion',
       AccionAuditoria.ACTUALIZAR,
       usuarioId,
-      async (cliente) => {
-        const actualizada = await this.repositorio.actualizarInstitucion(
+      async (cliente) =>
+        this.repositorio.actualizarInstitucion(
           id,
           { sigla, nombre, activo: datos.activo },
           cliente,
-        );
-        if (delimitacion !== null) {
-          await this.repositorio.redelimitarInstitucion(
-            id,
-            delimitacion,
-            cliente,
-          );
-        }
-        return actualizada;
-      },
+        ),
       cambios,
     );
   }
@@ -1086,83 +1039,6 @@ export class CatalogosService {
       );
     }
     return institucion;
-  }
-
-  /**
-   * RF-051 a RF-053. Un valor puede nacer ya delimitado a ciertos formularios.
-   * Vincularlo a un formulario inexistente dejaría una fila puente huérfana que
-   * ninguna pantalla volvería a mostrar.
-   */
-  /**
-   * L-07. Qué delimitación queda tras la actualización, y si se puede.
-   *
-   * Devuelve `null` cuando no hay nada que cambiar —la petición no trae la lista, o trae
-   * exactamente la que ya está—, para que la actualización no escriba de más.
-   *
-   * SE NIEGA A RETIRAR UN FORMULARIO QUE YA USA EL VALOR. No es una precaución de
-   * escritorio: un operativo guarda su punto por identificador y seguiría leyéndolo,
-   * pero al abrirlo para corregirlo el desplegable ya no lo ofrecería y no habría forma
-   * de volver a guardarlo sin cambiárselo. Es la misma razón por la que RF-058 desactiva
-   * en vez de eliminar, aplicada a la delimitación.
-   */
-  /**
-   * La re-delimitación entra en la traza con el NOMBRE DE LA TABLA PUENTE como campo,
-   * porque es exactamente lo que se tocó. Sin esto, cambiar solo los formularios de un
-   * valor sería una escritura sin rastro: la fila del catálogo queda idéntica.
-   */
-  private trazaDeDelimitacion(
-    tabla: string,
-    vigentes: number[],
-    resultante: number[] | null,
-  ): CambioCampo[] {
-    if (resultante === null) return [];
-    return this.auditoria.compararCambios(
-      { [tabla]: [...vigentes].sort((a, b) => a - b).join(', ') },
-      { [tabla]: resultante.join(', ') },
-    );
-  }
-
-  private async delimitacionResultante(peticion: {
-    formularioIds: number[] | undefined;
-    vigentes: number[];
-    usos: () => Promise<UsoPorFormulario[]>;
-    denominacion: string;
-    catalogo: string;
-  }): Promise<number[] | null> {
-    const { formularioIds, vigentes, denominacion, catalogo } = peticion;
-    if (!formularioIds) return null;
-
-    await this.exigirFormulariosExistentes(formularioIds);
-
-    const pedidos = [...new Set(formularioIds)].sort((a, b) => a - b);
-    const iguales =
-      pedidos.length === vigentes.length &&
-      pedidos.every((id) => vigentes.includes(id));
-    if (iguales) return null;
-
-    const retirados = vigentes.filter((id) => !pedidos.includes(id));
-    if (retirados.length === 0) return pedidos;
-
-    const usos = (await peticion.usos()).filter(
-      (uso) => uso.total > 0 && retirados.includes(uso.formularioId),
-    );
-    if (usos.length === 0) return pedidos;
-
-    const nombres = await this.formularios.describir(
-      usos.map((uso) => uso.formularioId),
-    );
-    const detalle = usos
-      .map(
-        (uso) =>
-          `formulario ${nombres.get(uso.formularioId) ?? uso.formularioId}, ${uso.total} operativo${uso.total === 1 ? '' : 's'}`,
-      )
-      .join('; ');
-
-    throw new ValidacionError(
-      `No se puede retirar el ${catalogo} «${denominacion}» de un formulario que ya lo usa: ${detalle}. ` +
-        'Esos operativos quedarían con un valor que su formulario ya no ofrece y no se podrían volver a guardar.',
-      { usosQueLoImpiden: usos },
-    );
   }
 
   private async exigirFormulariosExistentes(

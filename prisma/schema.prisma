@@ -284,9 +284,9 @@ model Formulario {
   prefijos      FormularioPrefijo[]
   areas         FormularioArea[]
   roles         FormularioRol[]
-  puntos        FormularioPunto[]
+  puntos        PuntoEncuentro[]
   tiposControl  TipoControl[]
-  instituciones FormularioInstitucion[]
+  instituciones Institucion[]
   operativos    Operativo[]
 
   @@index([orden], map: "idx_formulario_orden")
@@ -375,18 +375,26 @@ model Zonal {
   @@map("t_zonal")
 }
 
+/// Cada punto de encuentro PERTENECE A UN FORMULARIO (2026-09-29). Antes era un punto por
+/// zonal compartido entre formularios (join `t_formulario_punto`): un nombre era una sola fila
+/// y crearlo para un formulario chocaba con el de otro en la misma zonal. El negocio pidio que
+/// cada formulario tenga sus PROPIOS puntos —igual que los tipos de control—, asi que el nombre
+/// deja de ser unico por (nombre, zonal) global y pasa a serlo por (formulario, zonal, nombre).
+/// La zonal sigue siendo global.
 model PuntoEncuentro {
-  id      Int     @id @default(autoincrement()) @map("pcto_id")
-  nombre  String  @map("pcto_nombre") @db.VarChar(200)
-  zonalId Int     @map("zona_id")
-  activo  Boolean @default(true) @map("pcto_activo")
+  id           Int     @id @default(autoincrement()) @map("pcto_id")
+  formularioId Int     @map("form_id")
+  nombre       String  @map("pcto_nombre") @db.VarChar(200)
+  zonalId      Int     @map("zona_id")
+  activo       Boolean @default(true) @map("pcto_activo")
 
-  zonal       Zonal             @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_punto_zonal")
-  formularios FormularioPunto[]
-  operativos  Operativo[]
+  formulario Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_punto_formulario")
+  zonal      Zonal       @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_punto_zonal")
+  operativos Operativo[]
 
-  @@unique([nombre, zonalId], map: "uq_punto_nombre_zonal")
+  @@unique([formularioId, zonalId, nombre], map: "uq_punto_form_zona_nombre")
   @@index([zonalId], map: "idx_punto_zonal")
+  @@index([formularioId], map: "idx_punto_formulario")
   @@map("t_punto_encuentro")
 }
 
@@ -411,42 +419,22 @@ model TipoControl {
   @@map("t_tipo_control")
 }
 
+/// Cada institucion PERTENECE A UN FORMULARIO (2026-09-29), como los puntos y los tipos de
+/// control. Antes era un catalogo global (sigla unica) delimitado por formulario via
+/// `t_formulario_institucion`. Ahora la sigla es unica por (formulario, sigla).
 model Institucion {
-  id     Int     @id @default(autoincrement()) @map("inst_id")
-  sigla  String  @unique(map: "uq_institucion_sigla") @map("inst_sigla") @db.VarChar(40)
-  nombre String  @map("inst_nombre") @db.VarChar(200)
-  activo Boolean @default(true) @map("inst_activo")
+  id           Int     @id @default(autoincrement()) @map("inst_id")
+  formularioId Int     @map("form_id")
+  sigla        String  @map("inst_sigla") @db.VarChar(40)
+  nombre       String  @map("inst_nombre") @db.VarChar(200)
+  activo       Boolean @default(true) @map("inst_activo")
 
-  formularios FormularioInstitucion[]
-  operativos  OperativoInstitucion[]
+  formulario Formulario            @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_institucion_formulario")
+  operativos OperativoInstitucion[]
 
+  @@unique([formularioId, sigla], map: "uq_institucion_form_sigla")
+  @@index([formularioId], map: "idx_institucion_formulario")
   @@map("t_institucion")
-}
-
-/// PENDIENTE PV-01: la matriz de correspondencia zonal ↔ punto de encuentro por
-/// formulario no esta en el Excel aprobado. La estructura existe; la carga queda
-/// pendiente de entrega del Product Owner.
-model FormularioPunto {
-  formularioId Int @map("form_id")
-  puntoId      Int @map("pcto_id")
-
-  formulario Formulario     @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_form_punto_form")
-  punto      PuntoEncuentro @relation(fields: [puntoId], references: [id], onDelete: Cascade, map: "fk_form_punto_punto")
-
-  @@id([formularioId, puntoId])
-  @@index([formularioId], map: "idx_formulario_punto_form")
-  @@map("t_formulario_punto")
-}
-
-model FormularioInstitucion {
-  formularioId  Int @map("form_id")
-  institucionId Int @map("inst_id")
-
-  formulario  Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_form_inst_form")
-  institucion Institucion @relation(fields: [institucionId], references: [id], onDelete: Cascade, map: "fk_form_inst_inst")
-
-  @@id([formularioId, institucionId])
-  @@map("t_formulario_institucion")
 }
 
 model VentanaCarga {

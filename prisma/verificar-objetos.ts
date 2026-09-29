@@ -115,7 +115,11 @@ const INDICES_PARCIALES_ESPERADOS = [
 // a NOTAS independientes (bitacora append-only), y el campo oper_observaciones se retiro-.
 // 35 desde el 2026-09-15: t_plantilla_orden -la plantilla editable de la orden de servicio-.
 // 36 desde el 2026-09-16: t_cobertura_turno -la cobertura mensual por turnos de Instruccion-.
-const TABLAS_ESPERADAS = 39;
+//
+// 37 desde el 2026-09-29: se retiraron t_formulario_punto y t_formulario_institucion (dos
+// tablas puente) al pasar puntos de encuentro e instituciones a pertenecer a UN formulario
+// -columna form_id propia-, como ya se hizo con los tipos de control (misma receta). 39 - 2 = 37.
+const TABLAS_ESPERADAS = 37;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.
