@@ -50,6 +50,9 @@ export interface CambiosFuncionario {
    */
   zonalId?: number | null;
   activo?: boolean;
+  /** Motivo de baja (código) y su detalle. Se fijan al desactivar y se limpian al reactivar. */
+  motivoBaja?: string | null;
+  motivoBajaDetalle?: string | null;
 }
 
 /**

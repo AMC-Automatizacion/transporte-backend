@@ -103,6 +103,7 @@ import {
 } from './dto/cobertura-turno.dto';
 import {
   ActualizarFuncionarioDto,
+  BajaFuncionarioDto,
   CrearDisponibilidadDto,
   CrearFuncionarioDto,
   aDisponibilidadResponse,
@@ -386,17 +387,20 @@ export class AdministracionPersonalController {
     );
   }
 
-  /** La baja sigue siendo del administrador. Ver la cabecera. */
+  /** La baja sigue siendo del administrador. Ver la cabecera. Desde 2026-09-30 exige un motivo. */
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
   async desactivar(
     @Param('id', ParseIntPipe) id: number,
+    @Body() dto: BajaFuncionarioDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<BajaPersonalResponseDto> {
     const baja = await this.funcionarios.desactivar(
       id,
       usuario.usuarioId,
       usuario.roles,
+      dto.motivo,
+      dto.detalle ?? null,
     );
 
     return {

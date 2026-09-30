@@ -45,6 +45,7 @@ import {
   IsString,
   Matches,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 
 import type { PersonaElegible } from '../../application/personal-elegible.service';
@@ -200,6 +201,37 @@ export class ActualizarFuncionarioDto {
   @IsBoolean({ message: 'El estado del funcionario es verdadero o falso.' })
   @IsOptional()
   activo?: boolean;
+}
+
+/**
+ * MOTIVO DE LA BAJA (2026-09-30). Códigos fijos; «OTRO» exige un detalle escrito. Son valores de
+ * negocio, no un enumerado de la base: la columna guarda el código como texto. El detalle se
+ * ignora cuando el motivo no es «OTRO».
+ */
+export enum MotivoBaja {
+  FIN_CONTRATO = 'FIN_CONTRATO',
+  RENUNCIA = 'RENUNCIA',
+  TRASLADO = 'TRASLADO',
+  OTRO = 'OTRO',
+}
+
+export class BajaFuncionarioDto {
+  @IsEnum(MotivoBaja, {
+    message:
+      'Indique el motivo de la baja: fin de contrato, renuncia, traslado u otro.',
+  })
+  @IsNotEmpty({ message: 'Indique el motivo de la baja.' })
+  motivo: MotivoBaja;
+
+  /**
+   * Detalle libre, OBLIGATORIO solo cuando el motivo es «OTRO». `ValidateIf` desactiva las demás
+   * reglas cuando no aplica, de modo que un detalle vacío con un motivo estándar no rechaza.
+   */
+  @ValidateIf((dto: BajaFuncionarioDto) => dto.motivo === MotivoBaja.OTRO)
+  @MaxLength(220, { message: 'El detalle no supera los 220 caracteres.' })
+  @IsString({ message: 'El detalle debe ser texto.' })
+  @IsNotEmpty({ message: 'Con motivo «Otro», escriba el detalle de la baja.' })
+  detalle?: string;
 }
 
 export class CrearDisponibilidadDto {

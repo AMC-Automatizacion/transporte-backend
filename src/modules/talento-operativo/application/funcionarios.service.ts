@@ -394,6 +394,8 @@ export class FuncionariosService {
     id: number,
     usuarioId: number,
     roles: readonly RolDepartamental[],
+    motivo: string,
+    detalle: string | null,
   ): Promise<ResultadoBajaFuncionario> {
     const funcionario = await this.obtener(id);
 
@@ -412,12 +414,27 @@ export class FuncionariosService {
       };
     }
 
+    // El detalle solo se guarda con «OTRO»; con un motivo estándar se descarta.
+    const detalleGuardado = motivo === 'OTRO' ? detalle?.trim() || null : null;
+
     const actualizado = await this.escribirConTraza(
       id,
       AccionAuditoria.ELIMINAR,
       usuarioId,
-      { activo: false },
-      [{ campo: 'func_activo', valorAnterior: 'true', valorNuevo: 'false' }],
+      { activo: false, motivoBaja: motivo, motivoBajaDetalle: detalleGuardado },
+      [
+        { campo: 'func_activo', valorAnterior: 'true', valorNuevo: 'false' },
+        {
+          campo: 'func_motivo_baja',
+          valorAnterior: funcionario.motivoBaja ?? '',
+          valorNuevo: motivo,
+        },
+        {
+          campo: 'func_motivo_baja_detalle',
+          valorAnterior: funcionario.motivoBajaDetalle ?? '',
+          valorNuevo: detalleGuardado ?? '',
+        },
+      ],
     );
 
     return {
@@ -448,12 +465,21 @@ export class FuncionariosService {
 
     if (funcionario.activo) return funcionario;
 
+    // El reingreso LIMPIA el motivo de baja (ya no está vigente); el historial de por qué salió
+    // cada vez permanece en la auditoría.
     return this.escribirConTraza(
       id,
       AccionAuditoria.ACTUALIZAR,
       usuarioId,
-      { activo: true },
-      [{ campo: 'func_activo', valorAnterior: 'false', valorNuevo: 'true' }],
+      { activo: true, motivoBaja: null, motivoBajaDetalle: null },
+      [
+        { campo: 'func_activo', valorAnterior: 'false', valorNuevo: 'true' },
+        {
+          campo: 'func_motivo_baja',
+          valorAnterior: funcionario.motivoBaja ?? '',
+          valorNuevo: '',
+        },
+      ],
     );
   }
 

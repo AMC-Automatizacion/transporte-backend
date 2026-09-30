@@ -498,6 +498,11 @@ model Funcionario {
   denominacion  DenominacionInstruccion? @map("func_denominacion")
   /// Baja logica. La rotacion del personal es mensual.
   activo        Boolean          @default(true) @map("func_activo")
+  /// Motivo de la ultima baja (codigo: FIN_CONTRATO/RENUNCIA/TRASLADO/OTRO) y su detalle libre
+  /// (solo cuando el codigo es OTRO). Se fijan al dar de baja y se LIMPIAN al reactivar; el
+  /// historial de bajas permanece en la auditoria. Nulos mientras la ficha esta activa.
+  motivoBaja        String?      @map("func_motivo_baja") @db.VarChar(30)
+  motivoBajaDetalle String?      @map("func_motivo_baja_detalle") @db.VarChar(220)
   creadoEn      DateTime         @default(now()) @map("func_creado_en") @db.Timestamptz(3)
   actualizadoEn DateTime         @default(now()) @updatedAt @map("func_actualizado_en") @db.Timestamptz(3)
 
