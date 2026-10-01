@@ -91,10 +91,19 @@ export class CrearFuncionarioDto {
     corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
     que es lo que la columna admite.
   */
-  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
-  @IsString({ message: 'El correo debe ser texto.' })
+  @MaxLength(160, {
+    message: 'El correo institucional no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo institucional debe ser texto.' })
   @IsOptional()
-  correo?: string | null;
+  correoInstitucional?: string | null;
+
+  @MaxLength(160, {
+    message: 'El correo personal no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo personal debe ser texto.' })
+  @IsOptional()
+  correoPersonal?: string | null;
 
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
@@ -172,10 +181,19 @@ export class ActualizarFuncionarioDto {
     corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
     que es lo que la columna admite.
   */
-  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
-  @IsString({ message: 'El correo debe ser texto.' })
+  @MaxLength(160, {
+    message: 'El correo institucional no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo institucional debe ser texto.' })
   @IsOptional()
-  correo?: string | null;
+  correoInstitucional?: string | null;
+
+  @MaxLength(160, {
+    message: 'El correo personal no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo personal debe ser texto.' })
+  @IsOptional()
+  correoPersonal?: string | null;
 
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
@@ -266,13 +284,14 @@ export interface FuncionarioResponseDto {
   nombres: string;
   telefono: string | null;
   /**
-   * Correo institucional. Añadido el 2026-09-01.
+   * Correo institucional (añadido el 2026-09-01) y personal (añadido el 2026-10-01).
    *
-   * VIAJA EN ESTE DTO Y NO EN `PersonaElegibleResponseDto`, por el mismo criterio que el
+   * VIAJAN EN ESTE DTO Y NO EN `PersonaElegibleResponseDto`, por el mismo criterio que el
    * teléfono: quien arma el cuadro elige personas, no las contacta. Un campo que no
    * existe en aquel contrato no se filtra por descuido en una pantalla nueva.
    */
-  correo: string | null;
+  correoInstitucional: string | null;
+  correoPersonal: string | null;
   cargo: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
@@ -339,7 +358,8 @@ export function aFuncionarioResponse(
     apellidos: funcionario.apellidos,
     nombres: funcionario.nombres,
     telefono: funcionario.telefono,
-    correo: funcionario.correo,
+    correoInstitucional: funcionario.correoInstitucional,
+    correoPersonal: funcionario.correoPersonal,
     cargo: funcionario.cargo,
     area: funcionario.area,
     tipoContrato: funcionario.tipoContrato,

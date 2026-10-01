@@ -59,7 +59,9 @@ export interface DatosFuncionario {
   nombres: string;
   telefono?: string | null;
   /** Correo institucional. Opcional, como el teléfono. Añadido el 2026-09-01. */
-  correo?: string | null;
+  correoInstitucional?: string | null;
+  /** Correo personal. Opcional, con la misma política. Añadido el 2026-10-01. */
+  correoPersonal?: string | null;
   cargo?: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
@@ -112,7 +114,12 @@ export interface ResultadoBajaFuncionario {
  * política de acceso y sin fecha de caducidad. El registro sigue siendo suficiente
  * para pedir cuentas, que es su finalidad.
  */
-const CAMPOS_PERSONALES = ['func_cedula', 'func_telefono', 'func_correo'];
+const CAMPOS_PERSONALES = [
+  'func_cedula',
+  'func_telefono',
+  'func_correo',
+  'func_correo_personal',
+];
 const VALOR_OCULTO = '[dato personal]';
 
 @Injectable()
@@ -254,7 +261,12 @@ export class FuncionariosService {
     roles: readonly RolDepartamental[],
   ): Promise<Funcionario> {
     const limpio = this.normalizar(datos);
-    this.exigirIdentidadValida(limpio.cedula, limpio.telefono, limpio.correo);
+    this.exigirIdentidadValida(
+      limpio.cedula,
+      limpio.telefono,
+      limpio.correoInstitucional,
+      limpio.correoPersonal,
+    );
 
     /*
       LA DIRECCIÓN SALE DEL ÁREA, no de la petición. Ver `direccionDelArea`. El cliente
@@ -354,7 +366,8 @@ export class FuncionariosService {
     this.exigirIdentidadValida(
       propuesto.cedula,
       propuesto.telefono,
-      propuesto.correo,
+      propuesto.correoInstitucional,
+      propuesto.correoPersonal,
     );
 
     await this.exigirZonalVigente(propuesto.zonalId);
@@ -524,7 +537,8 @@ export class FuncionariosService {
       servidor institucional distingue la del buzón. Guardarlo tal como se teclee dejaría
       dos escrituras del mismo buzón que no se parecen, y al buscarlo fallaría una.
     */
-    const correo = datos.correo?.trim().toLowerCase();
+    const correoInstitucional = datos.correoInstitucional?.trim().toLowerCase();
+    const correoPersonal = datos.correoPersonal?.trim().toLowerCase();
 
     return {
       ...datos,
@@ -532,7 +546,12 @@ export class FuncionariosService {
       apellidos: datos.apellidos.trim().toUpperCase(),
       nombres: datos.nombres.trim().toUpperCase(),
       telefono: telefono && telefono.length > 0 ? telefono : null,
-      correo: correo && correo.length > 0 ? correo : null,
+      correoInstitucional:
+        correoInstitucional && correoInstitucional.length > 0
+          ? correoInstitucional
+          : null,
+      correoPersonal:
+        correoPersonal && correoPersonal.length > 0 ? correoPersonal : null,
       cargo: cargo && cargo.length > 0 ? cargo : null,
     };
   }
@@ -552,7 +571,14 @@ export class FuncionariosService {
       // `=== undefined` y no `??`, igual que el teléfono y el cargo: `null` es un valor
       // que quien edita puede querer —borrar el correo— y `??` lo confundiría con «no lo
       // mandó», dejando el anterior escrito para siempre.
-      correo: cambios.correo === undefined ? actual.correo : cambios.correo,
+      correoInstitucional:
+        cambios.correoInstitucional === undefined
+          ? actual.correoInstitucional
+          : cambios.correoInstitucional,
+      correoPersonal:
+        cambios.correoPersonal === undefined
+          ? actual.correoPersonal
+          : cambios.correoPersonal,
       cargo: cambios.cargo === undefined ? actual.cargo : cambios.cargo,
       area,
       tipoContrato: cambios.tipoContrato ?? actual.tipoContrato,
@@ -635,7 +661,8 @@ export class FuncionariosService {
   private exigirIdentidadValida(
     cedula: string,
     telefono: string | null | undefined,
-    correo?: string | null,
+    correoInstitucional?: string | null,
+    correoPersonal?: string | null,
   ): void {
     if (!tieneFormatoCedula(cedula)) {
       throw new ValidacionError(
@@ -655,11 +682,19 @@ export class FuncionariosService {
       EL MENSAJE NO REPITE EL CORREO. Los otros dos sí llevan la cédula en el texto porque
       identifica a la persona; aquí el valor es el dato que está mal y quien lo escribió lo
       tiene delante en el campo. Devolverlo dejaría un dato personal en la respuesta y en
-      cualquier registro que la copie, sin decir nada que el formulario no diga ya.
+      cualquier registro que la copie, sin decir nada que el formulario no diga ya. Cada
+      correo nombra cuál es para que quien edita sepa qué campo corregir (regla 8).
     */
-    if (correo && !esCorreoValido(correo)) {
+    if (correoInstitucional && !esCorreoValido(correoInstitucional)) {
       throw new ValidacionError(
-        'El correo no tiene un formato válido. Debe ser del estilo nombre@dominio.gob.ec.',
+        'El correo institucional no tiene un formato válido. Debe ser del estilo nombre@dominio.gob.ec.',
+        {},
+      );
+    }
+
+    if (correoPersonal && !esCorreoValido(correoPersonal)) {
+      throw new ValidacionError(
+        'El correo personal no tiene un formato válido. Debe ser del estilo nombre@dominio.com.',
         {},
       );
     }

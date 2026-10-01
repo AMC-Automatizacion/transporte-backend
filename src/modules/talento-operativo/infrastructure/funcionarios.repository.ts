@@ -39,7 +39,8 @@ export interface CambiosFuncionario {
   apellidos?: string;
   nombres?: string;
   telefono?: string | null;
-  correo?: string | null;
+  correoInstitucional?: string | null;
+  correoPersonal?: string | null;
   cargo?: string | null;
   area?: AreaPersonal;
   tipoContrato?: Funcionario['tipoContrato'];

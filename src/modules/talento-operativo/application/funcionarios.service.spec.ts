@@ -229,6 +229,37 @@ describe('FuncionariosService · alta', () => {
     );
   });
 
+  it('normaliza y guarda los dos correos (institucional y personal) en minúsculas', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.crear(
+      {
+        ...NUEVO,
+        correoInstitucional: '  Fernando.Benavides@QUITO.gob.ec ',
+        correoPersonal: 'FER.benavides@Gmail.com',
+      },
+      6,
+      COMO_DMIP,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        correoInstitucional: 'fernando.benavides@quito.gob.ec',
+        correoPersonal: 'fer.benavides@gmail.com',
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('rechaza un correo personal con formato inválido, nombrándolo', async () => {
+    const { servicio, crear } = armar();
+
+    await expect(
+      servicio.crear({ ...NUEVO, correoPersonal: 'sin-arroba' }, 6, COMO_DMIP),
+    ).rejects.toThrow(/correo personal/i);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
   it('audita el alta dentro de la transacción', async () => {
     const { servicio, registrar } = armar();
 
