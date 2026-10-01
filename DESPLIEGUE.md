@@ -1,6 +1,11 @@
 # Despliegue · Módulo Transportes / Cuadro de Colores
 
-Agencia Metropolitana de Control · Actualizado el **2026-08-28** (producción por `.tar`, como Instrucción)
+Agencia Metropolitana de Control · Actualizado el **2026-10-01** (producción por `.tar`, como Instrucción)
+
+> **Desde la entrega 1.1.0 las imágenes se empaquetan ETIQUETADAS POR VERSIÓN** (`:1.1.0`), no
+> `:latest`, porque `docker-compose.prod.yml` las fija por esa etiqueta. El paquete es una
+> carpeta `transporte_<fecha>` con **cuatro** archivos —el cuarto es `PASOS-PRODUCCION.md`, el
+> procedimiento resumido de ESA entrega—. Ver §7.1, §7.2 y §8.
 
 Este archivo es el procedimiento, no una explicación. Lo que hay detrás de cada decisión está
 comentado en `docker-compose.yml`, en `docker-compose.prod.yml`, en los dos `Dockerfile` y en
@@ -434,20 +439,43 @@ imagen que nadie probó. Con el `.tar` se despliega **exactamente el binario que
 
 ```bash
 npm test && npm run lint && npm run build      # en los dos repositorios
-docker compose build
-docker save -o transporte-$(date +%Y%m%d).tar transporte-backend:latest transporte-frontend:latest
+docker compose build                           # deja las dos imagenes en :latest
+
+# ETIQUETAR con la version de la entrega —la MISMA que fija docker-compose.prod.yml—.
+VER=1.1.0
+docker tag transporte-backend:latest  "transporte-backend:$VER"
+docker tag transporte-frontend:latest "transporte-frontend:$VER"
+
+# Empaquetar las imagenes ETIQUETADAS POR VERSION, no :latest.
+docker save -o "transporte-$(date +%Y%m%d).tar" "transporte-backend:$VER" "transporte-frontend:$VER"
 ```
 
-Se entrega junto al `.env.prod` **por canal seguro**: trae las cuatro claves.
+> **Por qué por versión y no `:latest`.** `docker-compose.prod.yml` fija
+> `image: transporte-backend:1.1.0` / `transporte-frontend:1.1.0`. Si el `.tar` llevara `:latest`,
+> `docker load` dejaría en el servidor unas etiquetas que el compose **no encuentra**, y
+> `up -d` fallaría buscando `:1.1.0`. **Cada entrega sube el pin de las dos imágenes en
+> `docker-compose.prod.yml` y usa ese mismo número en `VER`.** La versión sale de
+> `transporte-frontend/package.json` (hoy `1.1.0`).
 
-### 7.2. El paquete son TRES archivos
+El `.env.prod` real se entrega **aparte, por canal seguro**: trae las cuatro claves y no viaja
+en la carpeta del paquete.
+
+### 7.2. El paquete es una carpeta con CUATRO archivos
 
 ```
 transporte_<fecha>/
-├── docker-compose.prod.yml         # versionado, se copia tal cual
-├── .env.prod                       # SECRETO, por canal seguro
-└── transporte-<fecha>.tar          # las dos imagenes
+├── docker-compose.prod.yml         # versionado, se copia tal cual (fija las imagenes a :<ver>)
+├── .env.prod.example               # plantilla de los secretos (referencia, NO trae claves)
+├── PASOS-PRODUCCION.md             # el procedimiento de ESTA entrega: version, migraciones, reversion
+└── transporte-<fecha>.tar          # las dos imagenes, etiquetadas por version
 ```
+
+El `.env.prod` **REAL** —con las cuatro claves— **no viaja en la carpeta**: se entrega aparte,
+por canal seguro. Nunca se versiona ni se adjunta. En la carpeta solo va `.env.prod.example`.
+
+`PASOS-PRODUCCION.md` es el resumen operativo de la entrega —qué trae la versión, qué migración
+aplica, los pasos de actualización y la reversión—; este `DESPLIEGUE.md` sigue siendo la fuente
+completa, y aquel remite aquí.
 
 **Nada más.** El compose de producción no monta ninguna carpeta del host, a propósito: los
 guiones SQL viajan dentro de la imagen del backend y de ahí se sacan. Si hiciera falta copiar
@@ -464,7 +492,7 @@ carpetas, la que faltara se crearía vacía y el paso fallaría **en silencio**.
 >
 > Se descubrió en el ensayo del 2026-08-28. Antes había pasado inadvertido porque en la
 > carpeta del repositorio hay un `.env` de desarrollo que rellenaba los huecos: en el servidor,
-> donde solo están los tres archivos de la entrega, no hay nada que los tape.
+> donde solo están los archivos de la entrega y el `.env.prod` real, no hay nada que los tape.
 
 ```bash
 # 1 · Cargar las imagenes
@@ -501,6 +529,19 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 
 Y el primer administrador por SQL, como explica la sección 0.
 
+> **Comprobación en producción.** La de la sección 6 vale igual, con una diferencia de puerto:
+> **el backend se publica en el `3005`** (el compose mapea `3005:3003`), no en el `3003` del
+> desarrollo; el frontend sigue en `5180` y la base no se publica.
+>
+> ```bash
+> docker compose --env-file .env.prod -f docker-compose.prod.yml ps                 # los tres «healthy»
+> curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3005/api/v1/estado      # 200
+> curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5180/health             # 200
+> curl -s -o /dev/null -w "%{http_code}\n" http://localhost:5180/api/v1/estado      # 200 (por el proxy)
+> docker exec transporte-app  id    # uid=1001(nestjs) · NO root
+> docker exec transporte-front id    # uid=101(nginx)  · NO root
+> ```
+
 ### 7.4. Cuatro diferencias con el compose de desarrollo
 
 | | Desarrollo | Producción |
@@ -534,6 +575,8 @@ podría deshacer «para parecerse más»:
 
 ## 8. Actualizar una versión
 
+### 8.1. En la máquina (desarrollo)
+
 ```bash
 git pull
 docker compose build
@@ -544,6 +587,39 @@ docker compose up -d
 `docker compose build` reconstruye **las dos** imágenes. Hasta M-30 el servicio del frontend no
 declaraba `build:` y se quedaba en la imagen anterior sin avisar: una pantalla nueva no aparecía y
 no había nada en el registro que lo explicara.
+
+### 8.2. En producción, por `.tar`
+
+El servidor **no construye**: llega el paquete nuevo (§7.1–7.2) y se actualiza sin repetir la
+primera instalación —la base, el rol `transporte_app` y la extensión ya existen—.
+
+```bash
+cd /ruta/transporte/transporte_<fecha>
+
+# 1 · Cargar las imagenes de la version nueva
+docker load -i transporte-<fecha>.tar
+
+# 2 · Migraciones ANTES de levantar (paso explicito; el contenedor no migra al arrancar)
+docker compose --env-file .env.prod -f docker-compose.prod.yml run --rm \
+  transporte-app npx prisma migrate deploy
+
+# 3 · Levantar con las imagenes nuevas (recrea lo que cambio)
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+```
+
+> **Reversión.** Las imágenes de la versión anterior siguen cargadas en el servidor. Se vuelve
+> al pin anterior y se levanta:
+>
+> ```bash
+> sed -i 's/:1\.1\.0/:1.0.0/' docker-compose.prod.yml
+> docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+> ```
+>
+> Esto solo revierte las **imágenes**, no el esquema. Es seguro cuando la migración de la
+> versión únicamente **agrega** objetos nulables (como `20260930120000_motivo_baja_funcionario`
+> de la 1.1.0: dos columnas nulables en `t_funcionario`), que la versión anterior ignora. Una
+> migración que **quite o cambie** algo existente exige un plan de reversión propio: anótalo en
+> el `PASOS-PRODUCCION.md` de esa entrega.
 
 ---
 
