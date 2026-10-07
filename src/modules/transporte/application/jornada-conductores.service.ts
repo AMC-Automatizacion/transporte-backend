@@ -38,6 +38,7 @@ import { Injectable } from '@nestjs/common';
 import type { SectorCiudad, TipoContrato } from '@prisma/client';
 
 import { FlotaRepository } from '../infrastructure/flota.repository';
+import { nombreDeUnidad } from './politicas/nombre-unidad';
 
 /** Un operativo dentro de la jornada de un conductor. */
 export interface TramoDeJornada {
@@ -48,6 +49,9 @@ export interface TramoDeJornada {
   esNocturno: boolean;
   placa: string | null;
   punto: string;
+  /** Unidad que cargó el operativo, en palabras (2026-10-07). */
+  departamento: string | null;
+  departamentoCodigo: string | null;
 }
 
 /** La jornada de un conductor ese día. */
@@ -100,6 +104,8 @@ export class JornadaConductoresService {
         esNocturno: conduccion.esNocturno,
         placa: conduccion.placa,
         punto: conduccion.punto,
+        departamento: nombreDeUnidad(conduccion.creadoPorRol),
+        departamentoCodigo: conduccion.creadoPorRol ?? null,
       });
 
       porConductor.set(conduccion.conductorId, tramos);

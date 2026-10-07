@@ -52,6 +52,7 @@ const formularioCompleto = (
     tipoControlMultiple: false,
     variosPorPersona: false,
     cantidadPorPersona: false,
+    tipoTransporteDefecto: 'COMPLETO',
     orden: 10,
     vigenciaDesde: null,
     vigenciaHasta: null,
@@ -210,5 +211,23 @@ describe('FormulariosAdminService · edición y baja', () => {
       expect.anything(),
     );
     expect(resultado.usosHistoricos).toBe(3);
+  });
+});
+
+describe('FormulariosAdminService · tipo de transporte por defecto (2026-10-07)', () => {
+  it('se edita y queda en la traza', async () => {
+    const { servicio, actualizarFormulario } = armar();
+
+    await servicio.actualizar(
+      'OCFIJ',
+      { tipoTransportePorDefecto: 'INICIO_Y_FIN' },
+      6,
+    );
+
+    expect(actualizarFormulario).toHaveBeenCalledWith(
+      99,
+      { tipoTransporteDefecto: 'INICIO_Y_FIN' },
+      expect.anything(),
+    );
   });
 });

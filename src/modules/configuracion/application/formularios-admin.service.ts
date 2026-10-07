@@ -26,7 +26,12 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { AccionAuditoria, PoliticaVehiculo, type Prisma } from '@prisma/client';
+import {
+  AccionAuditoria,
+  PoliticaVehiculo,
+  TipoTransporte,
+  type Prisma,
+} from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
@@ -89,6 +94,8 @@ export class FormulariosAdminService {
       colorNombre: dto.colorNombre.trim(),
       rolDueno: dto.rolDueno,
       politicaVehiculo: dto.politicaVehiculo ?? PoliticaVehiculo.CONDICIONAL,
+      tipoTransporteDefecto:
+        dto.tipoTransportePorDefecto ?? TipoTransporte.COMPLETO,
       condicionanteNoct: dto.condicionanteNoct ?? false,
       esPatrulla: dto.esPatrulla ?? false,
       capturaLibrePunto: dto.capturaLibrePunto ?? false,
@@ -274,6 +281,17 @@ export class FormulariosAdminService {
         campo: 'form_politica_vehiculo',
         valorAnterior: formulario.politicaVehiculo,
         valorNuevo: dto.politicaVehiculo,
+      });
+    }
+    if (
+      dto.tipoTransportePorDefecto !== undefined &&
+      dto.tipoTransportePorDefecto !== formulario.tipoTransporteDefecto
+    ) {
+      data.tipoTransporteDefecto = dto.tipoTransportePorDefecto;
+      cambios.push({
+        campo: 'form_tipo_transporte_defecto',
+        valorAnterior: formulario.tipoTransporteDefecto,
+        valorNuevo: dto.tipoTransportePorDefecto,
       });
     }
     if (dto.orden !== undefined && dto.orden !== formulario.orden) {

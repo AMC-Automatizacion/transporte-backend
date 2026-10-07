@@ -31,26 +31,44 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
-import { SectorCiudad, TipoContrato } from '@prisma/client';
+import {
+  EstadoMantenimiento,
+  SectorCiudad,
+  TipoContrato,
+  TipoUbicacionVehiculo,
+} from '@prisma/client';
 import type {
   Conductor,
   Disponibilidad,
   EstadoTransporte,
-  UbicacionFlota,
   Vehiculo,
 } from '@prisma/client';
 
 import type {
   ConductorConVehiculo,
   DestinoConUbicacion,
+  UbicacionConZonal,
 } from '../../infrastructure/flota.repository';
 import type { OperativoCompleto } from '../../../operativos/infrastructure/operativos.repository';
+import {
+  alertasDeVencimiento,
+  hoyEnGuayaquil,
+  type AlertaVencimiento,
+} from '../../application/politicas/vencimiento-documentos';
 import type {
   ConductorDisponible,
   VehiculoDeLaFlota,
 } from '../../application/transporte.service';
+
+/** `AAAA-MM-DD` de las fichas de flota (acta, matrícula, SOAT). */
+const PATRON_FECHA_FLOTA = /^\d{4}-\d{2}-\d{2}$/;
+
+/** D día · N noche · E ECU noche · L libre · A administrativo; de 2 a 14 días de ciclo. */
+export const PATRON_ROTACION = /^[DNELA]{2,14}$/;
 
 export class ActualizarTransporteDto {
   @IsInt({ message: 'Debe seleccionar un conductor.' })
@@ -102,6 +120,31 @@ export class CrearConductorDto {
   })
   @IsOptional()
   tipoContrato?: TipoContrato;
+  /** Acta de parqueadero (Art. 8, 2026-10-06). Sin acta vigente no se declara DOMICILIO. */
+  @MaxLength(40, { message: 'El número de acta no supera los 40 caracteres.' })
+  @IsString({ message: 'El número de acta debe ser texto.' })
+  @IsOptional()
+  actaParqueaderoNumero?: string | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'La vigencia del acta se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  actaParqueaderoDesde?: string | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'La vigencia del acta se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  actaParqueaderoHasta?: string | null;
+
+  /** Patrón de rotación (2026-10-07): D día, N noche, E ECU noche, L libre, A administrativo. */
+  @Matches(PATRON_ROTACION, {
+    message:
+      'El patrón de rotación lleva de 2 a 14 letras: D (día), N (noche), E (ECU noche), L (libre) o A (administrativo).',
+  })
+  @IsOptional()
+  patronRotacion?: string | null;
 }
 
 export class ActualizarConductorDto {
@@ -138,6 +181,31 @@ export class ActualizarConductorDto {
   @IsEnum(TipoContrato, { message: 'El tipo de contrato no es válido.' })
   @IsOptional()
   tipoContrato?: TipoContrato;
+  /** Acta de parqueadero (Art. 8, 2026-10-06). Sin acta vigente no se declara DOMICILIO. */
+  @MaxLength(40, { message: 'El número de acta no supera los 40 caracteres.' })
+  @IsString({ message: 'El número de acta debe ser texto.' })
+  @IsOptional()
+  actaParqueaderoNumero?: string | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'La vigencia del acta se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  actaParqueaderoDesde?: string | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'La vigencia del acta se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  actaParqueaderoHasta?: string | null;
+
+  /** Patrón de rotación (2026-10-07): D día, N noche, E ECU noche, L libre, A administrativo. */
+  @Matches(PATRON_ROTACION, {
+    message:
+      'El patrón de rotación lleva de 2 a 14 letras: D (día), N (noche), E (ECU noche), L (libre) o A (administrativo).',
+  })
+  @IsOptional()
+  patronRotacion?: string | null;
 }
 
 export class CrearVehiculoDto {
@@ -150,6 +218,35 @@ export class CrearVehiculoDto {
   })
   @IsOptional()
   descripcion?: string;
+  /** Ficha del vehículo (2026-10-06). */
+  @MaxLength(40, { message: 'El tipo no supera los 40 caracteres.' })
+  @IsString({ message: 'El tipo debe ser texto.' })
+  @IsOptional()
+  tipo?: string | null;
+
+  /** Plazas de PASAJEROS (sin contar al conductor). */
+  @Max(60, { message: 'Los asientos no pueden superar 60.' })
+  @Min(1, { message: 'Indique al menos un asiento.' })
+  @IsInt({ message: 'Los asientos deben ser un número entero.' })
+  @IsOptional()
+  asientos?: number | null;
+
+  @Min(0, { message: 'El kilometraje no puede ser negativo.' })
+  @IsInt({ message: 'El kilometraje debe ser un número entero.' })
+  @IsOptional()
+  kilometraje?: number | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'El vencimiento de la matrícula se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  matriculaVencimiento?: string | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'El vencimiento del SOAT se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  soatVencimiento?: string | null;
 }
 
 export class ActualizarVehiculoDto {
@@ -162,6 +259,35 @@ export class ActualizarVehiculoDto {
   })
   @IsOptional()
   descripcion?: string;
+  /** Ficha del vehículo (2026-10-06). */
+  @MaxLength(40, { message: 'El tipo no supera los 40 caracteres.' })
+  @IsString({ message: 'El tipo debe ser texto.' })
+  @IsOptional()
+  tipo?: string | null;
+
+  /** Plazas de PASAJEROS (sin contar al conductor). */
+  @Max(60, { message: 'Los asientos no pueden superar 60.' })
+  @Min(1, { message: 'Indique al menos un asiento.' })
+  @IsInt({ message: 'Los asientos deben ser un número entero.' })
+  @IsOptional()
+  asientos?: number | null;
+
+  @Min(0, { message: 'El kilometraje no puede ser negativo.' })
+  @IsInt({ message: 'El kilometraje debe ser un número entero.' })
+  @IsOptional()
+  kilometraje?: number | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'El vencimiento de la matrícula se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  matriculaVencimiento?: string | null;
+
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'El vencimiento del SOAT se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  soatVencimiento?: string | null;
 }
 
 // ─────────── Ubicaciones y destino del vehículo (RN-DAF-03) ───────────
@@ -170,6 +296,15 @@ export class CrearUbicacionDto {
   @MaxLength(120, { message: 'El nombre no supera los 120 caracteres.' })
   @IsNotEmpty({ message: 'Indique el nombre de la zonal.' })
   nombre: string;
+  /** Garaje autorizado por el Reglamento (Art. 8). */
+  @IsBoolean({ message: 'Indique si es un garaje autorizado.' })
+  @IsOptional()
+  garajeAutorizado?: boolean;
+
+  /** Zonal donde está, para medir el traslado al primer punto del día. */
+  @IsInt({ message: 'La zonal seleccionada no es válida.' })
+  @IsOptional()
+  zonalId?: number | null;
 }
 
 export class ActualizarUbicacionDto {
@@ -180,6 +315,15 @@ export class ActualizarUbicacionDto {
   @IsBoolean({ message: 'Indique si la zonal sigue vigente.' })
   @IsOptional()
   activo?: boolean;
+  /** Garaje autorizado por el Reglamento (Art. 8). */
+  @IsBoolean({ message: 'Indique si es un garaje autorizado.' })
+  @IsOptional()
+  garajeAutorizado?: boolean;
+
+  /** Zonal donde está, para medir el traslado al primer punto del día. */
+  @IsInt({ message: 'La zonal seleccionada no es válida.' })
+  @IsOptional()
+  zonalId?: number | null;
 }
 
 /**
@@ -201,12 +345,31 @@ export class DeclararDestinoDto {
   @IsString({ message: 'La observación debe ser texto.' })
   @IsOptional()
   observacion?: string | null;
+
+  /**
+   * GARAJE | DOMICILIO | TALLER (2026-10-06). Si no viaja: DOMICILIO cuando `domicilio`, si no
+   * GARAJE. DOMICILIO exige `domicilio: true` y un conductor con acta de parqueadero vigente.
+   */
+  @IsEnum(TipoUbicacionVehiculo, {
+    message: 'El tipo admite GARAJE, DOMICILIO o TALLER.',
+  })
+  @IsOptional()
+  tipo?: TipoUbicacionVehiculo;
+
+  /** Quién se lo lleva a casa (DOMICILIO). Si no viaja, el conductor habitual del vehículo. */
+  @IsInt({ message: 'El conductor seleccionado no es válido.' })
+  @IsOptional()
+  conductorId?: number;
 }
 
 export interface UbicacionResponseDto {
   id: number;
   nombre: string;
   activo: boolean;
+  garajeAutorizado: boolean;
+  zonalId: number | null;
+  /** El zonal asociado, con su nombre; `null` si no tiene (p. ej. el garaje «Matriz»). */
+  zonal: { id: number; nombre: string } | null;
 }
 
 export interface DestinoResponseDto {
@@ -216,15 +379,21 @@ export interface DestinoResponseDto {
   ubicacion: { id: number; nombre: string } | null;
   domicilio: boolean;
   observacion: string | null;
+  tipo: TipoUbicacionVehiculo | null;
 }
 
 export function aUbicacionResponse(
-  ubicacion: UbicacionFlota,
+  ubicacion: UbicacionConZonal,
 ): UbicacionResponseDto {
   return {
     id: ubicacion.id,
     nombre: ubicacion.nombre,
     activo: ubicacion.activo,
+    garajeAutorizado: ubicacion.garajeAutorizado,
+    zonalId: ubicacion.zonalId,
+    zonal: ubicacion.zonal
+      ? { id: ubicacion.zonal.id, nombre: ubicacion.zonal.nombre }
+      : null,
   };
 }
 
@@ -240,6 +409,7 @@ export function aDestinoResponse(
       : null,
     domicilio: destino.domicilio,
     observacion: destino.observacion,
+    tipo: destino.tipo,
   };
 }
 
@@ -283,6 +453,19 @@ export class CrearMantenimientoDto {
   @IsString({ message: 'El motivo debe ser texto.' })
   @IsOptional()
   motivo?: string | null;
+
+  /** Zonal del taller (Fase 5): destino de la TAREA «Llevar a taller». */
+  @IsInt({ message: 'La zonal del taller debe ser un identificador.' })
+  @IsOptional()
+  zonalTallerId?: number | null;
+}
+
+/** Cambio de estado de una cita de taller (Fase 5): PROGRAMADO → EN_TALLER → LISTO. */
+export class CambiarEstadoMantenimientoDto {
+  @IsEnum(EstadoMantenimiento, {
+    message: 'El estado de la cita es PROGRAMADO, EN_TALLER o LISTO.',
+  })
+  estado!: EstadoMantenimiento;
 }
 
 /**
@@ -300,6 +483,9 @@ export interface MantenimientoResponseDto {
   taller: string | null;
   hora: string | null;
   motivo: string | null;
+  /** PROGRAMADO / EN_TALLER / LISTO (Fase 5). */
+  estado: EstadoMantenimiento;
+  zonalTallerId: number | null;
 }
 
 export function aMantenimientoResponse(
@@ -313,6 +499,8 @@ export function aMantenimientoResponse(
     taller: fila.taller,
     hora: fila.hora,
     motivo: fila.motivo,
+    estado: fila.estadoMantenimiento ?? EstadoMantenimiento.PROGRAMADO,
+    zonalTallerId: fila.zonalTallerId,
   };
 }
 
@@ -364,6 +552,11 @@ export interface ConductorResponseDto {
   sector: SectorCiudad | null;
   parqueaderoAutorizado: boolean;
   tipoContrato: TipoContrato | null;
+  actaParqueaderoNumero: string | null;
+  actaParqueaderoDesde: string | null;
+  actaParqueaderoHasta: string | null;
+  /** Patrón de rotación (D/N/E/L/A, 2 a 14 letras) o null. */
+  patronRotacion: string | null;
 }
 
 export interface VehiculoResponseDto {
@@ -371,6 +564,13 @@ export interface VehiculoResponseDto {
   placa: string;
   descripcion: string | null;
   activo: boolean;
+  tipo: string | null;
+  asientos: number | null;
+  kilometraje: number | null;
+  matriculaVencimiento: string | null;
+  soatVencimiento: string | null;
+  /** SOAT y matrícula vencidos o por vencer (DAF_DIAS_AVISO_VENCIMIENTO), con el día de Quito. */
+  alertasVencimiento: AlertaVencimiento[];
 }
 
 export function aPendienteResponse(
@@ -433,16 +633,47 @@ export function aConductorResponse(
     sector: conductor.sector,
     parqueaderoAutorizado: conductor.parqueaderoAutorizado,
     tipoContrato: conductor.tipoContrato,
+    actaParqueaderoNumero: conductor.actaParqueaderoNumero,
+    actaParqueaderoDesde: diaONulo(conductor.actaParqueaderoDesde),
+    actaParqueaderoHasta: diaONulo(conductor.actaParqueaderoHasta),
+    patronRotacion: conductor.patronRotacion,
   };
 }
 
-export function aVehiculoResponse(vehiculo: Vehiculo): VehiculoResponseDto {
+export function aVehiculoResponse(
+  vehiculo: Vehiculo,
+  diasAvisoVencimiento: number,
+  hoy: string = hoyEnGuayaquil(),
+): VehiculoResponseDto {
   return {
     id: vehiculo.id,
     placa: vehiculo.placa,
     descripcion: vehiculo.descripcion,
     activo: vehiculo.activo,
+    tipo: vehiculo.tipo,
+    asientos: vehiculo.asientos,
+    kilometraje: vehiculo.kilometraje,
+    matriculaVencimiento: diaONulo(vehiculo.matriculaVencimiento),
+    soatVencimiento: diaONulo(vehiculo.soatVencimiento),
+    alertasVencimiento: alertasDeVencimiento(
+      vehiculo,
+      hoy,
+      diasAvisoVencimiento,
+    ),
   };
+}
+
+function diaONulo(fecha: Date | null): string | null {
+  return fecha ? fecha.toISOString().slice(0, 10) : null;
+}
+
+/** «AAAA-MM-DD» → Date UTC; `null` (o vacío) limpia y `undefined` deja como está. */
+export function aFechaFlota(
+  texto: string | null | undefined,
+): Date | null | undefined {
+  if (texto === undefined) return undefined;
+  if (texto === null || texto === '') return null;
+  return new Date(`${texto}T00:00:00.000Z`);
 }
 
 /** El desplegable de la DAF: RN-45 ya lo entrega filtrado. */

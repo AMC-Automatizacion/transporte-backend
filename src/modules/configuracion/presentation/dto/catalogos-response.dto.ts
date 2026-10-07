@@ -101,6 +101,8 @@ export interface CatalogosFormularioResponseDto {
    * elegida (Unidad de Operativos, formularios 1-4). Distinto de `capturaLibrePunto`.
    */
   puntoManual: boolean;
+  /** Tipo de transporte que toma el operativo si el registro no lo indica (el PMO: INICIO_Y_FIN). */
+  tipoTransportePorDefecto: string;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -174,5 +176,6 @@ export function aCatalogosResponse(
     variosPorPersona: catalogos.variosPorPersona,
     cantidadPorPersona: catalogos.cantidadPorPersona,
     puntoManual: catalogos.puntoManual,
+    tipoTransportePorDefecto: catalogos.tipoTransportePorDefecto,
   };
 }

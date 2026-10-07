@@ -1,0 +1,948 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Transporte DAF · optimizador, fin del día e insumo de movilización
+ * Archivo: optimizacion-transporte.service.ts
+ * Responsabilidad: Proponer y confirmar «Cubrir al máximo», pedir priorización y cerrar el día.
+ * Desarrollador: Jose Sosa
+ * Fecha: 2026-10-06
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * ORQUESTA LO QUE DECIDEN LAS FUNCIONES PURAS. La lógica vive en `politicas/optimizador-transporte`,
+ * `politicas/guarda-final` y `politicas/hoja-ruta`; aquí solo se leen los datos EN LOTE (los mismos
+ * que la asignación a mano, `PlanificacionTransporteService.datosDelDia`) y se escriben las
+ * decisiones confirmadas.
+ *
+ * LA PROPUESTA NO GUARDA ASIGNACIONES. Antes de proponer se GENERAN los tramos que falten (lo mismo
+ * que «Generar tramos», idempotente): sin tramos no hay qué proponer. Al CONFIRMAR, cada asignación
+ * se RE-EVALÚA contra el estado del momento (alguien pudo asignar a mano entre medias); las que ya no
+ * sean viables se omiten y se informan.
+ *
+ * LA ORDEN DE MOVILIZACIÓN OFICIAL (con número, Art. 5) la emite el sistema de órdenes de
+ * movilización de la DAF (decisión del usuario, 2026-10-06). Aquí solo se arma su INSUMO.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+
+import { Injectable } from '@nestjs/common';
+import { AccionAuditoria, TipoTramo, TurnoConductor } from '@prisma/client';
+import type {
+  Content,
+  TableCell,
+  TDocumentDefinitions,
+} from 'pdfmake/interfaces';
+
+import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import {
+  RecursoNoEncontradoError,
+  ValidacionError,
+} from '../../../common/errors/errores-dominio';
+import {
+  generarDocumento,
+  HAY_LOGOTIPO,
+  RUTA_LOGOTIPO,
+} from '../../documentos/application/motor-documento';
+import type { Autor } from '../../operativos/application/operativos.service';
+import { SolicitudApoyoService } from '../../operativos/application/solicitud-apoyo.service';
+import {
+  PlanificacionTransporteRepository,
+  type OperativoDePlanificacion,
+  type TramoCompleto,
+} from '../infrastructure/planificacion-transporte.repository';
+import { DestinoVehiculoService } from './destino-vehiculo.service';
+import { ParametrosTransporteService } from './parametros-transporte.service';
+import {
+  PlanificacionTransporteService,
+  type DatosDelDia,
+} from './planificacion-transporte.service';
+import { actaVigente } from './politicas/acta-parqueadero';
+import type {
+  ConductorEvaluado,
+  Motivo,
+} from './politicas/asignacion-conductor.policy';
+import {
+  sugerirGuarda,
+  type Garaje,
+  type GuardaSugerida,
+} from './politicas/guarda-final';
+import {
+  nombreTipoTramo,
+  ordenarHojaRuta,
+  type FilaHojaRuta,
+} from './politicas/hoja-ruta';
+import {
+  franjaDe,
+  MINUTOS_DIA,
+  minutoDeJornada,
+  seSolapan,
+} from './politicas/linea-de-tiempo';
+import { nombreDeUnidad } from './politicas/nombre-unidad';
+import {
+  optimizar,
+  type BloqueOptimizable,
+  type ConductorOptimizable,
+  type TramoFijo,
+} from './politicas/optimizador-transporte';
+
+/** Lo que el front confirma (lo mismo que devolvió la propuesta, quizá recortado). */
+export interface PropuestaAConfirmar {
+  asignaciones: {
+    tramoIds: number[];
+    conductorId: number;
+    vehiculoId: number | null;
+  }[];
+  activaciones: { conductorId: number; motivo: string }[];
+  compartidos: { tramoId: number; compartidoConTramoId: number }[];
+}
+
+export interface ResultadoConfirmacion {
+  aplicadas: number;
+  omitidas: { tramoIds: number[]; conductorId: number; motivo: string }[];
+  activados: number[];
+  compartidos: number;
+  compartidosOmitidos: { tramoId: number; motivo: string }[];
+}
+
+/** Una guarda del fin del día, tal como se declara. */
+export interface GuardaDeclarada {
+  vehiculoId: number;
+  tipo: 'GARAJE' | 'DOMICILIO' | 'TALLER';
+  ubicacionId: number | null;
+  conductorId: number | null;
+  observacion?: string | null;
+}
+
+export const LEYENDA_MOVILIZACION =
+  'La orden de movilización oficial y su número se emiten en el sistema de órdenes de movilización.';
+
+const VENTANAS: TurnoConductor[] = ['DIA', 'NOCHE', 'ECU_NOCHE'];
+
+@Injectable()
+export class OptimizacionTransporteService {
+  constructor(
+    private readonly planificacion: PlanificacionTransporteService,
+    private readonly repositorio: PlanificacionTransporteRepository,
+    private readonly parametros: ParametrosTransporteService,
+    private readonly destinos: DestinoVehiculoService,
+    private readonly solicitudes: SolicitudApoyoService,
+    private readonly auditoria: AuditoriaService,
+  ) {}
+
+  // ─────────────────────────── Optimizador ───────────────────────────
+
+  /** «Cubrir al máximo»: propuesta del día. NO guarda asignaciones (sí genera los tramos que falten). */
+  async proponer(
+    fecha: Date,
+    opciones: { activarLibres: boolean; compartirCarro: boolean },
+    autor: Autor,
+  ) {
+    await this.planificacion.generarTramosDelDia(fecha, autor);
+    const [dia, operativos, extra] = await Promise.all([
+      this.planificacion.datosDelDia(fecha),
+      this.repositorio.operativosDeFecha(fecha),
+      this.parametros.leerOptimizacion(),
+    ]);
+    const entrada = this.entradaDe(
+      dia,
+      operativos,
+      fecha,
+      opciones,
+      extra.compartirVentanaMin,
+    );
+    const propuesta = optimizar(entrada);
+    const nombres = new Map(
+      dia.conductores.map((c) => [c.id, c.nombreCompleto]),
+    );
+    const placas = new Map(dia.vehiculos.map((v) => [v.id, v.placa]));
+    const identificadores = new Map(
+      operativos.map((o) => [o.id, o.identificador]),
+    );
+
+    return {
+      estrategia: propuesta.estrategia,
+      cubiertos: propuesta.cubiertos,
+      total: propuesta.total,
+      asignaciones: propuesta.asignaciones.map((a) => ({
+        tramoIds: a.tramoIds,
+        operativoIds: a.operativoIds,
+        identificadores: a.operativoIds.map(
+          (id) => identificadores.get(id) ?? '',
+        ),
+        conductorId: a.conductorId,
+        conductor: nombres.get(a.conductorId) ?? '',
+        vehiculoId: a.vehiculoId,
+        placa:
+          a.vehiculoId === null ? null : (placas.get(a.vehiculoId) ?? null),
+        avisos: a.avisos,
+      })),
+      activaciones: propuesta.activaciones.map((a) => ({
+        ...a,
+        conductor: nombres.get(a.conductorId) ?? '',
+      })),
+      compartidos: propuesta.compartidos,
+      sinRecurso: propuesta.sinRecurso.flatMap<{
+        operativoId: number | null;
+        identificador: string | null;
+        tramoIds: number[];
+        motivo: string;
+      }>((s) =>
+        s.operativoIds.length > 0
+          ? s.operativoIds.map((operativoId) => ({
+              operativoId,
+              identificador: identificadores.get(operativoId) ?? '',
+              tramoIds: s.tramoIds,
+              motivo: s.motivo,
+            }))
+          : [
+              {
+                operativoId: null,
+                identificador: null,
+                tramoIds: s.tramoIds,
+                motivo: s.motivo,
+              },
+            ],
+      ),
+      avisos: propuesta.avisos,
+    };
+  }
+
+  /**
+   * Aplica la propuesta en UNA transacción, re-evaluando cada asignación contra el estado actual
+   * (y lo ya aplicado en esta misma confirmación). Lo que ya no sea viable se omite e informa.
+   */
+  async confirmar(
+    fecha: Date,
+    propuesta: PropuestaAConfirmar,
+    autor: Autor,
+  ): Promise<ResultadoConfirmacion> {
+    const [dia, operativos] = await Promise.all([
+      this.planificacion.datosDelDia(fecha),
+      this.repositorio.operativosDeFecha(fecha),
+    ]);
+    const personasDe = new Map(
+      operativos.map((o) => [o.id, o.personal.map((p) => p.funcionarioId)]),
+    );
+    const porId = new Map(dia.tramosHoy.map((t) => [t.id, t]));
+
+    // Activaciones primero: un libre activado ya puede tomar sus bloques.
+    const activados: number[] = [];
+    for (const a of propuesta.activaciones) {
+      const conductor = dia.conductores.find((c) => c.id === a.conductorId);
+      if (!conductor || dia.activados.has(a.conductorId)) continue;
+      if (dia.turnos.get(a.conductorId) !== TurnoConductor.LIBRE) continue;
+      dia.activados.add(a.conductorId);
+      activados.push(a.conductorId);
+    }
+
+    const aplicadas: {
+      ids: number[];
+      conductorId: number;
+      vehiculoId: number | null;
+    }[] = [];
+    const omitidas: ResultadoConfirmacion['omitidas'] = [];
+    for (const a of propuesta.asignaciones) {
+      const tramos = a.tramoIds.map((id) => porId.get(id));
+      if (
+        tramos.length === 0 ||
+        tramos.some((t) => !t || t.conductorId !== null)
+      ) {
+        omitidas.push({
+          tramoIds: a.tramoIds,
+          conductorId: a.conductorId,
+          motivo:
+            'Algún tramo ya no está pendiente (se asignó o se borró entre medias).',
+        });
+        continue;
+      }
+      const conductor = dia.conductores.find((c) => c.id === a.conductorId);
+      if (!conductor) {
+        omitidas.push({
+          tramoIds: a.tramoIds,
+          conductorId: a.conductorId,
+          motivo: 'El conductor ya no está activo.',
+        });
+        continue;
+      }
+      const lista = tramos as TramoCompleto[];
+      const esTarea = lista.every((t) => t.tipo === TipoTramo.TAREA);
+      const personas = new Set<number>();
+      lista.forEach((t) =>
+        (personasDe.get(t.operativoId ?? -1) ?? []).forEach((p) =>
+          personas.add(p),
+        ),
+      );
+      const vehiculoId = esTarea ? lista[0].vehiculoId : a.vehiculoId;
+      const evaluacion = this.planificacion.evaluarConductor(
+        conductor,
+        vehiculoId,
+        {
+          tramos: lista.map((t) =>
+            this.planificacion.tramoEvaluado(t, dia.parametros.inicioJornada),
+          ),
+          personas: personas.size,
+          esTareaTaller: esTarea,
+        },
+        new Set(a.tramoIds),
+        fecha,
+        dia,
+      );
+      const choque =
+        vehiculoId === null
+          ? undefined
+          : this.placaOcupada(vehiculoId, a.conductorId, lista, dia);
+      if (evaluacion.estado === 'DURO' || choque) {
+        omitidas.push({
+          tramoIds: a.tramoIds,
+          conductorId: a.conductorId,
+          motivo: choque
+            ? `La placa ya está con otro conductor de ${choque.horaInicio} a ${choque.horaFin}.`
+            : evaluacion.motivos
+                .filter((m) => m.tipo === 'DURO')
+                .map((m) => m.mensaje)
+                .join(' '),
+        });
+        continue;
+      }
+      // Se refleja en memoria para que la siguiente asignación se evalúe con esta ya puesta.
+      for (const t of lista) {
+        t.conductorId = a.conductorId;
+        t.vehiculoId = vehiculoId;
+      }
+      aplicadas.push({
+        ids: a.tramoIds,
+        conductorId: a.conductorId,
+        vehiculoId,
+      });
+    }
+
+    const compartidos: { tramoId: number; anfitrion: TramoCompleto }[] = [];
+    const compartidosOmitidos: ResultadoConfirmacion['compartidosOmitidos'] =
+      [];
+    for (const c of propuesta.compartidos) {
+      const tramo = porId.get(c.tramoId);
+      const anfitrion = porId.get(c.compartidoConTramoId);
+      if (!tramo || tramo.conductorId !== null) {
+        compartidosOmitidos.push({
+          tramoId: c.tramoId,
+          motivo: 'El tramo ya no está pendiente.',
+        });
+        continue;
+      }
+      if (!anfitrion || anfitrion.conductorId === null) {
+        compartidosOmitidos.push({
+          tramoId: c.tramoId,
+          motivo: 'El tramo con el que iba a compartir ya no tiene conductor.',
+        });
+        continue;
+      }
+      tramo.conductorId = anfitrion.conductorId;
+      tramo.vehiculoId = anfitrion.vehiculoId;
+      compartidos.push({ tramoId: c.tramoId, anfitrion });
+    }
+
+    if (activados.length + aplicadas.length + compartidos.length > 0) {
+      await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+        for (const conductorId of activados) {
+          await this.repositorio.activar(
+            conductorId,
+            fecha,
+            propuesta.activaciones
+              .find((a) => a.conductorId === conductorId)
+              ?.motivo?.trim() || 'Activado al confirmar «Cubrir al máximo».',
+            autor.usuarioId,
+            cliente,
+          );
+        }
+        for (const a of aplicadas) {
+          await this.repositorio.asignarTramos(
+            a.ids,
+            a.conductorId,
+            a.vehiculoId,
+            cliente,
+          );
+        }
+        for (const c of compartidos) {
+          await this.repositorio.compartirTramo(
+            c.tramoId,
+            {
+              id: c.anfitrion.id,
+              conductorId: c.anfitrion.conductorId as number,
+              vehiculoId: c.anfitrion.vehiculoId,
+            },
+            cliente,
+          );
+        }
+        await this.auditoria.registrar(
+          {
+            entidad: 't_tramo_transporte',
+            entidadId: aplicadas[0]?.ids[0] ?? compartidos[0]?.tramoId ?? 0,
+            accion: AccionAuditoria.ACTUALIZAR,
+            cambios: [
+              {
+                campo: 'optimizador_asignaciones',
+                valorNuevo: String(aplicadas.length),
+              },
+              {
+                campo: 'optimizador_compartidos',
+                valorNuevo: String(compartidos.length),
+              },
+              {
+                campo: 'optimizador_activados',
+                valorNuevo: activados.join(','),
+              },
+            ],
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          },
+          cliente,
+        );
+      });
+    }
+
+    // Regla 10: el operativo refleja su primer tramo asignado (fuera de la transacción, idempotente).
+    const operativosTocados = new Set<number>();
+    for (const id of [
+      ...aplicadas.flatMap((a) => a.ids),
+      ...compartidos.map((c) => c.tramoId),
+    ]) {
+      const operativoId = porId.get(id)?.operativoId;
+      if (operativoId) operativosTocados.add(operativoId);
+    }
+    if (operativosTocados.size > 0)
+      await this.planificacion.sincronizarOperativos(
+        [...operativosTocados],
+        autor,
+      );
+
+    return {
+      aplicadas: aplicadas.length,
+      omitidas,
+      activados,
+      compartidos: compartidos.length,
+      compartidosOmitidos,
+    };
+  }
+
+  /** «Pedir priorización» para un operativo sin recurso: solicitud a quien lo registró. */
+  async pedirPriorizacion(
+    operativoId: number,
+    opciones: readonly string[],
+    motivo: string | null,
+    autor: Autor,
+  ) {
+    const { solicitud, creada } = await this.solicitudes.solicitarPriorizacion(
+      operativoId,
+      opciones,
+      motivo,
+      autor,
+    );
+    return {
+      solicitudId: solicitud.id,
+      creada,
+      rolRequerido: solicitud.rolRequerido,
+      estado: solicitud.estado,
+      observacion: solicitud.observacion,
+    };
+  }
+
+  // ─────────────────────────── Fin del día ───────────────────────────
+
+  /** Sugerencia de guarda final por vehículo con tramos ese día (puntos 17 y 18). */
+  async finDelDia(fecha: Date) {
+    const manana = new Date(fecha.getTime() + MINUTOS_DIA * 60_000);
+    const [dia, extra, garajesFilas, turnosManana, tramosManana, declaradas] =
+      await Promise.all([
+        this.planificacion.datosDelDia(fecha),
+        this.parametros.leerOptimizacion(),
+        this.repositorio.garajesAutorizados(),
+        this.repositorio.turnosPublicadosEnRango(manana, manana),
+        this.repositorio.tramosDeFecha(manana),
+        this.repositorio.destinosDe(fecha),
+      ]);
+    const inicio = dia.parametros.inicioJornada;
+    const garajes: Garaje[] = garajesFilas.map((g) => ({
+      ubicacionId: g.id,
+      nombre: g.nombre,
+      // Un garaje sin zonal (p. ej. «Matriz», 2026-10-06) es un lugar conocido sin sector: los
+      // traslados hacia él usan la regla de otro sector, no 0.
+      lugar: g.zonal
+        ? { zonalId: g.zonal.id, sector: g.zonal.sector }
+        : { zonalId: null, sector: null, sinSector: true },
+    }));
+    const trabajaManana = new Set(
+      turnosManana
+        .filter((t) => t.turno !== TurnoConductor.LIBRE)
+        .map((t) => t.conductorId),
+    );
+    const saleManana = new Set(
+      tramosManana
+        .filter((t) => t.vehiculoId !== null)
+        .map((t) => t.vehiculoId as number),
+    );
+
+    const porVehiculo = new Map<number, TramoCompleto[]>();
+    for (const t of dia.tramosHoy) {
+      if (t.vehiculoId === null || t.conductorId === null) continue;
+      const lista = porVehiculo.get(t.vehiculoId) ?? [];
+      lista.push(t);
+      porVehiculo.set(t.vehiculoId, lista);
+    }
+
+    const sugerencias: (GuardaSugerida & {
+      declarada: {
+        tipo: string | null;
+        ubicacion: string | null;
+        conductorId: number | null;
+      } | null;
+      avisoCombustible: boolean;
+    })[] = [];
+    for (const [vehiculoId, tramos] of porVehiculo) {
+      const ultimo = [...tramos].sort(
+        (a, b) =>
+          franjaDe(b.horaInicio, b.horaFin, inicio).fin -
+          franjaDe(a.horaInicio, a.horaFin, inicio).fin,
+      )[0];
+      const conductor = dia.conductores.find(
+        (c) => c.id === ultimo.conductorId,
+      );
+      const vehiculo = dia.vehiculos.find((v) => v.id === vehiculoId);
+      const destino = ultimo.zonalDestino ?? ultimo.zonalOrigen;
+      const sugerida = sugerirGuarda(
+        {
+          vehiculoId,
+          placa: vehiculo?.placa ?? '',
+          ultimoFin: franjaDe(ultimo.horaInicio, ultimo.horaFin, inicio).fin,
+          ultimoPunto: destino
+            ? { zonalId: destino.id, sector: destino.sector }
+            : null,
+          conductor: conductor
+            ? {
+                id: conductor.id,
+                nombre: conductor.nombreCompleto,
+                sector: conductor.sector,
+                actaVigente: actaVigente(conductor, fecha),
+              }
+            : null,
+          conductorTrabajaManana: conductor
+            ? trabajaManana.has(conductor.id)
+            : false,
+        },
+        garajes,
+        {
+          horaTarde: minutoDeJornada(extra.guardaHoraTarde, inicio),
+          tabla: dia.asignacion.tablaTraslados,
+          traslado: dia.asignacion.traslado,
+        },
+      );
+      const yaDeclarada = declaradas.find((d) => d.vehiculoId === vehiculoId);
+      sugerencias.push({
+        ...sugerida,
+        declarada: yaDeclarada
+          ? {
+              tipo:
+                yaDeclarada.tipo ??
+                (yaDeclarada.domicilio ? 'DOMICILIO' : 'GARAJE'),
+              ubicacion: yaDeclarada.ubicacion?.nombre ?? null,
+              conductorId: yaDeclarada.conductorId,
+            }
+          : null,
+        avisoCombustible:
+          saleManana.has(vehiculoId) ||
+          sugerida.continuidad.includes('mismo conductor'),
+      });
+    }
+    return sugerencias.sort((a, b) => a.placa.localeCompare(b.placa));
+  }
+
+  /**
+   * Declara la guarda final de cada vehículo. Cada una pasa por `DestinoVehiculoService` (que exige
+   * acta vigente para DOMICILIO): una que falle no impide las demás y se informa.
+   */
+  async guardarFinDelDia(
+    fecha: Date,
+    guardas: readonly GuardaDeclarada[],
+    usuarioId: number,
+  ): Promise<{
+    guardadas: number;
+    errores: { vehiculoId: number; motivo: string }[];
+  }> {
+    let guardadas = 0;
+    const errores: { vehiculoId: number; motivo: string }[] = [];
+    for (const g of guardas) {
+      try {
+        await this.destinos.declarar(
+          g.vehiculoId,
+          fecha,
+          {
+            tipo: g.tipo,
+            domicilio: g.tipo === 'DOMICILIO',
+            ubicacionId: g.tipo === 'DOMICILIO' ? null : g.ubicacionId,
+            conductorId: g.conductorId ?? undefined,
+            observacion: g.observacion ?? null,
+          },
+          usuarioId,
+        );
+        guardadas += 1;
+      } catch (error) {
+        if (
+          error instanceof ValidacionError ||
+          error instanceof RecursoNoEncontradoError
+        ) {
+          errores.push({ vehiculoId: g.vehiculoId, motivo: error.message });
+        } else {
+          throw error;
+        }
+      }
+    }
+    return { guardadas, errores };
+  }
+
+  // ─────────────────────────── Insumo de la orden de movilización ───────────────────────────
+
+  /** La hoja de ruta de un vehículo en un día: sus tramos en orden y la guarda final. */
+  async hojaRuta(fecha: Date, vehiculoId: number) {
+    const [vehiculo, tramos, parametros, destinos] = await Promise.all([
+      this.repositorio.buscarVehiculo(vehiculoId),
+      this.repositorio.tramosDeVehiculo(vehiculoId, fecha),
+      this.parametros.leer(),
+      this.repositorio.destinosDe(fecha),
+    ]);
+    if (!vehiculo) {
+      throw new RecursoNoEncontradoError('El vehículo indicado no existe.', {
+        vehiculoId,
+      });
+    }
+    const filas = ordenarHojaRuta(
+      tramos
+        .filter((t) => t.conductorId !== null)
+        .map((t) => ({
+          id: t.id,
+          tipo: t.tipo,
+          horaInicio: t.horaInicio,
+          horaFin: t.horaFin,
+          identificador: t.operativo?.identificador ?? null,
+          descripcion: t.descripcion,
+          conductor: t.conductor?.nombreCompleto ?? null,
+          origen: t.zonalOrigen?.nombre ?? null,
+          destino: t.zonalDestino?.nombre ?? t.zonalOrigen?.nombre ?? null,
+          unidad: nombreDeUnidad(t.operativo?.creadoPorRol),
+          unidadCodigo: t.operativo?.creadoPorRol ?? null,
+        })),
+      parametros.inicioJornada,
+    );
+    const guarda = destinos.find((d) => d.vehiculoId === vehiculoId);
+    return {
+      fecha: fecha.toISOString().slice(0, 10),
+      vehiculo: { id: vehiculo.id, placa: vehiculo.placa, tipo: vehiculo.tipo },
+      conductores: [
+        ...new Set(
+          filas.map((f) => f.conductor).filter((c): c is string => !!c),
+        ),
+      ],
+      tramos: filas,
+      guardaFinal: guarda
+        ? {
+            tipo: guarda.tipo ?? (guarda.domicilio ? 'DOMICILIO' : 'GARAJE'),
+            lugar: guarda.domicilio
+              ? 'Domicilio del conductor (acta de parqueadero)'
+              : (guarda.ubicacion?.nombre ?? null),
+            observacion: guarda.observacion,
+          }
+        : null,
+      leyenda: LEYENDA_MOVILIZACION,
+    };
+  }
+
+  async hojaRutaPdf(fecha: Date, vehiculoId: number): Promise<Buffer> {
+    const datos = await this.hojaRuta(fecha, vehiculoId);
+    return generarDocumento(definicionHojaRuta(datos));
+  }
+
+  // ─────────────────────────── Apoyo ───────────────────────────
+
+  private entradaDe(
+    dia: DatosDelDia,
+    operativos: OperativoDePlanificacion[],
+    fecha: Date,
+    opciones: { activarLibres: boolean; compartirCarro: boolean },
+    compartirVentanaMin: number,
+  ) {
+    const inicio = dia.parametros.inicioJornada;
+    const porOperativo = new Map(operativos.map((o) => [o.id, o]));
+    const personasDe = (ids: number[]): number => {
+      const set = new Set<number>();
+      ids.forEach((id) =>
+        porOperativo.get(id)?.personal.forEach((p) => set.add(p.funcionarioId)),
+      );
+      return set.size;
+    };
+    const esMacro = (ids: number[]): boolean =>
+      ids.some((id) => porOperativo.get(id)?.esMacrooperativo);
+
+    const pendientes = dia.tramosHoy.filter((t) => t.conductorId === null);
+    const fijosFilas = dia.tramosHoy.filter((t) => t.conductorId !== null);
+    const bloques: BloqueOptimizable[] = [];
+
+    this.planificacion
+      .bloquesDe(operativos, inicio)
+      .forEach((cadena, indice) => {
+        const ids = new Set(cadena.operativoIds);
+        const tramos = pendientes
+          .filter((t) => t.operativoId !== null && ids.has(t.operativoId))
+          .sort(
+            (a, b) =>
+              franjaDe(a.horaInicio, a.horaFin, inicio).inicio -
+              franjaDe(b.horaInicio, b.horaFin, inicio).inicio,
+          );
+        if (tramos.length === 0) return;
+        const operativoIds = [
+          ...new Set(tramos.map((t) => t.operativoId as number)),
+        ];
+        bloques.push({
+          clave: `c${indice}`,
+          tramoIds: tramos.map((t) => t.id),
+          tramos: tramos.map((t) =>
+            this.planificacion.tramoEvaluado(t, inicio),
+          ),
+          tipos: tramos.map((t) => t.tipo),
+          operativoIds,
+          personas: personasDe(operativoIds),
+          esMacrooperativo: esMacro(operativoIds),
+          esTareaTaller: false,
+          vehiculoFijoId: null,
+        });
+      });
+    for (const t of pendientes.filter((p) => p.operativoId === null)) {
+      bloques.push({
+        clave: `t${t.id}`,
+        tramoIds: [t.id],
+        tramos: [this.planificacion.tramoEvaluado(t, inicio)],
+        tipos: [t.tipo],
+        operativoIds: [],
+        personas: 0,
+        esMacrooperativo: false,
+        esTareaTaller: true,
+        vehiculoFijoId: t.vehiculoId,
+      });
+    }
+
+    const fijos: TramoFijo[] = fijosFilas.map((t) => ({
+      tramoId: t.id,
+      conductorId: t.conductorId as number,
+      vehiculoId: t.vehiculoId,
+      tramo: this.planificacion.tramoEvaluado(t, inicio),
+      tipo: t.tipo,
+      personas: t.operativoId === null ? 0 : personasDe([t.operativoId]),
+      esMacrooperativo:
+        t.operativoId === null ? false : esMacro([t.operativoId]),
+    }));
+
+    const conTramos = new Set(
+      dia.tramosHoy
+        .filter((t) => t.operativoId !== null)
+        .map((t) => t.operativoId as number),
+    );
+    const conPendientes = new Set(
+      pendientes
+        .filter((t) => t.operativoId !== null)
+        .map((t) => t.operativoId as number),
+    );
+    const yaCubiertos = [...conTramos].filter(
+      (id) => !conPendientes.has(id),
+    ).length;
+
+    const llevado = new Map<number, number>();
+    for (const [vehiculoId, conductorId] of dia.llevadoPor)
+      llevado.set(conductorId, vehiculoId);
+
+    const conductores: ConductorOptimizable[] = dia.conductores.map((c) => {
+      const turno = dia.turnos.get(c.id) ?? null;
+      const conductor: ConductorEvaluado = {
+        id: c.id,
+        nombre: c.nombreCompleto,
+        tipoContrato:
+          (c.tipoContrato as ConductorEvaluado['tipoContrato']) ?? null,
+        turno,
+        activado: dia.activados.has(c.id),
+        ausente: dia.ausentes.has(c.id),
+        ultimoFinAyer: this.planificacion.ultimoFinAyer(c.id, dia),
+      };
+      return {
+        conductor,
+        ventanaTurno:
+          turno && VENTANAS.includes(turno)
+            ? dia.parametros.ventanasTurno[
+                turno as 'DIA' | 'NOCHE' | 'ECU_NOCHE'
+              ]
+            : null,
+        vehiculoLlevadoId: llevado.get(c.id) ?? null,
+        vehiculoHabitualId: c.vehiculoHabitualId,
+      };
+    });
+
+    return {
+      bloques,
+      conductores,
+      vehiculos: dia.vehiculos.map((v) => ({
+        id: v.id,
+        asientos: v.asientos,
+        enTaller: dia.enTaller.has(v.id),
+        amaneceEn: dia.amaneceEn.get(v.id) ?? null,
+      })),
+      fijos,
+      contexto: {
+        esFinDeSemana: [0, 6].includes(fecha.getUTCDay()),
+        ventanaNombramiento: dia.parametros.ventanaNombramiento,
+      },
+      parametros: { ...dia.asignacion, compartirVentanaMin },
+      opciones,
+      operativosYaCubiertos: yaCubiertos,
+    };
+  }
+
+  /** La misma placa con OTRO conductor en una franja que se cruza (RN-DAF-01). */
+  private placaOcupada(
+    vehiculoId: number,
+    conductorId: number,
+    bloque: readonly TramoCompleto[],
+    dia: DatosDelDia,
+  ): TramoCompleto | undefined {
+    const inicio = dia.parametros.inicioJornada;
+    const ids = new Set(bloque.map((t) => t.id));
+    return dia.tramosHoy.find(
+      (t) =>
+        !ids.has(t.id) &&
+        t.vehiculoId === vehiculoId &&
+        t.conductorId !== null &&
+        t.conductorId !== conductorId &&
+        bloque.some((b) =>
+          seSolapan(
+            franjaDe(b.horaInicio, b.horaFin, inicio),
+            franjaDe(t.horaInicio, t.horaFin, inicio),
+          ),
+        ),
+    );
+  }
+}
+
+/** Motivos en texto plano (para los avisos de la propuesta). */
+export function enTexto(motivos: readonly Motivo[]): string {
+  return motivos.map((m) => m.mensaje).join(' ');
+}
+
+type DatosHojaRuta = Awaited<
+  ReturnType<OptimizacionTransporteService['hojaRuta']>
+>;
+
+/** La definición pdfmake de la hoja de ruta (sobria; la orden oficial la emite otro sistema). */
+export function definicionHojaRuta(datos: DatosHojaRuta): TDocumentDefinitions {
+  const encabezado = (texto: string): TableCell => ({
+    text: texto,
+    bold: true,
+    fillColor: '#eef2f8',
+  });
+  const filas: TableCell[][] = datos.tramos.map((f: FilaHojaRuta) => [
+    String(f.orden),
+    `${f.horaInicio.replace(':', 'H')} – ${f.horaFin.replace(':', 'H')}`,
+    nombreTipoTramo(f.tipo),
+    f.identificador ?? f.descripcion ?? '—',
+    f.unidad ?? '—',
+    f.lugares,
+    f.conductor ?? '—',
+  ]);
+  const cuerpo: Content[] = [
+    ...(HAY_LOGOTIPO()
+      ? [
+          {
+            image: RUTA_LOGOTIPO,
+            width: 150,
+            alignment: 'center' as const,
+            margin: [0, 0, 0, 8] as [number, number, number, number],
+          },
+        ]
+      : []),
+    {
+      text: 'Hoja de ruta para orden de movilización',
+      bold: true,
+      fontSize: 13,
+      alignment: 'center',
+      margin: [0, 0, 0, 4],
+    },
+    {
+      text: datos.leyenda,
+      italics: true,
+      fontSize: 8,
+      alignment: 'center',
+      margin: [0, 0, 0, 12],
+    },
+    {
+      columns: [
+        { text: [{ text: 'Fecha: ', bold: true }, datos.fecha] },
+        {
+          text: [
+            { text: 'Vehículo: ', bold: true },
+            `${datos.vehiculo.placa}${datos.vehiculo.tipo ? ` (${datos.vehiculo.tipo})` : ''}`,
+          ],
+        },
+      ],
+      margin: [0, 0, 0, 4],
+    },
+    {
+      text: [
+        { text: 'Conductor(es): ', bold: true },
+        datos.conductores.join(', ') || '—',
+      ],
+      margin: [0, 0, 0, 10],
+    },
+    {
+      table: {
+        headerRows: 1,
+        widths: [18, 62, 62, '*', 80, '*', 80],
+        body: [
+          [
+            'N.º',
+            'Horario',
+            'Tipo',
+            'Operativo / tarea',
+            'Unidad',
+            'Sectores o lugares de movilización',
+            'Conductor',
+          ].map(encabezado),
+          ...(filas.length > 0
+            ? filas
+            : [
+                [
+                  {
+                    text: 'Sin tramos asignados este día.',
+                    colSpan: 7,
+                    italics: true,
+                  },
+                  '',
+                  '',
+                  '',
+                  '',
+                  '',
+                  '',
+                ],
+              ]),
+        ],
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 0, 0, 12],
+    },
+    {
+      text: [
+        { text: 'Guarda final: ', bold: true },
+        datos.guardaFinal
+          ? `${datos.guardaFinal.lugar ?? datos.guardaFinal.tipo}${datos.guardaFinal.observacion ? ` — ${datos.guardaFinal.observacion}` : ''}`
+          : 'sin declarar.',
+      ],
+    },
+  ];
+  return {
+    pageSize: 'A4',
+    pageMargins: [40, 40, 40, 40],
+    defaultStyle: { font: 'Roboto', fontSize: 9 },
+    info: { title: `Hoja de ruta ${datos.vehiculo.placa} ${datos.fecha}` },
+    content: cuerpo,
+  };
+}

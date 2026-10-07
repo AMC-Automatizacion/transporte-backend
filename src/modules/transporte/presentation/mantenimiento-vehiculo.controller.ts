@@ -39,6 +39,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -52,6 +53,7 @@ import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { MantenimientoVehiculoService } from '../application/mantenimiento-vehiculo.service';
 import {
   aMantenimientoResponse,
+  CambiarEstadoMantenimientoDto,
   CrearMantenimientoDto,
   type MantenimientoResponseDto,
 } from './dto/transporte.dto';
@@ -101,11 +103,28 @@ export class MantenimientoVehiculoController {
         taller: dto.taller,
         hora: dto.hora,
         motivo: dto.motivo,
+        zonalTallerId: dto.zonalTallerId ?? null,
       },
       usuario.usuarioId,
     );
 
     return aMantenimientoResponse(registrado);
+  }
+
+  /** Fase 5. Cambia el estado de la cita: PROGRAMADO → EN_TALLER → LISTO (LISTO vuelve a circular). */
+  @Patch(':id/mantenimiento/:mantenimientoId/estado')
+  async cambiarEstado(
+    @Param('id', ParseIntPipe) _id: number,
+    @Param('mantenimientoId', ParseIntPipe) mantenimientoId: number,
+    @Body() dto: CambiarEstadoMantenimientoDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<MantenimientoResponseDto> {
+    const fila = await this.mantenimiento.cambiarEstado(
+      mantenimientoId,
+      dto.estado,
+      usuario.usuarioId,
+    );
+    return aMantenimientoResponse(fila);
   }
 
   /**

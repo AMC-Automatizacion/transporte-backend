@@ -30,6 +30,7 @@ import {
   Prisma,
   type Operativo,
   type RolDepartamental,
+  type TipoTransporte,
 } from '@prisma/client';
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
@@ -127,6 +128,9 @@ export interface DatosOperativo {
   origenId: number | null;
   /** Lote del registro-patrulla (Form 5/6). El mismo para los N; nulo en el resto. */
   grupoRegistro: string | null;
+  /** Transporte pedido y macrooperativo (2026-10-06). Sin valor, los del esquema. */
+  tipoTransporte?: TipoTransporte;
+  esMacrooperativo?: boolean;
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
    * TRANSPORTE HEREDADO DE OTRO OPERATIVO. Solo para adicionales. 2026-08-21.
@@ -163,6 +167,8 @@ export interface CambiosOperativo {
   puntoLibre?: string | null;
   tipoControlId?: number | null;
   tipoLibre?: string | null;
+  tipoTransporte?: TipoTransporte;
+  esMacrooperativo?: boolean;
 }
 
 /** Criterios de la consulta. El filtro por rol NO es opcional: lo impone PER-02. */
@@ -341,6 +347,8 @@ export class OperativosRepository extends RepositorioPrisma {
         },
         origenId: datos.origenId,
         grupoRegistro: datos.grupoRegistro,
+        tipoTransporte: datos.tipoTransporte,
+        esMacrooperativo: datos.esMacrooperativo,
         // Sin transporte heredado, los tres campos quedan como nacen siempre (RN-40):
         // conductor y vehículo nulos, estado PENDIENTE. Es el valor por defecto del
         // esquema, y se escribe explícito para que la alternativa se lea de un vistazo.

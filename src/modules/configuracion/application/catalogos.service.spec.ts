@@ -929,3 +929,15 @@ describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', 
     );
   });
 });
+
+describe('CatalogosService · tipo de transporte por defecto (2026-10-07)', () => {
+  it('la definición del registro informa el tipo de transporte del formulario', async () => {
+    const { servicio, formularios } = armar();
+    (formularios.obtenerDefinicion as jest.Mock).mockResolvedValueOnce({
+      ...FORMULARIO,
+      tipoTransporteDefecto: 'INICIO_Y_FIN',
+    });
+    const catalogos = await servicio.obtenerCatalogos('PMO');
+    expect(catalogos.tipoTransportePorDefecto).toBe('INICIO_Y_FIN');
+  });
+});

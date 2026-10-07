@@ -26,6 +26,7 @@ import {
   type AreaPersonal,
   type FormularioPrefijo,
   type PoliticaVehiculo,
+  type TipoTransporte,
   type Prisma,
   type RolDepartamental,
 } from '@prisma/client';
@@ -59,6 +60,7 @@ export interface DatosNuevoFormulario {
   colorNombre: string;
   rolDueno: RolDepartamental;
   politicaVehiculo: PoliticaVehiculo;
+  tipoTransporteDefecto: TipoTransporte;
   condicionanteNoct: boolean;
   esPatrulla: boolean;
   capturaLibrePunto: boolean;

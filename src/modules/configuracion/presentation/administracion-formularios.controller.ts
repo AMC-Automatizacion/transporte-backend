@@ -57,6 +57,8 @@ interface FormularioResponseDto {
   colorNombre: string;
   rolDueno: string;
   politicaVehiculo: string;
+  /** Tipo de transporte de un operativo nuevo que no lo indica (2026-10-07). */
+  tipoTransportePorDefecto: string;
   condicionanteNoct: boolean;
   esPatrulla: boolean;
   capturaLibrePunto: boolean;
@@ -92,6 +94,7 @@ function aRespuesta(formulario: FormularioCompleto): FormularioResponseDto {
     colorNombre: formulario.colorNombre,
     rolDueno: formulario.rolDueno,
     politicaVehiculo: formulario.politicaVehiculo,
+    tipoTransportePorDefecto: formulario.tipoTransporteDefecto,
     condicionanteNoct: formulario.condicionanteNoct,
     esPatrulla: formulario.esPatrulla,
     capturaLibrePunto: formulario.capturaLibrePunto,

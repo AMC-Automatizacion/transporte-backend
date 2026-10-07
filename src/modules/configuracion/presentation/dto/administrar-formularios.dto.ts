@@ -20,6 +20,7 @@
 import {
   AreaPersonal,
   PoliticaVehiculo,
+  TipoTransporte,
   RolDepartamental,
 } from '@prisma/client';
 import {
@@ -96,6 +97,13 @@ export class CrearFormularioDto {
   })
   @IsOptional()
   politicaVehiculo?: PoliticaVehiculo;
+
+  /** Tipo de transporte que toma un operativo nuevo que no lo indica (2026-10-07). */
+  @IsEnum(TipoTransporte, {
+    message: 'El tipo de transporte por defecto indicado no existe.',
+  })
+  @IsOptional()
+  tipoTransportePorDefecto?: TipoTransporte;
 
   @IsInt({ message: 'El orden es un entero.' })
   @IsOptional()
@@ -199,6 +207,13 @@ export class ActualizarFormularioDto {
   })
   @IsOptional()
   politicaVehiculo?: PoliticaVehiculo;
+
+  /** Tipo de transporte que toma un operativo nuevo que no lo indica (2026-10-07). */
+  @IsEnum(TipoTransporte, {
+    message: 'El tipo de transporte por defecto indicado no existe.',
+  })
+  @IsOptional()
+  tipoTransportePorDefecto?: TipoTransporte;
 
   @IsInt({ message: 'El orden es un entero.' })
   @IsOptional()

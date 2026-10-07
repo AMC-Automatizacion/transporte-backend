@@ -28,14 +28,31 @@ const JORNADA = new Date(Date.UTC(2026, 8, 10));
 const VEHICULO = { id: 80, placa: 'PMA7056', descripcion: null, activo: true };
 const ZONAL = { id: 3, nombre: 'ELOY ALFARO', activo: true };
 
+/** Conductor habitual de la 7056, con acta de parqueadero vigente en la jornada. */
+const CON_ACTA = {
+  id: 12,
+  nombreCompleto: 'PÉREZ JUAN',
+  activo: true,
+  parqueaderoAutorizado: true,
+  actaParqueaderoNumero: 'ACTA-2026-001',
+  actaParqueaderoDesde: new Date(Date.UTC(2026, 0, 1)),
+  actaParqueaderoHasta: new Date(Date.UTC(2026, 11, 31)),
+};
+
 const armar = (
   opciones: {
     vehiculo?: Record<string, unknown> | null;
     ubicacion?: Record<string, unknown> | null;
     anterior?: Record<string, unknown> | null;
+    habitual?: Record<string, unknown> | null;
   } = {},
 ) => {
-  const { vehiculo = VEHICULO, ubicacion = ZONAL, anterior = null } = opciones;
+  const {
+    vehiculo = VEHICULO,
+    ubicacion = ZONAL,
+    anterior = null,
+    habitual = CON_ACTA,
+  } = opciones;
 
   const declararDestino = jest
     .fn()
@@ -48,6 +65,8 @@ const armar = (
     buscarVehiculo: jest.fn().mockResolvedValue(vehiculo),
     buscarUbicacion: jest.fn().mockResolvedValue(ubicacion),
     buscarDestino: jest.fn().mockResolvedValue(anterior),
+    conductorHabitualDe: jest.fn().mockResolvedValue(habitual),
+    buscarConductor: jest.fn().mockResolvedValue(habitual),
     destinosDeLaFecha: jest.fn().mockResolvedValue([]),
     declararDestino,
     ejecutarEnTransaccion: jest
@@ -97,7 +116,51 @@ describe('RN-DAF-03 · declarar el destino de un vehículo', () => {
     await servicio.declarar(80, JORNADA, { domicilio: true }, 4);
 
     expect(declararDestino).toHaveBeenCalledWith(
-      expect.objectContaining({ ubicacionId: null, domicilio: true }),
+      expect.objectContaining({
+        ubicacionId: null,
+        domicilio: true,
+        tipo: 'DOMICILIO',
+      }),
+      expect.anything(),
+    );
+  });
+
+  /** Art. 8 (2026-10-06): sin acta vigente, el DOMICILIO se RECHAZA. */
+  it('al domicilio sin acta de parqueadero vigente se rechaza', async () => {
+    const { servicio, declararDestino } = armar({
+      habitual: {
+        ...CON_ACTA,
+        actaParqueaderoHasta: new Date(Date.UTC(2026, 7, 31)),
+      },
+    });
+
+    const fallo = await capturar(
+      servicio.declarar(80, JORNADA, { domicilio: true }, 4),
+    );
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect((fallo as ValidacionError).message).toContain('acta de parqueadero');
+    expect(declararDestino).not.toHaveBeenCalled();
+  });
+
+  it('al domicilio sin conductor habitual pide indicar quién se lo lleva', async () => {
+    const { servicio, declararDestino } = armar({ habitual: null });
+
+    const fallo = await capturar(
+      servicio.declarar(80, JORNADA, { domicilio: true }, 4),
+    );
+
+    expect(fallo).toBeInstanceOf(ValidacionError);
+    expect(declararDestino).not.toHaveBeenCalled();
+  });
+
+  it('una zonal sin tipo se guarda como GARAJE', async () => {
+    const { servicio, declararDestino } = armar();
+
+    await servicio.declarar(80, JORNADA, { ubicacionId: 3 }, 4);
+
+    expect(declararDestino).toHaveBeenCalledWith(
+      expect.objectContaining({ tipo: 'GARAJE', domicilio: false }),
       expect.anything(),
     );
   });

@@ -34,12 +34,14 @@ import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { FlotaService } from '../application/flota.service';
+import { ParametrosTransporteService } from '../application/parametros-transporte.service';
 import {
   ActualizarConductorDto,
   ActualizarVehiculoDto,
   aConductorResponse,
   aUbicacionResponse,
   ActualizarUbicacionDto,
+  aFechaFlota,
   CrearUbicacionDto,
   type UbicacionResponseDto,
   aVehiculoResponse,
@@ -74,7 +76,10 @@ interface BajaResponseDto<T> {
 @UseGuards(IdentidadGuard, PermisosGuard)
 @RequierePermiso('flota:administrar')
 export class AdministracionFlotaController {
-  constructor(private readonly flota: FlotaService) {}
+  constructor(
+    private readonly flota: FlotaService,
+    private readonly parametros: ParametrosTransporteService,
+  ) {}
 
   // ─────────────────────────── Conductores ───────────────────────────
 
@@ -94,7 +99,10 @@ export class AdministracionFlotaController {
     @Body() dto: CrearConductorDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<{ id: number; nombreCompleto: string }> {
-    const conductor = await this.flota.crearConductor(dto, usuario.usuarioId);
+    const conductor = await this.flota.crearConductor(
+      conFechasDeConductor(dto),
+      usuario.usuarioId,
+    );
 
     return { id: conductor.id, nombreCompleto: conductor.nombreCompleto };
   }
@@ -107,7 +115,7 @@ export class AdministracionFlotaController {
   ): Promise<{ id: number; nombreCompleto: string }> {
     const conductor = await this.flota.actualizarConductor(
       id,
-      dto,
+      conFechasDeConductor(dto),
       usuario.usuarioId,
     );
 
@@ -138,7 +146,8 @@ export class AdministracionFlotaController {
       incluirInactivos === 'true',
     );
 
-    return vehiculos.map(aVehiculoResponse);
+    const dias = await this.parametros.leerDiasAvisoVencimiento();
+    return vehiculos.map((v) => aVehiculoResponse(v, dias));
   }
 
   @Post('vehiculos')
@@ -147,7 +156,11 @@ export class AdministracionFlotaController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<VehiculoResponseDto> {
     return aVehiculoResponse(
-      await this.flota.crearVehiculo(dto, usuario.usuarioId),
+      await this.flota.crearVehiculo(
+        conFechasDeVehiculo(dto),
+        usuario.usuarioId,
+      ),
+      await this.parametros.leerDiasAvisoVencimiento(),
     );
   }
 
@@ -158,7 +171,12 @@ export class AdministracionFlotaController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<VehiculoResponseDto> {
     return aVehiculoResponse(
-      await this.flota.actualizarVehiculo(id, dto, usuario.usuarioId),
+      await this.flota.actualizarVehiculo(
+        id,
+        conFechasDeVehiculo(dto),
+        usuario.usuarioId,
+      ),
+      await this.parametros.leerDiasAvisoVencimiento(),
     );
   }
 
@@ -170,7 +188,10 @@ export class AdministracionFlotaController {
     const baja = await this.flota.desactivarVehiculo(id, usuario.usuarioId);
 
     return {
-      registro: aVehiculoResponse(baja.registro),
+      registro: aVehiculoResponse(
+        baja.registro,
+        await this.parametros.leerDiasAvisoVencimiento(),
+      ),
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
     };
@@ -219,7 +240,10 @@ export class AdministracionFlotaController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<UbicacionResponseDto> {
     return aUbicacionResponse(
-      await this.flota.crearUbicacion(dto.nombre, usuario.usuarioId),
+      await this.flota.crearUbicacion(dto.nombre, usuario.usuarioId, {
+        garajeAutorizado: dto.garajeAutorizado,
+        zonalId: dto.zonalId,
+      }),
     );
   }
 
@@ -240,4 +264,48 @@ export class AdministracionFlotaController {
       await this.flota.actualizarUbicacion(id, dto, usuario.usuarioId),
     );
   }
+}
+
+/**
+ * Las fechas de la ficha viajan como AAAA-MM-DD; el servicio las recibe como Date. Solo se
+ * devuelven las que vinieron: una clave `undefined` pisaría el valor actual en la traza.
+ */
+function soloPresentes(fechas: Record<string, string | null | undefined>) {
+  return Object.fromEntries(
+    Object.entries(fechas)
+      .filter(([, valor]) => valor !== undefined)
+      .map(([campo, valor]) => [campo, aFechaFlota(valor)]),
+  ) as Record<string, Date | null>;
+}
+
+function conFechasDeConductor<
+  T extends {
+    actaParqueaderoDesde?: string | null;
+    actaParqueaderoHasta?: string | null;
+  },
+>(dto: T) {
+  const { actaParqueaderoDesde, actaParqueaderoHasta, ...resto } = dto;
+  return {
+    ...resto,
+    ...(soloPresentes({ actaParqueaderoDesde, actaParqueaderoHasta }) as {
+      actaParqueaderoDesde?: Date | null;
+      actaParqueaderoHasta?: Date | null;
+    }),
+  };
+}
+
+function conFechasDeVehiculo<
+  T extends {
+    matriculaVencimiento?: string | null;
+    soatVencimiento?: string | null;
+  },
+>(dto: T) {
+  const { matriculaVencimiento, soatVencimiento, ...resto } = dto;
+  return {
+    ...resto,
+    ...(soloPresentes({ matriculaVencimiento, soatVencimiento }) as {
+      matriculaVencimiento?: Date | null;
+      soatVencimiento?: Date | null;
+    }),
+  };
 }

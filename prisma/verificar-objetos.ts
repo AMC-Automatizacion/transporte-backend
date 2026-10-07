@@ -69,6 +69,19 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_asignacion_hora_fin',
   'ck_asignacion_hora_par',
   'ck_asignacion_hora_distinta',
+  // 2026-10-06. Transporte por tramos: un tramo es de un operativo salvo la TAREA; sus horas
+  // HH:MM distintas; un traslado entre 0 y 600 minutos; el mes de turnos como AAAA-MM.
+  'ck_tramo_operativo',
+  'ck_tramo_horas',
+  'ck_traslado_minutos',
+  'ck_turno_conductor_mes_formato',
+  // 2026-10-06, Fase 5. Operación diaria de la flota: kilometrajes no negativos y el vale de
+  // combustible solo de 10 o 20 dólares.
+  'ck_checklist_km',
+  'ck_kilometraje_km',
+  'ck_vale_monto',
+  // 2026-10-07, versión consolidada DAF: el patrón de rotación del conductor (D/N/E/L/A, 2 a 14).
+  'ck_conductor_patron_rotacion',
 ];
 
 /**
@@ -93,6 +106,11 @@ const INDICES_PARCIALES_ESPERADOS = [
   'idx_operativo_origen',
   // Solo el reparto vigente: se consulta al resolver el alcance de quien administra.
   'idx_rol_direccion_rol',
+  // Plantilla por Director (2026-10-05): una por Director, una sola base, y el número AMC-OS único
+  // solo entre las órdenes VIGENTES (la reemisión conserva el número).
+  'uq_plantilla_director',
+  'uq_plantilla_base',
+  'uq_orden_numero_vigente',
 ];
 
 // 33 desde el 2026-09-01, cuando entro t_rol_direccion -que direcciones administra cada
@@ -119,12 +137,28 @@ const INDICES_PARCIALES_ESPERADOS = [
 // 37 desde el 2026-09-29: se retiraron t_formulario_punto y t_formulario_institucion (dos
 // tablas puente) al pasar puntos de encuentro e instituciones a pertenecer a UN formulario
 // -columna form_id propia-, como ya se hizo con los tipos de control (misma receta). 39 - 2 = 37.
-const TABLAS_ESPERADAS = 37;
+//
+// 38 desde el 2026-10-02: t_secuencia_orden -el contador anual del numero AMC-OS de la orden-.
+// 39 desde el 2026-10-02: t_orden_config_cuadro -el numero de memorando, el NUT y quien elabora
+// son del DIA, no de cada orden: una fila por fecha de jornada (D13)-.
+// 40 desde el 2026-10-05: t_plantilla_orden_version -historial inmutable de la plantilla de cada
+// Director; una orden se resuelve con la versión con la que se generó-.
+// 41 desde el 2026-10-05: t_cobertura_mes -estado informativo (borrador/publicado) del mes de la
+// cobertura por turnos de Instruccion-.
+// 46 desde el 2026-10-06: transporte por tramos y turnos de conductores -t_tramo_transporte,
+// t_traslado_zonal, t_turno_conductor, t_turno_conductor_mes y t_activacion_conductor-.
+// 49 desde el 2026-10-06 (Fase 5): t_checklist_vehiculo, t_kilometraje_vehiculo y
+// t_vale_combustible.
+const TABLAS_ESPERADAS = 49;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.
 // 15 desde el 2026-09-16: e_denominacion_instruccion y e_estado_turno (cobertura por turnos).
-const ENUMERADOS_ESPERADOS = 15;
+// 16 desde el 2026-10-05: e_estado_cobertura_mes.
+// 20 desde el 2026-10-06: e_tipo_transporte, e_tipo_tramo, e_turno_conductor y
+// e_tipo_ubicacion_vehiculo.
+// 21 desde el 2026-10-06 (Fase 5): e_estado_mantenimiento.
+const ENUMERADOS_ESPERADOS = 21;
 
 async function verificar(): Promise<void> {
   const fallos: string[] = [];
@@ -134,7 +168,9 @@ async function verificar(): Promise<void> {
     WHERE table_schema = 'public' AND table_name LIKE 't\\_%'`;
   const totalTablas = Number(tablas[0].total);
   if (totalTablas !== TABLAS_ESPERADAS) {
-    fallos.push(`Tablas: se esperaban ${TABLAS_ESPERADAS} y hay ${totalTablas}.`);
+    fallos.push(
+      `Tablas: se esperaban ${TABLAS_ESPERADAS} y hay ${totalTablas}.`,
+    );
   }
 
   const enumerados = await prisma.$queryRaw<{ total: bigint }[]>`

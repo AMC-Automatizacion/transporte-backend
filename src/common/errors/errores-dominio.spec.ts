@@ -69,7 +69,7 @@ describe('Jerarquía de errores', () => {
     });
   });
 
-  it('declara los quince códigos de la guía §11.3, más los nueve que se agregaron después', () => {
+  it('declara los quince códigos de la guía §11.3, más los doce que se agregaron después', () => {
     // La guía §11.3 enumera quince. `AREA_NO_ADMITIDA` es el decimosexto: el plan exige
     // responder 409 cuando la persona es de un área que el formulario no admite, y
     // ninguno de los quince describe ese rechazo. Ver M15_ASIGNACION_PERSONAL.md §4.
@@ -104,7 +104,17 @@ describe('Jerarquía de errores', () => {
     // habla del negocio sino de una dependencia, como `AUTH_NO_DISPONIBLE`.
     // El veintiséis, `CATALOGO_EN_USO`, es del 2026-09-24: un 409 al intentar ELIMINAR (baja
     // física) un valor de catálogo ya usado en operativos, o una zonal con puntos.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(26);
+    // El veintisiete, `ASIGNACION_NO_VIABLE`, es del 2026-10-06: el conductor no puede tomar el
+    // bloque de tramos (se pisa, no llega, nombramiento, jornada, libre sin activar, asientos,
+    // taller). Uno solo con la lista de motivos: la pantalla los pinta, no los distingue.
+    // El veintiocho, `NOMBRE_DUPLICADO`, es del 2026-10-06: garaje/ubicación de flota con un nombre
+    // que ya existe (sin distinguir tildes ni mayúsculas).
+    // El veintinueve, `MES_NO_PUBLICADO`, es del 2026-10-07: un 409 al pedir el reporte de turnos
+    // de conductores de un mes que sigue en borrador.
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(29);
+    expect(CODIGOS_ERROR.MES_NO_PUBLICADO).toBe('MES_NO_PUBLICADO');
+    expect(CODIGOS_ERROR.ASIGNACION_NO_VIABLE).toBe('ASIGNACION_NO_VIABLE');
+    expect(CODIGOS_ERROR.NOMBRE_DUPLICADO).toBe('NOMBRE_DUPLICADO');
     expect(CODIGOS_ERROR.SERVICIO_FIRMA_NO_DISPONIBLE).toBe(
       'SERVICIO_FIRMA_NO_DISPONIBLE',
     );

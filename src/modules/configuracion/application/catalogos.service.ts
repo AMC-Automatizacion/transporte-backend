@@ -31,6 +31,7 @@ import {
   type Prisma,
   type PuntoEncuentro,
   type TipoControl,
+  type TipoTransporte,
   type Zonal,
 } from '@prisma/client';
 
@@ -65,6 +66,8 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   cantidadPorPersona: boolean;
   /** Si al registrar se puede AGREGAR un punto al catálogo (Unidad de Operativos, 1-4). */
   puntoManual: boolean;
+  /** Tipo de transporte que toma el operativo si el registro no lo indica (2026-10-07). */
+  tipoTransportePorDefecto: TipoTransporte;
 }
 
 /** Resultado de una baja lógica, con el motivo que se le muestra al administrador. */
@@ -112,6 +115,7 @@ export class CatalogosService {
       variosPorPersona: formulario.variosPorPersona,
       cantidadPorPersona: formulario.cantidadPorPersona,
       puntoManual: formulario.puntoManual,
+      tipoTransportePorDefecto: formulario.tipoTransporteDefecto,
     };
   }
 
@@ -137,6 +141,7 @@ export class CatalogosService {
       variosPorPersona: formulario.variosPorPersona,
       cantidadPorPersona: formulario.cantidadPorPersona,
       puntoManual: formulario.puntoManual,
+      tipoTransportePorDefecto: formulario.tipoTransporteDefecto,
     };
   }
 
