@@ -125,6 +125,19 @@ export const CODIGOS_ERROR = {
    * (INV-22); en su lugar se desactiva. Ver `catalogos.service.ts`.
    */
   CATALOGO_EN_USO: 'CATALOGO_EN_USO',
+  /**
+   * Transporte por tramos (2026-10-06): el conductor no puede tomar el bloque —se pisa, no llega
+   * por el traslado, nombramiento fuera de horario, jornada máxima, libre sin activar, asientos o
+   * vehículo en taller—. Ver `asignacion-conductor.policy.ts`.
+   */
+  ASIGNACION_NO_VIABLE: 'ASIGNACION_NO_VIABLE',
+  /**
+   * 409 · Ya existe un registro con ese nombre (2026-10-06): garajes/ubicaciones de flota. La
+   * comparación ignora tildes, mayúsculas y espacios sobrantes.
+   */
+  NOMBRE_DUPLICADO: 'NOMBRE_DUPLICADO',
+  /** Turnos de conductores · el reporte solo se emite de un mes publicado (2026-10-07). */
+  MES_NO_PUBLICADO: 'MES_NO_PUBLICADO',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

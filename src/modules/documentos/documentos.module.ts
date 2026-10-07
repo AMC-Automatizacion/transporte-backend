@@ -49,6 +49,7 @@ import { JornadaRepository } from './infrastructure/jornada.repository';
 import { MatrizRepository } from './infrastructure/matriz.repository';
 import { JornadaController } from './presentation/jornada.controller';
 import { MatrizController } from './presentation/matriz.controller';
+import { DirectorGuard } from './presentation/director.guard';
 import { OrdenesServicioController } from './presentation/ordenes-servicio.controller';
 import { OrdenServicioRepository } from './infrastructure/orden-servicio.repository';
 
@@ -59,6 +60,8 @@ import { OrdenServicioRepository } from './infrastructure/orden-servicio.reposit
     MatrizConsolidadaService,
     JornadaService,
     OrdenServicioService,
+    // Rol DIRECTOR además del permiso en los endpoints de la Dirección (2026-10-05).
+    DirectorGuard,
     MatrizRepository,
     JornadaRepository,
     OrdenServicioRepository,

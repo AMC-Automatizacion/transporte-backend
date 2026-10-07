@@ -81,6 +81,32 @@ export function esCedulaValida(cedula: string): boolean {
 }
 
 /**
+ * LONGITUD DE LA CÉDULA, EN UN SOLO SITIO (Opción B, 2026-09-28). Cambiar este número —y su gemelo
+ * del frontend, `LONGITUD_CEDULA` en `validationSchemas.ts`— ajusta la validación en TODO el
+ * backend: este archivo y los DTO (`personal.dto.ts`, `administrar-usuarios.dto.ts`) derivan de
+ * aquí, no repiten el `10`. Hasta 13 no requiere migración (`func_cedula`/`cond_cedula` son
+ * `VarChar(13)`); pasar de 13 sí. Un cambio de longitud de cédula es un evento nacional que se
+ * planifica, así que un redeploy con este único cambio es suficiente.
+ */
+export const LONGITUD_CEDULA = 10;
+
+/** Formato de cédula derivado de `LONGITUD_CEDULA`: esa cantidad de dígitos, sin nada más. */
+export const PATRON_CEDULA = new RegExp(`^\\d{${LONGITUD_CEDULA}}$`);
+
+/**
+ * FORMATO BÁSICO DE CÉDULA: `LONGITUD_CEDULA` dígitos numéricos. NO comprueba el dígito verificador
+ * (módulo 10).
+ *
+ * DESACTIVACIÓN DEL VERIFICADOR (2026-09-28, por decisión del negocio): los servicios exigen solo
+ * este formato, para poder registrar cédulas que el algoritmo del Registro Civil no cubre.
+ * `esCedulaValida` —el módulo 10 completo— se conserva intacta por si se reactiva, pero
+ * `funcionarios.service` y `flota.service` ya no la llaman.
+ */
+export function tieneFormatoCedula(cedula: string): boolean {
+  return PATRON_CEDULA.test(cedula);
+}
+
+/**
  * RN-34. El teléfono vive únicamente en el maestro de personal.
  *
  * La comprobación es deliberadamente holgada: dígitos, espacios, guiones y un

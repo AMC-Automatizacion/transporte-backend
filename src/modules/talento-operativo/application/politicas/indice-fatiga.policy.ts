@@ -136,3 +136,56 @@ export function calcularFatiga(
 
   return { indice, nivel, factores };
 }
+
+/** Nivel de EQUIDAD del reparto de una persona frente a la cuota justa del grupo. */
+export type NivelEquidad = 'DEBAJO' | 'EQUILIBRADO' | 'ENCIMA';
+
+/** Resultado de la señal de equidad: la parte justa, la desviación y el nivel. */
+export interface Equidad {
+  /** Cuota justa = carga total del grupo / nº de personas. La «parte» que le tocaría a cada una. */
+  cuotaJusta: number;
+  /** Carga de la persona menos su cuota justa. Positivo = por encima de su parte. */
+  desviacion: number;
+  nivel: NivelEquidad;
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * SEÑAL DE EQUIDAD (reparto), SEPARADA DE LA FATIGA (seguridad).
+ *
+ * `calcularFatiga` responde una pregunta de SEGURIDAD —¿esta persona está cerca de un límite de
+ * fatiga?— con umbrales ABSOLUTOS; su color no depende del grupo. Esta función responde otra
+ * distinta —¿está cargando más o menos que su PARTE JUSTA?— comparando su carga con la CUOTA JUSTA,
+ * que es la media del grupo. No mide seguridad ni posición relativa por tercios: mide reparto.
+ *
+ * `margen` es la banda (fracción) alrededor de la cuota dentro de la cual se considera EQUILIBRADO;
+ * por encima, ENCIMA; por debajo, DEBAJO. Con cuota 0 —nadie carga— no hay parte que repartir, así
+ * que todos quedan EQUILIBRADO. Es una función PURA, como `calcularFatiga`: recibe la cuota ya
+ * calculada y el margen ya resuelto (de `EQUIDAD_MARGEN`, regla 2), nunca una constante.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function clasificarEquidad(
+  carga: number,
+  cuotaJusta: number,
+  margen: number,
+): Equidad {
+  const desviacion = redondear(carga - cuotaJusta);
+
+  if (cuotaJusta <= 0) {
+    return {
+      cuotaJusta: redondear(cuotaJusta),
+      desviacion,
+      nivel: 'EQUILIBRADO',
+    };
+  }
+
+  const ratio = carga / cuotaJusta;
+  const nivel: NivelEquidad =
+    ratio > 1 + margen
+      ? 'ENCIMA'
+      : ratio < 1 - margen
+        ? 'DEBAJO'
+        : 'EQUILIBRADO';
+
+  return { cuotaJusta: redondear(cuotaJusta), desviacion, nivel };
+}

@@ -259,6 +259,34 @@ export class ElegibilidadRepository extends RepositorioPrisma {
     return porPersona;
   }
 
+  /**
+   * Cuántos OPERATIVOS activos tiene asignados cada persona en el período (semana/mes). Es el
+   * conteo que acompaña a las horas: el índice de carga se mide en horas, pero la pantalla también
+   * muestra «cuántos operativos» para leerlo de un vistazo. Mismo `where` que las horas —una
+   * asignación por operativo—, contando filas en vez de sumar duraciones.
+   */
+  async operativosAsignadosEnPeriodo(
+    funcionarioIds: number[],
+    desde: Date,
+    hasta: Date,
+  ): Promise<Map<number, number>> {
+    if (funcionarioIds.length === 0) return new Map();
+
+    const filas = await this.prisma.asignacionPersonal.groupBy({
+      by: ['funcionarioId'],
+      where: {
+        funcionarioId: { in: funcionarioIds },
+        operativo: {
+          activo: true,
+          cuadro: { fecha: { gte: desde, lte: hasta } },
+        },
+      },
+      _count: { _all: true },
+    });
+
+    return new Map(filas.map((fila) => [fila.funcionarioId, fila._count._all]));
+  }
+
   /** RN-24. Última patrulla de cada persona, del historial consolidado. */
   async ultimasPatrullas(
     funcionarioIds: number[],

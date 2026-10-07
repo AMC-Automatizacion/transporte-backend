@@ -42,11 +42,11 @@ export interface RolDelFormularioDto {
 
 export interface FormularioResponseDto {
   /**
-   * EL IDENTIFICADOR VIAJA PORQUE LA ADMINISTRACIÓN DE CATÁLOGOS LO EXIGE. Las tres
-   * altas de `AdministracionCatalogosController` delimitan el valor con
-   * `formularioIds: number[]`, y esta es la única respuesta que enumera los
-   * formularios: sin él, P-08 no puede vincular un punto de encuentro a su formulario.
-   * Es una clave sustituta, no información operativa.
+   * EL IDENTIFICADOR VIAJA PORQUE LA ADMINISTRACIÓN DE CATÁLOGOS LO EXIGE. Cada punto,
+   * institución y tipo de control PERTENECE a un formulario (columna `form_id` propia,
+   * 2026-09-29), así que sus altas envían `formularioId: number`, y esta es la única
+   * respuesta que enumera los formularios: sin él, P-08 no sabría a qué formulario crear
+   * el catálogo. Es una clave sustituta, no información operativa.
    */
   id: number;
   numero: number;

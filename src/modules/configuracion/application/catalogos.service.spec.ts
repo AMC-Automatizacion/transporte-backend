@@ -105,15 +105,14 @@ const armar = (opciones: Opciones = {}) => {
   // Las funciones simuladas que se pasan a expect() se conservan aparte del objeto:
   // tomarlas como `repositorio.metodo` las desligaría de su objeto.
   const puntosDeFormularioYZonal = jest.fn().mockResolvedValue([]);
-  const vincularPunto = jest.fn().mockResolvedValue(undefined);
-  const vincularInstitucion = jest.fn().mockResolvedValue(undefined);
   const registrar = jest.fn().mockResolvedValue(undefined);
 
-  // L-07. La delimitación vigente y la que se escribe. Por omisión el valor pertenece
-  // solo al formulario 1 y ningún operativo lo usa: el caso en que retirar es inocuo.
-  const formulariosDePunto = jest.fn().mockResolvedValue([1]);
-  const usosDePuntoPorFormulario = jest.fn().mockResolvedValue([]);
-  const redelimitarPunto = jest.fn().mockResolvedValue(undefined);
+  // Cada punto e institución pertenece a UN formulario (2026-09-29): la unicidad se
+  // comprueba contra los del mismo formulario, no contra un catálogo global.
+  const nombresDePuntosDeFormularioYZonal = jest.fn().mockResolvedValue(puntos);
+  const siglasDeInstitucionesDeFormulario = jest
+    .fn()
+    .mockResolvedValue(instituciones);
 
   // Aparte del objeto para pasarla a expect() sin desligarla (regla unbound-method).
   const catalogosDeFormularioConInactivos = jest.fn().mockResolvedValue({
@@ -152,13 +151,6 @@ const armar = (opciones: Opciones = {}) => {
   const repositorio = {
     listarZonales,
     zonalesDeFormulario,
-    formulariosDePunto,
-    usosDePuntoPorFormulario,
-    redelimitarPunto,
-    usosDeTipoControlPorFormulario: jest.fn().mockResolvedValue([]),
-    formulariosDeInstitucion: jest.fn().mockResolvedValue([1]),
-    usosDeInstitucionPorFormulario: jest.fn().mockResolvedValue([]),
-    redelimitarInstitucion: jest.fn().mockResolvedValue(undefined),
     buscarZonal: jest
       .fn()
       .mockImplementation((id: number) =>
@@ -169,26 +161,32 @@ const armar = (opciones: Opciones = {}) => {
       .mockResolvedValue({ puntos: [], tiposControl: [], instituciones: [] }),
     catalogosDeFormularioConInactivos,
     puntosDeFormularioYZonal,
-    nombresDePuntosDeZonal: jest.fn().mockResolvedValue(puntos),
+    nombresDePuntosDeFormularioYZonal,
     nombresDeTiposControlDeFormulario: jest.fn().mockResolvedValue(tipos),
-    siglasDeInstituciones: jest.fn().mockResolvedValue(instituciones),
-    buscarPunto: jest
-      .fn()
-      .mockResolvedValue({ id: 10, nombre: 'Punto', zonalId: 2, activo }),
+    siglasDeInstitucionesDeFormulario,
+    buscarPunto: jest.fn().mockResolvedValue({
+      id: 10,
+      nombre: 'Punto',
+      zonalId: 2,
+      formularioId: 8,
+      activo,
+    }),
     buscarTipoControl: jest
       .fn()
       .mockResolvedValue({ id: 20, nombre: 'Tipo', formularioId: 6, activo }),
-    buscarInstitucion: jest
-      .fn()
-      .mockResolvedValue({ id: 30, sigla: 'AMC', nombre: 'Agencia', activo }),
+    buscarInstitucion: jest.fn().mockResolvedValue({
+      id: 30,
+      sigla: 'AMC',
+      nombre: 'Agencia',
+      formularioId: 8,
+      activo,
+    }),
     crearPunto,
     actualizarPunto,
     crearTipoControl,
     actualizarTipoControl,
     crearInstitucion,
     actualizarInstitucion,
-    vincularPunto,
-    vincularInstitucion,
     contarOperativosConPunto: jest.fn().mockResolvedValue(usos),
     contarOperativosConTipoControl: jest.fn().mockResolvedValue(usos),
     contarOperativosConInstitucion: jest.fn().mockResolvedValue(usos),
@@ -253,15 +251,13 @@ const armar = (opciones: Opciones = {}) => {
     crearPunto,
     actualizarPunto,
     crearTipoControl,
-    vincularPunto,
+    crearInstitucion,
     puntosDeFormularioYZonal,
+    nombresDePuntosDeFormularioYZonal,
     listarZonales,
     zonalesDeFormulario,
     crearZonal,
     actualizarZonal,
-    formulariosDePunto,
-    usosDePuntoPorFormulario,
-    redelimitarPunto,
   };
 };
 
@@ -346,7 +342,10 @@ describe('CatalogosService · alta', () => {
   it('crea el punto y lo audita dentro de la transacción', async () => {
     const { servicio, registrar } = armar();
 
-    await servicio.crearPunto({ nombre: '  Plaza Grande  ', zonalId: 2 }, 6);
+    await servicio.crearPunto(
+      { nombre: '  Plaza Grande  ', zonalId: 2, formularioId: 8 },
+      6,
+    );
 
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -359,33 +358,28 @@ describe('CatalogosService · alta', () => {
     );
   });
 
-  it('recorta los espacios del nombre', async () => {
+  it('recorta los espacios del nombre y lo escribe con su formulario', async () => {
     const { servicio, crearPunto } = armar();
-    await servicio.crearPunto({ nombre: '  Plaza Grande  ', zonalId: 2 }, 6);
+    await servicio.crearPunto(
+      { nombre: '  Plaza Grande  ', zonalId: 2, formularioId: 8 },
+      6,
+    );
 
+    // Cada punto pertenece a UN formulario (2026-09-29): el `formularioId` va en la fila,
+    // sin tabla puente ni vinculación aparte.
     expect(crearPunto).toHaveBeenCalledWith(
-      { nombre: 'Plaza Grande', zonalId: 2 },
+      { nombre: 'Plaza Grande', zonalId: 2, formularioId: 8 },
       CLIENTE,
     );
   });
 
-  it('RF-051 · vincula el punto a los formularios indicados, en la misma transacción', async () => {
-    const { servicio, vincularPunto } = armar();
-    await servicio.crearPunto(
-      { nombre: 'Plaza Grande', zonalId: 2, formularioIds: [8] },
-      6,
-    );
-
-    expect(vincularPunto).toHaveBeenCalledWith(100, [8], CLIENTE);
-  });
-
-  it('rechaza vincular a un formulario inexistente', async () => {
+  it('rechaza crear en un formulario inexistente', async () => {
     const { servicio, formularios } = armar();
     (formularios.verificarExisten as jest.Mock).mockResolvedValue([99]);
 
     await expect(
       servicio.crearPunto(
-        { nombre: 'Plaza Grande', zonalId: 2, formularioIds: [99] },
+        { nombre: 'Plaza Grande', zonalId: 2, formularioId: 99 },
         6,
       ),
     ).rejects.toBeInstanceOf(ValidacionError);
@@ -397,7 +391,7 @@ describe('CatalogosService · alta', () => {
     });
 
     const fallo: unknown = await servicio
-      .crearPunto({ nombre: 'PLAZA GRANDE', zonalId: 2 }, 6)
+      .crearPunto({ nombre: 'PLAZA GRANDE', zonalId: 2, formularioId: 8 }, 6)
       .catch((error: unknown) => error);
 
     expect(fallo).toBeInstanceOf(ValidacionError);
@@ -434,12 +428,33 @@ describe('CatalogosService · alta', () => {
     );
   });
 
-  it('rechaza la institución con sigla ya registrada', async () => {
+  it('rechaza la institución con sigla ya registrada en el formulario', async () => {
     const { servicio } = armar({ instituciones: [{ id: 1, sigla: 'AMC' }] });
 
     await expect(
-      servicio.crearInstitucion({ sigla: 'amc', nombre: 'Agencia' }, 6),
+      servicio.crearInstitucion(
+        { sigla: 'amc', nombre: 'Agencia', formularioId: 8 },
+        6,
+      ),
     ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  it('crea la institución con su formulario, sin tabla puente', async () => {
+    const { servicio, crearInstitucion } = armar();
+
+    await servicio.crearInstitucion(
+      { sigla: 'ANT', nombre: 'Agencia Nacional de Tránsito', formularioId: 8 },
+      6,
+    );
+
+    expect(crearInstitucion).toHaveBeenCalledWith(
+      {
+        sigla: 'ANT',
+        nombre: 'Agencia Nacional de Tránsito',
+        formularioId: 8,
+      },
+      CLIENTE,
+    );
   });
 });
 
@@ -500,98 +515,34 @@ describe('CatalogosService · modificación', () => {
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
- * L-07 · RE-DELIMITAR UN VALOR A OTRO FORMULARIO. Cerrada el 2026-09-02.
- *
- * Hasta hoy `ActualizarPuntoDto` no aceptaba `formularioIds`, de modo que la
- * delimitación se escribía al crear y no había forma de cambiarla: un punto creado en
- * el formulario 1 no podía compartirse después con el 5, y volver a crearlo chocaba con
- * `uq_punto_nombre_zonal`. El modelo siempre previó la relación de muchos a muchos.
+ * CATÁLOGOS POR FORMULARIO (2026-09-29). Se retiró la re-delimitación (L-07) y la tabla
+ * puente: cada punto e institución PERTENECE a un formulario (columna `form_id` propia),
+ * como los tipos de control desde el 2026-09-07. Ya no hay `formularioIds`, ni
+ * `redelimitarPunto`, ni comprobación de retirar un formulario que ya usa el valor: mover
+ * un valor de formulario dejó de existir como operación.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
-describe('CatalogosService · re-delimitación (L-07)', () => {
-  it('comparte el punto con otro formulario sin volver a crearlo', async () => {
-    const { servicio, redelimitarPunto } = armar();
-
-    await servicio.actualizarPunto(10, { formularioIds: [1, 5] }, 6);
-
-    expect(redelimitarPunto).toHaveBeenCalledWith(
-      10,
-      [1, 5],
-      expect.anything(),
-    );
-  });
-
-  it('deja la traza de qué formularios tenía y cuáles quedan', async () => {
-    const { servicio, registrar } = armar();
-
-    await servicio.actualizarPunto(10, { formularioIds: [1, 5] }, 6);
-
-    // Solo cambia la delimitación, así que la traza tiene exactamente una entrada: se
-    // compara el arreglo entero, como el resto de este archivo.
-    expect(registrar).toHaveBeenCalledWith(
-      expect.objectContaining({
-        entidad: 't_punto_encuentro',
-        accion: AccionAuditoria.ACTUALIZAR,
-        // Nombra la TABLA PUENTE, que es lo que se tocó: la fila del catálogo no cambió.
-        cambios: [
-          {
-            campo: 't_formulario_punto',
-            valorAnterior: '1',
-            valorNuevo: '1, 5',
-          },
-        ],
-      }),
-      CLIENTE,
-    );
-  });
-
-  /**
-   * ES LA QUE DISCRIMINA. Sin ella, «reemplaza la lista» se convertiría en una forma de
-   * dejar operativos ya registrados apuntando a un valor que su formulario ya no ofrece:
-   * seguirían leyéndose, pero al abrirlos para corregirlos el desplegable no lo tendría.
-   */
-  it('se niega a retirar el valor de un formulario que ya lo usa, y dice cuál', async () => {
-    const { servicio, redelimitarPunto, usosDePuntoPorFormulario } = armar();
-    usosDePuntoPorFormulario.mockResolvedValue([
-      { formularioId: 1, total: 12 },
-    ]);
-
-    await expect(
-      servicio.actualizarPunto(10, { formularioIds: [5] }, 6),
-    ).rejects.toThrow(/formulario 1 \(FIJOS\), 12 operativos/);
-    expect(redelimitarPunto).not.toHaveBeenCalled();
-  });
-
-  /**
-   * El contrapeso de la anterior: si los operativos que usan el valor son de OTRO
-   * formulario, retirarlo del primero no le hace daño a nadie y debe dejarse.
-   */
-  it('pero sí lo retira de un formulario que no lo usa', async () => {
-    const { servicio, redelimitarPunto, usosDePuntoPorFormulario } = armar();
-    usosDePuntoPorFormulario.mockResolvedValue([
-      { formularioId: 5, total: 12 },
-    ]);
-
-    await servicio.actualizarPunto(10, { formularioIds: [5] }, 6);
-
-    expect(redelimitarPunto).toHaveBeenCalledWith(10, [5], expect.anything());
-  });
-
-  it('omitir la lista deja la delimitación como está', async () => {
-    const { servicio, redelimitarPunto } = armar();
+describe('CatalogosService · catálogos por formulario (2026-09-29)', () => {
+  it('la unicidad del punto se comprueba dentro de su formulario y zonal', async () => {
+    const { servicio, nombresDePuntosDeFormularioYZonal } = armar();
 
     await servicio.actualizarPunto(10, { nombre: 'Otro nombre' }, 6);
 
-    expect(redelimitarPunto).not.toHaveBeenCalled();
+    // buscarPunto devuelve formularioId 8; el renombrado se coteja contra ese formulario.
+    expect(nombresDePuntosDeFormularioYZonal).toHaveBeenCalledWith(8, 2);
   });
 
-  it('y enviar la misma lista no escribe nada', async () => {
-    const { servicio, redelimitarPunto, registrar } = armar();
+  it('actualizar el punto no arrastra ninguna re-delimitación', async () => {
+    const { servicio, actualizarPunto } = armar();
 
-    await servicio.actualizarPunto(10, { formularioIds: [1] }, 6);
+    await servicio.actualizarPunto(10, { nombre: 'Punto renombrado' }, 6);
 
-    expect(redelimitarPunto).not.toHaveBeenCalled();
-    expect(registrar).not.toHaveBeenCalled();
+    // Solo se escribe la fila del catálogo: nombre, zonal y estado.
+    expect(actualizarPunto).toHaveBeenCalledWith(
+      10,
+      expect.objectContaining({ nombre: 'Punto renombrado' }),
+      CLIENTE,
+    );
   });
 });
 
@@ -906,7 +857,7 @@ describe('ELIMINAR (baja física), y solo lo que nunca se usó', () => {
 
 describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', () => {
   it('validarPuntoDeRegistro: con el formulario que lo permite devuelve el nombre recortado, sin escribir', async () => {
-    const { servicio, crearPunto, vincularPunto } = armar({
+    const { servicio, crearPunto } = armar({
       puntoManual: true,
     });
 
@@ -918,7 +869,6 @@ describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', 
     expect(nombre).toBe('Plaza Nueva');
     // Solo valida: la escritura la hace `crearPuntoEnTransaccion`, dentro de la transacción del registro.
     expect(crearPunto).not.toHaveBeenCalled();
-    expect(vincularPunto).not.toHaveBeenCalled();
   });
 
   it('validarPuntoDeRegistro: si el formulario NO lo permite, rechaza', async () => {
@@ -946,8 +896,8 @@ describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', 
     ).rejects.toBeInstanceOf(ValidacionError);
   });
 
-  it('crearPuntoEnTransaccion: crea el punto, lo liga al formulario y deja traza, con el cliente recibido', async () => {
-    const { servicio, crearPunto, vincularPunto, registrar } = armar({
+  it('crearPuntoEnTransaccion: crea el punto en su formulario y deja traza, con el cliente recibido', async () => {
+    const { servicio, crearPunto, registrar } = armar({
       puntoManual: true,
     });
     const cliente = { marca: 'tx-del-registro' } as never;
@@ -959,11 +909,15 @@ describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', 
     );
 
     expect(punto.id).toBe(100);
+    // El `formularioId` viaja en la propia fila: sin tabla puente ni vinculación aparte.
     expect(crearPunto).toHaveBeenCalledWith(
-      expect.objectContaining({ nombre: 'Plaza Nueva', zonalId: 2 }),
+      expect.objectContaining({
+        nombre: 'Plaza Nueva',
+        zonalId: 2,
+        formularioId: 8,
+      }),
       cliente,
     );
-    expect(vincularPunto).toHaveBeenCalledWith(100, [8], cliente);
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
         entidad: 't_punto_encuentro',
@@ -973,5 +927,17 @@ describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', 
       }),
       cliente,
     );
+  });
+});
+
+describe('CatalogosService · tipo de transporte por defecto (2026-10-07)', () => {
+  it('la definición del registro informa el tipo de transporte del formulario', async () => {
+    const { servicio, formularios } = armar();
+    (formularios.obtenerDefinicion as jest.Mock).mockResolvedValueOnce({
+      ...FORMULARIO,
+      tipoTransporteDefecto: 'INICIO_Y_FIN',
+    });
+    const catalogos = await servicio.obtenerCatalogos('PMO');
+    expect(catalogos.tipoTransportePorDefecto).toBe('INICIO_Y_FIN');
   });
 });

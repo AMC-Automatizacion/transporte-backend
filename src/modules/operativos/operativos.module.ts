@@ -63,6 +63,6 @@ import { SolicitudesApoyoController } from './presentation/solicitudes-apoyo.con
     SolicitudApoyoRepository,
   ],
   /** Lo consumirán M-15, M-17 y M-19 para asignar personal, transporte y apoyo. */
-  exports: [OperativosService],
+  exports: [OperativosService, SolicitudApoyoService],
 })
 export class OperativosModule {}

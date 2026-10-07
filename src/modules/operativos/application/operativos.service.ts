@@ -38,6 +38,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
+  type TipoTransporte,
   AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
@@ -126,6 +127,14 @@ export interface DatosRegistro {
   personal?: AsignacionSolicitada[];
   /** Notas del operativo (bitácora, 2026-09-09). Cada una entra como una fila propia. */
   observaciones?: string[];
+  /**
+   * Qué transporte pide el departamento (2026-10-06): COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o
+   * PROPIOS_MEDIOS. Lo dice QUIEN REGISTRA; no es conductor ni vehículo, así que no toca RN-40.
+   * Si no viaja, COMPLETO (valor por defecto del esquema).
+   */
+  tipoTransporte?: TipoTransporte;
+  /** Macrooperativo: la DAF lo prioriza al asignar. */
+  esMacrooperativo?: boolean;
 }
 
 /**
@@ -155,6 +164,8 @@ export interface DatosEdicion {
   institucionesIds?: number[];
   /** Notas NUEVAS a agregar (bitácora append-only, 2026-09-09). Las ya escritas no cambian. */
   observacionesNuevas?: string[];
+  tipoTransporte?: TipoTransporte;
+  esMacrooperativo?: boolean;
 }
 
 /**
@@ -514,6 +525,10 @@ export class OperativosService {
         personal,
         grupoRegistro,
         numeraPorPrefijo: esPatrulla,
+        // Sin tipo indicado, el del formulario (2026-10-07): el PMO nace INICIO_Y_FIN.
+        tipoTransporte:
+          datos.tipoTransporte ?? formulario.tipoTransporteDefecto,
+        esMacrooperativo: datos.esMacrooperativo,
       },
       autor,
       operativos,
@@ -693,6 +708,9 @@ export class OperativosService {
         observaciones: notasLimpias(datos.observaciones),
         personal,
         transporte,
+        // El adicional pide el mismo tipo de transporte que su padre, salvo que diga otro.
+        tipoTransporte: datos.tipoTransporte ?? padre.tipoTransporte,
+        esMacrooperativo: datos.esMacrooperativo ?? padre.esMacrooperativo,
         origen: {
           id: padre.id,
           identificador: padre.identificador,
@@ -1005,6 +1023,8 @@ export class OperativosService {
       puntoLibre: ubicacion.puntoLibre,
       tipoControlId: clasificacion.tipoId,
       tipoLibre: clasificacion.tipoLibre,
+      tipoTransporte: datos.tipoTransporte ?? actual.tipoTransporte,
+      esMacrooperativo: datos.esMacrooperativo ?? actual.esMacrooperativo,
     };
 
     // Las notas ya escritas no cambian (bitácora append-only); solo se AGREGAN las nuevas.
@@ -1478,6 +1498,9 @@ export class OperativosService {
               ),
               origenId: null,
               grupoRegistro: patrulla.grupoRegistro,
+              // El aporte viaja con la patrulla: mismo transporte pedido.
+              tipoTransporte: patrulla.tipoTransporte,
+              esMacrooperativo: patrulla.esMacrooperativo,
               transporte: null,
               rol: autor.rol,
               usuarioId: autor.usuarioId,
@@ -2533,6 +2556,8 @@ export class OperativosService {
                 institucionIds: contexto.institucionIds,
                 origenId: contexto.origen?.id ?? null,
                 grupoRegistro: contexto.grupoRegistro ?? null,
+                tipoTransporte: contexto.tipoTransporte,
+                esMacrooperativo: contexto.esMacrooperativo,
                 // Los dos juntos o ninguno: `ck_operativo_transporte` no admite un
                 // `ASIGNADO` a medias.
                 transporte:
@@ -2861,6 +2886,9 @@ interface ContextoRegistro {
    * es por formulario (serie única). Ver `registrarConSecuencial`.
    */
   numeraPorPrefijo?: boolean;
+  /** Tipo de transporte pedido y macrooperativo (2026-10-06). Sin ellos, los del esquema. */
+  tipoTransporte?: TipoTransporte;
+  esMacrooperativo?: boolean;
   /**
    * Transporte heredado del operativo original, ya verificado. Solo en los adicionales;
    * un registro ordinario nace siempre sin conductor ni vehículo (RN-40).
@@ -3080,8 +3108,12 @@ function comoColumnas(operativo: {
   puntoLibre: string | null;
   tipoControlId: number | null;
   tipoLibre: string | null;
+  tipoTransporte?: string;
+  esMacrooperativo?: boolean;
 }): Record<string, unknown> {
   return {
+    oper_tipo_transporte: operativo.tipoTransporte ?? null,
+    oper_es_macrooperativo: operativo.esMacrooperativo ?? false,
     oper_hora_inicio: operativo.horaInicio,
     oper_hora_fin: operativo.horaFin,
     oper_es_nocturno: operativo.esNocturno,

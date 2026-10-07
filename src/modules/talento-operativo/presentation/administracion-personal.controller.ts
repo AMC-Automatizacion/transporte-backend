@@ -81,8 +81,11 @@ import {
   Post,
   Put,
   Query,
+  Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { AreaPersonal, RolDepartamental } from '@prisma/client';
 
 import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
@@ -93,16 +96,25 @@ import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { interpretarEnumerado } from '../../../common/utilidades/enumerado';
 import { CoberturaTurnosService } from '../application/cobertura-turnos.service';
-import type { MatrizCobertura } from '../application/cobertura-turnos.service';
+import type {
+  MatrizCobertura,
+  ResultadoLote,
+  ResultadoPropuestaRotacion,
+  ResultadoPublicar,
+} from '../application/cobertura-turnos.service';
 import { DisponibilidadService } from '../application/disponibilidad.service';
 import { FuncionariosService } from '../application/funcionarios.service';
 import { aFechaUtc } from '../application/reglas-personal';
 import {
   DatosInstruccionDto,
   EditarCeldaCoberturaDto,
+  EditarLoteCoberturaDto,
+  MesCoberturaDto,
+  PropuestaRotacionDto,
 } from './dto/cobertura-turno.dto';
 import {
   ActualizarFuncionarioDto,
+  BajaFuncionarioDto,
   CrearDisponibilidadDto,
   CrearFuncionarioDto,
   aDisponibilidadResponse,
@@ -187,6 +199,58 @@ export class AdministracionPersonalController {
   }
 
   /** Fija la zona y denominación de una persona de Instrucción (para agruparla en la matriz). */
+  /** Edición en lote: aplica las celdas válidas en una transacción y devuelve las omitidas. */
+  @Put('cobertura/lote')
+  async editarCoberturaLote(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Body() dto: EditarLoteCoberturaDto,
+  ): Promise<ResultadoLote> {
+    return this.cobertura.editarLote(usuario, dto.celdas);
+  }
+
+  /** «Continuar rotación»: propone (no escribe) el turno de las celdas vacías del mes. */
+  @Post('cobertura/propuesta-rotacion')
+  @HttpCode(HttpStatus.OK)
+  async proponerRotacion(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Body() dto: PropuestaRotacionDto,
+  ): Promise<ResultadoPropuestaRotacion> {
+    return this.cobertura.proponerRotacion(
+      usuario,
+      dto.mes,
+      dto.funcionarioIds,
+    );
+  }
+
+  /** Publica el mes (estado INFORMATIVO). La confirmación por celdas vacías la pide el front. */
+  @Post('cobertura/publicar')
+  @HttpCode(HttpStatus.OK)
+  async publicarCobertura(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Body() dto: MesCoberturaDto,
+  ): Promise<ResultadoPublicar> {
+    return this.cobertura.publicarMes(usuario, dto.mes);
+  }
+
+  /** La matriz del mes en Excel (.xlsx), con el formato de Instrucción. */
+  @Get('cobertura/exportar')
+  async exportarCobertura(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Query('mes') mes: string,
+    @Res({ passthrough: true }) respuesta: Response,
+  ): Promise<StreamableFile> {
+    const contenido = await this.cobertura.exportar(usuario, mes);
+    respuesta.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    respuesta.setHeader(
+      'Content-Disposition',
+      `attachment; filename="cobertura-instruccion-${mes}.xlsx"`,
+    );
+    return new StreamableFile(contenido);
+  }
+
   @Put(':id/instruccion')
   @HttpCode(HttpStatus.NO_CONTENT)
   async fijarInstruccion(
@@ -386,17 +450,20 @@ export class AdministracionPersonalController {
     );
   }
 
-  /** La baja sigue siendo del administrador. Ver la cabecera. */
+  /** La baja sigue siendo del administrador. Ver la cabecera. Desde 2026-09-30 exige un motivo. */
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
   async desactivar(
     @Param('id', ParseIntPipe) id: number,
+    @Body() dto: BajaFuncionarioDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<BajaPersonalResponseDto> {
     const baja = await this.funcionarios.desactivar(
       id,
       usuario.usuarioId,
       usuario.roles,
+      dto.motivo,
+      dto.detalle ?? null,
     );
 
     return {

@@ -90,6 +90,8 @@ const armar = (
     }[];
     /** Horas acumuladas en el período de equidad por persona (arrastre de carga). */
     horasPeriodo?: Map<number, number>;
+    /** Operativos asignados en el período de equidad por persona (conteo, junto a las horas). */
+    operativosPeriodo?: Map<number, number>;
   } = {},
 ) => {
   const valores = { ...PARAMETROS, ...(opciones.parametros ?? {}) };
@@ -153,6 +155,9 @@ const armar = (
     horasAsignadasEnPeriodo: jest
       .fn()
       .mockResolvedValue(opciones.horasPeriodo ?? new Map()),
+    operativosAsignadosEnPeriodo: jest
+      .fn()
+      .mockResolvedValue(opciones.operativosPeriodo ?? new Map()),
   } as unknown as ElegibilidadRepository;
 
   const parametros = {
@@ -289,6 +294,7 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('el turno DESCANSO de la cobertura excluye a la persona ese día', async () => {
     const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
       turnos: new Map([[1, EstadoTurno.DESCANSO]]),
     });
 
@@ -308,6 +314,7 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('la ausencia manda sobre el descanso: su mensaje trae la fecha de retorno', async () => {
     const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
       ausencias: new Map([
         [1, { estado: 'VACACIONES', hasta: dia('2026-08-20') }],
       ]),
@@ -320,14 +327,20 @@ describe('ElegibilidadService · veredicto', () => {
   });
 
   it('turno DIURNO: un operativo dentro de la ventana (08:00–16:30) es elegible', async () => {
-    const { servicio } = armar({ turnos: new Map([[1, EstadoTurno.DIURNO]]) });
+    const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
+      turnos: new Map([[1, EstadoTurno.DIURNO]]),
+    });
 
     // CONTEXTO es 08:00–16:00, dentro de la ventana diurna.
     expect((await servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
   });
 
   it('turno DIURNO: un operativo fuera de la ventana se rechaza', async () => {
-    const { servicio } = armar({ turnos: new Map([[1, EstadoTurno.DIURNO]]) });
+    const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
+      turnos: new Map([[1, EstadoTurno.DIURNO]]),
+    });
 
     const veredicto = await servicio.verificar(1, {
       ...CONTEXTO,
@@ -342,7 +355,12 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('turno NOCTURNO: un operativo que cruza la medianoche dentro de 17:30–02:00 es elegible', async () => {
     const { servicio } = armar({
-      personas: [funcionario(1, { tipoContrato: TipoContrato.OCASIONAL })],
+      personas: [
+        funcionario(1, {
+          tipoContrato: TipoContrato.OCASIONAL,
+          area: 'INSTRUCCION',
+        }),
+      ],
       turnos: new Map([[1, EstadoTurno.NOCTURNO]]),
     });
 
@@ -357,6 +375,7 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('turno NOCTURNO: un operativo diurno queda fuera de la ventana', async () => {
     const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
       turnos: new Map([[1, EstadoTurno.NOCTURNO]]),
     });
 
@@ -503,6 +522,24 @@ describe('ElegibilidadService · índice de carga y fatiga (calcularCargas)', ()
       indiceCarga: 0,
       nivelFatiga: 'VERDE',
     });
+  });
+
+  it('trae el conteo de operativos asignados en el período (junto a las horas)', async () => {
+    // El conteo acompaña al índice: 4 operativos en la semana. No cambia el índice (son horas),
+    // solo se expone para mostrarlo en el reparto.
+    const { servicio } = armar({ operativosPeriodo: new Map([[1, 4]]) });
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.operativos).toBe(4);
+  });
+
+  it('sin operativos en el período, el conteo es 0', async () => {
+    const { servicio } = armar();
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(cargas.get(1)?.operativos).toBe(0);
   });
 
   it('pondera las salidas pesadas del período', async () => {

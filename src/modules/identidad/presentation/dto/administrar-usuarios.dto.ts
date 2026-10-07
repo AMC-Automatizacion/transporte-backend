@@ -34,8 +34,12 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-/** Diez dígitos, como toda cédula ecuatoriana. Igual que en el alta de personal. */
-const CEDULA = /^\d{10}$/;
+// El formato de cédula es el MISMO que en el alta de personal: se importa de su único sitio
+// (`reglas-personal`, Opción B) en vez de repetir el patrón aquí.
+import {
+  LONGITUD_CEDULA,
+  PATRON_CEDULA,
+} from '../../../talento-operativo/application/reglas-personal';
 
 export class CrearUsuarioDto {
   @MaxLength(160, { message: 'El correo no puede superar los 160 caracteres.' })
@@ -69,8 +73,8 @@ export class CrearUsuarioDto {
 
   @IsOptional()
   @ValidateIf((_objeto, valor) => valor !== null && valor !== '')
-  @Matches(CEDULA, {
-    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  @Matches(PATRON_CEDULA, {
+    message: `La cédula son ${LONGITUD_CEDULA} dígitos, sin guiones ni espacios.`,
   })
   funcionarioCedula?: string | null;
 }
@@ -105,8 +109,8 @@ export class ActualizarUsuarioDto {
 
   @IsOptional()
   @ValidateIf((_objeto, valor) => valor !== null && valor !== '')
-  @Matches(CEDULA, {
-    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  @Matches(PATRON_CEDULA, {
+    message: `La cédula son ${LONGITUD_CEDULA} dígitos, sin guiones ni espacios.`,
   })
   funcionarioCedula?: string | null;
 

@@ -21,10 +21,14 @@
 
 import { Injectable } from '@nestjs/common';
 import {
+  AccesoFormulario,
   EstadoCuadro,
   type AreaPersonal,
   type FormularioPrefijo,
+  type PoliticaVehiculo,
+  type TipoTransporte,
   type Prisma,
+  type RolDepartamental,
 } from '@prisma/client';
 
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -34,11 +38,39 @@ export type FormularioConAreas = Prisma.FormularioGetPayload<{
   include: { areas: true; roles: true };
 }>;
 
+/** Formulario con áreas y prefijos: lo que la pantalla de administración necesita para editar. */
+export type FormularioCompleto = Prisma.FormularioGetPayload<{
+  include: { areas: true; prefijos: true };
+}>;
+
 /** Una asignación que impide retirar un área: dice a quién y en qué operativo. */
 export interface AsignacionQueEstorba {
   identificador: string;
   area: AreaPersonal;
   persona: string;
+}
+
+/** Las columnas escalares de un formulario nuevo (las áreas/rol/prefijo van aparte). */
+export interface DatosNuevoFormulario {
+  numero: number;
+  codigo: string;
+  nombre: string;
+  colorFondo: string;
+  colorAcento: string;
+  colorNombre: string;
+  rolDueno: RolDepartamental;
+  politicaVehiculo: PoliticaVehiculo;
+  tipoTransporteDefecto: TipoTransporte;
+  condicionanteNoct: boolean;
+  esPatrulla: boolean;
+  capturaLibrePunto: boolean;
+  capturaLibreTipo: boolean;
+  puntoManual: boolean;
+  filtraPersonalPorRol: boolean;
+  tipoControlMultiple: boolean;
+  variosPorPersona: boolean;
+  cantidadPorPersona: boolean;
+  orden: number;
 }
 
 @Injectable()
@@ -166,6 +198,109 @@ export class FormulariosRepository {
       data: areas.map((area) => ({ formularioId, area })),
       skipDuplicates: true,
     });
+  }
+
+  // ──────────────── Alta y edición del formulario por pantalla (2026-09-29) ────────────────
+
+  /**
+   * Todos los formularios, INCLUIDOS los dados de baja, para la pantalla de administración.
+   * A diferencia de `listarActivos`, aquí sí se ven los inactivos: la pantalla los muestra
+   * apagados y con la acción de reactivar.
+   */
+  async listarTodos(): Promise<FormularioCompleto[]> {
+    return this.prisma.formulario.findMany({
+      include: { areas: true, prefijos: true },
+      orderBy: { orden: 'asc' },
+    });
+  }
+
+  /** Números y códigos ya usados (activos o no): la unicidad es sobre toda la tabla. */
+  async numerosYCodigosUsados(): Promise<{ numero: number; codigo: string }[]> {
+    return this.prisma.formulario.findMany({
+      select: { numero: true, codigo: true },
+    });
+  }
+
+  /** El formulario por su código SIN filtrar por activo: para editar uno dado de baja. */
+  async buscarPorCodigoIncluidosInactivos(
+    codigo: string,
+  ): Promise<FormularioCompleto | null> {
+    return this.prisma.formulario.findFirst({
+      where: { codigo },
+      include: { areas: true, prefijos: true },
+    });
+  }
+
+  async crearFormulario(
+    datos: DatosNuevoFormulario,
+    cliente: Prisma.TransactionClient,
+  ): Promise<FormularioConAreas> {
+    return cliente.formulario.create({
+      data: datos,
+      include: { areas: true, roles: true },
+    });
+  }
+
+  async actualizarFormulario(
+    id: number,
+    cambios: Prisma.FormularioUncheckedUpdateInput,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.formulario.update({ where: { id }, data: cambios });
+  }
+
+  /**
+   * Deja al `rolNuevo` como ÚNICO rol con acceso ESCRITURA (el dueño). CONSERVA las filas
+   * `APORTA` (los departamentos invitados, p. ej. la ECU): solo mueve la de ESCRITURA, para
+   * que `reglas-formulario.ts`/`FormularioRolGuard` sigan viendo un único dueño.
+   */
+  async sincronizarRolDueno(
+    formularioId: number,
+    rolNuevo: RolDepartamental,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.formularioRol.deleteMany({
+      where: { formularioId, acceso: AccesoFormulario.ESCRITURA },
+    });
+    await cliente.formularioRol.create({
+      data: { formularioId, rol: rolNuevo, acceso: AccesoFormulario.ESCRITURA },
+    });
+  }
+
+  /**
+   * Fija el prefijo PREDETERMINADO del formulario (sin área, ordinario). Si ya existe lo
+   * actualiza; si no, lo crea. En v1 el formulario lleva un único prefijo.
+   */
+  async fijarPrefijoPredeterminado(
+    formularioId: number,
+    prefijo: string,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    const existente = await cliente.formularioPrefijo.findFirst({
+      where: { formularioId, esAdicional: false, areaAplica: null },
+    });
+
+    if (existente) {
+      await cliente.formularioPrefijo.update({
+        where: { id: existente.id },
+        data: { prefijo, esPredeterminado: true },
+      });
+      return;
+    }
+
+    await cliente.formularioPrefijo.create({
+      data: {
+        formularioId,
+        prefijo,
+        esPredeterminado: true,
+        esAdicional: false,
+      },
+    });
+  }
+
+  /** Cuántos operativos referencian el formulario. Para el aviso de la baja. */
+  async contarOperativos(formularioId: number): Promise<number> {
+    return this.prisma.operativo.count({ where: { formularioId } });
   }
 
   /** Una transacción propia, para que el servicio escriba y audite en el mismo hueco. */

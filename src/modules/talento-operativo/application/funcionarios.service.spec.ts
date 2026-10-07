@@ -186,12 +186,24 @@ describe('FuncionariosService · alta', () => {
     expect(crear).not.toHaveBeenCalled();
   });
 
-  it('rechaza una cédula con dígito verificador incorrecto', async () => {
-    const { servicio } = armar();
+  it('acepta una cédula de diez dígitos aunque el dígito verificador no cuadre', async () => {
+    // Desde el 2026-09-28 la validación del módulo 10 está desactivada por decisión del
+    // negocio: basta con que sean diez dígitos. '1710034066' no cuadra el verificador y aun
+    // así se acepta.
+    const { servicio, crear } = armar();
+
+    await servicio.crear({ ...NUEVO, cedula: '1710034066' }, 6, COMO_DMIP);
+
+    expect(crear).toHaveBeenCalled();
+  });
+
+  it('rechaza una cédula que no tiene diez dígitos', async () => {
+    const { servicio, crear } = armar();
 
     await expect(
-      servicio.crear({ ...NUEVO, cedula: '1710034066' }, 6, COMO_DMIP),
+      servicio.crear({ ...NUEVO, cedula: '17100' }, 6, COMO_DMIP),
     ).rejects.toBeInstanceOf(ValidacionError);
+    expect(crear).not.toHaveBeenCalled();
   });
 
   it('rechaza un teléfono que no puede serlo', async () => {
@@ -215,6 +227,37 @@ describe('FuncionariosService · alta', () => {
       expect.objectContaining({ telefono: null }),
       CLIENTE,
     );
+  });
+
+  it('normaliza y guarda los dos correos (institucional y personal) en minúsculas', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.crear(
+      {
+        ...NUEVO,
+        correoInstitucional: '  Fernando.Benavides@QUITO.gob.ec ',
+        correoPersonal: 'FER.benavides@Gmail.com',
+      },
+      6,
+      COMO_DMIP,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        correoInstitucional: 'fernando.benavides@quito.gob.ec',
+        correoPersonal: 'fer.benavides@gmail.com',
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('rechaza un correo personal con formato inválido, nombrándolo', async () => {
+    const { servicio, crear } = armar();
+
+    await expect(
+      servicio.crear({ ...NUEVO, correoPersonal: 'sin-arroba' }, 6, COMO_DMIP),
+    ).rejects.toThrow(/correo personal/i);
+    expect(crear).not.toHaveBeenCalled();
   });
 
   it('audita el alta dentro de la transacción', async () => {
@@ -372,7 +415,13 @@ describe('FuncionariosService · baja lógica', () => {
       asignaciones: 14,
     });
 
-    const baja = await servicio.desactivar(1, 6, COMO_DMIP);
+    const baja = await servicio.desactivar(
+      1,
+      6,
+      COMO_DMIP,
+      'FIN_CONTRATO',
+      null,
+    );
 
     expect(baja.funcionario.activo).toBe(false);
     expect(baja.operativosHistoricos).toBe(14);
@@ -386,10 +435,66 @@ describe('FuncionariosService · baja lógica', () => {
   it('sin histórico tampoco se elimina: la persona puede reingresar', async () => {
     const { servicio } = armar({ existentes: [funcionario()] });
 
-    const baja = await servicio.desactivar(1, 6, COMO_DMIP);
+    const baja = await servicio.desactivar(
+      1,
+      6,
+      COMO_DMIP,
+      'FIN_CONTRATO',
+      null,
+    );
 
     expect(baja.funcionario.activo).toBe(false);
     expect(baja.mensaje).toContain('por si reingresa');
+  });
+
+  it('la baja guarda el motivo (código) en la ficha y lo audita', async () => {
+    const { servicio, actualizar, registrar } = armar({
+      existentes: [funcionario()],
+    });
+
+    await servicio.desactivar(1, 6, COMO_DMIP, 'RENUNCIA', null);
+
+    expect(actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        motivoBaja: 'RENUNCIA',
+        motivoBajaDetalle: null,
+      }),
+      CLIENTE,
+    );
+    // La auditoría de la baja (acción ELIMINAR) ya la fija la prueba «caso 3».
+    expect(registrar).toHaveBeenCalled();
+  });
+
+  it('con «OTRO» guarda el detalle; con un motivo estándar lo descarta', async () => {
+    const conOtro = armar({ existentes: [funcionario()] });
+    await conOtro.servicio.desactivar(
+      1,
+      6,
+      COMO_DMIP,
+      'OTRO',
+      'Cambio de ciudad',
+    );
+    expect(conOtro.actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        motivoBaja: 'OTRO',
+        motivoBajaDetalle: 'Cambio de ciudad',
+      }),
+      CLIENTE,
+    );
+
+    // Un detalle enviado con un motivo estándar NO se guarda.
+    const conEstandar = armar({ existentes: [funcionario()] });
+    await conEstandar.servicio.desactivar(1, 6, COMO_DMIP, 'TRASLADO', 'sobra');
+    expect(conEstandar.actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        motivoBaja: 'TRASLADO',
+        motivoBajaDetalle: null,
+      }),
+      CLIENTE,
+    );
   });
 
   it('repetir la baja no vuelve a escribir ni a auditar', async () => {
@@ -397,7 +502,13 @@ describe('FuncionariosService · baja lógica', () => {
       existentes: [funcionario({ activo: false })],
     });
 
-    const baja = await servicio.desactivar(1, 6, COMO_DMIP);
+    const baja = await servicio.desactivar(
+      1,
+      6,
+      COMO_DMIP,
+      'FIN_CONTRATO',
+      null,
+    );
 
     expect(baja.mensaje).toContain('ya estaba fuera del maestro');
     expect(actualizar).not.toHaveBeenCalled();
@@ -413,6 +524,24 @@ describe('FuncionariosService · baja lógica', () => {
 
     expect(reactivado.activo).toBe(true);
     expect(registrar).toHaveBeenCalled();
+  });
+
+  it('el reingreso LIMPIA el motivo de baja (el historial queda en la auditoría)', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [funcionario({ activo: false })],
+    });
+
+    await servicio.reactivar(1, 6, COMO_DMIP);
+
+    expect(actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({
+        activo: true,
+        motivoBaja: null,
+        motivoBajaDetalle: null,
+      }),
+      CLIENTE,
+    );
   });
 
   it('reactivar a quien ya está activo no escribe nada', async () => {
@@ -600,7 +729,7 @@ describe('FuncionariosService · alcance por dirección', () => {
       administra: SOLO_INSTRUCCION,
     });
 
-    await propio.servicio.desactivar(1, 6, COMO_DMIT);
+    await propio.servicio.desactivar(1, 6, COMO_DMIT, 'FIN_CONTRATO', null);
     expect(propio.actualizar).toHaveBeenCalled();
 
     const ajeno = armar({
@@ -609,7 +738,7 @@ describe('FuncionariosService · alcance por dirección', () => {
     });
 
     await expect(
-      ajeno.servicio.desactivar(1, 6, COMO_DMIT),
+      ajeno.servicio.desactivar(1, 6, COMO_DMIT, 'FIN_CONTRATO', null),
     ).rejects.toBeInstanceOf(AutorizacionError);
     expect(ajeno.actualizar).not.toHaveBeenCalled();
   });

@@ -122,6 +122,12 @@ export interface VentanaEstadoResponseDto {
   diaApertura: number | null;
   diaCierre: number | null;
   mensaje: string;
+  /** El horario calculado de las horas reales (2026-10-06): lo que se muestra como horario. */
+  horarioTexto: string;
+  /** Solo la DAF: el motivo de su hora de apertura (RN-56), o null. */
+  motivoApertura: string | null;
+  /** El texto libre del administrador, como nota secundaria. */
+  notaAdministrador: string | null;
   evaluadoEn: string;
 }
 
@@ -151,6 +157,9 @@ export function aVentanaEstadoResponse(
     diaApertura: estado.diaApertura,
     diaCierre: estado.diaCierre,
     mensaje: estado.mensaje,
+    horarioTexto: estado.horarioTexto,
+    motivoApertura: estado.motivoApertura,
+    notaAdministrador: estado.notaAdministrador,
     evaluadoEn: estado.evaluadoEn.toISOString(),
   };
 }

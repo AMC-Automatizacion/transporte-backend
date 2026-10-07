@@ -36,6 +36,7 @@ import {
   ArrayNotEmpty,
   IsArray,
   IsBoolean,
+  IsEnum,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -49,7 +50,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-import type { PoliticaVehiculo } from '@prisma/client';
+import { TipoTransporte, type PoliticaVehiculo } from '@prisma/client';
 
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
 import type { Alerta } from '../../application/politicas/alertas-operativo';
@@ -277,6 +278,21 @@ export class CrearOperativoDto {
   @IsArray({ message: 'Las notas se indican como una lista.' })
   @IsOptional()
   observaciones?: string[];
+  /**
+   * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
+   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   */
+  @IsEnum(TipoTransporte, {
+    message:
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+  })
+  @IsOptional()
+  tipoTransporte?: TipoTransporte;
+
+  /** Macrooperativo: la DAF lo prioriza al asignar. */
+  @IsBoolean({ message: 'Indique si es un macrooperativo.' })
+  @IsOptional()
+  esMacrooperativo?: boolean;
 }
 
 /**
@@ -398,6 +414,21 @@ export class CrearAdicionalDto {
   @IsArray({ message: 'Las notas se indican como una lista.' })
   @IsOptional()
   observaciones?: string[];
+  /**
+   * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
+   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   */
+  @IsEnum(TipoTransporte, {
+    message:
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+  })
+  @IsOptional()
+  tipoTransporte?: TipoTransporte;
+
+  /** Macrooperativo: la DAF lo prioriza al asignar. */
+  @IsBoolean({ message: 'Indique si es un macrooperativo.' })
+  @IsOptional()
+  esMacrooperativo?: boolean;
 }
 
 /**
@@ -496,6 +527,21 @@ export class ActualizarOperativoDto {
   @IsArray({ message: 'Las notas se indican como una lista.' })
   @IsOptional()
   observacionesNuevas?: string[];
+  /**
+   * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
+   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   */
+  @IsEnum(TipoTransporte, {
+    message:
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+  })
+  @IsOptional()
+  tipoTransporte?: TipoTransporte;
+
+  /** Macrooperativo: la DAF lo prioriza al asignar. */
+  @IsBoolean({ message: 'Indique si es un macrooperativo.' })
+  @IsOptional()
+  esMacrooperativo?: boolean;
 }
 
 /** Baja lógica. Exige la versión por el mismo motivo que la edición. */
@@ -632,6 +678,21 @@ export class EditarPatrullaDto {
   @IsArray({ message: 'Las notas se indican como una lista.' })
   @IsOptional()
   observacionesNuevas?: string[];
+  /**
+   * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
+   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   */
+  @IsEnum(TipoTransporte, {
+    message:
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+  })
+  @IsOptional()
+  tipoTransporte?: TipoTransporte;
+
+  /** Macrooperativo: la DAF lo prioriza al asignar. */
+  @IsBoolean({ message: 'Indique si es un macrooperativo.' })
+  @IsOptional()
+  esMacrooperativo?: boolean;
 }
 
 /**
@@ -805,6 +866,9 @@ export interface OperativoResponseDto {
     areasPendientes: string[];
   };
   estadoTransporte: string;
+  /** Transporte pedido (2026-10-06). */
+  tipoTransporte: TipoTransporte;
+  esMacrooperativo: boolean;
   alertaActiva: boolean;
   /** POL-06. Derivadas por el servidor: el frontend no las calcula, las pinta. */
   alertas: Alerta[];
@@ -902,6 +966,8 @@ export function aOperativoResponse(
     })),
     composicion: composicionDe(operativo),
     estadoTransporte: operativo.estadoTransporte,
+    tipoTransporte: operativo.tipoTransporte,
+    esMacrooperativo: operativo.esMacrooperativo,
     alertaActiva: operativo.alertaActiva,
     alertas: (operativo.alertas as Alerta[] | null) ?? [],
     observaciones: operativo.observaciones.map((nota) => ({

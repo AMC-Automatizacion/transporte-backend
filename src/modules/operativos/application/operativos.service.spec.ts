@@ -2985,3 +2985,30 @@ function primeraTraza(registrar: jest.Mock): {
 
   return llamadas[0][0];
 }
+
+describe('OperativosService · tipo de transporte por defecto del formulario (2026-10-07)', () => {
+  const conDefecto = async (
+    tipoTransporte: 'COMPLETO' | undefined,
+  ): Promise<unknown> => {
+    const original = (FORMULARIO as Record<string, unknown>)
+      .tipoTransporteDefecto;
+    (FORMULARIO as Record<string, unknown>).tipoTransporteDefecto =
+      'INICIO_Y_FIN';
+    try {
+      const { servicio, crear } = armar();
+      await servicio.registrar({ ...REGISTRO_VALIDO, tipoTransporte }, AUTOR);
+      const [datos] = crear.mock.calls[0] as [{ tipoTransporte?: string }];
+      return datos.tipoTransporte;
+    } finally {
+      (FORMULARIO as Record<string, unknown>).tipoTransporteDefecto = original;
+    }
+  };
+
+  it('sin tipo indicado, el operativo toma el del formulario (PMO → INICIO_Y_FIN)', async () => {
+    expect(await conDefecto(undefined)).toBe('INICIO_Y_FIN');
+  });
+
+  it('si el registro lo indica, manda el registro', async () => {
+    expect(await conDefecto('COMPLETO')).toBe('COMPLETO');
+  });
+});

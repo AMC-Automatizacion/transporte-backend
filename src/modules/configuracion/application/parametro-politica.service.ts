@@ -100,6 +100,20 @@ export class ParametroPoliticaService {
     return valor;
   }
 
+  /**
+   * Lee un texto cuyo parámetro PUEDE no estar configurado todavía: devuelve `''` en vez de lanzar.
+   *
+   * A diferencia de `obtenerTexto`, aquí la ausencia NO es un defecto: hay datos —como el cargo o la
+   * dependencia del firmante de la orden (F22)— cuyo «sin configurar» es un estado legítimo que el
+   * negocio trata como dato faltante, no como error. El `ck_parametro_valor` de la base prohíbe
+   * guardar un valor vacío, así que «sin configurar» se modela por AUSENCIA de la fila, no por fila
+   * vacía: hasta que la Dirección fije un valor real, la clave no existe y aquí se lee como `''`.
+   */
+  async obtenerTextoOpcional(clave: string): Promise<string> {
+    const cache = await this.cargarCache();
+    return cache.get(clave) ?? '';
+  }
+
   // ─────────────────────────── Modificación ───────────────────────────
 
   /**

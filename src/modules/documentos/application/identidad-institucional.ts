@@ -63,6 +63,11 @@ export const TINTA = {
   filete: '#d2d9e7',
   /** Fondo de las filas alternas (cebra). Muy tenue, derivado del reposo. */
   cebra: '#f5f7fb',
+  /**
+   * Fondo AMARILLO de un dato del memorando SIN COMPLETAR (D13, 2026-10-01). Resalta los `[campos]`
+   * que faltan en lugar del antiguo `XXXX`, para que se vean de un vistazo antes de emitir en firme.
+   */
+  faltante: '#ffe9a8',
 } as const;
 
 /**

@@ -1,0 +1,621 @@
+/**
+ * Microservicio: transporte
+ * Módulo: Cuadro de Colores
+ * Feature: Transporte DAF · optimizador «Cubrir al máximo»
+ * Archivo: optimizador-transporte.ts
+ * Responsabilidad: Proponer qué conductor y vehículo cubre cada bloque pendiente del día.
+ * Desarrollador: Jose Sosa
+ * Fecha: 2026-10-06
+ *
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL OBJETIVO ES CUBRIR LA MAYOR CANTIDAD DE OPERATIVOS, no repartir bonito. La analista de la DAF
+ * llena huecos a mano; esto le da una PROPUESTA (no guarda nada) que ella revisa y confirma.
+ *
+ * INSERCIÓN VORAZ POR BLOQUE con varias ESTRATEGIAS, y gana la que más cubre:
+ *   · orden de los bloques: por DIFICULTAD (los que tienen menos candidatos viables primero, para no
+ *     gastar en otro el único conductor que les sirve) o por HORA de inicio;
+ *   · conductores LIBRES: NO usarlos, usarlos como RESPALDO (solo si ningún conductor de turno
+ *     sirve) o MEZCLADOS con los demás por costo.
+ * Desempate: más operativos cubiertos → menos libres activados → menos avisos → menor costo. Como
+ * hay estrategias SIN libres, un libre solo se activa si con él se cubre más (regla de la DAF: los
+ * libres son horas extra).
+ *
+ * CADA CANDIDATO SE EVALÚA CON LA POLÍTICA (`asignacion-conductor.policy.ts`) contra los tramos
+ * que ya acumuló en ESA estrategia, así que solapamientos, traslados, jornada y descanso se
+ * respetan igual que en la asignación a mano. Lo ya asignado a mano es FIJO: nunca se toca.
+ *
+ * VEHÍCULO: el que el conductor ya usa ese día; si no, el que se llevó a su casa (dónde amanece) o
+ * su habitual; si no, el más chico en el que caben las personas. Nunca una placa en dos conductores
+ * a la vez, nunca uno en taller (salvo la TAREA de llevarlo).
+ *
+ * COMPARTIR CARRO (si se pide), para lo que siga sin conductor: misma zonal o sector, inicio a
+ * ±COMPARTIR_VENTANA_MIN, mismo tipo de tramo, NINGUNO macrooperativo y caben las personas. Lo que
+ * aún quede es «sin recurso», con el motivo que más se repite entre los conductores.
+ *
+ * ES PURA: sin base de datos ni reloj.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+
+import {
+  evaluar,
+  type ConductorEvaluado,
+  type Evaluacion,
+  type Motivo,
+  type ParametrosAsignacion,
+  type TramoEvaluado,
+  type VehiculoEvaluado,
+} from './asignacion-conductor.policy';
+import { seSolapan, type Franja } from './linea-de-tiempo';
+import type { Lugar } from './traslados';
+
+/** Un bloque pendiente: los tramos sin conductor de una cadena (o una TAREA). */
+export interface BloqueOptimizable {
+  clave: string;
+  tramoIds: number[];
+  /** Alineado con `tramoIds`. */
+  tramos: TramoEvaluado[];
+  /** Tipo de cada tramo (DEJAR/RETIRAR/COMPLETO/TAREA), alineado con `tramoIds`. */
+  tipos: string[];
+  operativoIds: number[];
+  personas: number;
+  esMacrooperativo: boolean;
+  esTareaTaller: boolean;
+  /** La TAREA de taller trae su vehículo; un bloque de operativos, `null`. */
+  vehiculoFijoId: number | null;
+}
+
+export interface ConductorOptimizable {
+  conductor: ConductorEvaluado;
+  /** Ventana de su turno planificado (DIA/NOCHE/ECU_NOCHE), si tiene. */
+  ventanaTurno: Franja | null;
+  /** El vehículo que se llevó a su domicilio anoche: mañana se le repite. */
+  vehiculoLlevadoId: number | null;
+  vehiculoHabitualId: number | null;
+}
+
+/** Un tramo ya asignado (a mano): fijo, no se mueve. */
+export interface TramoFijo {
+  tramoId: number;
+  conductorId: number;
+  vehiculoId: number | null;
+  tramo: TramoEvaluado;
+  tipo: string;
+  personas: number;
+  esMacrooperativo: boolean;
+}
+
+export interface OpcionesOptimizador {
+  activarLibres: boolean;
+  compartirCarro: boolean;
+}
+
+export interface EntradaOptimizador {
+  bloques: BloqueOptimizable[];
+  conductores: ConductorOptimizable[];
+  vehiculos: VehiculoEvaluado[];
+  fijos: TramoFijo[];
+  contexto: { esFinDeSemana: boolean; ventanaNombramiento: Franja };
+  parametros: ParametrosAsignacion & { compartirVentanaMin: number };
+  opciones: OpcionesOptimizador;
+  /** Operativos que ya tienen todos sus tramos cubiertos (cuentan en «cubiertos» y «total»). */
+  operativosYaCubiertos: number;
+}
+
+export interface AsignacionPropuesta {
+  clave: string;
+  tramoIds: number[];
+  operativoIds: number[];
+  conductorId: number;
+  vehiculoId: number | null;
+  avisos: Motivo[];
+}
+
+export interface SinRecurso {
+  clave: string;
+  operativoIds: number[];
+  tramoIds: number[];
+  motivo: string;
+}
+
+export interface Propuesta {
+  estrategia: string;
+  cubiertos: number;
+  total: number;
+  asignaciones: AsignacionPropuesta[];
+  activaciones: { conductorId: number; motivo: string }[];
+  compartidos: { tramoId: number; compartidoConTramoId: number }[];
+  sinRecurso: SinRecurso[];
+  avisos: number;
+  costo: number;
+}
+
+type OrdenBloques = 'DIFICULTAD' | 'HORA';
+type UsoLibres = 'SIN_LIBRES' | 'RESPALDO' | 'MEZCLADOS';
+
+interface Estrategia {
+  orden: OrdenBloques;
+  libres: UsoLibres;
+}
+
+/** Lo que una estrategia va acumulando. */
+interface Estado {
+  tramosDe: Map<number, TramoEvaluado[]>;
+  vehiculoDe: Map<number, number>;
+  /** Ocupación de cada placa: quién la usa y en qué franja. */
+  placas: { vehiculoId: number; conductorId: number; franja: Franja }[];
+  activados: Set<number>;
+  asignaciones: AsignacionPropuesta[];
+  avisos: number;
+  costo: number;
+}
+
+interface Candidato {
+  conductorId: number;
+  vehiculoId: number | null;
+  evaluacion: Evaluacion;
+  activa: boolean;
+}
+
+const NOMBRE_ESTRATEGIA: Record<OrdenBloques, string> = {
+  DIFICULTAD: 'por dificultad',
+  HORA: 'por hora',
+};
+const NOMBRE_LIBRES: Record<UsoLibres, string> = {
+  SIN_LIBRES: 'sin activar libres',
+  RESPALDO: 'libres como respaldo',
+  MEZCLADOS: 'libres mezclados por costo',
+};
+
+/** La propuesta que más cubre, entre todas las estrategias. */
+export function optimizar(entrada: EntradaOptimizador): Propuesta {
+  const usos: UsoLibres[] = entrada.opciones.activarLibres
+    ? ['SIN_LIBRES', 'RESPALDO', 'MEZCLADOS']
+    : ['SIN_LIBRES'];
+  const estrategias: Estrategia[] = (['DIFICULTAD', 'HORA'] as const).flatMap(
+    (orden) => usos.map((libres) => ({ orden, libres })),
+  );
+
+  let mejor: Propuesta | null = null;
+  for (const estrategia of estrategias) {
+    const propuesta = ejecutar(entrada, estrategia);
+    if (!mejor || esMejor(propuesta, mejor)) mejor = propuesta;
+  }
+  return mejor as Propuesta;
+}
+
+function esMejor(a: Propuesta, b: Propuesta): boolean {
+  if (a.cubiertos !== b.cubiertos) return a.cubiertos > b.cubiertos;
+  if (a.activaciones.length !== b.activaciones.length)
+    return a.activaciones.length < b.activaciones.length;
+  if (a.avisos !== b.avisos) return a.avisos < b.avisos;
+  return a.costo < b.costo;
+}
+
+function estadoInicial(entrada: EntradaOptimizador): Estado {
+  const estado: Estado = {
+    tramosDe: new Map(),
+    vehiculoDe: new Map(),
+    placas: [],
+    activados: new Set(
+      entrada.conductores
+        .filter((c) => c.conductor.activado)
+        .map((c) => c.conductor.id),
+    ),
+    asignaciones: [],
+    avisos: 0,
+    costo: 0,
+  };
+  for (const fijo of entrada.fijos) {
+    const lista = estado.tramosDe.get(fijo.conductorId) ?? [];
+    lista.push(fijo.tramo);
+    estado.tramosDe.set(fijo.conductorId, lista);
+    if (fijo.vehiculoId !== null) {
+      if (!estado.vehiculoDe.has(fijo.conductorId))
+        estado.vehiculoDe.set(fijo.conductorId, fijo.vehiculoId);
+      estado.placas.push({
+        vehiculoId: fijo.vehiculoId,
+        conductorId: fijo.conductorId,
+        franja: fijo.tramo.franja,
+      });
+    }
+  }
+  return estado;
+}
+
+function ejecutar(
+  entrada: EntradaOptimizador,
+  estrategia: Estrategia,
+): Propuesta {
+  const estado = estadoInicial(entrada);
+
+  const orden = [...entrada.bloques];
+  if (estrategia.orden === 'HORA') {
+    orden.sort(
+      (a, b) => inicioDe(a) - inicioDe(b) || a.clave.localeCompare(b.clave),
+    );
+  } else {
+    // Dificultad = cuántos conductores podrían tomarlo con el día vacío (antes de repartir).
+    const vacio = estadoInicial(entrada);
+    const viables = new Map(
+      orden.map((b) => [
+        b.clave,
+        candidatosDe(
+          b,
+          entrada,
+          vacio,
+          estrategia.libres === 'SIN_LIBRES' ? 'SIN_LIBRES' : 'MEZCLADOS',
+        ).length,
+      ]),
+    );
+    orden.sort(
+      (a, b) =>
+        (viables.get(a.clave) ?? 0) - (viables.get(b.clave) ?? 0) ||
+        inicioDe(a) - inicioDe(b) ||
+        a.clave.localeCompare(b.clave),
+    );
+  }
+
+  const pendientes: BloqueOptimizable[] = [];
+  for (const bloque of orden) {
+    const elegido = elegir(bloque, entrada, estado, estrategia.libres);
+    if (elegido) aplicar(bloque, elegido, estado);
+    else pendientes.push(bloque);
+  }
+
+  // Compartir carro con lo ya asignado, si se pidió.
+  const compartidos: { tramoId: number; compartidoConTramoId: number }[] = [];
+  const compartidosBloques = new Set<string>();
+  if (entrada.opciones.compartirCarro) {
+    const ocupacion = new Map<number, number>();
+    for (const bloque of pendientes) {
+      const pares = compartir(bloque, entrada, estado, ocupacion);
+      if (pares) {
+        compartidos.push(...pares);
+        compartidosBloques.add(bloque.clave);
+      }
+    }
+  }
+
+  const sinRecurso = pendientes
+    .filter((b) => !compartidosBloques.has(b.clave))
+    .map((b) => ({
+      clave: b.clave,
+      operativoIds: b.operativoIds,
+      tramoIds: b.tramoIds,
+      motivo: motivoDominante(b, entrada, estado),
+    }));
+
+  const operativosNuevos = new Set<number>();
+  for (const a of estado.asignaciones)
+    a.operativoIds.forEach((id) => operativosNuevos.add(id));
+  for (const b of pendientes)
+    if (compartidosBloques.has(b.clave))
+      b.operativoIds.forEach((id) => operativosNuevos.add(id));
+  // Un operativo con algún bloque aún sin recurso no está cubierto del todo.
+  for (const s of sinRecurso)
+    s.operativoIds.forEach((id) => operativosNuevos.delete(id));
+
+  const operativosPendientes = new Set<number>();
+  entrada.bloques.forEach((b) =>
+    b.operativoIds.forEach((id) => operativosPendientes.add(id)),
+  );
+
+  const activaciones = [...estado.activados]
+    .filter(
+      (id) =>
+        !entrada.conductores.find((c) => c.conductor.id === id)?.conductor
+          .activado,
+    )
+    .map((conductorId) => ({
+      conductorId,
+      motivo:
+        'Activado por el optimizador para cubrir operativos sin conductor (horas extra).',
+    }));
+
+  return {
+    estrategia: `${NOMBRE_ESTRATEGIA[estrategia.orden]}, ${NOMBRE_LIBRES[estrategia.libres]}`,
+    cubiertos: entrada.operativosYaCubiertos + operativosNuevos.size,
+    total: entrada.operativosYaCubiertos + operativosPendientes.size,
+    asignaciones: estado.asignaciones,
+    activaciones,
+    compartidos,
+    sinRecurso,
+    avisos: estado.avisos,
+    costo: estado.costo,
+  };
+}
+
+function inicioDe(bloque: BloqueOptimizable): number {
+  return Math.min(...bloque.tramos.map((t) => t.franja.inicio));
+}
+
+/** El candidato de menor costo, según cómo se usen los libres. */
+function elegir(
+  bloque: BloqueOptimizable,
+  entrada: EntradaOptimizador,
+  estado: Estado,
+  libres: UsoLibres,
+): Candidato | null {
+  const mejorDe = (lista: Candidato[]): Candidato | null =>
+    lista.sort(
+      (a, b) =>
+        a.evaluacion.costo - b.evaluacion.costo ||
+        a.conductorId - b.conductorId,
+    )[0] ?? null;
+
+  if (libres === 'RESPALDO') {
+    return (
+      mejorDe(candidatosDe(bloque, entrada, estado, 'SIN_LIBRES')) ??
+      mejorDe(candidatosDe(bloque, entrada, estado, 'SOLO_LIBRES'))
+    );
+  }
+  return mejorDe(candidatosDe(bloque, entrada, estado, libres));
+}
+
+type Filtro = UsoLibres | 'SOLO_LIBRES';
+
+/** Los candidatos viables (sin DUROS) para un bloque, con su vehículo. */
+function candidatosDe(
+  bloque: BloqueOptimizable,
+  entrada: EntradaOptimizador,
+  estado: Estado,
+  filtro: Filtro,
+): Candidato[] {
+  const resultado: Candidato[] = [];
+  for (const c of entrada.conductores) {
+    const esLibre = c.conductor.turno === 'LIBRE';
+    const activado = estado.activados.has(c.conductor.id);
+    // Un libre YA activado (a mano o en esta estrategia) cuenta como uno más; activar uno nuevo solo
+    // se permite si la estrategia usa libres.
+    if (filtro === 'SIN_LIBRES' && esLibre && !activado) continue;
+    if (filtro === 'SOLO_LIBRES' && !esLibre) continue;
+
+    const vehiculoId = vehiculoPara(c, bloque, entrada, estado);
+    if (vehiculoId === undefined) continue; // sin vehículo posible
+    const vehiculo =
+      vehiculoId === null
+        ? null
+        : (entrada.vehiculos.find((v) => v.id === vehiculoId) ?? null);
+    const evaluacion = evaluar(
+      { ...c.conductor, activado: activado || esLibre },
+      vehiculo,
+      {
+        tramos: bloque.tramos,
+        personas: bloque.personas,
+        esTareaTaller: bloque.esTareaTaller,
+      },
+      estado.tramosDe.get(c.conductor.id) ?? [],
+      { ...entrada.contexto, ventanaTurno: c.ventanaTurno },
+      entrada.parametros,
+    );
+    if (evaluacion.estado === 'DURO') continue;
+    resultado.push({
+      conductorId: c.conductor.id,
+      vehiculoId,
+      evaluacion,
+      activa: esLibre && !activado,
+    });
+  }
+  return resultado;
+}
+
+/**
+ * El vehículo con el que el conductor tomaría el bloque: `null` = TAREA sin vehículo (no ocurre),
+ * `undefined` = no hay ninguno posible.
+ */
+function vehiculoPara(
+  c: ConductorOptimizable,
+  bloque: BloqueOptimizable,
+  entrada: EntradaOptimizador,
+  estado: Estado,
+): number | null | undefined {
+  const franjas = bloque.tramos.map((t) => t.franja);
+  const libre = (vehiculoId: number): boolean =>
+    !estado.placas.some(
+      (p) =>
+        p.vehiculoId === vehiculoId &&
+        p.conductorId !== c.conductor.id &&
+        franjas.some((f) => seSolapan(f, p.franja)),
+    );
+
+  if (bloque.vehiculoFijoId !== null) {
+    return libre(bloque.vehiculoFijoId) ? bloque.vehiculoFijoId : undefined;
+  }
+
+  const sirve = (vehiculoId: number | null | undefined): boolean => {
+    if (vehiculoId === null || vehiculoId === undefined) return false;
+    const v = entrada.vehiculos.find((x) => x.id === vehiculoId);
+    if (!v || v.enTaller) return false;
+    if (v.asientos !== null && v.asientos < bloque.personas) return false;
+    return libre(vehiculoId);
+  };
+
+  // El que ya usa hoy manda: un conductor no cambia de carro a mitad de jornada.
+  const actual = estado.vehiculoDe.get(c.conductor.id);
+  if (actual !== undefined) return sirve(actual) ? actual : undefined;
+
+  for (const preferido of [c.vehiculoLlevadoId, c.vehiculoHabitualId]) {
+    if (sirve(preferido)) return preferido as number;
+  }
+  const otros = entrada.vehiculos
+    .filter((v) => sirve(v.id))
+    .sort(
+      (a, b) =>
+        (a.asientos ?? Number.MAX_SAFE_INTEGER) -
+          (b.asientos ?? Number.MAX_SAFE_INTEGER) || a.id - b.id,
+    );
+  return otros[0]?.id ?? undefined;
+}
+
+function aplicar(
+  bloque: BloqueOptimizable,
+  elegido: Candidato,
+  estado: Estado,
+): void {
+  const lista = estado.tramosDe.get(elegido.conductorId) ?? [];
+  lista.push(...bloque.tramos);
+  estado.tramosDe.set(elegido.conductorId, lista);
+  if (elegido.vehiculoId !== null) {
+    if (!estado.vehiculoDe.has(elegido.conductorId) && !bloque.esTareaTaller)
+      estado.vehiculoDe.set(elegido.conductorId, elegido.vehiculoId);
+    for (const t of bloque.tramos) {
+      estado.placas.push({
+        vehiculoId: elegido.vehiculoId,
+        conductorId: elegido.conductorId,
+        franja: t.franja,
+      });
+    }
+  }
+  if (elegido.activa) estado.activados.add(elegido.conductorId);
+  estado.asignaciones.push({
+    clave: bloque.clave,
+    tramoIds: bloque.tramoIds,
+    operativoIds: bloque.operativoIds,
+    conductorId: elegido.conductorId,
+    vehiculoId: elegido.vehiculoId,
+    avisos: elegido.evaluacion.avisos,
+  });
+  estado.avisos += elegido.evaluacion.avisos.length;
+  estado.costo += elegido.evaluacion.costo;
+}
+
+/** Un tramo «anfitrión» ya cubierto con el que se puede compartir carro. */
+interface Anfitrion {
+  tramoId: number;
+  tramo: TramoEvaluado;
+  tipo: string;
+  vehiculoId: number | null;
+  personas: number;
+  esMacrooperativo: boolean;
+}
+
+function anfitriones(entrada: EntradaOptimizador, estado: Estado): Anfitrion[] {
+  const lista: Anfitrion[] = entrada.fijos.map((f) => ({
+    tramoId: f.tramoId,
+    tramo: f.tramo,
+    tipo: f.tipo,
+    vehiculoId: f.vehiculoId,
+    personas: f.personas,
+    esMacrooperativo: f.esMacrooperativo,
+  }));
+  for (const a of estado.asignaciones) {
+    const bloque = entrada.bloques.find((b) => b.clave === a.clave);
+    if (!bloque || bloque.esTareaTaller) continue;
+    bloque.tramoIds.forEach((tramoId, i) =>
+      lista.push({
+        tramoId,
+        tramo: bloque.tramos[i],
+        tipo: bloque.tipos[i],
+        vehiculoId: a.vehiculoId,
+        personas: bloque.personas,
+        esMacrooperativo: bloque.esMacrooperativo,
+      }),
+    );
+  }
+  return lista;
+}
+
+function mismoLugar(a: Lugar | null, b: Lugar | null): boolean {
+  if (!a || !b) return false;
+  if (a.zonalId !== null && a.zonalId === b.zonalId) return true;
+  return a.sector !== null && a.sector === b.sector;
+}
+
+/** Empareja cada tramo del bloque con un anfitrión compatible, o `null` si alguno no tiene. */
+function compartir(
+  bloque: BloqueOptimizable,
+  entrada: EntradaOptimizador,
+  estado: Estado,
+  ocupacion: Map<number, number>,
+): { tramoId: number; compartidoConTramoId: number }[] | null {
+  if (bloque.esMacrooperativo || bloque.esTareaTaller) return null;
+  const candidatos = anfitriones(entrada, estado);
+  const pares: { tramoId: number; compartidoConTramoId: number }[] = [];
+  const reservado = new Map<number, number>();
+
+  for (let i = 0; i < bloque.tramos.length; i += 1) {
+    const tramo = bloque.tramos[i];
+    const anfitrion = candidatos.find((h) => {
+      if (h.esMacrooperativo || h.tipo !== bloque.tipos[i]) return false;
+      if (
+        Math.abs(h.tramo.franja.inicio - tramo.franja.inicio) >
+        entrada.parametros.compartirVentanaMin
+      )
+        return false;
+      if (!mismoLugar(h.tramo.origen, tramo.origen)) return false;
+      const v = entrada.vehiculos.find((x) => x.id === h.vehiculoId);
+      if (!v || v.asientos === null) return false;
+      const usados =
+        h.personas +
+        (ocupacion.get(h.tramoId) ?? 0) +
+        (reservado.get(h.tramoId) ?? 0);
+      return usados + bloque.personas <= v.asientos;
+    });
+    if (!anfitrion) return null;
+    reservado.set(
+      anfitrion.tramoId,
+      (reservado.get(anfitrion.tramoId) ?? 0) + bloque.personas,
+    );
+    pares.push({
+      tramoId: bloque.tramoIds[i],
+      compartidoConTramoId: anfitrion.tramoId,
+    });
+  }
+
+  for (const [tramoId, personas] of reservado)
+    ocupacion.set(tramoId, (ocupacion.get(tramoId) ?? 0) + personas);
+  return pares;
+}
+
+/** El motivo DURO que más se repite entre los conductores, para explicar el «sin recurso». */
+function motivoDominante(
+  bloque: BloqueOptimizable,
+  entrada: EntradaOptimizador,
+  estado: Estado,
+): string {
+  if (entrada.conductores.length === 0)
+    return 'No hay conductores activos ese día.';
+  const conteo = new Map<string, { veces: number; mensaje: string }>();
+  let sinVehiculo = 0;
+  for (const c of entrada.conductores) {
+    const esLibre = c.conductor.turno === 'LIBRE';
+    const activado = estado.activados.has(c.conductor.id);
+    const vehiculoId = vehiculoPara(c, bloque, entrada, estado);
+    if (vehiculoId === undefined) {
+      sinVehiculo += 1;
+      continue;
+    }
+    const vehiculo =
+      vehiculoId === null
+        ? null
+        : (entrada.vehiculos.find((v) => v.id === vehiculoId) ?? null);
+    const evaluacion = evaluar(
+      {
+        ...c.conductor,
+        activado: activado || (esLibre && entrada.opciones.activarLibres),
+      },
+      vehiculo,
+      {
+        tramos: bloque.tramos,
+        personas: bloque.personas,
+        esTareaTaller: bloque.esTareaTaller,
+      },
+      estado.tramosDe.get(c.conductor.id) ?? [],
+      { ...entrada.contexto, ventanaTurno: c.ventanaTurno },
+      entrada.parametros,
+    );
+    for (const duro of evaluacion.duros) {
+      const previo = conteo.get(duro.codigo);
+      conteo.set(duro.codigo, {
+        veces: (previo?.veces ?? 0) + 1,
+        mensaje: previo?.mensaje ?? duro.mensaje,
+      });
+    }
+  }
+  const dominante = [...conteo.entries()].sort(
+    (a, b) => b[1].veces - a[1].veces,
+  )[0];
+  if (!dominante || sinVehiculo > dominante[1].veces)
+    return 'No hay un vehículo libre en el que quepan las personas a esa hora.';
+  return `Sin conductor disponible (${dominante[1].veces} de ${entrada.conductores.length}): ${dominante[1].mensaje}`;
+}

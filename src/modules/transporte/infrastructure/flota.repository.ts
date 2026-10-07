@@ -21,18 +21,29 @@
 import { Injectable } from '@nestjs/common';
 import {
   EstadoDisponibilidad,
+  EstadoMantenimiento,
+  TipoTramo,
   type Conductor,
   type DestinoVehiculo,
   type Disponibilidad,
   type Prisma,
   type SectorCiudad,
   type TipoContrato,
+  type TipoUbicacionVehiculo,
   type UbicacionFlota,
   type Vehiculo,
 } from '@prisma/client';
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+
+/** El zonal asociado a una ubicación, con su NOMBRE para mostrarlo (2026-10-06). */
+const CON_ZONAL = { zonal: { select: { id: true, nombre: true } } } as const;
+
+/** Una ubicación de flota con su zonal (o `null`, p. ej. el garaje «Matriz»). */
+export type UbicacionConZonal = UbicacionFlota & {
+  zonal: { id: number; nombre: string } | null;
+};
 
 /** Conductor con el vehículo que conduce habitualmente. Caso 9 del plan. */
 export type ConductorConVehiculo = Prisma.ConductorGetPayload<{
@@ -49,6 +60,12 @@ export interface DatosConductor {
   sector?: SectorCiudad | null;
   parqueaderoAutorizado?: boolean;
   tipoContrato?: TipoContrato | null;
+  /** Acta de parqueadero (Art. 8, 2026-10-06): sin acta vigente no se declara DOMICILIO. */
+  actaParqueaderoNumero?: string | null;
+  actaParqueaderoDesde?: Date | null;
+  actaParqueaderoHasta?: Date | null;
+  /** Patrón de rotación (2026-10-07). */
+  patronRotacion?: string | null;
 }
 
 export interface CambiosConductor {
@@ -60,9 +77,23 @@ export interface CambiosConductor {
   sector?: SectorCiudad | null;
   parqueaderoAutorizado?: boolean;
   tipoContrato?: TipoContrato | null;
+  actaParqueaderoNumero?: string | null;
+  actaParqueaderoDesde?: Date | null;
+  actaParqueaderoHasta?: Date | null;
+  /** Patrón de rotación (2026-10-07). */
+  patronRotacion?: string | null;
 }
 
-export interface DatosVehiculo {
+/** Los datos de flota del 2026-10-06 (tipo, asientos, kilometraje, matrícula, SOAT). */
+export interface DatosFichaVehiculo {
+  tipo?: string | null;
+  asientos?: number | null;
+  kilometraje?: number | null;
+  matriculaVencimiento?: Date | null;
+  soatVencimiento?: Date | null;
+}
+
+export interface DatosVehiculo extends DatosFichaVehiculo {
   placa: string;
   descripcion?: string | null;
 }
@@ -84,6 +115,10 @@ export interface NuevoDestino {
   ubicacionId: number | null;
   domicilio: boolean;
   observacion?: string | null;
+  /** GARAJE | DOMICILIO | TALLER (2026-10-06). */
+  tipo?: TipoUbicacionVehiculo | null;
+  /** Quién se lo lleva a su domicilio (Fase 5): al día siguiente se le repite el vehículo. */
+  conductorId?: number | null;
   registradoPor: number;
 }
 
@@ -95,7 +130,22 @@ export interface NuevoMantenimiento {
   taller?: string | null;
   hora?: string | null;
   motivo?: string | null;
+  /** Zonal del taller: destino de la TAREA «Llevar a taller» (Fase 5). */
+  zonalTallerId?: number | null;
   registradoPor: number;
+}
+
+/** La TAREA «Llevar a taller» que nace de una cita (Fase 5). */
+export interface NuevaTareaTaller {
+  mantenimientoId: number;
+  vehiculoId: number;
+  fecha: Date;
+  horaInicio: string;
+  horaFin: string;
+  cruzaMedianoche: boolean;
+  zonalDestinoId: number | null;
+  descripcion: string;
+  creadoPor: number;
 }
 
 /** Un operativo que un conductor ya tiene ese día. Alimenta el tablero P-14. */
@@ -108,6 +158,8 @@ export interface ConduccionDeLaJornada {
   esNocturno: boolean;
   placa: string | null;
   punto: string;
+  /** Código del rol que cargó el operativo (2026-10-07). Opcional: las pruebas antiguas no lo traen. */
+  creadoPorRol?: string | null;
 }
 
 /** Operativo que ya ocupa un vehículo en una fecha. RN-DAF-01. */
@@ -117,7 +169,7 @@ export interface AsignacionDeVehiculo {
   horaFin: string;
 }
 
-export interface CambiosVehiculo {
+export interface CambiosVehiculo extends DatosFichaVehiculo {
   placa?: string;
   descripcion?: string | null;
   activo?: boolean;
@@ -143,6 +195,14 @@ export class FlotaRepository extends RepositorioPrisma {
     return this.prisma.conductor.findUnique({
       where: { id },
       include: { vehiculoHabitual: true },
+    });
+  }
+
+  /** El conductor ACTIVO que tiene el vehículo como habitual (el que se lo llevaría a casa). */
+  async conductorHabitualDe(vehiculoId: number): Promise<Conductor | null> {
+    return this.prisma.conductor.findFirst({
+      where: { vehiculoHabitualId: vehiculoId, activo: true },
+      orderBy: { id: 'asc' },
     });
   }
 
@@ -325,36 +385,54 @@ export class FlotaRepository extends RepositorioPrisma {
 
   // ─────────────── Ubicaciones y destino del vehículo · RN-DAF-03 ───────────────
 
-  async listarUbicaciones(soloActivas = true): Promise<UbicacionFlota[]> {
+  async listarUbicaciones(soloActivas = true): Promise<UbicacionConZonal[]> {
     return this.prisma.ubicacionFlota.findMany({
       where: soloActivas ? { activo: true } : {},
+      include: CON_ZONAL,
       orderBy: { nombre: 'asc' },
     });
   }
 
-  async buscarUbicacion(id: number): Promise<UbicacionFlota | null> {
-    return this.prisma.ubicacionFlota.findUnique({ where: { id } });
+  async buscarUbicacion(id: number): Promise<UbicacionConZonal | null> {
+    return this.prisma.ubicacionFlota.findUnique({
+      where: { id },
+      include: CON_ZONAL,
+    });
   }
 
-  async buscarUbicacionPorNombre(
-    nombre: string,
-  ): Promise<UbicacionFlota | null> {
-    return this.prisma.ubicacionFlota.findUnique({ where: { nombre } });
+  /** Todos los nombres (activos e inactivos), para el control de duplicados sin tildes. */
+  async nombresDeUbicaciones(): Promise<{ id: number; nombre: string }[]> {
+    return this.prisma.ubicacionFlota.findMany({
+      select: { id: true, nombre: true },
+    });
   }
 
   async crearUbicacion(
     nombre: string,
     cliente: Prisma.TransactionClient,
-  ): Promise<UbicacionFlota> {
-    return cliente.ubicacionFlota.create({ data: { nombre } });
+    extra: { garajeAutorizado?: boolean; zonalId?: number | null } = {},
+  ): Promise<UbicacionConZonal> {
+    return cliente.ubicacionFlota.create({
+      data: { nombre, ...extra },
+      include: CON_ZONAL,
+    });
   }
 
   async actualizarUbicacion(
     id: number,
-    cambios: { nombre?: string; activo?: boolean },
+    cambios: {
+      nombre?: string;
+      activo?: boolean;
+      garajeAutorizado?: boolean;
+      zonalId?: number | null;
+    },
     cliente: Prisma.TransactionClient,
-  ): Promise<UbicacionFlota> {
-    return cliente.ubicacionFlota.update({ where: { id }, data: cambios });
+  ): Promise<UbicacionConZonal> {
+    return cliente.ubicacionFlota.update({
+      where: { id },
+      data: cambios,
+      include: CON_ZONAL,
+    });
   }
 
   /** Los destinos declarados de una fecha, con su ubicación resuelta. */
@@ -445,7 +523,32 @@ export class FlotaRepository extends RepositorioPrisma {
     cliente: Prisma.TransactionClient,
   ): Promise<Disponibilidad> {
     return cliente.disponibilidad.create({
-      data: { ...datos, estado: EstadoDisponibilidad.MANTENIMIENTO },
+      data: {
+        ...datos,
+        estado: EstadoDisponibilidad.MANTENIMIENTO,
+        estadoMantenimiento: EstadoMantenimiento.PROGRAMADO,
+      },
+    });
+  }
+
+  /** Crea la TAREA de taller (sin conductor todavía: se asigna como un bloque más). */
+  async crearTareaTaller(
+    datos: NuevaTareaTaller,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.tramoTransporte.create({
+      data: { ...datos, tipo: TipoTramo.TAREA, operativoId: null },
+    });
+  }
+
+  async actualizarEstadoMantenimiento(
+    id: number,
+    estado: EstadoMantenimiento,
+    cliente: Prisma.TransactionClient,
+  ): Promise<Disponibilidad> {
+    return cliente.disponibilidad.update({
+      where: { id },
+      data: { estadoMantenimiento: estado },
     });
   }
 
@@ -483,6 +586,7 @@ export class FlotaRepository extends RepositorioPrisma {
         vehiculo: { select: { id: true, placa: true } },
         puntoEncuentro: { select: { nombre: true } },
         puntoLibre: true,
+        creadoPorRol: true,
       },
       orderBy: { horaInicio: 'asc' },
     });
@@ -496,6 +600,7 @@ export class FlotaRepository extends RepositorioPrisma {
       esNocturno: fila.esNocturno,
       placa: fila.vehiculo?.placa ?? null,
       punto: fila.puntoEncuentro?.nombre ?? fila.puntoLibre ?? '',
+      creadoPorRol: fila.creadoPorRol,
     }));
   }
 
@@ -506,5 +611,39 @@ export class FlotaRepository extends RepositorioPrisma {
 
   async contarOperativosDeVehiculo(vehiculoId: number): Promise<number> {
     return this.prisma.operativo.count({ where: { vehiculoId } });
+  }
+
+  /**
+   * Las citas de taller (MANTENIMIENTO) que se cruzan con [desde, hasta] (2026-10-06): la vista
+   * semanal de vehículos parados. Una consulta.
+   */
+  async mantenimientosEnRango(
+    desde: Date,
+    hasta: Date,
+  ): Promise<
+    {
+      vehiculoId: number | null;
+      desde: Date;
+      hasta: Date;
+      estadoMantenimiento: string | null;
+      motivo: string | null;
+    }[]
+  > {
+    return this.prisma.disponibilidad.findMany({
+      where: {
+        vehiculoId: { not: null },
+        estado: EstadoDisponibilidad.MANTENIMIENTO,
+        desde: { lte: hasta },
+        hasta: { gte: desde },
+      },
+      select: {
+        vehiculoId: true,
+        desde: true,
+        hasta: true,
+        estadoMantenimiento: true,
+        motivo: true,
+      },
+      orderBy: { desde: 'asc' },
+    });
   }
 }

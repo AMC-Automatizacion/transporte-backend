@@ -22,20 +22,18 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import {
-  AccionAuditoria,
-  type Conductor,
-  type UbicacionFlota,
-  type Vehiculo,
-} from '@prisma/client';
+import { AccionAuditoria, type Conductor, type Vehiculo } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   RecursoNoEncontradoError,
+  ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
+import { normalizarParaComparar } from '../../../common/utilidades/texto';
 import {
-  esCedulaValida,
+  tieneFormatoCedula,
   esTelefonoValido,
 } from '../../talento-operativo/application/reglas-personal';
 import {
@@ -45,6 +43,7 @@ import {
   type ConductorConVehiculo,
   type DatosConductor,
   type DatosVehiculo,
+  type UbicacionConZonal,
 } from '../infrastructure/flota.repository';
 
 /** Resultado de una baja, con lo que el administrador necesita saber. */
@@ -78,9 +77,9 @@ export class FlotaService {
   ): Promise<Conductor> {
     const cedula = datos.cedula.trim();
 
-    if (!esCedulaValida(cedula)) {
+    if (!tieneFormatoCedula(cedula)) {
       throw new ValidacionError(
-        `La cédula ${cedula} no es válida: el dígito verificador no corresponde.`,
+        `La cédula ${cedula} no es válida: debe tener diez dígitos.`,
         { cedula },
       );
     }
@@ -101,6 +100,7 @@ export class FlotaService {
     }
 
     await this.exigirVehiculoSiSeIndica(datos.vehiculoHabitualId);
+    exigirActaCoherente(datos);
 
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
       const creado = await this.repositorio.crearConductor(
@@ -137,6 +137,7 @@ export class FlotaService {
     }
 
     await this.exigirVehiculoSiSeIndica(cambios.vehiculoHabitualId);
+    exigirActaCoherente({ ...actual, ...definidos(cambios) });
 
     const traza = this.auditoria.compararCambios(
       columnasDeConductor(actual),
@@ -339,30 +340,31 @@ export class FlotaService {
    * filas «porque están en el Excel» convertiría una suposición en un dato maestro y nadie
    * volvería a preguntarse de dónde salió.
    */
-  async listarUbicaciones(incluirInactivas = false): Promise<UbicacionFlota[]> {
+  async listarUbicaciones(
+    incluirInactivas = false,
+  ): Promise<UbicacionConZonal[]> {
     return this.repositorio.listarUbicaciones(!incluirInactivas);
   }
 
   async crearUbicacion(
     nombre: string,
     usuarioId: number,
-  ): Promise<UbicacionFlota> {
+    extra: { garajeAutorizado?: boolean; zonalId?: number | null } = {},
+  ): Promise<UbicacionConZonal> {
     const limpio = nombre.trim().toUpperCase();
 
     // Mayúsculas y sin espacios sobrantes, igual que la placa. El Excel escribe la misma
     // zonal como CALDERON, «LA CALDERON» y con tilde; el catálogo existe para acabar con
     // eso, y admitir dos grafías del mismo sitio lo reintroduciría por la puerta de atrás.
-    const repetida = await this.repositorio.buscarUbicacionPorNombre(limpio);
-
-    if (repetida) {
-      throw new ValidacionError(
-        `Ya existe una zonal registrada con el nombre ${limpio}.`,
-        { nombre: limpio },
-      );
-    }
+    await this.exigirNombreLibre(limpio);
 
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      const creada = await this.repositorio.crearUbicacion(limpio, cliente);
+      // Un garaje dado de alta ES un garaje autorizado salvo que se diga lo contrario
+      // (2026-10-07); sin zonal es válido (la Matriz) y no produce ningún aviso.
+      const creada = await this.repositorio.crearUbicacion(limpio, cliente, {
+        ...extra,
+        garajeAutorizado: extra.garajeAutorizado ?? true,
+      });
 
       await this.auditoria.registrar(
         {
@@ -378,11 +380,36 @@ export class FlotaService {
     });
   }
 
+  /**
+   * Nombre de ubicación ÚNICO (2026-10-06), comparando sin tildes, sin mayúsculas y sin espacios
+   * sobrantes: «Calderón» y «CALDERON» son el mismo garaje. Cuenta también las inactivas, porque
+   * reactivarlas chocaría con la nueva. 409 `NOMBRE_DUPLICADO`.
+   */
+  private async exigirNombreLibre(nombre: string, excluirId?: number) {
+    const buscado = normalizarParaComparar(nombre);
+    const existentes = await this.repositorio.nombresDeUbicaciones();
+    const repetida = existentes.find(
+      (u) => u.id !== excluirId && normalizarParaComparar(u.nombre) === buscado,
+    );
+    if (repetida) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.NOMBRE_DUPLICADO,
+        'Ya existe una ubicación con ese nombre.',
+        { nombre, existente: repetida.nombre },
+      );
+    }
+  }
+
   async actualizarUbicacion(
     id: number,
-    cambios: { nombre?: string; activo?: boolean },
+    cambios: {
+      nombre?: string;
+      activo?: boolean;
+      garajeAutorizado?: boolean;
+      zonalId?: number | null;
+    },
     usuarioId: number,
-  ): Promise<UbicacionFlota> {
+  ): Promise<UbicacionConZonal> {
     const actual = await this.repositorio.buscarUbicacion(id);
 
     if (!actual) {
@@ -397,11 +424,22 @@ export class FlotaService {
         ? undefined
         : cambios.nombre.trim().toUpperCase();
 
+    if (nombre !== undefined) await this.exigirNombreLibre(nombre, id);
+
     const traza = this.auditoria.compararCambios(
-      { ubic_nombre: actual.nombre, ubic_activo: actual.activo },
+      {
+        ubic_nombre: actual.nombre,
+        ubic_activo: actual.activo,
+        ubic_garaje_autorizado: actual.garajeAutorizado,
+        zona_id: actual.zonalId,
+      },
       {
         ubic_nombre: nombre ?? actual.nombre,
         ubic_activo: cambios.activo ?? actual.activo,
+        ubic_garaje_autorizado:
+          cambios.garajeAutorizado ?? actual.garajeAutorizado,
+        zona_id:
+          cambios.zonalId === undefined ? actual.zonalId : cambios.zonalId,
       },
     );
 
@@ -410,7 +448,12 @@ export class FlotaService {
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
       const guardada = await this.repositorio.actualizarUbicacion(
         id,
-        { nombre, activo: cambios.activo },
+        {
+          nombre,
+          activo: cambios.activo,
+          garajeAutorizado: cambios.garajeAutorizado,
+          zonalId: cambios.zonalId,
+        },
         cliente,
       );
 
@@ -456,6 +499,10 @@ function normalizarPlaca(placa: string): string {
 
 /** La traza nombra columnas, no propiedades del modelo. */
 function columnasDeConductor(conductor: {
+  patronRotacion?: string | null;
+  actaParqueaderoNumero?: string | null;
+  actaParqueaderoDesde?: Date | null;
+  actaParqueaderoHasta?: Date | null;
   nombreCompleto: string;
   telefono: string | null;
   licenciaTipo: string | null;
@@ -480,17 +527,77 @@ function columnasDeConductor(conductor: {
     cond_sector: conductor.sector ?? null,
     cond_parqueadero_autorizado: conductor.parqueaderoAutorizado ?? false,
     cond_tipo_contrato: conductor.tipoContrato ?? null,
+    // El acta de parqueadero (2026-10-06): es lo que habilita llevarse el vehículo a casa.
+    cond_acta_parqueadero_numero: conductor.actaParqueaderoNumero ?? null,
+    cond_acta_parqueadero_desde: diaONulo(conductor.actaParqueaderoDesde),
+    cond_acta_parqueadero_hasta: diaONulo(conductor.actaParqueaderoHasta),
+    cond_patron_rotacion: conductor.patronRotacion ?? null,
   };
+}
+
+function diaONulo(fecha: Date | null | undefined): string | null {
+  return fecha ? fecha.toISOString().slice(0, 10) : null;
+}
+
+/** Quita las claves `undefined` para que no pisen el valor actual al combinar. */
+function definidos<T extends object>(cambios: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(cambios).filter(([, valor]) => valor !== undefined),
+  ) as Partial<T>;
+}
+
+/**
+ * Art. 8 del Reglamento: el acta de parqueadero solo tiene sentido con el parqueadero autorizado,
+ * y su vigencia es un rango (desde ≤ hasta) que viaja completo con su número.
+ */
+function exigirActaCoherente(conductor: {
+  parqueaderoAutorizado?: boolean;
+  actaParqueaderoNumero?: string | null;
+  actaParqueaderoDesde?: Date | null;
+  actaParqueaderoHasta?: Date | null;
+}): void {
+  const numero = conductor.actaParqueaderoNumero?.trim() || null;
+  const desde = conductor.actaParqueaderoDesde ?? null;
+  const hasta = conductor.actaParqueaderoHasta ?? null;
+  if (numero === null && desde === null && hasta === null) return;
+  if (!conductor.parqueaderoAutorizado) {
+    throw new ValidacionError(
+      'El acta de parqueadero solo se registra si el conductor tiene parqueadero autorizado.',
+      {},
+    );
+  }
+  if (numero === null || desde === null || hasta === null) {
+    throw new ValidacionError(
+      'El acta de parqueadero necesita su número y su vigencia (desde y hasta).',
+      {},
+    );
+  }
+  if (desde > hasta) {
+    throw new ValidacionError(
+      'La vigencia del acta de parqueadero termina antes de empezar.',
+      {},
+    );
+  }
 }
 
 function columnasDeVehiculo(vehiculo: {
   placa: string;
   descripcion: string | null;
   activo: boolean;
+  tipo?: string | null;
+  asientos?: number | null;
+  kilometraje?: number | null;
+  matriculaVencimiento?: Date | null;
+  soatVencimiento?: Date | null;
 }): Record<string, unknown> {
   return {
     vehi_placa: vehiculo.placa,
     vehi_descripcion: vehiculo.descripcion,
     vehi_activo: vehiculo.activo,
+    vehi_tipo: vehiculo.tipo ?? null,
+    vehi_asientos: vehiculo.asientos ?? null,
+    vehi_kilometraje: vehiculo.kilometraje ?? null,
+    vehi_matricula_vencimiento: diaONulo(vehiculo.matriculaVencimiento),
+    vehi_soat_vencimiento: diaONulo(vehiculo.soatVencimiento),
   };
 }

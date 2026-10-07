@@ -26,6 +26,7 @@
 
 import { Module } from '@nestjs/common';
 
+import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { OperativosModule } from '../operativos/operativos.module';
 import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
@@ -34,21 +35,50 @@ import { FlotaService } from './application/flota.service';
 import { DestinoVehiculoService } from './application/destino-vehiculo.service';
 import { JornadaConductoresService } from './application/jornada-conductores.service';
 import { MantenimientoVehiculoService } from './application/mantenimiento-vehiculo.service';
+import { OperacionFlotaService } from './application/operacion-flota.service';
+import { OptimizacionTransporteService } from './application/optimizacion-transporte.service';
+import { ParametrosTransporteService } from './application/parametros-transporte.service';
+import { PlanificacionTransporteService } from './application/planificacion-transporte.service';
 import { TransporteService } from './application/transporte.service';
+import { CargaInicialService } from './application/carga-inicial.service';
+import { CargaInicialController } from './presentation/carga-inicial.controller';
+import { TrasladosService } from './application/traslados.service';
+import { TurnosConductoresService } from './application/turnos-conductores.service';
 import { CapacidadFlotaRepository } from './infrastructure/capacidad-flota.repository';
 import { FlotaRepository } from './infrastructure/flota.repository';
+import { OperacionFlotaRepository } from './infrastructure/operacion-flota.repository';
+import { PlanificacionTransporteRepository } from './infrastructure/planificacion-transporte.repository';
+import { PreparacionTransporteService } from './application/preparacion-transporte.service';
+import { PreparacionTransporteController } from './presentation/preparacion-transporte.controller';
+import { MantenimientoSemanaController } from './presentation/mantenimiento-semana.controller';
 import { AdministracionFlotaController } from './presentation/administracion-flota.controller';
 import { MantenimientoVehiculoController } from './presentation/mantenimiento-vehiculo.controller';
 import { CapacidadFlotaController } from './presentation/capacidad-flota.controller';
+import { OperacionFlotaController } from './presentation/operacion-flota.controller';
+import { OptimizacionTransporteController } from './presentation/optimizacion-transporte.controller';
+import { PlanificacionTransporteController } from './presentation/planificacion-transporte.controller';
 import { TransporteController } from './presentation/transporte.controller';
+import { TurnosConductoresController } from './presentation/turnos-conductores.controller';
 
 @Module({
-  imports: [OperativosModule, TalentoOperativoModule, CuadroDiarioModule],
+  imports: [
+    OperativosModule,
+    TalentoOperativoModule,
+    CuadroDiarioModule,
+    ConfiguracionModule,
+  ],
   controllers: [
     TransporteController,
     CapacidadFlotaController,
     AdministracionFlotaController,
     MantenimientoVehiculoController,
+    PlanificacionTransporteController,
+    TurnosConductoresController,
+    OptimizacionTransporteController,
+    OperacionFlotaController,
+    PreparacionTransporteController,
+    MantenimientoSemanaController,
+    CargaInicialController,
   ],
   providers: [
     TransporteService,
@@ -59,6 +89,16 @@ import { TransporteController } from './presentation/transporte.controller';
     JornadaConductoresService,
     FlotaRepository,
     CapacidadFlotaRepository,
+    PlanificacionTransporteRepository,
+    ParametrosTransporteService,
+    PlanificacionTransporteService,
+    TrasladosService,
+    TurnosConductoresService,
+    OptimizacionTransporteService,
+    OperacionFlotaService,
+    OperacionFlotaRepository,
+    PreparacionTransporteService,
+    CargaInicialService,
   ],
   /** Lo consumirá M-24 (matriz consolidada) para la cabecera de P-04. */
   exports: [TransporteService, FlotaService, CapacidadFlotaService],

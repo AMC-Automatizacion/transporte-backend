@@ -26,6 +26,7 @@ import { Module } from '@nestjs/common';
 import { CatalogosService } from './application/catalogos.service';
 import { RolesAuthService } from './application/roles-auth.service';
 import { AreasFormularioService } from './application/areas-formulario.service';
+import { FormulariosAdminService } from './application/formularios-admin.service';
 import { FormulariosService } from './application/formularios.service';
 import { ParametroPoliticaService } from './application/parametro-politica.service';
 import { PermisosAdminService } from './application/permisos-admin.service';
@@ -37,6 +38,7 @@ import { ParametroPoliticaRepository } from './infrastructure/parametro-politica
 import { VentanasRepository } from './infrastructure/ventanas.repository';
 import { AdministracionAreasController } from './presentation/administracion-areas.controller';
 import { AdministracionCatalogosController } from './presentation/administracion-catalogos.controller';
+import { AdministracionFormulariosController } from './presentation/administracion-formularios.controller';
 import { AdministracionRolesAuthController } from './presentation/administracion-roles-auth.controller';
 import { AdministracionVentanasController } from './presentation/administracion-ventanas.controller';
 import { FormulariosController } from './presentation/formularios.controller';
@@ -56,6 +58,7 @@ import { ZonalesController } from './presentation/zonales.controller';
     VentanasController,
     AdministracionAreasController,
     AdministracionCatalogosController,
+    AdministracionFormulariosController,
     AdministracionVentanasController,
     AdministracionRolesAuthController,
   ],
@@ -64,6 +67,7 @@ import { ZonalesController } from './presentation/zonales.controller';
     ParametroPoliticaRepository,
     PermisosAdminService,
     FormulariosService,
+    FormulariosAdminService,
     FormulariosRepository,
     /**
      * `AreasFormularioService` NO se exporta: solo lo usa su controlador. Publicarlo

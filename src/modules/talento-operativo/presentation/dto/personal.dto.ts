@@ -45,18 +45,26 @@ import {
   IsString,
   Matches,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 
 import type { PersonaElegible } from '../../application/personal-elegible.service';
-import type { NivelFatiga } from '../../application/politicas/indice-fatiga.policy';
-import { comoFechaIso } from '../../application/reglas-personal';
+import type {
+  NivelEquidad,
+  NivelFatiga,
+} from '../../application/politicas/indice-fatiga.policy';
+import {
+  comoFechaIso,
+  LONGITUD_CEDULA,
+  PATRON_CEDULA,
+} from '../../application/reglas-personal';
 
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MENSAJE_FECHA = 'La fecha se escribe como AAAA-MM-DD.';
 
 export class CrearFuncionarioDto {
-  @Matches(/^\d{10}$/, {
-    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  @Matches(PATRON_CEDULA, {
+    message: `La cédula son ${LONGITUD_CEDULA} dígitos, sin guiones ni espacios.`,
   })
   @IsNotEmpty({ message: 'Indique la cédula del funcionario.' })
   cedula: string;
@@ -83,10 +91,19 @@ export class CrearFuncionarioDto {
     corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
     que es lo que la columna admite.
   */
-  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
-  @IsString({ message: 'El correo debe ser texto.' })
+  @MaxLength(160, {
+    message: 'El correo institucional no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo institucional debe ser texto.' })
   @IsOptional()
-  correo?: string | null;
+  correoInstitucional?: string | null;
+
+  @MaxLength(160, {
+    message: 'El correo personal no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo personal debe ser texto.' })
+  @IsOptional()
+  correoPersonal?: string | null;
 
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
@@ -136,8 +153,8 @@ export class CrearFuncionarioDto {
 
 /** Todo opcional: se modifica lo que llega y se conserva lo demás. */
 export class ActualizarFuncionarioDto {
-  @Matches(/^\d{10}$/, {
-    message: 'La cédula son diez dígitos, sin guiones ni espacios.',
+  @Matches(PATRON_CEDULA, {
+    message: `La cédula son ${LONGITUD_CEDULA} dígitos, sin guiones ni espacios.`,
   })
   @IsOptional()
   cedula?: string;
@@ -164,10 +181,19 @@ export class ActualizarFuncionarioDto {
     corregir el día que el negocio precise el formato. Aquí solo se acota la longitud,
     que es lo que la columna admite.
   */
-  @MaxLength(160, { message: 'El correo no supera los 160 caracteres.' })
-  @IsString({ message: 'El correo debe ser texto.' })
+  @MaxLength(160, {
+    message: 'El correo institucional no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo institucional debe ser texto.' })
   @IsOptional()
-  correo?: string | null;
+  correoInstitucional?: string | null;
+
+  @MaxLength(160, {
+    message: 'El correo personal no supera los 160 caracteres.',
+  })
+  @IsString({ message: 'El correo personal debe ser texto.' })
+  @IsOptional()
+  correoPersonal?: string | null;
 
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
@@ -193,6 +219,37 @@ export class ActualizarFuncionarioDto {
   @IsBoolean({ message: 'El estado del funcionario es verdadero o falso.' })
   @IsOptional()
   activo?: boolean;
+}
+
+/**
+ * MOTIVO DE LA BAJA (2026-09-30). Códigos fijos; «OTRO» exige un detalle escrito. Son valores de
+ * negocio, no un enumerado de la base: la columna guarda el código como texto. El detalle se
+ * ignora cuando el motivo no es «OTRO».
+ */
+export enum MotivoBaja {
+  FIN_CONTRATO = 'FIN_CONTRATO',
+  RENUNCIA = 'RENUNCIA',
+  TRASLADO = 'TRASLADO',
+  OTRO = 'OTRO',
+}
+
+export class BajaFuncionarioDto {
+  @IsEnum(MotivoBaja, {
+    message:
+      'Indique el motivo de la baja: fin de contrato, renuncia, traslado u otro.',
+  })
+  @IsNotEmpty({ message: 'Indique el motivo de la baja.' })
+  motivo: MotivoBaja;
+
+  /**
+   * Detalle libre, OBLIGATORIO solo cuando el motivo es «OTRO». `ValidateIf` desactiva las demás
+   * reglas cuando no aplica, de modo que un detalle vacío con un motivo estándar no rechaza.
+   */
+  @ValidateIf((dto: BajaFuncionarioDto) => dto.motivo === MotivoBaja.OTRO)
+  @MaxLength(220, { message: 'El detalle no supera los 220 caracteres.' })
+  @IsString({ message: 'El detalle debe ser texto.' })
+  @IsNotEmpty({ message: 'Con motivo «Otro», escriba el detalle de la baja.' })
+  detalle?: string;
 }
 
 export class CrearDisponibilidadDto {
@@ -227,13 +284,14 @@ export interface FuncionarioResponseDto {
   nombres: string;
   telefono: string | null;
   /**
-   * Correo institucional. Añadido el 2026-09-01.
+   * Correo institucional (añadido el 2026-09-01) y personal (añadido el 2026-10-01).
    *
-   * VIAJA EN ESTE DTO Y NO EN `PersonaElegibleResponseDto`, por el mismo criterio que el
+   * VIAJAN EN ESTE DTO Y NO EN `PersonaElegibleResponseDto`, por el mismo criterio que el
    * teléfono: quien arma el cuadro elige personas, no las contacta. Un campo que no
    * existe en aquel contrato no se filtra por descuido en una pantalla nueva.
    */
-  correo: string | null;
+  correoInstitucional: string | null;
+  correoPersonal: string | null;
   cargo: string | null;
   area: AreaPersonal;
   tipoContrato: TipoContrato;
@@ -263,12 +321,22 @@ export interface PersonaElegibleResponseDto {
   elegible: boolean;
   motivo: string | null;
   /**
-   * Índice de carga y semáforo de fatiga (FRMS / ISO 45001). **Advisory**: no cambian el
-   * filtrado por `elegible`. Opcionales: solo viajan si se calcularon. `sugerido` marca a los
-   * elegibles de menor carga para repartir de forma equitativa.
+   * DOS SEÑALES ADVISORY DISTINTAS, ambas opcionales (solo viajan si se calcularon) y ninguna
+   * cambia el filtrado por `elegible`.
+   *
+   * 1) FATIGA (seguridad, FRMS / ISO 45001): `indiceCarga` + `nivelFatiga`, por umbrales ABSOLUTOS.
+   *    ¿La persona está cerca de un límite de fatiga? No depende del grupo.
+   * 2) EQUIDAD (reparto): `cuotaJusta` (media del grupo), `desviacionCarga` (carga − cuota) y
+   *    `nivelEquidad` (DEBAJO/EQUILIBRADO/ENCIMA). ¿Carga más o menos que su parte justa?
+   *
+   * `sugerido` marca a los elegibles por DEBAJO de su cuota: candidatos a recibir más para repartir.
    */
   indiceCarga?: number;
   nivelFatiga?: NivelFatiga;
+  operativosAsignados?: number;
+  cuotaJusta?: number;
+  desviacionCarga?: number;
+  nivelEquidad?: NivelEquidad;
   sugerido?: boolean;
 }
 
@@ -290,7 +358,8 @@ export function aFuncionarioResponse(
     apellidos: funcionario.apellidos,
     nombres: funcionario.nombres,
     telefono: funcionario.telefono,
-    correo: funcionario.correo,
+    correoInstitucional: funcionario.correoInstitucional,
+    correoPersonal: funcionario.correoPersonal,
     cargo: funcionario.cargo,
     area: funcionario.area,
     tipoContrato: funcionario.tipoContrato,
@@ -317,6 +386,10 @@ export function aPersonaElegibleResponse(
     // (cuando no se calcularon) queda idéntico al anterior.
     indiceCarga: persona.indiceCarga,
     nivelFatiga: persona.nivelFatiga,
+    operativosAsignados: persona.operativosAsignados,
+    cuotaJusta: persona.cuotaJusta,
+    desviacionCarga: persona.desviacionCarga,
+    nivelEquidad: persona.nivelEquidad,
     sugerido: persona.sugerido,
   };
 }

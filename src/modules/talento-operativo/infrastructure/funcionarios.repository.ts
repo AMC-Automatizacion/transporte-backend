@@ -39,7 +39,8 @@ export interface CambiosFuncionario {
   apellidos?: string;
   nombres?: string;
   telefono?: string | null;
-  correo?: string | null;
+  correoInstitucional?: string | null;
+  correoPersonal?: string | null;
   cargo?: string | null;
   area?: AreaPersonal;
   tipoContrato?: Funcionario['tipoContrato'];
@@ -50,6 +51,9 @@ export interface CambiosFuncionario {
    */
   zonalId?: number | null;
   activo?: boolean;
+  /** Motivo de baja (código) y su detalle. Se fijan al desactivar y se limpian al reactivar. */
+  motivoBaja?: string | null;
+  motivoBajaDetalle?: string | null;
 }
 
 /**

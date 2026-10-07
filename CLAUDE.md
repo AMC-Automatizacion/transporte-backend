@@ -41,6 +41,17 @@ propia asignación.
 **Prohibido:** `typeorm`, `@nestjs/typeorm`, `dataSource.query`, funciones `fu_*`,
 `$queryRawUnsafe`, y cualquier dependencia fuera del stack sin autorización previa.
 
+**Autorizado:** `exceljs` (2026-10-05), **solo** para exportar la cobertura por turnos de
+Instrucción a `.xlsx` (`talento-operativo/application/cobertura-exportador.ts`). No es una
+licencia general para generar hojas de cálculo en otros módulos: cada uso nuevo se autoriza. Ampliado el 2026-10-06 a la matriz de **turnos de conductores** de la DAF
+(`transporte/application/turnos-conductores-exportador.ts`), que reutiliza el mismo formato. Ampliado
+el 2026-10-06 a **LEER** `.xlsx` para importar el HORARIO de turnos de conductores de la DAF
+(`transporte/application/turnos-conductores-importador.ts`), autorizado por el usuario. Ampliado
+el 2026-10-07 a **LEER** `.xlsx` en la **carga inicial** del administrador (conductores, vehículos,
+garajes y turnos; `transporte/application/carga-inicial.service.ts`, que reutiliza el mismo lector
+`leerHojaHorario`). Desde esa fecha la importación del HORARIO ya no se ofrece en la pantalla de
+turnos: su endpoint de vista previa sigue y lo usa solo la carga inicial.
+
 ---
 
 ## 3. Cómo ejecutar
@@ -58,7 +69,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 39 tablas, 15 enums, 33 CHECK, 10 índices parciales
+npm run prisma:verificar        # 49 tablas, 21 enums, 40 CHECK, 13 índices parciales
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
