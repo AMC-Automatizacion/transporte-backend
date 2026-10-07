@@ -104,6 +104,11 @@ export interface CatalogosFormularioResponseDto {
    * 5 divide por persona pero no la ofrece.
    */
   cantidadPorPersona: boolean;
+  /**
+   * Si al registrar se puede AGREGAR un punto de encuentro al catálogo, ligado a la zonal
+   * elegida (Unidad de Operativos, formularios 1-4). Distinto de `capturaLibrePunto`.
+   */
+  puntoManual: boolean;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -184,5 +189,6 @@ export function aCatalogosResponse(
     tipoControlMultiple: catalogos.tipoControlMultiple,
     variosPorPersona: catalogos.variosPorPersona,
     cantidadPorPersona: catalogos.cantidadPorPersona,
+    puntoManual: catalogos.puntoManual,
   };
 }

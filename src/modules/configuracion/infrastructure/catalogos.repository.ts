@@ -124,6 +124,42 @@ export class CatalogosRepository extends RepositorioPrisma {
     return this.prisma.operativoZonal.count({ where: { zonalId } });
   }
 
+  /** Cuántos puntos (activos o no) cuelgan de una zonal: bloquean su borrado físico. */
+  async contarPuntosDeZonal(zonalId: number): Promise<number> {
+    return this.prisma.puntoEncuentro.count({ where: { zonalId } });
+  }
+
+  // ─────────── Borrado FÍSICO (baja definitiva). Solo lo llama el servicio tras comprobar
+  // que el valor no se usó en ningún operativo (las FK hacia el catálogo son RESTRICT). ───────────
+
+  async eliminarZonal(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.zonal.delete({ where: { id } });
+  }
+
+  async eliminarPunto(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.puntoEncuentro.delete({ where: { id } });
+  }
+
+  async eliminarTipoControl(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.tipoControl.delete({ where: { id } });
+  }
+
+  async eliminarInstitucion(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.institucion.delete({ where: { id } });
+  }
+
   /**
    * Los puntos VIGENTES de una zonal, sin distinguir formulario. Es lo que se desactiva en
    * cascada al dar de baja la zonal: un punto pertenece a la zonal por `zonalId`, no por

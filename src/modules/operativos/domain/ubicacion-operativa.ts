@@ -53,6 +53,20 @@ export class UbicacionOperativa {
     return new UbicacionOperativa(normalizar(zonalIds), puntoId, null);
   }
 
+  /**
+   * PUNTO POR CREAR dentro de la transacción del registro (Unidad de Operativos, 2026-09-24).
+   *
+   * Aquí solo viajan las zonales: el punto todavía NO existe —se crea en el catálogo dentro de
+   * la MISMA transacción del operativo (regla 5), y su identificador se rellena al insertarlo—.
+   * No se escribe un operativo directamente desde este estado: `ck_operativo_punto` exige el
+   * punto, y el registro pone el identificador del punto recién creado antes de insertar. Sirve
+   * para validar las zonales del operativo sin tener aún el punto. Ver `OperativosService.registrar`.
+   */
+  static conPuntoPorCrear(zonalIds: number[]): UbicacionOperativa {
+    exigirZonales(zonalIds);
+    return new UbicacionOperativa(normalizar(zonalIds), null, null);
+  }
+
   /** RN-20. Punto capturado como adicional, con texto libre. */
   static enPuntoLibre(
     zonalIds: number[],

@@ -212,6 +212,53 @@ export class ElegibilidadRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Horas que cada persona ya tiene asignadas en el PERÍODO [desde, hasta] (equidad de carga,
+   * 2026-09-25). Por lote, como el resto. Usa la ventana PROPIA de la persona cuando la tiene
+   * (igual que `asignacionesDelDia`), para que las horas sean las reales. El servicio le resta las
+   * del día que se registra, para no contarlas dos veces.
+   */
+  async horasAsignadasEnPeriodo(
+    funcionarioIds: number[],
+    desde: Date,
+    hasta: Date,
+  ): Promise<Map<number, number>> {
+    if (funcionarioIds.length === 0) return new Map();
+
+    const filas = await this.prisma.asignacionPersonal.findMany({
+      where: {
+        funcionarioId: { in: funcionarioIds },
+        operativo: {
+          activo: true,
+          cuadro: { fecha: { gte: desde, lte: hasta } },
+        },
+      },
+      select: {
+        funcionarioId: true,
+        horaInicio: true,
+        horaFin: true,
+        operativo: {
+          select: { horaInicio: true, horaFin: true, duracionHoras: true },
+        },
+      },
+    });
+
+    const porPersona = new Map<number, number>();
+    for (const fila of filas) {
+      const tienePropio = fila.horaInicio !== null && fila.horaFin !== null;
+      const horaInicio = fila.horaInicio ?? fila.operativo.horaInicio;
+      const horaFin = fila.horaFin ?? fila.operativo.horaFin;
+      const horas = tienePropio
+        ? RangoHorario.de(horaInicio, horaFin).duracionHoras
+        : Number(fila.operativo.duracionHoras);
+      porPersona.set(
+        fila.funcionarioId,
+        (porPersona.get(fila.funcionarioId) ?? 0) + horas,
+      );
+    }
+    return porPersona;
+  }
+
   /** RN-24. Última patrulla de cada persona, del historial consolidado. */
   async ultimasPatrullas(
     funcionarioIds: number[],
@@ -399,5 +446,72 @@ export class ElegibilidadRepository extends RepositorioPrisma {
       fecha: fila.cuadro.fecha,
       esNocturno: fila.esNocturno,
     }));
+  }
+
+  // ─────────────── Conductores · carga por lote (advisory) ───────────────
+  //
+  // Para el semáforo de carga del conductor (FRMS, 2026-09-24), que la DAF ve al asignar. Son
+  // consultas POR LOTE —una por señal para todos los conductores del desplegable, no una por
+  // conductor— por el mismo motivo que las del personal: el desplegable de flota es largo.
+
+  /** Horas ya asignadas a cada conductor ESE día (suma de duraciones de sus operativos vigentes). */
+  async horasConducidasDelDiaDeVarios(
+    conductorIds: number[],
+    fecha: Date,
+  ): Promise<Map<number, number>> {
+    if (conductorIds.length === 0) return new Map();
+
+    const filas = await this.prisma.operativo.groupBy({
+      by: ['conductorId'],
+      where: {
+        conductorId: { in: conductorIds },
+        activo: true,
+        cuadro: { fecha },
+      },
+      _sum: { duracionHoras: true },
+    });
+
+    return new Map(
+      filas
+        .filter((fila) => fila.conductorId !== null)
+        .map((fila) => [
+          fila.conductorId as number,
+          Number(fila._sum.duracionHoras ?? 0),
+        ]),
+    );
+  }
+
+  /**
+   * Salidas de cada conductor en el período, con su fecha y si fueron nocturnas. El servicio
+   * cuenta las PESADAS (nocturnas o de fin de semana) con `esFinDeSemana`, igual que en el
+   * veredicto individual: una sola definición de «fin de semana».
+   */
+  async salidasDeConductoresEnPeriodo(
+    conductorIds: number[],
+    desde: Date,
+    hasta: Date,
+  ): Promise<{ conductorId: number; fecha: Date; esNocturno: boolean }[]> {
+    if (conductorIds.length === 0) return [];
+
+    const filas = await this.prisma.operativo.findMany({
+      where: {
+        conductorId: { in: conductorIds },
+        activo: true,
+        cuadro: { fecha: { gte: desde, lte: hasta } },
+      },
+      select: {
+        conductorId: true,
+        esNocturno: true,
+        cuadro: { select: { fecha: true } },
+      },
+    });
+
+    return filas
+      .filter((fila) => fila.conductorId !== null)
+      .map((fila) => ({
+        conductorId: fila.conductorId as number,
+        fecha: fila.cuadro.fecha,
+        esNocturno: fila.esNocturno,
+      }));
   }
 }

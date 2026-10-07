@@ -48,6 +48,7 @@ import {
 } from 'class-validator';
 
 import type { PersonaElegible } from '../../application/personal-elegible.service';
+import type { NivelFatiga } from '../../application/politicas/indice-fatiga.policy';
 import { comoFechaIso } from '../../application/reglas-personal';
 
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -257,8 +258,18 @@ export interface PersonaElegibleResponseDto {
   nombres: string;
   area: AreaPersonal;
   cargo: string | null;
+  /** Zona que la persona gestiona; la pantalla la propone como zonal del operativo al asignarla. */
+  zonalId: number | null;
   elegible: boolean;
   motivo: string | null;
+  /**
+   * Índice de carga y semáforo de fatiga (FRMS / ISO 45001). **Advisory**: no cambian el
+   * filtrado por `elegible`. Opcionales: solo viajan si se calcularon. `sugerido` marca a los
+   * elegibles de menor carga para repartir de forma equitativa.
+   */
+  indiceCarga?: number;
+  nivelFatiga?: NivelFatiga;
+  sugerido?: boolean;
 }
 
 export interface DisponibilidadResponseDto {
@@ -299,8 +310,14 @@ export function aPersonaElegibleResponse(
     nombres: persona.nombres,
     area: persona.area,
     cargo: persona.cargo,
+    zonalId: persona.zonalId,
     elegible: persona.elegible,
     motivo: persona.motivo,
+    // Advisory. `undefined` se omite al serializar a JSON, así que el contrato sin estos campos
+    // (cuando no se calcularon) queda idéntico al anterior.
+    indiceCarga: persona.indiceCarga,
+    nivelFatiga: persona.nivelFatiga,
+    sugerido: persona.sugerido,
   };
 }
 

@@ -94,7 +94,7 @@ services:
       retries: 5
 
   transporte-app:                    # NOMBRE EXACTO que espera el nginx del frontend
-    image: transporte-backend:1.0.0
+    image: transporte-backend:1.1.0
     container_name: transporte-app
     restart: unless-stopped
     depends_on:
@@ -132,7 +132,7 @@ services:
       start_period: 15s
 
   transporte-front:
-    image: transporte-frontend:1.0.0
+    image: transporte-frontend:1.1.0
     container_name: transporte-front
     restart: unless-stopped
     depends_on:

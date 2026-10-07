@@ -95,6 +95,8 @@ const armar = (
     ausenciasFlota?: Map<number, { estado: EstadoDisponibilidad; hasta: Date }>;
     veredicto?: { elegible: boolean; codigo?: string; motivo?: string };
     escrituraBloqueada?: Error;
+    /** Semáforo de carga por conductor (advisory), para el desplegable de la DAF. */
+    cargasConductor?: Map<number, { nivelFatiga: string }>;
   } = {},
 ) => {
   const {
@@ -108,6 +110,7 @@ const armar = (
     ausenciasFlota = new Map(),
     veredicto = { elegible: true },
     escrituraBloqueada,
+    cargasConductor = new Map(),
   } = opciones;
 
   /** Lo que el servicio pidió escribir, con tipo, para poder afirmar sobre ello. */
@@ -143,6 +146,9 @@ const armar = (
     }),
   );
   const verificarConductor = jest.fn().mockResolvedValue(veredicto);
+  const calcularCargasConductores = jest
+    .fn()
+    .mockResolvedValue(cargasConductor);
   const exigirEscritura = jest
     .fn()
     .mockImplementation(() =>
@@ -171,7 +177,10 @@ const armar = (
       desasignarTransporte,
       consultarPendientesDeTransporte,
     } as unknown as OperativosService,
-    { verificarConductor } as unknown as ElegibilidadService,
+    {
+      verificarConductor,
+      calcularCargasConductores,
+    } as unknown as ElegibilidadService,
     { exigirEscritura } as unknown as CuadroDiarioService,
     { log } as unknown as LoggerService,
   );
@@ -517,6 +526,17 @@ describe('TransporteService · el desplegable (RN-45)', () => {
     expect(await servicio.conductoresDisponibles(JORNADA)).toHaveLength(0);
   });
 
+  it('adjunta el semáforo de carga del conductor (advisory), sin excluirlo', async () => {
+    // La carga alta NO saca al conductor del desplegable: solo lo señala. La DAF decide.
+    const { servicio } = armar({
+      cargasConductor: new Map([[70, { nivelFatiga: 'ROJO' }]]),
+    });
+
+    const [conductor] = await servicio.conductoresDisponibles(JORNADA);
+
+    expect(conductor.nivelCarga).toBe('ROJO');
+  });
+
   it('el conductor sin vehículo habitual se ofrece igual, sin placa propuesta', async () => {
     const { servicio } = armar();
     const sinVehiculo = new TransporteService(
@@ -527,7 +547,9 @@ describe('TransporteService · el desplegable (RN-45)', () => {
         conductoresAusentes: jest.fn().mockResolvedValue(new Set()),
       } as unknown as FlotaRepository,
       {} as unknown as OperativosService,
-      {} as unknown as ElegibilidadService,
+      {
+        calcularCargasConductores: jest.fn().mockResolvedValue(new Map()),
+      } as unknown as ElegibilidadService,
       {} as unknown as CuadroDiarioService,
       {} as unknown as LoggerService,
     );

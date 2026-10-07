@@ -51,6 +51,7 @@ import {
 import { RangoHorario } from '../../operativos/domain/rango-horario';
 import type { OperativoCompleto } from '../../operativos/infrastructure/operativos.repository';
 import { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
+import type { NivelFatiga } from '../../talento-operativo/application/politicas/indice-fatiga.policy';
 import {
   FlotaRepository,
   type ConductorConVehiculo,
@@ -92,6 +93,13 @@ export interface ConductorDisponible {
   licenciaTipo: string | null;
   /** RN-45 y caso 9: la placa se propone desde el vehículo habitual. */
   vehiculoHabitual: { id: number; placa: string } | null;
+  /**
+   * Semáforo de carga del conductor (FRMS / ISO 39001+45001, 2026-09-24). ADVISORY: da
+   * visibilidad de cuánto lleva ese día/período para repartir de forma pareja; NO bloquea (la
+   * fatiga que impide conducir la comprueba `verificarConductor` al asignar). Lo calcula
+   * `talento-operativo` y aquí solo se adjunta. Ausente si no se pudo calcular.
+   */
+  nivelCarga?: NivelFatiga;
 }
 
 @Injectable()
@@ -139,9 +147,22 @@ export class TransporteService {
       this.flota.conductoresAusentes(fecha),
     ]);
 
-    return conductores
-      .filter((conductor) => !ausentes.has(conductor.id))
-      .map(comoConductorDisponible);
+    const disponibles = conductores.filter(
+      (conductor) => !ausentes.has(conductor.id),
+    );
+
+    // Semáforo de carga (advisory) por lote. La fatiga la calcula `talento-operativo` (regla 1);
+    // aquí solo se adjunta el nivel. No filtra ni ordena: un conductor con carga alta sigue
+    // ofreciéndose, y la DAF decide.
+    const cargas = await this.elegibilidad.calcularCargasConductores(
+      disponibles.map((conductor) => conductor.id),
+      fecha,
+    );
+
+    return disponibles.map((conductor) => ({
+      ...comoConductorDisponible(conductor),
+      nivelCarga: cargas.get(conductor.id)?.nivelFatiga,
+    }));
   }
 
   /**
