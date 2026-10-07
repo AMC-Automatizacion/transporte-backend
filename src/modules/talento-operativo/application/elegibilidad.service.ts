@@ -514,6 +514,7 @@ export class ElegibilidadService {
         {
           nombre: `${persona.apellidos} ${persona.nombres}`,
           tipoContrato: persona.tipoContrato,
+          area: persona.area,
           ausencia: ausencias.get(persona.id),
           turnoCobertura: turnos.get(persona.id),
           ultimaPatrulla: patrullas.get(persona.id) ?? null,

@@ -294,6 +294,7 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('el turno DESCANSO de la cobertura excluye a la persona ese día', async () => {
     const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
       turnos: new Map([[1, EstadoTurno.DESCANSO]]),
     });
 
@@ -313,6 +314,7 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('la ausencia manda sobre el descanso: su mensaje trae la fecha de retorno', async () => {
     const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
       ausencias: new Map([
         [1, { estado: 'VACACIONES', hasta: dia('2026-08-20') }],
       ]),
@@ -325,14 +327,20 @@ describe('ElegibilidadService · veredicto', () => {
   });
 
   it('turno DIURNO: un operativo dentro de la ventana (08:00–16:30) es elegible', async () => {
-    const { servicio } = armar({ turnos: new Map([[1, EstadoTurno.DIURNO]]) });
+    const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
+      turnos: new Map([[1, EstadoTurno.DIURNO]]),
+    });
 
     // CONTEXTO es 08:00–16:00, dentro de la ventana diurna.
     expect((await servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
   });
 
   it('turno DIURNO: un operativo fuera de la ventana se rechaza', async () => {
-    const { servicio } = armar({ turnos: new Map([[1, EstadoTurno.DIURNO]]) });
+    const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
+      turnos: new Map([[1, EstadoTurno.DIURNO]]),
+    });
 
     const veredicto = await servicio.verificar(1, {
       ...CONTEXTO,
@@ -347,7 +355,12 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('turno NOCTURNO: un operativo que cruza la medianoche dentro de 17:30–02:00 es elegible', async () => {
     const { servicio } = armar({
-      personas: [funcionario(1, { tipoContrato: TipoContrato.OCASIONAL })],
+      personas: [
+        funcionario(1, {
+          tipoContrato: TipoContrato.OCASIONAL,
+          area: 'INSTRUCCION',
+        }),
+      ],
       turnos: new Map([[1, EstadoTurno.NOCTURNO]]),
     });
 
@@ -362,6 +375,7 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('turno NOCTURNO: un operativo diurno queda fuera de la ventana', async () => {
     const { servicio } = armar({
+      personas: [funcionario(1, { area: 'INSTRUCCION' })],
       turnos: new Map([[1, EstadoTurno.NOCTURNO]]),
     });
 
