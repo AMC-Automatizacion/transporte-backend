@@ -54,6 +54,13 @@ export interface UsuarioAutenticado extends AuthUser {
    */
   usuarioAuth: string;
   /**
+   * Enlace con la ficha de personal (2026-10-02). Nulo en los perfiles que no salen a operativos
+   * —Dirección y administración—. Viene del token de sesión (`ContenidoSesion.funcionarioId`). Lo usa
+   * la emisión de órdenes para resolver datos del firmante/ejecutor; ninguna decisión de
+   * autorización depende de él (esa sigue siendo `rol`/`roles`).
+   */
+  funcionarioId: number | null;
+  /**
    * Token con el que Auth central acreditó esta sesión, para poder consultarle a él.
    *
    * NINGUNA DECISIÓN DE AUTORIZACIÓN DE ESTE MÓDULO LO MIRA. Sirve para una sola cosa:

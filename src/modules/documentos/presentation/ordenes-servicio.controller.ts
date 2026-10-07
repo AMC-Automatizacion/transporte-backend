@@ -26,8 +26,10 @@ import {
   Controller,
   Get,
   Header,
+  HttpCode,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Put,
   Query,
@@ -48,9 +50,20 @@ import type {
   Apartado,
   DatosOrdenMemorando,
 } from '../application/exportador-orden-memorando';
-import { OrdenServicioService } from '../application/orden-servicio.service';
+import type { OrdenConOperativo } from '../infrastructure/orden-servicio.repository';
+import {
+  OrdenServicioService,
+  type ConfigCuadroOrden,
+  type SugerenciaFirmante,
+  type DatosGenerales,
+  type PlantillaDeDirector,
+} from '../application/orden-servicio.service';
+import { CompletarDatosPersonaDto } from './dto/completar-datos-persona.dto';
+import { DirectorGuard } from './director.guard';
+import { ConfigurarOrdenCuadroDto } from './dto/configurar-orden-cuadro.dto';
 import { EditarMemorandoDto } from './dto/editar-memorando.dto';
 import { GuardarPlantillaDto } from './dto/guardar-plantilla.dto';
+import { PrevisualizarPlantillaDto } from './dto/previsualizar-plantilla.dto';
 import { enLenguajeNatural } from '../application/reglas-matriz';
 import { esDatoAisladoValido } from '../domain/dato-aislado';
 import {
@@ -66,25 +79,30 @@ export class OrdenesServicioController {
   /** CU-09. Una orden por cada funcionario asignado. Solo la Dirección emite. */
   @Post('operativos/:id/ordenes-servicio')
   @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
   async emitir(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OrdenServicioResponseDto[]> {
     const emitidas = await this.ordenes.emitir(id, {
       usuarioId: usuario.usuarioId,
+      nombre: usuario.nombre,
+      roles: usuario.roles,
     });
 
-    return emitidas.map(aOrdenServicioResponse);
+    return this.responder(emitidas, usuario.usuarioId, true);
   }
 
   /** Lo ya emitido para un operativo. Pantalla P-05. */
   @Get('operativos/:id/ordenes-servicio')
   @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
   async consultarDeOperativo(
     @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OrdenServicioResponseDto[]> {
     const emitidas = await this.ordenes.consultarDeOperativo(id);
-    return emitidas.map(aOrdenServicioResponse);
+    return this.responder(emitidas, usuario.usuarioId, true);
   }
 
   /**
@@ -104,7 +122,31 @@ export class OrdenesServicioController {
       desde ? exigirFecha(desde) : undefined,
     );
 
-    return propias.map(aOrdenServicioResponse);
+    return this.responder(propias, usuario.usuarioId, false);
+  }
+
+  /**
+   * Compone la respuesta de una lista de órdenes con sus faltantes YA calculados (D12): el servicio
+   * los deriva con la plantilla y versión DE CADA ORDEN, y el chip/estado sale de ahí.
+   *
+   * En las pantallas de la Dirección (`sincronizar`), una orden a la que ya no le falta nada pero aún
+   * no tiene número se numera aquí mismo (paso automático a Vigente, punto 14). La consulta propia
+   * del destinatario no escribe nada.
+   */
+  private async responder(
+    ordenes: OrdenConOperativo[],
+    usuarioId: number,
+    sincronizar: boolean,
+  ): Promise<OrdenServicioResponseDto[]> {
+    const faltantes = await this.ordenes.faltantesPorCodigo(ordenes);
+    if (sincronizar) await this.ordenes.asegurarVigencia(ordenes, faltantes);
+    const nombresDirectores = await this.ordenes.nombresDeDirectores(ordenes);
+    return ordenes.map((orden) =>
+      aOrdenServicioResponse(orden, faltantes.get(orden.codigo) ?? [], {
+        usuarioId,
+        nombresDirectores,
+      }),
+    );
   }
 
   /**
@@ -169,29 +211,32 @@ export class OrdenesServicioController {
    */
   @Get('ordenes-servicio/:codigo/memorando')
   @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
   @Header('Content-Type', 'application/pdf')
   async memorando(
     @Param('codigo') codigo: string,
     @Res({ passthrough: true }) respuesta: Response,
   ): Promise<StreamableFile> {
-    const contenido = await this.ordenes.componerMemorando(codigo);
+    const { pdf, esBorrador } = await this.ordenes.componerMemorando(codigo);
 
+    // E22: un borrador se nombra «…-BORRADOR.pdf», en consonancia con su marca de agua.
     respuesta.setHeader(
       'Content-Disposition',
-      `attachment; filename="orden-memorando-${codigo}.pdf"`,
+      `attachment; filename="${nombreMemorando(codigo, esBorrador)}"`,
     );
 
-    return new StreamableFile(contenido);
+    return new StreamableFile(pdf);
   }
 
   /**
    * Los datos base del memorando, para que el editor de la Dirección los precargue.
    *
-   * Lleva lo que el sistema conoce (nombre, operativos, fecha) y los valores por omisión
-   * (huecos `XXXX`, textos legales). El editor cambia lo editable y lo devuelve por POST.
+   * Lleva lo que el sistema conoce (nombre, operativos, fecha); lo que falta por completar viaja
+   * vacío y el documento lo resalta como `[Etiqueta]` (D14). El editor lo cambia y lo devuelve por POST.
    */
   @Get('ordenes-servicio/:codigo/memorando/datos')
   @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
   async datosMemorando(
     @Param('codigo') codigo: string,
   ): Promise<DatosOrdenMemorando> {
@@ -206,61 +251,145 @@ export class OrdenesServicioController {
    */
   @Post('ordenes-servicio/:codigo/memorando')
   @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
   @Header('Content-Type', 'application/pdf')
   async memorandoEditado(
     @Param('codigo') codigo: string,
     @Body() editables: EditarMemorandoDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
     @Res({ passthrough: true }) respuesta: Response,
   ): Promise<StreamableFile> {
-    const contenido = await this.ordenes.componerMemorando(codigo, editables);
+    // D13: se PERSISTEN los datos completados (así «Ver documento» y la reemisión los reproducen y
+    // la orden deja de estar en borrador) antes de generar el documento con ellos. Solo el Director
+    // que generó la orden puede editarla (403 para los demás).
+    await this.ordenes.guardarEditables(codigo, editables, usuario.usuarioId);
+    const { pdf, esBorrador } = await this.ordenes.componerMemorando(
+      codigo,
+      editables,
+    );
 
     respuesta.setHeader(
       'Content-Disposition',
-      `attachment; filename="orden-memorando-${codigo}.pdf"`,
+      `attachment; filename="${nombreMemorando(codigo, esBorrador)}"`,
     );
 
-    return new StreamableFile(contenido);
+    return new StreamableFile(pdf);
   }
 
   /**
-   * La plantilla editable de la orden de servicio, compartida por todas. Solo Dirección.
-   *
-   * Es la lista de apartados con sus tokens `{{...}}`; el editor la carga, la modifica y la
-   * guarda con `PUT`. Se aplica a TODAS las órdenes que se generen después.
+   * Completa el CARGO del destinatario de una orden (E21, origen 'persona'). Es la acción «Completar
+   * datos» del aviso de borrador: actualiza SOLO el cargo que aparece en ESA orden —no toca la ficha
+   * del módulo de Personal— y, con el resto de datos completos, la orden pasa a Vigente con su número.
+   * Solo Dirección (permiso `ordenes:gestionar`).
    */
-  @Get('plantilla-orden')
+  @Patch('ordenes-servicio/:codigo/datos-persona')
   @RequierePermiso('ordenes:gestionar')
-  async obtenerPlantilla(): Promise<Apartado[]> {
-    return this.ordenes.obtenerPlantilla();
-  }
-
-  @Put('plantilla-orden')
-  @RequierePermiso('ordenes:gestionar')
-  async guardarPlantilla(
-    @Body() dto: GuardarPlantillaDto,
+  @UseGuards(DirectorGuard)
+  @HttpCode(204)
+  async completarDatosPersona(
+    @Param('codigo') codigo: string,
+    @Body() dto: CompletarDatosPersonaDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<Apartado[]> {
-    return this.ordenes.guardarPlantilla(
-      dto.apartados as Apartado[],
+  ): Promise<void> {
+    await this.ordenes.completarDatosPersona(
+      codigo,
+      dto.cargo,
       usuario.usuarioId,
     );
   }
 
   /**
-   * El PDF de la plantilla EN EDICIÓN, con datos de muestra, para la vista previa real del editor.
+   * La config del memorando de una jornada (número de memorando, NUT, «elaborado por»). Son del DÍA
+   * y las comparten todas las órdenes del cuadro (D13); el editor del cuadro las precarga. Solo
+   * Dirección (permiso `ordenes:gestionar`). La fecha viaja como texto AAAA-MM-DD (regla 12).
+   */
+  @Get('cuadro/:fecha/config-orden')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
+  async obtenerConfigCuadro(
+    @Param('fecha') fecha: string,
+  ): Promise<ConfigCuadroOrden> {
+    return this.ordenes.obtenerConfigCuadro(exigirFecha(fecha));
+  }
+
+  /**
+   * Guarda la config del memorando de la jornada y PROMUEVE sus borradores (G): al completar estos
+   * datos del día, las órdenes del cuadro que ya no tengan faltantes pasan a VIGENTE con su número
+   * AMC-OS, en la misma transacción. Solo Dirección.
+   */
+  @Put('cuadro/:fecha/config-orden')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
+  async guardarConfigCuadro(
+    @Param('fecha') fecha: string,
+    @Body() dto: ConfigurarOrdenCuadroDto,
+  ): Promise<ConfigCuadroOrden> {
+    return this.ordenes.guardarConfigCuadro(exigirFecha(fecha), {
+      nut: dto.nut ?? null,
+      elaboradoPor: dto.elaboradoPor ?? null,
+    });
+  }
+
+  /**
+   * La plantilla DEL DIRECTOR EN SESIÓN (plantilla por Director, 2026-10-05). Sin id en la URL: un
+   * Director nunca ve ni edita la de otro. Si aún no tiene, se crea desde la base institucional con
+   * sus datos prellenados. Se aplica a las órdenes que ESE Director genere después de guardarla.
+   */
+  @Get('plantilla-orden')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
+  async obtenerPlantilla(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<
+    PlantillaRespuesta & { sugerenciaFirmante: SugerenciaFirmante | null }
+  > {
+    // La sugerencia del firmante sale del Director EN SESIÓN (su ficha): solo prellena lo vacío.
+    const [plantilla, sugerenciaFirmante] = await Promise.all([
+      this.ordenes.plantillaDelDirector(usuario.usuarioId),
+      this.ordenes.sugerenciaFirmante({
+        funcionarioId: usuario.funcionarioId,
+        nombre: usuario.nombre,
+      }),
+    ]);
+    return { ...aPlantillaRespuesta(plantilla), sugerenciaFirmante };
+  }
+
+  @Put('plantilla-orden')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
+  async guardarPlantilla(
+    @Body() dto: GuardarPlantillaDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<PlantillaRespuesta> {
+    return aPlantillaRespuesta(
+      await this.ordenes.guardarPlantilla(
+        dto.apartados as Apartado[],
+        dto.datosGenerales,
+        usuario.usuarioId,
+      ),
+    );
+  }
+
+  /**
+   * El PDF de la plantilla EN EDICIÓN, para la vista previa real del editor.
    *
    * Recibe los apartados que la Dirección tiene en pantalla (aún sin guardar) y devuelve el
-   * memorando renderizado con ejemplos, para verlo tal cual saldrá. No se persiste ni se firma.
+   * memorando renderizado para verlo tal cual saldrá, con los datos generales EN EDICIÓN. Es
+   * genérica (D17): los datos de la orden salen como marcadores grises. No se persiste ni se firma.
    */
   @Post('plantilla-orden/previsualizar')
   @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard)
   @Header('Content-Type', 'application/pdf')
   async previsualizarPlantilla(
-    @Body() dto: GuardarPlantillaDto,
+    @Body() dto: PrevisualizarPlantillaDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
     @Res({ passthrough: true }) respuesta: Response,
   ): Promise<StreamableFile> {
     const contenido = await this.ordenes.previsualizarPlantilla(
       dto.apartados as Apartado[],
+      dto.datosGenerales,
+      usuario.usuarioId,
     );
 
     respuesta.setHeader(
@@ -270,6 +399,30 @@ export class OrdenesServicioController {
 
     return new StreamableFile(contenido);
   }
+}
+
+/** La plantilla del Director tal como viaja por la API (GET/PUT `/plantilla-orden`). */
+interface PlantillaRespuesta {
+  apartados: Apartado[];
+  datosGenerales: DatosGenerales;
+  version: number;
+  directorId: number;
+}
+
+function aPlantillaRespuesta(
+  plantilla: PlantillaDeDirector,
+): PlantillaRespuesta {
+  return {
+    apartados: plantilla.apartados,
+    datosGenerales: plantilla.datosGenerales,
+    version: plantilla.version,
+    directorId: plantilla.directorId,
+  };
+}
+
+/** El nombre del archivo del memorando; un borrador lleva el sufijo «-BORRADOR» (E22). */
+function nombreMemorando(codigo: string, esBorrador: boolean): string {
+  return `orden-memorando-${codigo}${esBorrador ? '-BORRADOR' : ''}.pdf`;
 }
 
 /** Mismo criterio que en el resto del módulo: `@db.Date` se interpreta en UTC. */

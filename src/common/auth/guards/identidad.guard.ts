@@ -116,6 +116,7 @@ export class IdentidadGuard implements CanActivate {
         rol: sesion.roles[0],
         nombre: sesion.nombre,
         roles: sesion.roles,
+        funcionarioId: sesion.funcionarioId,
         usuarioAuth: sesion.usuarioAuth,
         // Viaja hasta aquí para que P-07 pueda consultarle el directorio a Auth. No lo
         // mira ninguna guarda: ver `UsuarioAutenticado`.
