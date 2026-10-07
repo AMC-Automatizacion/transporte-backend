@@ -332,3 +332,37 @@ describe('optimizador · compartir carro', () => {
     expect(base(true, { personas: 4 }).compartidos).toHaveLength(0);
   });
 });
+
+describe('optimizador · macrooperativo prioritario (2026-10-07)', () => {
+  it('cuando compite por el único conductor, el macrooperativo se cubre primero', () => {
+    // Mismo horario, un solo conductor y sin compartir: solo uno puede cubrirse. Aunque el normal
+    // empiece antes, el que pide vehículo exclusivo gana el conductor.
+    const p = optimizar(
+      entrada({
+        bloques: [
+          bloque('normal', 1, '09:00', '11:00'),
+          bloque('macro', 2, '09:15', '11:00', { esMacrooperativo: true }),
+        ],
+        conductores: [conductor(1)],
+      }),
+    );
+
+    expect(p.cubiertos).toBe(1);
+    expect(p.asignaciones.map((a) => a.clave)).toEqual(['macro']);
+    expect(p.sinRecurso.map((s) => s.clave)).toEqual(['normal']);
+  });
+
+  it('sin competencia, el orden no cambia lo que se cubre', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [
+          bloque('normal', 1, '09:00', '11:00'),
+          bloque('macro', 2, '09:00', '11:00', { esMacrooperativo: true }),
+        ],
+        conductores: [conductor(1), conductor(2)],
+      }),
+    );
+
+    expect(p.cubiertos).toBe(2);
+  });
+});

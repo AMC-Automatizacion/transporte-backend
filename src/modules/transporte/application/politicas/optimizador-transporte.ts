@@ -48,6 +48,12 @@ import {
 import { seSolapan, type Franja } from './linea-de-tiempo';
 import type { Lugar } from './traslados';
 
+/**
+ * Macrooperativo (2026-10-07). Motivo, en palabras del funcionario, por el que no se comparte el
+ * vehículo con un operativo que pide vehículo exclusivo. Lo usan el optimizador y la confirmación.
+ */
+export const MOTIVO_VEHICULO_EXCLUSIVO = 'Operativo con vehículo exclusivo';
+
 /** Un bloque pendiente: los tramos sin conductor de una cadena (o una TAREA). */
 export interface BloqueOptimizable {
   clave: string;
@@ -183,6 +189,11 @@ export function optimizar(entrada: EntradaOptimizador): Propuesta {
   return mejor as Propuesta;
 }
 
+/** 0 = primero. El macrooperativo (vehículo exclusivo) se reparte antes que el resto. */
+function prioridadDe(bloque: BloqueOptimizable): number {
+  return bloque.esMacrooperativo ? 0 : 1;
+}
+
 function esMejor(a: Propuesta, b: Propuesta): boolean {
   if (a.cubiertos !== b.cubiertos) return a.cubiertos > b.cubiertos;
   if (a.activaciones.length !== b.activaciones.length)
@@ -229,9 +240,14 @@ function ejecutar(
   const estado = estadoInicial(entrada);
 
   const orden = [...entrada.bloques];
+  // Macrooperativo (2026-10-07): pide vehículo EXCLUSIVO y es prioritario. En toda estrategia se
+  // reparte ANTES que el resto, así que cuando compite por el mismo conductor o vehículo lo gana.
   if (estrategia.orden === 'HORA') {
     orden.sort(
-      (a, b) => inicioDe(a) - inicioDe(b) || a.clave.localeCompare(b.clave),
+      (a, b) =>
+        prioridadDe(a) - prioridadDe(b) ||
+        inicioDe(a) - inicioDe(b) ||
+        a.clave.localeCompare(b.clave),
     );
   } else {
     // Dificultad = cuántos conductores podrían tomarlo con el día vacío (antes de repartir).
@@ -249,6 +265,7 @@ function ejecutar(
     );
     orden.sort(
       (a, b) =>
+        prioridadDe(a) - prioridadDe(b) ||
         (viables.get(a.clave) ?? 0) - (viables.get(b.clave) ?? 0) ||
         inicioDe(a) - inicioDe(b) ||
         a.clave.localeCompare(b.clave),

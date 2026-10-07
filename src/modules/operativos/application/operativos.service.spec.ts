@@ -150,6 +150,10 @@ const operativoGuardado = (
     origen: null,
     _count: { adicionales: 0 },
     estadoTransporte: 'PENDIENTE',
+    // Transporte requerido (2026-10-07).
+    tipoTransporte: 'COMPLETO',
+    esMacrooperativo: false,
+    transporteLiberadoEn: null,
     conductorId: null,
     vehiculoId: null,
     alertaActiva: true,
@@ -237,6 +241,8 @@ const armar = (
     admiteAdicionales?: boolean;
     /** Miembros de la patrulla que devuelve `buscarPorGrupoRegistro` (2026-09-18). */
     grupo?: OperativoCompleto[];
+    /** Transporte requerido (2026-10-07): si el operativo ya tiene transporte asignado. */
+    transporteAsignado?: boolean;
   } = {},
 ) => {
   const {
@@ -282,6 +288,12 @@ const armar = (
   const actualizar = jest
     .fn()
     .mockResolvedValue(versionDesactualizada ? null : operativoGuardado());
+  // Transporte requerido (2026-10-07).
+  const tieneTransporteAsignado = jest
+    .fn()
+    .mockResolvedValue(opciones.transporteAsignado ?? false);
+  const liberarPorCambioDeTipo = jest.fn().mockResolvedValue(undefined);
+  const limpiarTransporteLiberado = jest.fn().mockResolvedValue(undefined);
   // RN-66 (2026-09-09): re-derivar la ventana del operativo al editar un turno.
   const actualizarVentana = jest.fn().mockResolvedValue(undefined);
   const desactivar = jest
@@ -453,6 +465,10 @@ const armar = (
           operacion(CLIENTE),
         ),
       actualizarVentana,
+      tieneTransporteAsignado,
+      liberarPorCambioDeTipo,
+      limpiarTransporteLiberado,
+      actualizarTransporte: jest.fn().mockResolvedValue(undefined),
     } as unknown as OperativosRepository,
     {
       crear: crearAsignacion,
@@ -549,6 +565,9 @@ const armar = (
     guardarTramite,
     quitarTramite,
     copiasParaGuardar,
+    tieneTransporteAsignado,
+    liberarPorCambioDeTipo,
+    limpiarTransporteLiberado,
   };
 };
 
@@ -3336,5 +3355,174 @@ describe('OperativosService · tipo de transporte por defecto del formulario (20
 
   it('si el registro lo indica, manda el registro', async () => {
     expect(await conDefecto('COMPLETO')).toBe('COMPLETO');
+  });
+});
+
+describe('OperativosService · transporte requerido (2026-10-07)', () => {
+  it('cambiar el tipo con transporte asignado y SIN confirmar se rechaza (409)', async () => {
+    const { servicio, actualizar, liberarPorCambioDeTipo } = armar({
+      existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+      transporteAsignado: true,
+    });
+
+    const fallo = await capturar(
+      servicio.editar(
+        500,
+        { version: 1, tipoTransporte: 'SOLO_INICIO' },
+        AUTOR,
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).code).toBe(
+      'CAMBIO_TIPO_CON_TRANSPORTE',
+    );
+    expect(actualizar).not.toHaveBeenCalled();
+    expect(liberarPorCambioDeTipo).not.toHaveBeenCalled();
+  });
+
+  it('con la confirmación, libera el transporte en la misma transacción y lo audita', async () => {
+    const { servicio, liberarPorCambioDeTipo, registrar } = armar({
+      existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+      transporteAsignado: true,
+    });
+
+    await servicio.editar(
+      500,
+      { version: 1, tipoTransporte: 'SOLO_INICIO', confirmarLiberacion: true },
+      AUTOR,
+    );
+
+    expect(liberarPorCambioDeTipo).toHaveBeenCalledWith(
+      500,
+      { conTransporte: true, marcarLiberado: true },
+      CLIENTE,
+    );
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ entidad: 't_operativo', operativoId: 500 }),
+      CLIENTE,
+    );
+  });
+
+  it('a Propios medios no deja alerta de liberado y limpia el macrooperativo', async () => {
+    const { servicio, actualizar, liberarPorCambioDeTipo } = armar({
+      existente: operativoGuardado({ esMacrooperativo: true, conductorId: 3 }),
+      transporteAsignado: true,
+    });
+    actualizar.mockResolvedValueOnce(
+      operativoGuardado({ tipoTransporte: 'PROPIOS_MEDIOS', conductorId: 3 }),
+    );
+
+    await servicio.editar(
+      500,
+      {
+        version: 1,
+        tipoTransporte: 'PROPIOS_MEDIOS',
+        confirmarLiberacion: true,
+      },
+      AUTOR,
+    );
+
+    expect(actualizar).toHaveBeenCalledWith(
+      500,
+      1,
+      expect.objectContaining({
+        tipoTransporte: 'PROPIOS_MEDIOS',
+        esMacrooperativo: false,
+      }),
+      AUTOR,
+      CLIENTE,
+      [],
+    );
+    expect(liberarPorCambioDeTipo).toHaveBeenCalledWith(
+      500,
+      { conTransporte: true, marcarLiberado: false },
+      CLIENTE,
+    );
+  });
+
+  it('sin transporte asignado no pide confirmar: solo borra los tramos para regenerarlos', async () => {
+    const { servicio, liberarPorCambioDeTipo } = armar({
+      existente: operativoGuardado(),
+    });
+
+    await servicio.editar(
+      500,
+      { version: 1, tipoTransporte: 'INICIO_Y_FIN' },
+      AUTOR,
+    );
+
+    expect(liberarPorCambioDeTipo).toHaveBeenCalledWith(
+      500,
+      { conTransporte: false, marcarLiberado: true },
+      CLIENTE,
+    );
+  });
+
+  it('sin cambio de tipo no toca el transporte', async () => {
+    const { servicio, tieneTransporteAsignado, liberarPorCambioDeTipo } = armar(
+      {
+        existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+        transporteAsignado: true,
+      },
+    );
+
+    await servicio.editar(500, { version: 1, horaFin: '13:00' }, AUTOR);
+
+    expect(tieneTransporteAsignado).not.toHaveBeenCalled();
+    expect(liberarPorCambioDeTipo).not.toHaveBeenCalled();
+  });
+
+  it('al registrar con Propios medios, el macrooperativo se limpia', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        tipoTransporte: 'PROPIOS_MEDIOS',
+        esMacrooperativo: true,
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipoTransporte: 'PROPIOS_MEDIOS',
+        esMacrooperativo: false,
+      }),
+      CLIENTE,
+    );
+  });
+});
+
+describe('OperativosService · ALV-07 se apaga al reasignar (2026-10-07)', () => {
+  it('la DAF vuelve a asignar: se limpia la marca de transporte liberado', async () => {
+    const { servicio, limpiarTransporteLiberado } = armar({
+      existente: operativoGuardado({
+        transporteLiberadoEn: new Date('2026-10-07T10:00:00Z'),
+      }),
+    });
+
+    await servicio.asignarTransporte(
+      500,
+      { conductorId: 3, vehiculoId: 4 },
+      AUTOR,
+    );
+
+    expect(limpiarTransporteLiberado).toHaveBeenCalledWith(500, CLIENTE);
+  });
+
+  it('sin marca previa no escribe nada extra', async () => {
+    const { servicio, limpiarTransporteLiberado } = armar({
+      existente: operativoGuardado(),
+    });
+
+    await servicio.asignarTransporte(
+      500,
+      { conductorId: 3, vehiculoId: 4 },
+      AUTOR,
+    );
+
+    expect(limpiarTransporteLiberado).not.toHaveBeenCalled();
   });
 });

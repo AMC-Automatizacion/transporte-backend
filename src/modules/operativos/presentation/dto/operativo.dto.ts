@@ -578,6 +578,14 @@ export class ActualizarOperativoDto {
   @IsBoolean({ message: 'Indique si es un macrooperativo.' })
   @IsOptional()
   esMacrooperativo?: boolean;
+
+  /**
+   * Transporte requerido (2026-10-07). Confirma que, al cambiar el tipo de transporte de un
+   * operativo que YA tiene transporte asignado, se libera la asignación. Sin ella, 409.
+   */
+  @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
+  @IsOptional()
+  confirmarLiberacion?: boolean;
 }
 
 /** Baja lógica. Exige la versión por el mismo motivo que la edición. */
@@ -729,6 +737,11 @@ export class EditarPatrullaDto {
   @IsBoolean({ message: 'Indique si es un macrooperativo.' })
   @IsOptional()
   esMacrooperativo?: boolean;
+
+  /** Transporte requerido (2026-10-07). Ver `ActualizarOperativoDto.confirmarLiberacion`. */
+  @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
+  @IsOptional()
+  confirmarLiberacion?: boolean;
 }
 
 /**

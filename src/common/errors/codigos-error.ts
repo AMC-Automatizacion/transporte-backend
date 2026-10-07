@@ -149,6 +149,17 @@ export const CODIGOS_ERROR = {
    * persona en la fecha de la jornada, o la persona no es inspector.
    */
   TRAMITE_INSPECCION_NO_VALIDO: 'TRAMITE_INSPECCION_NO_VALIDO',
+  /**
+   * Transporte requerido (2026-10-07) · se cambió el tipo de transporte de un operativo que ya
+   * tiene conductor o tramos asignados. El registro debe CONFIRMAR que se libera la asignación
+   * (`confirmarLiberacion`); la DAF lo ve después como «Transporte liberado».
+   */
+  CAMBIO_TIPO_CON_TRANSPORTE: 'CAMBIO_TIPO_CON_TRANSPORTE',
+  /**
+   * Macrooperativo (2026-10-07) · se intentó compartir el vehículo con un operativo que pide
+   * vehículo exclusivo. Motivo: «Operativo con vehículo exclusivo».
+   */
+  COMPARTIR_CON_EXCLUSIVO: 'COMPARTIR_CON_EXCLUSIVO',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

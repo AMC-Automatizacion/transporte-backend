@@ -77,6 +77,7 @@ import {
 } from './politicas/linea-de-tiempo';
 import { nombreDeUnidad } from './politicas/nombre-unidad';
 import {
+  MOTIVO_VEHICULO_EXCLUSIVO,
   optimizar,
   type BloqueOptimizable,
   type ConductorOptimizable,
@@ -331,6 +332,18 @@ export class OptimizacionTransporteService {
         compartidosOmitidos.push({
           tramoId: c.tramoId,
           motivo: 'El tramo con el que iba a compartir ya no tiene conductor.',
+        });
+        continue;
+      }
+      // Macrooperativo (2026-10-07): pide vehículo EXCLUSIVO. El servidor no confía en el par que
+      // manda el cliente: si alguno de los dos lo es, no se comparte.
+      if (
+        tramo.operativo?.esMacrooperativo === true ||
+        anfitrion.operativo?.esMacrooperativo === true
+      ) {
+        compartidosOmitidos.push({
+          tramoId: c.tramoId,
+          motivo: MOTIVO_VEHICULO_EXCLUSIVO,
         });
         continue;
       }

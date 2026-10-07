@@ -38,7 +38,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
-  type TipoTransporte,
+  TipoTransporte,
   AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
@@ -168,6 +168,12 @@ export interface DatosEdicion {
   observacionesNuevas?: string[];
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
+  /**
+   * Transporte requerido (2026-10-07). Cambiar el tipo de un operativo que ya tiene transporte
+   * asignado LIBERA la asignación: sin esta confirmación expresa se rechaza con 409
+   * (`CAMBIO_TIPO_CON_TRANSPORTE`) para que la pantalla pregunte antes.
+   */
+  confirmarLiberacion?: boolean;
 }
 
 /**
@@ -185,6 +191,8 @@ interface CambiosGeneralesPreparados {
   tipoIds: number[];
   observacionesNuevas: string[];
   traza: CambioCampo[];
+  /** Transporte requerido (2026-10-07): el tipo de transporte cambia con esta edición. */
+  cambiaTipo: boolean;
 }
 
 export interface CriteriosConsulta {
@@ -540,7 +548,10 @@ export class OperativosService {
         // Sin tipo indicado, el del formulario (2026-10-07): el PMO nace INICIO_Y_FIN.
         tipoTransporte:
           datos.tipoTransporte ?? formulario.tipoTransporteDefecto,
-        esMacrooperativo: datos.esMacrooperativo,
+        esMacrooperativo: macroSegunTipo(
+          datos.tipoTransporte ?? formulario.tipoTransporteDefecto,
+          datos.esMacrooperativo,
+        ),
       },
       autor,
       operativos,
@@ -724,7 +735,10 @@ export class OperativosService {
         transporte,
         // El adicional pide el mismo tipo de transporte que su padre, salvo que diga otro.
         tipoTransporte: datos.tipoTransporte ?? padre.tipoTransporte,
-        esMacrooperativo: datos.esMacrooperativo ?? padre.esMacrooperativo,
+        esMacrooperativo: macroSegunTipo(
+          datos.tipoTransporte ?? padre.tipoTransporte,
+          datos.esMacrooperativo ?? padre.esMacrooperativo,
+        ),
         origen: {
           id: padre.id,
           identificador: padre.identificador,
@@ -868,6 +882,11 @@ export class OperativosService {
       actual.formulario.codigo,
     );
     const prep = await this.prepararCambiosGenerales(actual, datos, catalogos);
+    const liberacion = await this.exigirConfirmacionDeLiberacion(
+      [actual],
+      [prep],
+      datos.confirmarLiberacion,
+    );
 
     const editado = await this.repositorio.ejecutarEnTransaccion((cliente) =>
       this.escribirCambiosGenerales(
@@ -876,6 +895,7 @@ export class OperativosService {
         prep,
         datos.version,
         autorEfectivo,
+        liberacion.get(actual.id),
       ),
     );
 
@@ -944,19 +964,28 @@ export class OperativosService {
       miembros[0].formulario.codigo,
     );
 
+    // Se preparan TODOS antes de abrir la transacción: si alguno exige confirmar la liberación
+    // del transporte (2026-10-07), se pregunta una sola vez por toda la patrulla.
+    const preparados = await Promise.all(
+      miembros.map((miembro) =>
+        this.prepararCambiosGenerales(miembro, datos, catalogos),
+      ),
+    );
+    const liberacion = await this.exigirConfirmacionDeLiberacion(
+      miembros,
+      preparados,
+      datos.confirmarLiberacion,
+    );
+
     await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      for (const miembro of miembros) {
-        const prep = await this.prepararCambiosGenerales(
-          miembro,
-          datos,
-          catalogos,
-        );
+      for (const [indice, miembro] of miembros.entries()) {
         await this.escribirCambiosGenerales(
           cliente,
           miembro,
-          prep,
+          preparados[indice],
           miembro.version,
           autorEfectivo,
+          liberacion.get(miembro.id),
         );
       }
     });
@@ -1038,7 +1067,11 @@ export class OperativosService {
       tipoControlId: clasificacion.tipoId,
       tipoLibre: clasificacion.tipoLibre,
       tipoTransporte: datos.tipoTransporte ?? actual.tipoTransporte,
-      esMacrooperativo: datos.esMacrooperativo ?? actual.esMacrooperativo,
+      // Propios medios no pide vehículo: el macrooperativo se limpia (2026-10-07).
+      esMacrooperativo: macroSegunTipo(
+        datos.tipoTransporte ?? actual.tipoTransporte,
+        datos.esMacrooperativo ?? actual.esMacrooperativo,
+      ),
     };
 
     // Las notas ya escritas no cambian (bitácora append-only); solo se AGREGAN las nuevas.
@@ -1056,6 +1089,7 @@ export class OperativosService {
       tipoIds: clasificacion.tipoIds,
       observacionesNuevas,
       traza,
+      cambiaTipo: cambios.tipoTransporte !== actual.tipoTransporte,
     };
   }
 
@@ -1070,8 +1104,9 @@ export class OperativosService {
     prep: CambiosGeneralesPreparados,
     version: number,
     autorEfectivo: Autor,
+    liberacion?: { conTransporte: boolean },
   ): Promise<OperativoCompleto> {
-    const guardado = await this.repositorio.actualizar(
+    let guardado = await this.repositorio.actualizar(
       actual.id,
       version,
       prep.cambios,
@@ -1128,6 +1163,19 @@ export class OperativosService {
       );
     }
 
+    // Transporte requerido (2026-10-07). Cambió el tipo: los tramos ya no corresponden y, si había
+    // transporte asignado (ya confirmado por quien edita), se libera y la DAF ve ALV-07.
+    if (liberacion) {
+      await this.liberarTransportePorCambioDeTipo(
+        cliente,
+        guardado,
+        liberacion.conTransporte,
+        autorEfectivo,
+      );
+      guardado =
+        (await this.repositorio.buscarPorIdEn(actual.id, cliente)) ?? guardado;
+    }
+
     // Caso 8 del plan. POL-06 sobre el estado YA modificado: cambiar el horario de un operativo
     // con transporte puede volverlo nocturno, y con ello aparece ALV-04. Se recalcula el conjunto.
     await this.alertas.recalcular(guardado, cliente);
@@ -1146,6 +1194,84 @@ export class OperativosService {
     );
 
     return guardado;
+  }
+
+  /**
+   * Transporte requerido (2026-10-07). De los operativos que cambian de tipo, cuáles tienen ya
+   * transporte asignado. Si alguno lo tiene y no llegó `confirmarLiberacion`, se rechaza con 409:
+   * la pantalla pregunta y reenvía. Devuelve, por operativo que cambia de tipo, si hay que liberar.
+   */
+  private async exigirConfirmacionDeLiberacion(
+    operativos: readonly OperativoCompleto[],
+    preparados: readonly CambiosGeneralesPreparados[],
+    confirmado: boolean | undefined,
+  ): Promise<Map<number, { conTransporte: boolean }>> {
+    const liberacion = new Map<number, { conTransporte: boolean }>();
+    const conTransporte: string[] = [];
+    for (const [indice, operativo] of operativos.entries()) {
+      if (!preparados[indice].cambiaTipo) continue;
+      const asignado = await this.repositorio.tieneTransporteAsignado(
+        operativo.id,
+      );
+      liberacion.set(operativo.id, { conTransporte: asignado });
+      if (asignado) conTransporte.push(operativo.identificador);
+    }
+    if (conTransporte.length > 0 && confirmado !== true) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CAMBIO_TIPO_CON_TRANSPORTE,
+        'Este operativo ya tiene transporte asignado. Si cambia el tipo de transporte, la asignación se libera y la DAF tendrá que volver a resolverlo. Confirme el cambio para continuar.',
+        { operativos: conTransporte },
+      );
+    }
+    return liberacion;
+  }
+
+  /** Libera el transporte de un operativo cuyo tipo cambió, y deja la traza. */
+  private async liberarTransportePorCambioDeTipo(
+    cliente: Prisma.TransactionClient,
+    operativo: OperativoCompleto,
+    conTransporte: boolean,
+    autor: Autor,
+  ): Promise<void> {
+    await this.repositorio.liberarPorCambioDeTipo(
+      operativo.id,
+      {
+        conTransporte,
+        marcarLiberado:
+          operativo.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS,
+      },
+      cliente,
+    );
+    if (!conTransporte) return;
+
+    await this.auditoria.registrar(
+      {
+        entidad: 't_operativo',
+        entidadId: operativo.id,
+        operativoId: operativo.id,
+        accion: AccionAuditoria.ACTUALIZAR,
+        cambios: this.auditoria.compararCambios(
+          {
+            cond_id: operativo.conductorId,
+            vehi_id: operativo.vehiculoId,
+            oper_estado_transporte: operativo.estadoTransporte,
+          },
+          {
+            cond_id: null,
+            vehi_id: null,
+            oper_estado_transporte: EstadoTransporte.PENDIENTE,
+          },
+        ),
+        usuario: autor.usuarioId,
+        rol: autor.rol,
+      },
+      cliente,
+    );
+
+    this.logger.log('Transporte liberado por cambio de tipo', {
+      identificador: operativo.identificador,
+      tipoTransporte: operativo.tipoTransporte,
+    });
   }
 
   // ─────────────────────────── Baja ───────────────────────────
@@ -2193,6 +2319,14 @@ export class OperativosService {
           cliente,
         );
 
+        // ALV-07 (2026-10-07): la DAF volvió a resolver el transporte liberado.
+        if (actual.transporteLiberadoEn !== null) {
+          await this.repositorio.limpiarTransporteLiberado(
+            operativoId,
+            cliente,
+          );
+        }
+
         await this.auditoria.registrar(
           {
             entidad: 't_operativo',
@@ -3204,6 +3338,17 @@ interface AsignacionSolicitada {
  * Notas del operativo, limpias: recorta cada una y descarta las vacías (2026-09-09). Una
  * nota en blanco no es una nota, y guardarla ensuciaría la bitácora.
  */
+/**
+ * Transporte requerido (2026-10-07). El macrooperativo pide vehículo EXCLUSIVO: con PROPIOS_MEDIOS no
+ * se pide vehículo, así que la marca se limpia siempre.
+ */
+function macroSegunTipo(
+  tipo: TipoTransporte | undefined,
+  macro: boolean | undefined,
+): boolean {
+  return tipo === TipoTransporte.PROPIOS_MEDIOS ? false : macro === true;
+}
+
 function notasLimpias(notas?: string[]): string[] {
   return (notas ?? []).map((texto) => texto.trim()).filter(Boolean);
 }

@@ -94,8 +94,10 @@ export class FormulariosAdminService {
       colorNombre: dto.colorNombre.trim(),
       rolDueno: dto.rolDueno,
       politicaVehiculo: dto.politicaVehiculo ?? PoliticaVehiculo.CONDICIONAL,
+      // Transporte requerido (2026-10-07): un formulario nuevo sugiere PROPIOS_MEDIOS salvo que el
+      // administrador configure otro. Es solo la sugerencia del combo; quien registra decide.
       tipoTransporteDefecto:
-        dto.tipoTransportePorDefecto ?? TipoTransporte.COMPLETO,
+        dto.tipoTransportePorDefecto ?? TipoTransporte.PROPIOS_MEDIOS,
       condicionanteNoct: dto.condicionanteNoct ?? false,
       esPatrulla: dto.esPatrulla ?? false,
       capturaLibrePunto: dto.capturaLibrePunto ?? false,

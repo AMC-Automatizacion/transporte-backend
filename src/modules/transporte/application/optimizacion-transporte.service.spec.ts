@@ -503,3 +503,38 @@ describe('OptimizacionTransporteService · fin del día', () => {
     );
   });
 });
+
+describe('OptimizacionTransporteService · compartir con un macrooperativo (2026-10-07)', () => {
+  it.each([
+    ['el pendiente', { operativo: { esMacrooperativo: true } }, {}],
+    ['el anfitrión', {}, { operativo: { esMacrooperativo: true } }],
+  ])(
+    'si %s pide vehículo exclusivo, no se comparte y se dice por qué',
+    async (_caso, pendiente, anfitrion) => {
+      const { servicio, compartirTramo } = armar(
+        dia({
+          tramosHoy: [
+            tramo(1, pendiente),
+            tramo(2, { conductorId: 5, vehiculoId: 12, ...anfitrion }),
+          ],
+        }),
+      );
+
+      const r = await servicio.confirmar(
+        FECHA,
+        {
+          asignaciones: [],
+          activaciones: [],
+          compartidos: [{ tramoId: 1, compartidoConTramoId: 2 }],
+        },
+        AUTOR,
+      );
+
+      expect(r.compartidos).toBe(0);
+      expect(r.compartidosOmitidos).toEqual([
+        { tramoId: 1, motivo: 'Operativo con vehículo exclusivo' },
+      ]);
+      expect(compartirTramo).not.toHaveBeenCalled();
+    },
+  );
+});

@@ -187,6 +187,8 @@ export class PlanificacionTransporteService {
         horaFin: o.horaFin,
         tipoTransporte: o.tipoTransporte,
         esMacrooperativo: o.esMacrooperativo,
+        // ALV-07 (2026-10-07): la DAF lo ve como «Transporte liberado» hasta reasignarlo.
+        transporteLiberado: Boolean(o.transporteLiberadoEn),
         estadoTransporte: o.estadoTransporte,
         departamento: nombreDeUnidad(o.creadoPorRol),
         departamentoCodigo: o.creadoPorRol,

@@ -329,7 +329,7 @@ model Formulario {
   /// Tipo de transporte que toma un operativo NUEVO de este formulario cuando el registro no lo
   /// indica (2026-10-07). El PMO pide solo dejar y retirar: INICIO_Y_FIN. Es un dato; se cambia en
   /// la administración de formularios, no por despliegue.
-  tipoTransporteDefecto TipoTransporte @default(COMPLETO) @map("form_tipo_transporte_defecto")
+  tipoTransporteDefecto TipoTransporte @default(PROPIOS_MEDIOS) @map("form_tipo_transporte_defecto")
   orden                 Int            @map("form_orden")
   vigenciaDesde         DateTime?      @map("form_vigencia_desde") @db.Date
   vigenciaHasta         DateTime?      @map("form_vigencia_hasta") @db.Date
@@ -861,6 +861,9 @@ model Operativo {
   tipoTransporte   TipoTransporte   @default(COMPLETO) @map("oper_tipo_transporte")
   /// Macrooperativo: no admite compartir carro (optimizador, Fase 3).
   esMacrooperativo Boolean          @default(false) @map("oper_es_macrooperativo")
+  /// Transporte requerido (2026-10-07): cuándo el registro cambió el tipo de transporte con la
+  /// asignación ya hecha y esta se liberó. Alerta ALV-07 para la DAF hasta reasignar.
+  transporteLiberadoEn DateTime? @map("oper_transporte_liberado_en") @db.Timestamptz(3)
   conductorId      Int?             @map("cond_id")
   vehiculoId       Int?             @map("vehi_id")
   asignadoEn       DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
