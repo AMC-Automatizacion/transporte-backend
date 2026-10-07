@@ -333,18 +333,80 @@ describe('VentanaCargaService · administración', () => {
     expect(resultado.ventana.horaCierre).toBe('15:00');
   });
 
-  it('devuelve la advertencia de RN-56 sin impedir el cambio', async () => {
+  /*
+    RN-56 PASÓ DE ADVERTENCIA A ERROR (2026-10-06). Antes la DAF podía guardarse abriendo antes de
+    que cerrara el registro (las dos ventanas abiertas a la vez) con solo un aviso. Ahora se rechaza.
+  */
+  it('RN-56 · rechaza que la DAF abra antes de que cierre el registro, sin tocar la base', async () => {
     const { servicio, actualizar } = armar();
 
-    const resultado = await servicio.actualizar(
+    await expect(
+      servicio.actualizar(RolDepartamental.DAF, { horaApertura: '14:00' }, 6),
+    ).rejects.toThrow(
+      'La ventana de transporte debe empezar cuando cierra el registro de operativos (15H00) o después.',
+    );
+    expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  it('RN-56 · acepta que la DAF abra justo al cierre del registro o después', async () => {
+    const { servicio, actualizar } = armar();
+
+    await servicio.actualizar(
       RolDepartamental.DAF,
-      { horaApertura: '14:00' },
+      { horaApertura: '15:30' },
       6,
     );
-
     expect(actualizar).toHaveBeenCalled();
-    expect(resultado.ventana.horaApertura).toBe('14:00');
-    expect(resultado.advertencias[0]).toContain('RN-56');
+  });
+
+  it('RN-56 · también rechaza mover el cierre de un departamento más allá de la apertura de la DAF', async () => {
+    const { servicio, actualizar } = armar();
+
+    await expect(
+      servicio.actualizar(
+        RolDepartamental.DMIP_OPERATIVOS,
+        { horaCierre: '16:00' },
+        6,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  it('erroresConfiguracion · vacío si es coherente, con el texto si la DAF abre antes', async () => {
+    expect(await armar().servicio.erroresConfiguracion()).toEqual([]);
+
+    const incoherente = SEMBRADAS.map((fila) =>
+      fila.rol === RolDepartamental.DAF
+        ? { ...fila, horaApertura: '14:00' }
+        : fila,
+    );
+    expect(await armar(incoherente).servicio.erroresConfiguracion()).toEqual([
+      'La ventana de transporte debe empezar cuando cierra el registro de operativos (15H00) o después. Hoy abre a las 14H00.',
+    ]);
+  });
+
+  it('estado · el horario sale de las horas reales y el texto libre va como nota', async () => {
+    const conTextoViejo = SEMBRADAS.map((fila) =>
+      fila.rol === RolDepartamental.DAF
+        ? { ...fila, mensajeCierre: 'Texto viejo: va de 09H00 a 10H00.' }
+        : fila,
+    );
+    const { servicio } = armar(conTextoViejo);
+
+    const estado = await servicio.obtenerEstado(
+      RolDepartamental.DAF,
+      A_LAS('14:00'),
+    );
+    expect(estado.abierta).toBe(false);
+    expect(estado.horarioTexto).toBe(
+      'La ventana de asignación de transporte abre a las 15H00, cuando cierra el registro de operativos, y cierra a las 16H30.',
+    );
+    expect(estado.motivoApertura).toBe(
+      'cuando cierra el registro de operativos',
+    );
+    expect(estado.mensaje).toBe(estado.horarioTexto);
+    expect(estado.mensaje).not.toContain('09H00');
+    expect(estado.notaAdministrador).toBe('Texto viejo: va de 09H00 a 10H00.');
   });
 
   /**

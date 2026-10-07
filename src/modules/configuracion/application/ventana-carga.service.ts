@@ -32,6 +32,14 @@ import {
   type VentanaCarga,
 } from '@prisma/client';
 
+import {
+  erroresDeConfiguracion,
+  errorRn56,
+  horarioDeVentana,
+  mensajeDeVentanaCerrada,
+  minutosDelDia,
+  ultimoCierreDeRegistro,
+} from '../../../common/auth/application/horario-ventana';
 import { VentanaCargaEvaluador } from '../../../common/auth/application/ventana-carga.evaluador';
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
@@ -39,6 +47,7 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { comoHoraInstitucional } from '../../../common/utilidades/hora';
+import { horaEnZona } from '../../../common/utilidades/marca-tiempo';
 import {
   VentanasRepository,
   type CambiosVentana,
@@ -62,6 +71,15 @@ export interface EstadoVentana {
   diaCierre: number | null;
   /** Redactado para el funcionario: por qué está cerrada o hasta cuándo abierta. */
   mensaje: string;
+  /**
+   * El horario en UNA frase, calculado de las horas reales (2026-10-06): lo que la pantalla muestra
+   * como horario. Nunca el texto libre del administrador.
+   */
+  horarioTexto: string;
+  /** Solo la DAF: «cuando cierra el registro de operativos» si abre justo entonces (RN-56). */
+  motivoApertura: string | null;
+  /** El texto libre de «Ventanas y parámetros», como nota secundaria (no es el horario). */
+  notaAdministrador: string | null;
   evaluadoEn: Date;
 }
 
@@ -96,8 +114,11 @@ export class VentanaCargaService {
     rol: RolDepartamental,
     momento: Date = new Date(),
   ): Promise<EstadoVentana> {
-    const ventana = (await this.cargarCache()).get(rol) ?? null;
+    const cache = await this.cargarCache();
+    const ventana = cache.get(rol) ?? null;
     const veredicto = this.evaluador.evaluar(ventana, momento);
+    const todas = [...cache.values()];
+    const horario = horarioDeVentana(ventana, todas);
 
     return {
       rol,
@@ -108,7 +129,16 @@ export class VentanaCargaService {
       horaCierre: ventana?.horaCierre ?? null,
       diaApertura: ventana?.diaApertura ?? null,
       diaCierre: ventana?.diaCierre ?? null,
-      mensaje: this.mensajeDeEstado(ventana, veredicto.puedeEscribir),
+      mensaje: this.mensajeDeEstado(
+        ventana,
+        veredicto.puedeEscribir,
+        todas,
+        momento,
+      ),
+      horarioTexto: horario.texto,
+      motivoApertura: horario.motivoApertura,
+      notaAdministrador:
+        ventana && ventana.activo ? ventana.mensajeCierre : null,
       evaluadoEn: momento,
     };
   }
@@ -164,6 +194,19 @@ export class VentanaCargaService {
       throw new ValidacionError(motivo, { rol, cambios });
     }
 
+    // RN-56 COMO ERROR (2026-10-06): la ventana de transporte no puede quedar abriendo antes de
+    // que cierre el registro de operativos. Vale tanto al mover la DAF como al mover el cierre de
+    // un departamento. Antes era solo una advertencia y permitía las dos ventanas abiertas a la vez.
+    const resultantes = (await this.repositorio.listar()).map((fila) =>
+      fila.rol === rol ? { ...fila, ...propuesta } : fila,
+    );
+    if (erroresDeConfiguracion(resultantes).length > 0) {
+      throw new ValidacionError(
+        errorRn56(ultimoCierreDeRegistro(resultantes) as string),
+        { rol, cambios },
+      );
+    }
+
     const traza = this.auditoria.compararCambios(
       this.comoColumnas(actual),
       this.comoColumnas(propuesta),
@@ -203,6 +246,14 @@ export class VentanaCargaService {
   }
 
   /** Descarta la caché. La siguiente consulta vuelve a la base. */
+  /**
+   * Incoherencias de la configuración ACTUAL (RN-56), para mostrarlas al administrador en
+   * «Ventanas y parámetros» aunque nadie esté guardando (p. ej. datos cargados a mano).
+   */
+  async erroresConfiguracion(): Promise<string[]> {
+    return erroresDeConfiguracion(await this.repositorio.listar());
+  }
+
   invalidarCache(): void {
     this.cache = null;
   }
@@ -288,12 +339,22 @@ export class VentanaCargaService {
   private mensajeDeEstado(
     ventana: VentanaCarga | null,
     abierta: boolean,
+    todas: VentanaCarga[],
+    momento: Date,
   ): string {
     if (!ventana || !ventana.activo) {
       return 'Su rol no tiene restricción horaria para escribir en el cuadro.';
     }
 
-    if (!abierta) return ventana.mensajeCierre;
+    // Cerrada: el mensaje sale de las horas reales, no del texto libre (2026-10-06).
+    if (!abierta) {
+      return mensajeDeVentanaCerrada(
+        ventana,
+        todas,
+        minutosDelDia(horaEnZona(momento, ventana.zonaHoraria)),
+        ventana.mensajeCierre,
+      );
+    }
 
     if (ventana.horaCierre) {
       return `La ventana de carga está abierta hasta las ${comoHoraInstitucional(ventana.horaCierre)}.`;

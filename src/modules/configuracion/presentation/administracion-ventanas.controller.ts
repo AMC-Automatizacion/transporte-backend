@@ -52,6 +52,17 @@ export class AdministracionVentanasController {
     return ventanas.map(aVentanaResponse);
   }
 
+  /**
+   * Errores de configuración de las ventanas (RN-56): p. ej. la de transporte abriendo antes de
+   * que cierre el registro de operativos. Declarada ANTES de `:rol`, que la capturaría (2026-10-06).
+   */
+  @Get('errores-configuracion')
+  async erroresConfiguracion(): Promise<{ erroresConfiguracion: string[] }> {
+    return {
+      erroresConfiguracion: await this.ventanas.erroresConfiguracion(),
+    };
+  }
+
   @Get(':rol')
   async obtener(@Param('rol') rol: string): Promise<VentanaResponseDto> {
     return aVentanaResponse(
