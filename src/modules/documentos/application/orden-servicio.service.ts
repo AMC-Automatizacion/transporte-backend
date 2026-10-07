@@ -222,6 +222,46 @@ function marcador(token: string, valor: string | null): string {
   return `[${ETIQUETA_TOKEN[token] ?? token}]`;
 }
 
+/**
+ * Los tokens del trámite de Inspección a partir de las asignaciones del día (2026-10-07). Con varios
+ * operativos —p. ej. las copias del 8— se listan los DISTINTOS, unidos por «; ».
+ */
+export function tokensDeTramites(
+  asignaciones: readonly {
+    tramiteInspeccion?: {
+      codigoTramite: string;
+      nroSitra: string | null;
+      predio: string | null;
+      zonal: string | null;
+      materia: string | null;
+    } | null;
+  }[],
+): Pick<
+  FuenteTokens,
+  | 'tramiteCodigo'
+  | 'tramiteSitra'
+  | 'tramitePredio'
+  | 'tramiteZonal'
+  | 'tramiteMateria'
+> {
+  const vistos = new Set<string>();
+  const tramites = asignaciones.flatMap((asignacion) => {
+    const tramite = asignacion.tramiteInspeccion;
+    if (!tramite || vistos.has(tramite.codigoTramite)) return [];
+    vistos.add(tramite.codigoTramite);
+    return [tramite];
+  });
+  const unir = (valores: (string | null)[]): string =>
+    valores.filter((valor): valor is string => !!valor?.trim()).join('; ');
+  return {
+    tramiteCodigo: unir(tramites.map((tramite) => tramite.codigoTramite)),
+    tramiteSitra: unir(tramites.map((tramite) => tramite.nroSitra)),
+    tramitePredio: unir(tramites.map((tramite) => tramite.predio)),
+    tramiteZonal: unir(tramites.map((tramite) => tramite.zonal)),
+    tramiteMateria: unir(tramites.map((tramite) => tramite.materia)),
+  };
+}
+
 /** La copia del firmante (Director) que se congela en la orden al emitir. */
 interface FirmanteCopia {
   nombre: string;
@@ -668,19 +708,23 @@ export class OrdenServicioService {
       ]);
     const plantilla = plantillaDe(plantillas, orden);
 
-    const fuente = this.fuenteDeOrden({
-      nombre: `${orden.funcionario.apellidos} ${orden.funcionario.nombres}`,
-      cargoFicha: orden.funcionario.cargo,
-      direccionFicha: orden.funcionario.direccion,
-      editables: efectivos,
-      firmante: firmanteDeOrden(orden.firmante),
-      config,
-      configCuadro: aConfigCuadro(configCuadroFila),
-      datosGenerales: plantilla.datosGenerales,
-      fecha,
-      numeroAnio: orden.numeroAnio,
-      numeroSecuencial: orden.numeroSecuencial,
-    });
+    const fuente: FuenteTokens = {
+      ...this.fuenteDeOrden({
+        nombre: `${orden.funcionario.apellidos} ${orden.funcionario.nombres}`,
+        cargoFicha: orden.funcionario.cargo,
+        direccionFicha: orden.funcionario.direccion,
+        editables: efectivos,
+        firmante: firmanteDeOrden(orden.firmante),
+        config,
+        configCuadro: aConfigCuadro(configCuadroFila),
+        datosGenerales: plantilla.datosGenerales,
+        fecha,
+        numeroAnio: orden.numeroAnio,
+        numeroSecuencial: orden.numeroSecuencial,
+      }),
+      // Trámite(s) de Inspección de la persona ese día (2026-10-07), de la copia guardada.
+      ...tokensDeTramites(asignaciones),
+    };
 
     const operativos: OperativoDeOrden[] = asignaciones.map((asignacion) => ({
       identificador: asignacion.operativo.identificador,

@@ -138,6 +138,17 @@ export const CODIGOS_ERROR = {
   NOMBRE_DUPLICADO: 'NOMBRE_DUPLICADO',
   /** Turnos de conductores · el reporte solo se emite de un mes publicado (2026-10-07). */
   MES_NO_PUBLICADO: 'MES_NO_PUBLICADO',
+  /**
+   * Trámites de Inspección (2026-10-07) · el sistema de Inspección no respondió, rechazó el token
+   * de la sesión o no está configurado. En la CONSULTA no se lanza (es un estado de la respuesta);
+   * al GUARDAR un trámite sí, porque sin Inspección no se puede comprobar que sea de esa persona.
+   */
+  INSPECCION_NO_DISPONIBLE: 'INSPECCION_NO_DISPONIBLE',
+  /**
+   * Trámites de Inspección (2026-10-07) · el trámite elegido no figura entre los asignados a esa
+   * persona en la fecha de la jornada, o la persona no es inspector.
+   */
+  TRAMITE_INSPECCION_NO_VALIDO: 'TRAMITE_INSPECCION_NO_VALIDO',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

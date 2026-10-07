@@ -129,6 +129,8 @@ services:
       # Base de la API de Auth, de la que cuelga /users. Alimenta el directorio de P-07.
       # Vacia = sin directorio; el maestro de personal sigue administrandose igual.
       AUTH_API_URL: ${AUTH_API_URL}
+      # Base de la API de Inspección (/operativos?fecha=), 2026-10-07. Vacía = sin integración.
+      INSPECCION_API_URL: ${INSPECCION_API_URL:-}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
       AUTH_SUBSYSTEM_ID: ${AUTH_SUBSYSTEM_ID}
       SESSION_JWT_SECRET: ${SESSION_JWT_SECRET}

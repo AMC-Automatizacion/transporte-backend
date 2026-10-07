@@ -55,6 +55,16 @@ export interface FuenteTokens {
   firmanteCargo: string;
   firmanteDependencia: string;
   numeroOrden: string | null;
+  /**
+   * Trámite(s) de Inspección de la persona en la jornada (2026-10-07): la COPIA guardada al
+   * registrar el operativo. Si tiene varios en el día, van unidos por «; ». Vacíos si no tiene.
+   * Opcionales porque solo el documento real los carga; los demás sitios no los necesitan.
+   */
+  tramiteCodigo?: string;
+  tramiteSitra?: string;
+  tramitePredio?: string;
+  tramiteZonal?: string;
+  tramiteMateria?: string;
 }
 
 /** Los doce tokens del cuerpo y su etiqueta legible (para el `[placeholder]` y los faltantes). */
@@ -75,6 +85,12 @@ export const ETIQUETA_TOKEN: Record<string, string> = {
   firmanteCargo: 'Cargo del firmante',
   firmanteDependencia: 'Dependencia del firmante',
   numeroOrden: 'Número de orden',
+  // Trámite de Inspección (2026-10-07). Sin punto en el nombre: el patrón de tokens es \w+.
+  tramiteCodigo: 'Código del trámite de Inspección',
+  tramiteSitra: 'N.º SITRA del trámite',
+  tramitePredio: 'Predio del trámite',
+  tramiteZonal: 'Zonal del trámite',
+  tramiteMateria: 'Materia del trámite',
 };
 
 /**
@@ -137,7 +153,18 @@ const SIEMPRE_REQUERIDOS = new Set([
  * Nunca son faltantes: `numeroOrden` se asigna al quedar Vigente (D14); `ciudadFecha` y
  * `fechaEmision` se CALCULAN de la fecha (D16), así que siempre tienen valor.
  */
-const NUNCA_FALTANTE = new Set(['numeroOrden', 'ciudadFecha', 'fechaEmision']);
+const NUNCA_FALTANTE = new Set([
+  'numeroOrden',
+  'ciudadFecha',
+  'fechaEmision',
+  // El trámite de Inspección (2026-10-07) solo lo tienen los inspectores que lo eligieron: si la
+  // plantilla lo usa, a quien no tiene se le pinta `[Etiqueta]`, pero NO deja su orden en borrador.
+  'tramiteCodigo',
+  'tramiteSitra',
+  'tramitePredio',
+  'tramiteZonal',
+  'tramiteMateria',
+]);
 
 function vacio(valor: string | null | undefined): boolean {
   return typeof valor !== 'string' || valor.trim() === '';
@@ -196,6 +223,11 @@ export function resolverTokens(
     firmanteCargo: fuente.firmanteCargo,
     firmanteDependencia: fuente.firmanteDependencia,
     numeroOrden: fuente.numeroOrden,
+    tramiteCodigo: fuente.tramiteCodigo ?? '',
+    tramiteSitra: fuente.tramiteSitra ?? '',
+    tramitePredio: fuente.tramitePredio ?? '',
+    tramiteZonal: fuente.tramiteZonal ?? '',
+    tramiteMateria: fuente.tramiteMateria ?? '',
   };
 
   const faltantes: Faltante[] = [];

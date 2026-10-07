@@ -57,6 +57,7 @@ export type AsignacionParaMemorando = Prisma.AsignacionPersonalGetPayload<{
         cuadro: true;
       };
     };
+    tramiteInspeccion: true;
   };
 }>;
 
@@ -424,6 +425,8 @@ export class OrdenServicioRepository extends RepositorioPrisma {
             cuadro: true,
           },
         },
+        // Trámite de Inspección copiado a la persona en cada operativo (2026-10-07).
+        tramiteInspeccion: true,
       },
       orderBy: { operativo: { identificador: 'asc' } },
     });

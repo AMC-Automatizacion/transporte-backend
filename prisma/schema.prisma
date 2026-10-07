@@ -316,25 +316,25 @@ model Formulario {
   /// peticion del negocio (migracion 20260914120000). Como `admiteAdicionales` o
   /// `capturaLibreTipo`: es un dato, no un `if` con un codigo dentro; su valor se cambia por
   /// UPDATE, no por despliegue —el `@default(false)` es solo el arranque de la columna—.
-  tipoControlMultiple Boolean   @default(false) @map("form_tipo_control_multiple")
+  tipoControlMultiple   Boolean        @default(false) @map("form_tipo_control_multiple")
   /// Si cada persona asignada genera SUS PROPIOS operativos (uno por unidad de su cantidad),
   /// dividiendo su horario. Verdadero en el 8 y, desde el 2026-09-14, en el 5 (patrulla UIG/UIT):
   /// asi cada persona sale con el prefijo de SU area y dos areas distintas no chocan. Es un dato,
   /// no un `if` con un codigo dentro: habilitarlo en otro formulario es un UPDATE, no un despliegue.
-  variosPorPersona    Boolean   @default(false) @map("form_varios_por_persona")
+  variosPorPersona      Boolean        @default(false) @map("form_varios_por_persona")
   /// Si el formulario OFRECE fijar cuantos operativos genera cada persona (cantidad > 1), con la
   /// columna «Cantidad de operativos». Solo el 8 (2026-09-14). Es distinto de `variosPorPersona`:
   /// ese es el SPLIT —un operativo por persona, tambien en el 5—; este es el control de cantidad.
-  cantidadPorPersona  Boolean   @default(false) @map("form_cantidad_por_persona")
+  cantidadPorPersona    Boolean        @default(false) @map("form_cantidad_por_persona")
   /// Tipo de transporte que toma un operativo NUEVO de este formulario cuando el registro no lo
   /// indica (2026-10-07). El PMO pide solo dejar y retirar: INICIO_Y_FIN. Es un dato; se cambia en
   /// la administración de formularios, no por despliegue.
   tipoTransporteDefecto TipoTransporte @default(COMPLETO) @map("form_tipo_transporte_defecto")
-  orden               Int       @map("form_orden")
-  vigenciaDesde       DateTime? @map("form_vigencia_desde") @db.Date
-  vigenciaHasta       DateTime? @map("form_vigencia_hasta") @db.Date
-  activo              Boolean   @default(true) @map("form_activo")
-  creadoEn            DateTime  @default(now()) @map("form_creado_en") @db.Timestamptz(3)
+  orden                 Int            @map("form_orden")
+  vigenciaDesde         DateTime?      @map("form_vigencia_desde") @db.Date
+  vigenciaHasta         DateTime?      @map("form_vigencia_hasta") @db.Date
+  activo                Boolean        @default(true) @map("form_activo")
+  creadoEn              DateTime       @default(now()) @map("form_creado_en") @db.Timestamptz(3)
 
   prefijos      FormularioPrefijo[]
   areas         FormularioArea[]
@@ -950,14 +950,37 @@ model AsignacionPersonal {
   horaFin        String?          @map("aper_hora_fin") @db.VarChar(5)
   creadoEn       DateTime         @default(now()) @map("aper_creado_en") @db.Timestamptz(3)
 
-  operativo   Operativo   @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_asignacion_operativo")
-  funcionario Funcionario @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_asignacion_funcionario")
+  operativo         Operativo          @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_asignacion_operativo")
+  funcionario       Funcionario        @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_asignacion_funcionario")
+  /// Trámite de Inspección elegido para esta persona en este operativo (2026-10-07). Nulo si no tiene.
+  tramiteInspeccion TramiteInspeccion?
 
   /// INV-10: una persona no figura dos veces en el mismo operativo.
   @@unique([operativoId, funcionarioId], map: "uq_asignacion_oper_func")
   @@index([funcionarioId], map: "idx_asignacion_funcionario")
   @@index([operativoId], map: "idx_asignacion_operativo")
   @@map("t_asignacion_personal")
+}
+
+/// Copia del trámite de Inspección que el operador eligió para un inspector asignado (2026-10-07).
+/// Se toma al elegirlo y no cambia si Inspección lo modifica después: la orden de servicio lo lee de
+/// aquí. Uno por asignación; quitar a la persona del operativo lo borra (ON DELETE CASCADE).
+model TramiteInspeccion {
+  id            Int      @id @default(autoincrement()) @map("otin_id")
+  asignacionId  Int      @unique(map: "uq_tramite_inspeccion_asignacion") @map("aper_id")
+  codigoTramite String   @map("otin_codigo_tramite") @db.VarChar(60)
+  nroSitra      String?  @map("otin_nro_sitra") @db.VarChar(80)
+  predio        String?  @map("otin_predio") @db.VarChar(40)
+  zonal         String?  @map("otin_zonal") @db.VarChar(80)
+  materia       String?  @map("otin_materia") @db.VarChar(160)
+  tipoTramite   String?  @map("otin_tipo_tramite") @db.VarChar(60)
+  estado        String?  @map("otin_estado") @db.VarChar(40)
+  tomadoPor     Int      @map("otin_tomado_por")
+  tomadoEn      DateTime @default(now()) @map("otin_tomado_en") @db.Timestamptz(3)
+
+  asignacion AsignacionPersonal @relation(fields: [asignacionId], references: [id], onDelete: Cascade, map: "fk_tramite_inspeccion_asignacion")
+
+  @@map("t_operativo_tramite_inspeccion")
 }
 
 model OperativoZonal {

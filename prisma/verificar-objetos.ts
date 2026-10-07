@@ -82,6 +82,8 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_vale_monto',
   // 2026-10-07, versión consolidada DAF: el patrón de rotación del conductor (D/N/E/L/A, 2 a 14).
   'ck_conductor_patron_rotacion',
+  // 2026-10-07. El trámite de Inspección copiado a una asignación siempre lleva su código.
+  'ck_tramite_inspeccion_codigo',
 ];
 
 /**
@@ -149,7 +151,9 @@ const INDICES_PARCIALES_ESPERADOS = [
 // t_traslado_zonal, t_turno_conductor, t_turno_conductor_mes y t_activacion_conductor-.
 // 49 desde el 2026-10-06 (Fase 5): t_checklist_vehiculo, t_kilometraje_vehiculo y
 // t_vale_combustible.
-const TABLAS_ESPERADAS = 49;
+// 50 desde el 2026-10-07: t_operativo_tramite_inspeccion -copia del trámite de Inspección elegido
+// para un inspector asignado-.
+const TABLAS_ESPERADAS = 50;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.

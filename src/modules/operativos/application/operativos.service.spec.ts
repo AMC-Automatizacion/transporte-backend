@@ -34,6 +34,7 @@ import type { ParametroPoliticaService } from '../../configuracion/application/p
 import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
 import type { FuncionariosService } from '../../talento-operativo/application/funcionarios.service';
+import type { TramitesInspeccionService } from './tramites-inspeccion.service';
 import type { AsignacionPersonalRepository } from '../infrastructure/asignacion-personal.repository';
 import type {
   DatosOperativo,
@@ -369,6 +370,33 @@ const armar = (
   const eliminarAsignacion = jest.fn().mockResolvedValue(true);
   // RN-66 (2026-09-09): cambiar el turno de una asignación existente.
   const actualizarTurnoAsignacion = jest.fn().mockResolvedValue(undefined);
+  // Trámites de Inspección (2026-10-07): la copia se guarda junto a la asignación.
+  const guardarTramite = jest.fn().mockResolvedValue(undefined);
+  const quitarTramite = jest.fn().mockResolvedValue(true);
+  const copiasParaGuardar = jest
+    .fn()
+    .mockImplementation(
+      (
+        _fecha: string,
+        solicitudes: { funcionarioId: number; codigoTramite: string }[],
+      ) =>
+        Promise.resolve(
+          new Map(
+            solicitudes.map((solicitud) => [
+              solicitud.funcionarioId,
+              {
+                codigoTramite: solicitud.codigoTramite,
+                nroSitra: 'AMC-ECU9500',
+                predio: null,
+                zonal: 'Los Chillos',
+                materia: 'Espacio público',
+                tipoTramite: 'DENUNCIA',
+                estado: 'ASIGNADO',
+              },
+            ]),
+          ),
+        ),
+    );
   const recalcular = jest.fn().mockResolvedValue([]);
   const obtenerFuncionario = jest
     .fn()
@@ -431,6 +459,8 @@ const armar = (
       retirarResponsabilidad,
       eliminar: eliminarAsignacion,
       actualizarTurno: actualizarTurnoAsignacion,
+      guardarTramite,
+      quitarTramite,
     } as unknown as AsignacionPersonalRepository,
     {
       exigirEscritura,
@@ -478,6 +508,7 @@ const armar = (
     } as unknown as VentanaCargaRepository,
     { evaluar: evaluarVentana } as unknown as VentanaCargaEvaluador,
     { log, warn } as unknown as LoggerService,
+    { copiasParaGuardar } as unknown as TramitesInspeccionService,
   );
 
   return {
@@ -515,6 +546,9 @@ const armar = (
     validarPuntoDeRegistro,
     crearPuntoEnTransaccion,
     warn,
+    guardarTramite,
+    quitarTramite,
+    copiasParaGuardar,
   };
 };
 
@@ -693,6 +727,83 @@ describe('OperativosService · registro', () => {
       expect(crearAsignacion).not.toHaveBeenCalled();
     });
 
+    it('trámite de Inspección · lo comprueba contra Inspección y guarda la copia en la asignación (2026-10-07)', async () => {
+      const { servicio, copiasParaGuardar, guardarTramite } = armar();
+
+      await servicio.registrar(
+        {
+          ...REGISTRO_VALIDO,
+          personal: [
+            {
+              funcionarioId: 100,
+              tramiteInspeccion: { codigoTramite: ' DENUNCIA-26-3415 ' },
+            },
+          ],
+        },
+        AUTOR,
+        'token-de-auth',
+      );
+
+      // Una sola consulta, con la cédula de la ficha y el token de la sesión; el código recortado.
+      expect(copiasParaGuardar).toHaveBeenCalledTimes(1);
+      const [, solicitudes, token] = copiasParaGuardar.mock.calls[0] as [
+        string,
+        { funcionarioId: number; codigoTramite: string }[],
+        string,
+      ];
+      expect(solicitudes).toEqual([
+        expect.objectContaining({
+          funcionarioId: 100,
+          codigoTramite: 'DENUNCIA-26-3415',
+        }),
+      ]);
+      expect(token).toBe('token-de-auth');
+      // La copia se escribe en la asignación recién creada (id 700), dentro de la transacción.
+      expect(guardarTramite).toHaveBeenCalledWith(
+        700,
+        expect.objectContaining({ codigoTramite: 'DENUNCIA-26-3415' }),
+        AUTOR.usuarioId,
+        CLIENTE,
+      );
+    });
+
+    it('trámite de Inspección · sin trámite elegido NO se pregunta a Inspección', async () => {
+      const { servicio, copiasParaGuardar, guardarTramite } = armar();
+
+      await servicio.registrar(
+        { ...REGISTRO_VALIDO, personalIds: [100] },
+        AUTOR,
+        'token-de-auth',
+      );
+
+      expect(copiasParaGuardar).not.toHaveBeenCalled();
+      expect(guardarTramite).not.toHaveBeenCalled();
+    });
+
+    it('trámite de Inspección · si Inspección lo rechaza, NO se crea el operativo', async () => {
+      const { servicio, copiasParaGuardar, crear } = armar();
+      copiasParaGuardar.mockRejectedValueOnce(
+        new ReglaNegocioError(
+          'TRAMITE_INSPECCION_NO_VALIDO',
+          'El trámite X no figura entre los asignados.',
+        ),
+      );
+
+      await expect(
+        servicio.registrar(
+          {
+            ...REGISTRO_VALIDO,
+            personal: [
+              { funcionarioId: 100, tramiteInspeccion: { codigoTramite: 'X' } },
+            ],
+          },
+          AUTOR,
+          'token-de-auth',
+        ),
+      ).rejects.toThrow('no figura entre los asignados');
+      expect(crear).not.toHaveBeenCalled();
+    });
+
     it('la misma persona repetida se asigna una sola vez', async () => {
       const { servicio, crearAsignacion } = armar();
 
@@ -866,6 +977,32 @@ describe('OperativosService · registro', () => {
       { secuencial: 2, horaInicio: '08:00', horaFin: '12:00' },
       { secuencial: 3, horaInicio: '08:00', horaFin: '12:00' },
     ]);
+  });
+
+  it('trámite de Inspección · las N copias del 8 heredan el MISMO trámite (2026-10-07)', async () => {
+    const { servicio, crear, guardarTramite, copiasParaGuardar } = armar({
+      catalogos: { variosPorPersona: true, cantidadPorPersona: true },
+    });
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        personal: [
+          {
+            funcionarioId: 100,
+            cantidad: 3,
+            tramiteInspeccion: { codigoTramite: 'DENUNCIA-26-3415' },
+          },
+        ],
+      },
+      AUTOR,
+      'token-de-auth',
+    );
+
+    expect(crear).toHaveBeenCalledTimes(3);
+    // Se comprueba UNA vez y se copia a las tres asignaciones.
+    expect(copiasParaGuardar).toHaveBeenCalledTimes(1);
+    expect(guardarTramite).toHaveBeenCalledTimes(3);
   });
 
   it('sin cantidad, crea un solo operativo (por defecto 1)', async () => {
@@ -2035,6 +2172,164 @@ describe('OperativosService · retiro de personal (M-15)', () => {
   });
 });
 
+describe('OperativosService · trámite de Inspección de una persona asignada (2026-10-07)', () => {
+  const conInspector = () =>
+    operativoGuardado({
+      personal: [
+        {
+          ...conPersonal(100),
+          funcionario: { ...FUNCIONARIO, cedula: '1700000004' },
+          tramiteInspeccion: null,
+        },
+      ],
+    } as Partial<OperativoCompleto>);
+
+  it('con código, lo comprueba contra Inspección y guarda la copia en la asignación', async () => {
+    const { servicio, copiasParaGuardar, guardarTramite, registrar } = armar({
+      existente: conInspector(),
+    });
+
+    await servicio.fijarTramitePersonal(
+      500,
+      100,
+      'DENUNCIA-26-3415',
+      AUTOR,
+      undefined,
+      'token-de-auth',
+    );
+
+    expect(copiasParaGuardar).toHaveBeenCalledWith(
+      expect.any(String),
+      [
+        expect.objectContaining({
+          funcionarioId: 100,
+          cedula: '1700000004',
+          codigoTramite: 'DENUNCIA-26-3415',
+        }),
+      ],
+      'token-de-auth',
+    );
+    expect(guardarTramite).toHaveBeenCalledWith(
+      100,
+      expect.objectContaining({ codigoTramite: 'DENUNCIA-26-3415' }),
+      AUTOR.usuarioId,
+      CLIENTE,
+    );
+    // Queda en la auditoría, dentro de la transacción.
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ entidad: 't_operativo_tramite_inspeccion' }),
+      CLIENTE,
+    );
+  });
+
+  it('con null, lo quita sin preguntar a Inspección', async () => {
+    const { servicio, copiasParaGuardar, quitarTramite, guardarTramite } =
+      armar({ existente: conInspector() });
+
+    await servicio.fijarTramitePersonal(500, 100, null, AUTOR);
+
+    expect(copiasParaGuardar).not.toHaveBeenCalled();
+    expect(guardarTramite).not.toHaveBeenCalled();
+    expect(quitarTramite).toHaveBeenCalledWith(100, CLIENTE);
+  });
+
+  it('quien no figura en el operativo produce 404', async () => {
+    const { servicio } = armar({ existente: conInspector() });
+
+    await expect(
+      servicio.fijarTramitePersonal(500, 999, 'X', AUTOR),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+
+  it('form 8 por lote · el cambio se aplica a TODAS las copias de esa persona en el registro', async () => {
+    const copia = (id: number) =>
+      operativoGuardado({
+        id,
+        grupoRegistro: 'lote-1',
+        personal: [
+          {
+            ...conPersonal(100),
+            id: id + 1000,
+            funcionario: { ...FUNCIONARIO, cedula: '1700000004' },
+            tramiteInspeccion: null,
+          },
+        ],
+      } as Partial<OperativoCompleto>);
+    const { servicio, guardarTramite, registrar, copiasParaGuardar } = armar({
+      existente: copia(500),
+      grupo: [copia(500), copia(501), copia(502)],
+    });
+
+    await servicio.fijarTramitePersonal(
+      500,
+      100,
+      'DENUNCIA-26-3415',
+      AUTOR,
+      undefined,
+      'token-de-auth',
+    );
+
+    // Una sola comprobación contra Inspección, tres copias guardadas y tres trazas.
+    expect(copiasParaGuardar).toHaveBeenCalledTimes(1);
+    expect(
+      (guardarTramite.mock.calls as unknown[][]).map((llamada) => llamada[0]),
+    ).toEqual([1500, 1501, 1502]);
+    const trazas = (registrar.mock.calls as unknown[][]).filter(
+      (llamada) =>
+        (llamada[0] as { entidad: string }).entidad ===
+        't_operativo_tramite_inspeccion',
+    );
+    expect(
+      trazas.map(
+        (llamada) => (llamada[0] as { operativoId: number }).operativoId,
+      ),
+    ).toEqual([500, 501, 502]);
+  });
+
+  it('form 8 por lote · quitar el trámite también lo quita en todas las copias', async () => {
+    const copia = (id: number) =>
+      operativoGuardado({
+        id,
+        grupoRegistro: 'lote-1',
+        personal: [
+          { ...conPersonal(100), id: id + 1000, tramiteInspeccion: null },
+        ],
+      } as Partial<OperativoCompleto>);
+    const { servicio, quitarTramite } = armar({
+      existente: copia(500),
+      grupo: [copia(500), copia(501)],
+    });
+
+    await servicio.fijarTramitePersonal(500, 100, null, AUTOR);
+
+    expect(
+      (quitarTramite.mock.calls as unknown[][]).map((llamada) => llamada[0]),
+    ).toEqual([1500, 1501]);
+  });
+
+  it('sin grupoRegistro solo se toca ese operativo', async () => {
+    const { servicio, guardarTramite } = armar({ existente: conInspector() });
+
+    await servicio.fijarTramitePersonal(500, 100, 'DENUNCIA-26-3415', AUTOR);
+
+    expect(guardarTramite).toHaveBeenCalledTimes(1);
+  });
+
+  it('el rol compartido NO cambia el trámite de una persona que asignó el dueño (403)', async () => {
+    const { servicio, guardarTramite } = armar({ existente: conInspector() });
+
+    const fallo = await capturar(
+      servicio.fijarTramitePersonal(500, 100, 'DENUNCIA-26-3415', {
+        usuarioId: 3,
+        rol: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(guardarTramite).not.toHaveBeenCalled();
+  });
+});
+
 describe('OperativosService · editar el turno de una persona (RN-66, 2026-09-09)', () => {
   // Un operativo con dos personas, cada una con su turno: la envolvente inicial es 08:00–14:00.
   const conDosPersonas = () =>
@@ -2465,6 +2760,37 @@ describe('OperativosService · adicional del día', () => {
      * saldría `OCAPMO-007`, un código que sugiere seis adicionales previos que no
      * existieron —y que además iría impreso en una orden de servicio—.
      */
+    it('trámite de Inspección · el adicional lo comprueba y lo guarda como el alta (2026-10-07)', async () => {
+      const { servicio, copiasParaGuardar, guardarTramite } = armar({
+        existente: PADRE(),
+      });
+
+      await servicio.registrarAdicional(
+        500,
+        {
+          ...ADICIONAL,
+          personal: [
+            {
+              funcionarioId: 100,
+              horaInicio: '14:00',
+              horaFin: '18:00',
+              tramiteInspeccion: { codigoTramite: 'DENUNCIA-26-3415' },
+            },
+          ],
+        },
+        AUTOR,
+        undefined,
+        'token-de-auth',
+      );
+
+      expect(copiasParaGuardar).toHaveBeenCalledWith(
+        expect.any(String),
+        [expect.objectContaining({ codigoTramite: 'DENUNCIA-26-3415' })],
+        'token-de-auth',
+      );
+      expect(guardarTramite).toHaveBeenCalled();
+    });
+
     it('cuenta solo entre adicionales, no continúa la serie ordinaria', async () => {
       const { servicio, contarDelFormulario, crear } = armar({
         existente: PADRE(),

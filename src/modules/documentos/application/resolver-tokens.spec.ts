@@ -423,3 +423,35 @@ describe('resolverTokens · valores', () => {
     expect(valores.numeroOrden).toBeNull();
   });
 });
+
+describe('resolverTokens · trámite de Inspección (2026-10-07)', () => {
+  const USA_TRAMITE: ApartadoConTokens[] = [
+    {
+      titulo: 'Trámite',
+      contenido:
+        'Atender {{tramiteCodigo}} ({{tramiteSitra}}), {{tramiteMateria}}.',
+    },
+  ];
+
+  it('con trámite, sus tokens toman el valor de la copia guardada', () => {
+    const { valores } = resolverTokens(USA_TRAMITE, {
+      ...FUENTE_LLENA,
+      tramiteCodigo: 'DENUNCIA-26-3415',
+      tramiteSitra: 'AMC-ECU9500',
+      tramiteMateria: 'Espacio público',
+    });
+
+    expect(valores.tramiteCodigo).toBe('DENUNCIA-26-3415');
+    expect(valores.tramiteSitra).toBe('AMC-ECU9500');
+    expect(valores.tramiteMateria).toBe('Espacio público');
+  });
+
+  it('sin trámite, la plantilla que lo usa NO deja la orden en borrador', () => {
+    const { valores, faltantes } = resolverTokens(USA_TRAMITE, FUENTE_LLENA);
+
+    expect(valores.tramiteCodigo).toBe('');
+    expect(faltantes.map((faltante) => faltante.token)).not.toContain(
+      'tramiteCodigo',
+    );
+  });
+});

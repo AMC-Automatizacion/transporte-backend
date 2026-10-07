@@ -69,7 +69,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 49 tablas, 21 enums, 40 CHECK, 13 índices parciales
+npm run prisma:verificar        # 50 tablas, 21 enums, 42 restricciones, 13 índices parciales
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
@@ -260,7 +260,14 @@ registrado como riesgo aceptado en `17_KNOWN_ISSUES.md`, B-01.
 Dos consecuencias al escribir código aquí:
 
 - **No lo registre en la bitácora, no lo devuelva en ningún DTO y no lo reenvíe a nada que no sea
-  Auth.** `perfilVigente` devuelve `tokenAuth: null` a propósito: relee de la base y ahí no está.
+  Auth ni Inspección.** `perfilVigente` devuelve `tokenAuth: null` a propósito: relee de la base y ahí no está.
+
+  > **Excepción decidida el 2026-10-07: Inspección.** Para ofrecer los trámites del inspector en el
+  > registro, `operativos/infrastructure/inspeccion-tramites.client.ts` lo reenvía como Bearer a
+  > `GET {INSPECCION_API_URL}/operativos?fecha=`. Inspección es de la misma familia SIGOC: valida
+  > con el secreto compartido de Auth y `/auth/session/validate`, y no tiene token de servicio.
+  > Servidor a servidor, sin bitácora, caché por SHA-256 del token y respuesta recortada al alcance
+  > del rol (H-01). Cualquier OTRO destino sigue prohibido. Ver `17_KNOWN_ISSUES.md`, B-01.
 - **Una sesión abierta antes de esa fecha no lo lleva.** El endpoint que lo necesita lo comprueba
   y responde con un mensaje que pide volver a entrar, no con un `500`.
 

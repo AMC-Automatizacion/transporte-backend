@@ -27,7 +27,10 @@ import type {
   VigenteAnterior,
 } from '../infrastructure/orden-servicio.repository';
 import * as exportador from './exportador-orden-memorando';
-import { OrdenServicioService } from './orden-servicio.service';
+import {
+  OrdenServicioService,
+  tokensDeTramites,
+} from './orden-servicio.service';
 
 const CLIENTE = { marca: 'transaccion' };
 const JORNADA = new Date(Date.UTC(2026, 6, 31));
@@ -1464,5 +1467,38 @@ describe('OrdenServicioService · la vista previa no usa la fecha de hoy (2026-1
       'Fecha de emisión: [Fecha de emisión]',
     );
     espia.mockRestore();
+  });
+});
+
+describe('tokensDeTramites · el trámite de Inspección en la orden (2026-10-07)', () => {
+  const copia = (codigoTramite: string, materia: string | null = null) => ({
+    tramiteInspeccion: {
+      codigoTramite,
+      nroSitra: `SITRA-${codigoTramite}`,
+      predio: null,
+      zonal: 'Los Chillos',
+      materia,
+    },
+  });
+
+  it('une los trámites DISTINTOS del día; las copias del 8 no se repiten', () => {
+    const tokens = tokensDeTramites([
+      copia('DENUNCIA-26-3415', 'Espacio público'),
+      copia('DENUNCIA-26-3415', 'Espacio público'),
+      copia('ESCRITO-26-0489'),
+      { tramiteInspeccion: null },
+    ]);
+
+    expect(tokens.tramiteCodigo).toBe('DENUNCIA-26-3415; ESCRITO-26-0489');
+    expect(tokens.tramiteSitra).toBe(
+      'SITRA-DENUNCIA-26-3415; SITRA-ESCRITO-26-0489',
+    );
+    // Los vacíos no dejan separadores colgando.
+    expect(tokens.tramiteMateria).toBe('Espacio público');
+    expect(tokens.tramitePredio).toBe('');
+  });
+
+  it('sin trámites, todo vacío', () => {
+    expect(tokensDeTramites([]).tramiteCodigo).toBe('');
   });
 });

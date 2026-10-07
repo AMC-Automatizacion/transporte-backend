@@ -243,6 +243,11 @@ export class FuncionariosService {
     return funcionario;
   }
 
+  /** Varias fichas en una sola consulta; los ids inexistentes se omiten (2026-10-07). */
+  async obtenerVarios(ids: readonly number[]): Promise<Funcionario[]> {
+    return this.repositorio.buscarPorIds([...new Set(ids)]);
+  }
+
   /**
    * Personal activo de las áreas indicadas, **sin cédula ni teléfono**.
    *

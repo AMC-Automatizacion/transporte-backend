@@ -52,7 +52,7 @@ export type OperativoCompleto = Prisma.OperativoGetPayload<{
     tiposControl: { include: { tipo: true } };
     zonales: { include: { zonal: true } };
     instituciones: { include: { institucion: true } };
-    personal: { include: { funcionario: true } };
+    personal: { include: { funcionario: true; tramiteInspeccion: true } };
     observaciones: true;
     origen: { select: { id: true; identificador: true } };
     _count: { select: { adicionales: true } };
@@ -82,7 +82,8 @@ const RELACIONES = {
     orderBy: { institucion: { sigla: 'asc' } },
   },
   personal: {
-    include: { funcionario: true },
+    // Con el trámite de Inspección copiado a cada inspector (2026-10-07), para la fila y la orden.
+    include: { funcionario: true, tramiteInspeccion: true },
     // El responsable primero: es el nombre que encabeza la fila del cuadro.
     orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
   },
