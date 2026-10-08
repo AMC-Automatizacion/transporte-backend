@@ -862,17 +862,17 @@ model Operativo {
 
   /// Asignacion logistica. Escritura EXCLUSIVA del rol DAF.
   /// RN-40: conductor y vehiculo nacen nulos.
-  estadoTransporte EstadoTransporte @default(PENDIENTE) @map("oper_estado_transporte")
+  estadoTransporte     EstadoTransporte @default(PENDIENTE) @map("oper_estado_transporte")
   /// Cómo pide transporte quien registra (2026-10-06). Independiente de estadoTransporte (lo fija la DAF).
-  tipoTransporte   TipoTransporte   @default(COMPLETO) @map("oper_tipo_transporte")
+  tipoTransporte       TipoTransporte   @default(COMPLETO) @map("oper_tipo_transporte")
   /// Macrooperativo: no admite compartir carro (optimizador, Fase 3).
-  esMacrooperativo Boolean          @default(false) @map("oper_es_macrooperativo")
+  esMacrooperativo     Boolean          @default(false) @map("oper_es_macrooperativo")
   /// Transporte requerido (2026-10-07): cuándo el registro cambió el tipo de transporte con la
   /// asignación ya hecha y esta se liberó. Alerta ALV-07 para la DAF hasta reasignar.
-  transporteLiberadoEn DateTime? @map("oper_transporte_liberado_en") @db.Timestamptz(3)
-  conductorId      Int?             @map("cond_id")
-  vehiculoId       Int?             @map("vehi_id")
-  asignadoEn       DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
+  transporteLiberadoEn DateTime?        @map("oper_transporte_liberado_en") @db.Timestamptz(3)
+  conductorId          Int?             @map("cond_id")
+  vehiculoId           Int?             @map("vehi_id")
+  asignadoEn           DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
 
   /// Derivado: permite filtrar sin abrir el documento JSON.
   alertaActiva Boolean @default(true) @map("oper_alerta_activa")
@@ -1113,7 +1113,7 @@ model OrdenServicio {
   /// INV-25: una orden emitida es inmutable. La correccion genera una reemision.
   vigente          Boolean  @default(true) @map("oser_vigente")
   /// Datos del memorando que la Direccion completa despues de emitir (numero de memorando,
-  /// NUT, cargo/dependencia del destinatario...). NULL = recien emitida, sin completar (BORRADOR).
+  /// cargo/dependencia del destinatario...). NULL = recien emitida, sin completar (BORRADOR).
   /// Se persisten para reproducir el documento y para saber que falta (D13, 2026-10-01).
   editables        Json?    @map("oser_editables") @db.JsonB
   /// Numero AMC-OS-<8>-<anio>: secuencial por anio, asignado cuando la orden queda VIGENTE
@@ -1161,6 +1161,9 @@ model SecuenciaOrden {
 /// la jornada que ya no tengan faltantes pasan a VIGENTE (con su numero AMC-OS). Los tres son
 /// NULL mientras no se configuren: un valor vacio equivale a sin configurar (faltante si la
 /// plantilla lo usa, D15). La fecha es la clave, igual que `t_cuadro_diario.cuad_fecha`.
+/// SIN USO desde el 2026-10-08 salvo como RESPALDO: el NUT ya no se imprime y «elaborado por» pasó a
+/// los datos generales de la plantilla del Director. Ya no se escribe; se lee ocuc_elaborado_por solo
+/// para las ordenes resueltas con una version de plantilla anterior. Las columnas no se borran.
 model OrdenConfigCuadro {
   fecha           DateTime @id @map("ocuc_fecha") @db.Date
   numeroMemorando String?  @map("ocuc_numero_memorando") @db.VarChar(120)
