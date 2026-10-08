@@ -3,7 +3,7 @@
  * Módulo: Cuadro de Colores
  * Feature: Identidad y acceso
  * Archivo: horario-ventana.ts
- * Responsabilidad: Componer UN horario de ventana a partir de las horas reales, y validar RN-56.
+ * Responsabilidad: Componer UN horario de ventana a partir de las horas reales.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-10-06
  *
@@ -19,9 +19,10 @@
  * guarda— sale de estas funciones, que solo leen las horas. El texto libre del administrador se
  * conserva, pero aparte (`notaAdministrador`), nunca como el horario.
  *
- * RN-56: la carga de la DAF empieza cuando termina la departamental. `erroresDeConfiguracion`
- * convierte esa regla en un error que el administrador ve —y que impide guardar— en lugar de la
- * advertencia que antes solo se mostraba al guardar.
+ * RN-56: la carga de la DAF empieza cuando termina la departamental. Aquí solo se usa para
+ * EXPLICAR la apertura de la DAF (`motivoApertura`). Ya no es un error de configuración que
+ * impida guardar (2026-10-08): la pantalla solo parametriza; la coherencia entre ventanas la
+ * aplica el sistema en ejecución.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
@@ -210,34 +211,6 @@ export function mensajeDeVentanaCerrada(
   return horario.motivoApertura
     ? `${quien} cerró a las ${cierre}. Vuelve a abrirse mañana a las ${apertura}, ${horario.motivoApertura}.`
     : `${quien} cerró a las ${cierre}. Vuelve a abrirse mañana a las ${apertura}.`;
-}
-
-/**
- * RN-56 como ERROR de configuración: la ventana de transporte (DAF) no puede abrir antes de que
- * cierre el registro de operativos. Devuelve los errores (vacío = coherente). Solo compara
- * ventanas activas y por hora (las semanales no se comparan: dependen del día).
- */
-export function erroresDeConfiguracion(
-  ventanas: readonly VentanaHoraria[],
-): string[] {
-  const daf = ventanas.find((ventana) => ventana.rol === ROL_TRANSPORTE);
-  if (!daf || !daf.activo || daf.horaApertura === null || usaDias(daf))
-    return [];
-
-  const cierreRegistro = ultimoCierreDeRegistro(ventanas);
-  if (cierreRegistro === null) return [];
-
-  if (aMinutos(daf.horaApertura) < aMinutos(cierreRegistro)) {
-    return [
-      `${errorRn56(cierreRegistro)} Hoy abre a las ${comoHoraInstitucional(daf.horaApertura)}.`,
-    ];
-  }
-  return [];
-}
-
-/** El texto de la regla, con la hora real del cierre del registro. */
-export function errorRn56(cierreRegistro: string): string {
-  return `La ventana de transporte debe empezar cuando cierra el registro de operativos (${comoHoraInstitucional(cierreRegistro)}) o después.`;
 }
 
 /** Minutos del día actual en una zona horaria (para `mensajeDeVentanaCerrada`). */

@@ -34,10 +34,13 @@ import {
   type VentanaResponseDto,
 } from './dto/ventana.dto';
 
-/** Respuesta de la modificación: qué quedó guardado y qué conviene revisar. */
+/**
+ * Respuesta de la modificación: la ventana tal como quedó guardada. Sin advertencias desde el
+ * 2026-10-08: la pantalla solo parametriza; la coherencia entre ventanas la aplica el sistema en
+ * ejecución (`VentanaCargaGuard` y el flujo del cuadro).
+ */
 interface VentanaActualizadaResponseDto {
   ventana: VentanaResponseDto;
-  advertencias: string[];
 }
 
 @Controller('administracion/ventanas')
@@ -50,17 +53,6 @@ export class AdministracionVentanasController {
   async listar(): Promise<VentanaResponseDto[]> {
     const ventanas = await this.ventanas.listar();
     return ventanas.map(aVentanaResponse);
-  }
-
-  /**
-   * Errores de configuración de las ventanas (RN-56): p. ej. la de transporte abriendo antes de
-   * que cierre el registro de operativos. Declarada ANTES de `:rol`, que la capturaría (2026-10-06).
-   */
-  @Get('errores-configuracion')
-  async erroresConfiguracion(): Promise<{ erroresConfiguracion: string[] }> {
-    return {
-      erroresConfiguracion: await this.ventanas.erroresConfiguracion(),
-    };
   }
 
   @Get(':rol')
@@ -82,9 +74,6 @@ export class AdministracionVentanasController {
       usuario.usuarioId,
     );
 
-    return {
-      ventana: aVentanaResponse(resultado.ventana),
-      advertencias: resultado.advertencias,
-    };
+    return { ventana: aVentanaResponse(resultado.ventana) };
   }
 }

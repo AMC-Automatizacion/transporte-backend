@@ -37,10 +37,7 @@ import {
   type ValidatorConstraintInterface,
 } from 'class-validator';
 
-import {
-  detectarHoraInconsistente,
-  resolverMensajeVentana,
-} from '../../../../common/auth/application/mensaje-ventana';
+import { resolverMensajeVentana } from '../../../../common/auth/application/mensaje-ventana';
 import { exigirEnumerado } from '../../../../common/utilidades/enumerado';
 import { aMinutos, PATRON_HORA } from '../../../../common/utilidades/hora';
 import type { EstadoVentana } from '../../application/ventana-carga.service';
@@ -184,8 +181,6 @@ export interface VentanaResponseDto {
   mensajeCierre: string;
   /** El mensaje con `{cierre}` / `{apertura}` ya reemplazados (2026-10-07): lo que lee la tabla. */
   mensajeResuelto: string;
-  /** La hora fija del mensaje que no coincide con la ventana (p. ej. «18H25»), o null. */
-  horaInconsistente: string | null;
   activo: boolean;
 }
 
@@ -234,14 +229,6 @@ export function aVentanaResponse(ventana: {
       ventana.horaApertura,
       ventana.horaCierre,
     ),
-    horaInconsistente:
-      ventana.tipo === TipoVentana.SIN_RESTRICCION
-        ? null
-        : (detectarHoraInconsistente(
-            ventana.mensajeCierre,
-            ventana.horaApertura,
-            ventana.horaCierre,
-          )?.texto ?? null),
     activo: ventana.activo,
   };
 }

@@ -34,12 +34,9 @@ import {
 } from '@prisma/client';
 
 import {
-  erroresDeConfiguracion,
-  errorRn56,
   horarioDeVentana,
   mensajeParaFuncionario,
   minutosDelDia,
-  ultimoCierreDeRegistro,
 } from '../../../common/auth/application/horario-ventana';
 import { resolverMensajeVentana } from '../../../common/auth/application/mensaje-ventana';
 import { VentanaCargaEvaluador } from '../../../common/auth/application/ventana-carga.evaluador';
@@ -54,12 +51,7 @@ import {
   VentanasRepository,
   type CambiosVentana,
 } from '../infrastructure/ventanas.repository';
-import { ParametroPoliticaService } from './parametro-politica.service';
-import {
-  advertenciasDe,
-  motivoDeRechazo,
-  type VentanaPropuesta,
-} from './reglas-ventana';
+import { motivoDeRechazo, type VentanaPropuesta } from './reglas-ventana';
 
 /** Lo que la interfaz necesita saber para decidir si deja escribir y qué mostrar. */
 export interface EstadoVentana {
@@ -85,10 +77,9 @@ export interface EstadoVentana {
   evaluadoEn: Date;
 }
 
-/** Resultado de administrar una ventana, con lo que conviene revisar. */
+/** Resultado de administrar una ventana: la ventana tal como quedó guardada. */
 export interface VentanaActualizada {
   ventana: VentanaCarga;
-  advertencias: string[];
 }
 
 @Injectable()
@@ -99,7 +90,6 @@ export class VentanaCargaService {
   constructor(
     private readonly repositorio: VentanasRepository,
     private readonly evaluador: VentanaCargaEvaluador,
-    private readonly parametros: ParametroPoliticaService,
     private readonly auditoria: AuditoriaService,
   ) {}
 
@@ -189,6 +179,12 @@ export class VentanaCargaService {
    * sistema **sin desplegar código**. Por eso la escritura va acompañada de auditoría
    * dentro de la misma transacción (DA-09): un cambio que altera quién puede escribir
    * y hasta cuándo tiene que dejar rastro de quién lo hizo.
+   *
+   * SOLO SE VALIDA LA PROPIA VENTANA (2026-10-08): forma de horas y días, cierre posterior a la
+   * apertura y mensaje (`motivoDeRechazo`). La pantalla solo parametriza; la coherencia entre
+   * ventanas la aplica el sistema en ejecución (`VentanaCargaGuard` y el flujo del cuadro), no al
+   * guardar. Por eso aquí no se lee ninguna otra ventana ni `HORA_LIMITE_CUADRO`: el rechazo RN-56
+   * del 2026-10-06 y las advertencias RN-56/RN-57 se retiraron de este flujo.
    */
   async actualizar(
     rol: RolDepartamental,
@@ -203,28 +199,13 @@ export class VentanaCargaService {
       throw new ValidacionError(motivo, { rol, cambios });
     }
 
-    // RN-56 COMO ERROR (2026-10-06): la ventana de transporte no puede quedar abriendo antes de
-    // que cierre el registro de operativos. Vale tanto al mover la DAF como al mover el cierre de
-    // un departamento. Antes era solo una advertencia y permitía las dos ventanas abiertas a la vez.
-    const resultantes = (await this.repositorio.listar()).map((fila) =>
-      fila.rol === rol ? { ...fila, ...propuesta } : fila,
-    );
-    if (erroresDeConfiguracion(resultantes).length > 0) {
-      throw new ValidacionError(
-        errorRn56(ultimoCierreDeRegistro(resultantes) as string),
-        { rol, cambios },
-      );
-    }
-
     const traza = this.auditoria.compararCambios(
       this.comoColumnas(actual),
       this.comoColumnas(propuesta),
     );
 
-    const advertencias = await this.advertencias(propuesta);
-
     if (traza.length === 0) {
-      return { ventana: actual, advertencias };
+      return { ventana: actual };
     }
 
     const ventana = await this.repositorio.ejecutarEnTransaccion(
@@ -253,18 +234,10 @@ export class VentanaCargaService {
     );
 
     this.invalidarCache();
-    return { ventana, advertencias };
+    return { ventana };
   }
 
   /** Descarta la caché. La siguiente consulta vuelve a la base. */
-  /**
-   * Incoherencias de la configuración ACTUAL (RN-56), para mostrarlas al administrador en
-   * «Ventanas y parámetros» aunque nadie esté guardando (p. ej. datos cargados a mano).
-   */
-  async erroresConfiguracion(): Promise<string[]> {
-    return erroresDeConfiguracion(await this.repositorio.listar());
-  }
-
   invalidarCache(): void {
     this.cache = null;
   }
@@ -320,32 +293,6 @@ export class VentanaCargaService {
       vcar_mensaje_cierre: ventana.mensajeCierre,
       vcar_activo: ventana.activo,
     };
-  }
-
-  /**
-   * Reúne el contexto de las advertencias.
-   *
-   * Los parámetros se leen con `obtenerTexto`, que lanza si la clave no está
-   * configurada. Aquí ESO NO DEBE IMPEDIR guardar la ventana: la advertencia es una
-   * ayuda, no un requisito, así que su ausencia se traduce en una advertencia menos.
-   */
-  private async advertencias(propuesta: VentanaPropuesta): Promise<string[]> {
-    const otras = (await this.repositorio.listar()).filter(
-      (ventana) => ventana.rol !== propuesta.rol,
-    );
-
-    return advertenciasDe(propuesta, {
-      otras,
-      limiteCuadro: await this.parametroOpcional('HORA_LIMITE_CUADRO'),
-    });
-  }
-
-  private async parametroOpcional(clave: string): Promise<string | undefined> {
-    try {
-      return await this.parametros.obtenerTexto(clave);
-    } catch {
-      return undefined;
-    }
   }
 
   private mensajeDeEstado(

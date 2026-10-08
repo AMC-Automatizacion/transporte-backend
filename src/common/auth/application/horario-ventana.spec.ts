@@ -3,7 +3,7 @@
  * Módulo: Cuadro de Colores
  * Feature: Identidad y acceso
  * Archivo: horario-ventana.spec.ts
- * Responsabilidad: Verificar el horario calculado de las ventanas y la regla RN-56 como error.
+ * Responsabilidad: Verificar el horario calculado de las ventanas.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-10-06
  */
@@ -11,7 +11,6 @@
 import type { RolDepartamental } from '@prisma/client';
 
 import {
-  erroresDeConfiguracion,
   horarioDeVentana,
   mensajeDeVentanaCerrada,
   ultimoCierreDeRegistro,
@@ -114,40 +113,16 @@ describe('mensajeDeVentanaCerrada', () => {
   });
 });
 
-describe('RN-56 · erroresDeConfiguracion', () => {
-  it('coherente cuando la DAF abre al cerrar el registro o después', () => {
+describe('ultimoCierreDeRegistro', () => {
+  it('es el cierre más tardío de los departamentos activos (explica la apertura de la DAF)', () => {
     expect(ultimoCierreDeRegistro(ACTUALES)).toBe('18:25');
-    expect(erroresDeConfiguracion(ACTUALES)).toEqual([]);
     expect(
-      erroresDeConfiguracion([
-        ...ACTUALES.slice(0, 3),
-        v('DAF', '19:00', '20:00'),
+      ultimoCierreDeRegistro([
+        v('DMIP_OPERATIVOS', null, '12:55'),
+        v('DMIP_INSPECCIONES', null, '14:00'),
+        v('DMIT_INSTRUCTOR', null, '20:00', false),
+        v('DAF', '11:44', '16:30'),
       ]),
-    ).toEqual([]);
-  });
-
-  it('error cuando la DAF abre ANTES del último cierre del registro', () => {
-    const errores = erroresDeConfiguracion([
-      ...ACTUALES.slice(0, 3),
-      v('DAF', '15:00', '16:30'),
-    ]);
-    expect(errores).toEqual([
-      'La ventana de transporte debe empezar cuando cierra el registro de operativos (18H25) o después. Hoy abre a las 15H00.',
-    ]);
-  });
-
-  it('una DAF inactiva o un registro inactivo no se comparan', () => {
-    expect(
-      erroresDeConfiguracion([
-        ...ACTUALES.slice(0, 3),
-        v('DAF', '15:00', '16:30', false),
-      ]),
-    ).toEqual([]);
-    expect(
-      erroresDeConfiguracion([
-        v('DMIP_OPERATIVOS', null, '18:25', false),
-        v('DAF', '15:00', '16:30'),
-      ]),
-    ).toEqual([]);
+    ).toBe('14:00');
   });
 });
