@@ -28,6 +28,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
+  TipoVentana,
   type RolDepartamental,
   type VentanaCarga,
 } from '@prisma/client';
@@ -36,10 +37,11 @@ import {
   erroresDeConfiguracion,
   errorRn56,
   horarioDeVentana,
-  mensajeDeVentanaCerrada,
+  mensajeParaFuncionario,
   minutosDelDia,
   ultimoCierreDeRegistro,
 } from '../../../common/auth/application/horario-ventana';
+import { resolverMensajeVentana } from '../../../common/auth/application/mensaje-ventana';
 import { VentanaCargaEvaluador } from '../../../common/auth/application/ventana-carga.evaluador';
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
@@ -134,11 +136,18 @@ export class VentanaCargaService {
         veredicto.puedeEscribir,
         todas,
         momento,
+        veredicto.finDeSemana ?? false,
       ),
       horarioTexto: horario.texto,
       motivoApertura: horario.motivoApertura,
       notaAdministrador:
-        ventana && ventana.activo ? ventana.mensajeCierre : null,
+        ventana && ventana.activo
+          ? resolverMensajeVentana(
+              ventana.mensajeCierre,
+              ventana.horaApertura,
+              ventana.horaCierre,
+            )
+          : null,
       evaluadoEn: momento,
     };
   }
@@ -220,9 +229,11 @@ export class VentanaCargaService {
 
     const ventana = await this.repositorio.ejecutarEnTransaccion(
       async (cliente) => {
+        // El tipo y `activo` viajan SIEMPRE ya derivados (2026-10-07): `activo` es
+        // `tipo <> SIN_RESTRICCION`, y nunca se escribe uno sin el otro.
         const guardada = await this.repositorio.actualizar(
           rol,
-          cambios,
+          { ...cambios, tipo: propuesta.tipo, activo: propuesta.activo },
           cliente,
         );
 
@@ -273,9 +284,10 @@ export class VentanaCargaService {
     actual: VentanaCarga,
     cambios: CambiosVentana,
   ): VentanaPropuesta {
+    const tipo = tipoResultante(actual, cambios);
     return {
       rol: actual.rol,
-      tipo: cambios.tipo ?? actual.tipo,
+      tipo,
       diaApertura:
         cambios.diaApertura === undefined
           ? actual.diaApertura
@@ -291,7 +303,7 @@ export class VentanaCargaService {
           ? actual.horaCierre
           : cambios.horaCierre,
       mensajeCierre: cambios.mensajeCierre ?? actual.mensajeCierre,
-      activo: cambios.activo ?? actual.activo,
+      activo: tipo !== TipoVentana.SIN_RESTRICCION,
     };
   }
 
@@ -341,18 +353,21 @@ export class VentanaCargaService {
     abierta: boolean,
     todas: VentanaCarga[],
     momento: Date,
+    finDeSemana: boolean,
   ): string {
     if (!ventana || !ventana.activo) {
       return 'Su rol no tiene restricción horaria para escribir en el cuadro.';
     }
 
-    // Cerrada: el mensaje sale de las horas reales, no del texto libre (2026-10-06).
+    // Cerrada: el mensaje del administrador con sus marcadores resueltos, o el calculado de las
+    // horas reales si no hay mensaje o el mensaje dice una hora que no es (2026-10-07). Es la
+    // misma función que usa el 423 de la guarda.
     if (!abierta) {
-      return mensajeDeVentanaCerrada(
+      return mensajeParaFuncionario(
         ventana,
         todas,
         minutosDelDia(horaEnZona(momento, ventana.zonaHoraria)),
-        ventana.mensajeCierre,
+        finDeSemana,
       );
     }
 
@@ -361,4 +376,26 @@ export class VentanaCargaService {
     }
     return 'La ventana de carga está abierta.';
   }
+}
+
+/**
+ * El tipo que queda tras el cambio (2026-10-07). Lo normal es que llegue `tipo`. Por compatibilidad
+ * con clientes anteriores se admite aún `activo`: `false` equivale a SIN_RESTRICCION, y `true`
+ * sobre una ventana sin restricción la vuelve DIARIA.
+ */
+function tipoResultante(
+  actual: VentanaCarga,
+  cambios: CambiosVentana,
+): TipoVentana {
+  if (cambios.tipo !== undefined) return cambios.tipo;
+  if (cambios.activo === false) return TipoVentana.SIN_RESTRICCION;
+  if (cambios.activo === true && actual.tipo === TipoVentana.SIN_RESTRICCION) {
+    return TipoVentana.DIARIO;
+  }
+  // Una ventana DESACTIVADA de antes de esta fecha (tipo DIARIO, activo = false) es, en el modelo
+  // nuevo, «sin restricción»: tocar otro campo no debe volverla a activar.
+  if (cambios.activo === undefined && !actual.activo) {
+    return TipoVentana.SIN_RESTRICCION;
+  }
+  return actual.tipo;
 }

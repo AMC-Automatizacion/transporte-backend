@@ -24,9 +24,10 @@ import { VentanaCerradaError } from '../../errors/errores-dominio';
 import { horaEnZona } from '../../utilidades/marca-tiempo';
 import {
   horarioDeVentana,
-  mensajeDeVentanaCerrada,
+  mensajeParaFuncionario,
   minutosDelDia,
 } from '../application/horario-ventana';
+import { resolverMensajeVentana } from '../application/mensaje-ventana';
 import { VentanaCargaEvaluador } from '../application/ventana-carga.evaluador';
 import { VentanaCargaRepository } from '../infrastructure/ventana-carga.repository';
 import type { UsuarioAutenticado } from '../interfaces/usuario-autenticado.interface';
@@ -71,18 +72,24 @@ export class VentanaCargaGuard implements CanActivate {
         con la ventana en 18H25). El texto del administrador viaja aparte, como nota (RN-56).
       */
       const todas = await this.repositorio.listar();
-      const mensaje = mensajeDeVentanaCerrada(
+      // Desde el 2026-10-07 manda el mensaje del administrador con sus marcadores resueltos
+      // ({cierre}/{apertura}), salvo que diga una hora que no es: ahí, el calculado.
+      const mensaje = mensajeParaFuncionario(
         ventana,
         todas,
         minutosDelDia(horaEnZona(new Date(), ventana.zonaHoraria)),
-        ventana.mensajeCierre,
+        veredicto.finDeSemana,
       );
       throw new VentanaCerradaError(mensaje, {
         rol: usuario.rol,
         horaCierre: veredicto.horaCierre,
         horaApertura: veredicto.horaApertura,
         horarioTexto: horarioDeVentana(ventana, todas).texto,
-        notaAdministrador: ventana.mensajeCierre,
+        notaAdministrador: resolverMensajeVentana(
+          ventana.mensajeCierre,
+          ventana.horaApertura,
+          ventana.horaCierre,
+        ),
       });
     }
 

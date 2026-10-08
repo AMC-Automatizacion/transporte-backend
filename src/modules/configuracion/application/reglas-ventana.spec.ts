@@ -114,21 +114,52 @@ describe('motivoDeRechazo', () => {
       ).toContain('DIARIO');
     });
 
-    it('rechaza una ventana activa sin apertura ni cierre', () => {
+    // 2026-10-07: una ventana que restringe necesita su cierre; para no restringir, SIN_RESTRICCION.
+    it('rechaza una ventana sin hora de cierre', () => {
       expect(
         motivoDeRechazo(propuesta({ horaApertura: null, horaCierre: null })),
-      ).toContain('desactívela');
+      ).toBe('Indique la hora de cierre.');
     });
 
-    it('admite la ventana desactivada sin horas: es el caso de Dirección', () => {
+    it('también una LABORABLE sin cierre', () => {
+      expect(
+        motivoDeRechazo(
+          propuesta({ tipo: TipoVentana.LABORABLE, horaCierre: null }),
+        ),
+      ).toBe('Indique la hora de cierre.');
+    });
+
+    it('admite «sin restricción» sin horas ni mensaje: es el caso de Dirección', () => {
       expect(
         motivoDeRechazo(
           propuesta({
             rol: RolDepartamental.DIRECTOR,
+            tipo: TipoVentana.SIN_RESTRICCION,
             horaApertura: null,
             horaCierre: null,
+            mensajeCierre: '',
             activo: false,
           }),
+        ),
+      ).toBeUndefined();
+    });
+
+    it.each([
+      ['16:30', '16:30'],
+      ['17:00', '16:30'],
+    ])(
+      'rechaza apertura %s con cierre %s: el cierre va después',
+      (horaApertura, horaCierre) => {
+        expect(motivoDeRechazo(propuesta({ horaApertura, horaCierre }))).toBe(
+          'La hora de cierre debe ser posterior a la de apertura.',
+        );
+      },
+    );
+
+    it('admite apertura antes del cierre', () => {
+      expect(
+        motivoDeRechazo(
+          propuesta({ horaApertura: '07:00', horaCierre: '16:30' }),
         ),
       ).toBeUndefined();
     });

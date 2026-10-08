@@ -86,14 +86,24 @@ export function motivoDeRechazo(ventana: VentanaPropuesta): string | undefined {
     return 'Una ventana semanal necesita el día de apertura y el de cierre. Si no dependen del día de la semana, use el tipo DIARIO.';
   }
 
-  // Sin ninguno de los dos extremos, la ventana no restringe nada. Para eso está
-  // `activo = false`, que además lo dice de forma explícita en la pantalla.
+  // «Sin restricción» no usa horas ni mensaje (2026-10-07): no hay nada más que comprobar.
+  if (ventana.tipo === TipoVentana.SIN_RESTRICCION) return undefined;
+
+  // Una ventana que restringe necesita su cierre. Para no restringir está el tipo
+  // SIN_RESTRICCION, que lo dice de forma explícita en la pantalla.
+  if (ventana.horaCierre === null) {
+    return 'Indique la hora de cierre.';
+  }
+
+  // La apertura, si la hay, va antes del cierre. Las ventanas por días (semanales heredadas)
+  // no se comparan así: su apertura depende del día, no solo de la hora.
+  const usaDias = ventana.diaApertura !== null || ventana.diaCierre !== null;
   if (
-    ventana.activo &&
-    ventana.horaApertura === null &&
-    ventana.horaCierre === null
+    !usaDias &&
+    ventana.horaApertura !== null &&
+    aMinutos(ventana.horaApertura) >= aMinutos(ventana.horaCierre)
   ) {
-    return 'Una ventana activa necesita al menos la hora de apertura o la de cierre. Para no restringir el horario de un rol, desactívela.';
+    return 'La hora de cierre debe ser posterior a la de apertura.';
   }
 
   if (ventana.mensajeCierre.trim().length === 0) {
@@ -133,7 +143,7 @@ export function advertenciasDe(
 
   if (!ventana.activo) {
     advertencias.push(
-      `Con la ventana desactivada, el rol ${ventana.rol} podrá escribir a cualquier hora.`,
+      `Sin restricción, el rol ${ventana.rol} podrá escribir a cualquier hora.`,
     );
     return advertencias;
   }

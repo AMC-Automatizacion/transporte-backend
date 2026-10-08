@@ -457,3 +457,94 @@ describe('VentanaCargaService · administración', () => {
     expect(resultado.advertencias[0]).toContain('cualquier hora');
   });
 });
+
+/** 2026-10-07: el tipo manda y `activo` se deriva; el estado resuelve los marcadores. */
+describe('VentanaCargaService · tipos y marcadores (2026-10-07)', () => {
+  it('«sin restricción» escribe el tipo y deja la ventana inactiva', async () => {
+    const { servicio, actualizar } = armar();
+
+    await servicio.actualizar(
+      RolDepartamental.DMIP_OPERATIVOS,
+      { tipo: TipoVentana.SIN_RESTRICCION },
+      6,
+    );
+
+    expect(actualizar).toHaveBeenCalledWith(
+      RolDepartamental.DMIP_OPERATIVOS,
+      expect.objectContaining({
+        tipo: TipoVentana.SIN_RESTRICCION,
+        activo: false,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('volver a DIARIO la deja activa', async () => {
+    const { servicio, actualizar } = armar([
+      ventana({
+        tipo: TipoVentana.SIN_RESTRICCION,
+        activo: false,
+        horaCierre: '15:00',
+      }),
+    ]);
+
+    await servicio.actualizar(
+      RolDepartamental.DMIP_OPERATIVOS,
+      { tipo: TipoVentana.DIARIO },
+      6,
+    );
+
+    expect(actualizar).toHaveBeenCalledWith(
+      RolDepartamental.DMIP_OPERATIVOS,
+      expect.objectContaining({ tipo: TipoVentana.DIARIO, activo: true }),
+      CLIENTE,
+    );
+  });
+
+  it('rechaza un cierre que no es posterior a la apertura, sin tocar la base', async () => {
+    const { servicio, actualizar } = armar();
+
+    await expect(
+      servicio.actualizar(
+        RolDepartamental.DMIP_OPERATIVOS,
+        { horaApertura: '16:00' },
+        6,
+      ),
+    ).rejects.toThrow('La hora de cierre debe ser posterior a la de apertura.');
+    expect(actualizar).not.toHaveBeenCalled();
+  });
+
+  it('con la ventana cerrada, el estado muestra el mensaje con {cierre} resuelto', async () => {
+    const { servicio } = armar([
+      ventana({
+        horaCierre: '15:00',
+        mensajeCierre: 'Cerró a las {cierre}. Vuelve mañana.',
+      }),
+    ]);
+
+    const estado = await servicio.obtenerEstado(
+      RolDepartamental.DMIP_OPERATIVOS,
+      A_LAS('16:00'),
+    );
+
+    expect(estado.abierta).toBe(false);
+    expect(estado.mensaje).toBe('Cerró a las 15H00. Vuelve mañana.');
+  });
+
+  it('si el mensaje dice una hora que no es, el funcionario lee la hora real', async () => {
+    const { servicio } = armar([
+      ventana({
+        horaCierre: '15:00',
+        mensajeCierre: 'Cerró a las 18H25. Vuelve mañana.',
+      }),
+    ]);
+
+    const estado = await servicio.obtenerEstado(
+      RolDepartamental.DMIP_OPERATIVOS,
+      A_LAS('16:00'),
+    );
+
+    expect(estado.mensaje).toContain('15H00');
+    expect(estado.mensaje).not.toContain('18H25');
+  });
+});

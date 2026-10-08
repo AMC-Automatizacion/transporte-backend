@@ -28,6 +28,10 @@
 import type { RolDepartamental } from '@prisma/client';
 
 import { comoHoraInstitucional } from '../../utilidades/hora';
+import {
+  detectarHoraInconsistente,
+  resolverMensajeVentana,
+} from './mensaje-ventana';
 
 /** Lo que estas funciones necesitan de una ventana (un `VentanaCarga` o una propuesta). */
 export interface VentanaHoraria {
@@ -37,6 +41,11 @@ export interface VentanaHoraria {
   diaApertura: number | null;
   diaCierre: number | null;
   activo: boolean;
+}
+
+/** Lo que el mensaje para el funcionario necesita además del horario (2026-10-07). */
+export interface VentanaConMensaje extends VentanaHoraria {
+  mensajeCierre: string;
 }
 
 /** Los tres departamentos que REGISTRAN operativos; su cierre abre la ventana de la DAF. */
@@ -234,4 +243,49 @@ export function errorRn56(cierreRegistro: string): string {
 /** Minutos del día actual en una zona horaria (para `mensajeDeVentanaCerrada`). */
 export function minutosDelDia(hora: string): number {
   return aMinutos(hora) % MINUTOS_POR_DIA;
+}
+
+/**
+ * EL MENSAJE QUE VE EL FUNCIONARIO con la ventana cerrada (2026-10-07). Lo usan el 423 de la
+ * guarda y el estado de la cabecera, para que digan lo mismo.
+ *
+ *   · Sábado o domingo en una ventana LABORABLE → que solo abre de lunes a viernes.
+ *   · El mensaje del administrador, con `{cierre}` / `{apertura}` ya resueltos.
+ *   · PERO si ese mensaje tiene una hora FIJA que no coincide con la ventana (el caso de un texto
+ *     que se quedó atrás al mover la hora), se usa el mensaje calculado de las horas reales: el
+ *     funcionario nunca debe leer una hora que no es. La pantalla de administración lo avisa.
+ *   · Sin mensaje, el calculado de siempre (`mensajeDeVentanaCerrada`).
+ */
+export function mensajeParaFuncionario(
+  ventana: VentanaConMensaje,
+  ventanas: readonly VentanaHoraria[],
+  minutosActuales: number,
+  finDeSemana = false,
+): string {
+  if (finDeSemana) {
+    return `${sujeto(ventana.rol)} solo abre de lunes a viernes. Vuelve a abrirse el lunes.`;
+  }
+
+  const texto = ventana.mensajeCierre.trim();
+  if (
+    texto.length > 0 &&
+    detectarHoraInconsistente(
+      texto,
+      ventana.horaApertura,
+      ventana.horaCierre,
+    ) === null
+  ) {
+    return resolverMensajeVentana(
+      texto,
+      ventana.horaApertura,
+      ventana.horaCierre,
+    );
+  }
+
+  return mensajeDeVentanaCerrada(
+    ventana,
+    ventanas,
+    minutosActuales,
+    resolverMensajeVentana(texto, ventana.horaApertura, ventana.horaCierre),
+  );
 }

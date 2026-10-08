@@ -94,3 +94,43 @@ describe('VentanaCargaGuard · 423 con el horario calculado (2026-10-06)', () =>
     await expect(armar(false).canActivate(contexto('GET'))).resolves.toBe(true);
   });
 });
+
+/** 2026-10-07: el mensaje del administrador, con sus marcadores resueltos. */
+describe('VentanaCargaGuard · mensaje con marcadores (2026-10-07)', () => {
+  const conMarcadores = fila(
+    'DAF',
+    '18:25',
+    '18:28',
+    'La asignación va de {apertura} a {cierre}. Fuera de ese intervalo no se asigna.',
+  );
+  const guarda = (finDeSemana = false) =>
+    new VentanaCargaGuard(
+      {
+        buscarPorRol: jest.fn().mockResolvedValue(conMarcadores),
+        listar: jest
+          .fn()
+          .mockResolvedValue([...TODAS.slice(0, 3), conMarcadores]),
+      } as unknown as VentanaCargaRepository,
+      {
+        evaluar: jest
+          .fn()
+          .mockReturnValue({ puedeEscribir: false, finDeSemana }),
+      } as unknown as VentanaCargaEvaluador,
+    );
+
+  it('el 423 muestra el mensaje con las horas reales en lugar de los marcadores', async () => {
+    const error = (await guarda()
+      .canActivate(contexto('POST'))
+      .catch((e: unknown) => e)) as VentanaCerradaError;
+    expect(error.message).toBe(
+      'La asignación va de 18H25 a 18H28. Fuera de ese intervalo no se asigna.',
+    );
+  });
+
+  it('el fin de semana de una LABORABLE lo dice', async () => {
+    const error = (await guarda(true)
+      .canActivate(contexto('POST'))
+      .catch((e: unknown) => e)) as VentanaCerradaError;
+    expect(error.message).toContain('solo abre de lunes a viernes');
+  });
+});

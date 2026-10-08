@@ -227,10 +227,16 @@ enum EstadoDisponibilidad {
   @@map("e_estado_disponibilidad")
 }
 
+/// Tipo de la ventana de carga. Desde el 2026-10-07 la pantalla ofrece solo DIARIO, LABORABLE
+/// (lunes a viernes; sábado y domingo sin carga) y SIN_RESTRICCION (sustituye a desactivarla:
+/// `vcar_activo` se conserva, derivado del tipo). SEMANAL e INTERVALO quedan en el enumerado
+/// porque quitar un valor exige recrear el tipo; la migración 20261007171000 los pasó a DIARIO.
 enum TipoVentana {
   SEMANAL
   DIARIO
   INTERVALO
+  LABORABLE
+  SIN_RESTRICCION
 
   @@map("e_tipo_ventana")
 }
