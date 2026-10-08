@@ -644,10 +644,10 @@ export class FuncionariosService {
   }
 
   /**
-   * La zonal de la ficha es OPCIONAL (2026-09-21). Se ofrece al personal de la DMIP
-   * (OPERATIVOS/GENERAL/TECNICO); para INSTRUCCION la fija la matriz de cobertura del DMIT, no la
-   * ficha. Cuando LLEGA una zonal se exige que esté vigente en el catálogo; si no llega, se deja
-   * nula sin más.
+   * La zonal de la ficha es OPCIONAL (2026-09-21) y vale para TODAS las áreas: desde el
+   * 2026-10-08 la ficha de INSTRUCCION también la ofrece (antes solo la fijaba la matriz de
+   * cobertura del DMIT; las dos escriben la misma columna). Cuando LLEGA una zonal se exige que
+   * esté vigente en el catálogo; si no llega, se conserva la que hubiera.
    */
   private async exigirZonalVigente(
     zonalId: number | null | undefined,
