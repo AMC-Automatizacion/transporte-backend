@@ -464,16 +464,19 @@ export class AdministracionPersonalController {
       MANUAL —la de «¿No aparece?»— sigue aceptando el correo del cliente: no hay Auth a quien
       preguntar, que es justo por lo que existe.
     */
+    // `origen` decide de dónde sale el correo, pero NO es una columna de `t_funcionario`: si
+    // llegara a `funcionario.create()` Prisma rechazaría toda el alta. Se separa aquí.
+    const { origen, ...ficha } = dto;
     const datos =
-      dto.origen === ORIGENES_DE_ALTA.AUTH
+      origen === ORIGENES_DE_ALTA.AUTH
         ? {
-            ...dto,
+            ...ficha,
             correoInstitucional: await this.correoAuth.correoPorCedula(
-              dto.cedula.trim(),
+              ficha.cedula.trim(),
               usuario.tokenAuth,
             ),
           }
-        : dto;
+        : ficha;
 
     return aFuncionarioResponse(
       await this.funcionarios.crear(datos, usuario.usuarioId, usuario.roles),

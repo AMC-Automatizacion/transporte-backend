@@ -433,4 +433,27 @@ describe('P-07 · alta: el correo institucional de origen AUTH lo toma el servid
       conToken.roles,
     );
   });
+
+  /*
+    DEFECTO DEL 2026-10-08: `origen` llegaba a `funcionario.create()`, que no tiene esa columna,
+    y Prisma rechazaba TODA el alta («Unknown argument»), en AUTH y en MANUAL. Las dos pruebas de
+    arriba no lo veían porque solo miran lo que SÍ viaja.
+  */
+  it.each(['AUTH', 'MANUAL'])(
+    '%s · `origen` no llega a la ficha que se guarda',
+    async (origen) => {
+      const { controlador, crear } = armarAlta();
+
+      await controlador.crear(
+        { ...FICHA, origen } as unknown as CrearFuncionarioDto,
+        conToken,
+      );
+
+      expect(crear).toHaveBeenCalledWith(
+        expect.not.objectContaining({ origen }),
+        1,
+        conToken.roles,
+      );
+    },
+  );
 });
