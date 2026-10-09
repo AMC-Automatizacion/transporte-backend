@@ -160,6 +160,21 @@ export const CODIGOS_ERROR = {
    * vehículo exclusivo. Motivo: «Operativo con vehículo exclusivo».
    */
   COMPARTIR_CON_EXCLUSIVO: 'COMPARTIR_CON_EXCLUSIVO',
+  /**
+   * Rediseño de P-07 (2026-10-08) · La cédula ya tiene ficha en el maestro. 409: la petición
+   * es correcta, lo que choca es el estado (la ficha existe, quizá dada de baja y reactivable).
+   * Antes era un 400 de validación y el frontend no podía llevar el error al campo cédula.
+   */
+  CEDULA_CON_FICHA: 'CEDULA_CON_FICHA',
+  /** INV-14 · La ausencia se cruza con otra ya registrada de la misma persona. */
+  AUSENCIA_SOLAPADA: 'AUSENCIA_SOLAPADA',
+  /** Una ausencia que ya terminó es historia: no se quita (rediseño de P-07, B7). */
+  AUSENCIA_PASADA: 'AUSENCIA_PASADA',
+  /**
+   * Alta desde Auth central cuya cédula Auth no devuelve (o sin correo): el correo
+   * institucional lo pone Auth y no el navegador, así que sin ella no se puede completar.
+   */
+  PERSONA_NO_ENCONTRADA_EN_AUTH: 'PERSONA_NO_ENCONTRADA_EN_AUTH',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

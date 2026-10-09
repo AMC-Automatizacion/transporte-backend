@@ -82,6 +82,11 @@ export class ElegibilidadRepository extends RepositorioPrisma {
             EstadoDisponibilidad.REPOSO_MEDICO,
             EstadoDisponibilidad.CALAMIDAD,
             EstadoDisponibilidad.PERMISO,
+            // Las tres del 2026-10-08. Misma lista que `ESTADOS_QUE_EXCLUYEN` (reglas-personal):
+            // si se agrega una allí y no aquí, VAL-12 no mostraría su fecha de retorno.
+            EstadoDisponibilidad.LICENCIA,
+            EstadoDisponibilidad.CAPACITACION,
+            EstadoDisponibilidad.COMISION_SERVICIOS,
           ],
         },
         desde: { lte: fecha },

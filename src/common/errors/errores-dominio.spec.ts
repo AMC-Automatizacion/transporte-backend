@@ -113,7 +113,11 @@ describe('Jerarquía de errores', () => {
     // de conductores de un mes que sigue en borrador.
     // El treinta y el treinta y uno, `INSPECCION_NO_DISPONIBLE` y `TRAMITE_INSPECCION_NO_VALIDO`,
     // son del 2026-10-07: el trámite de Inspección que se copia a un inspector asignado.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(33);
+    // Del treinta y cuatro al treinta y siete, del 2026-10-08 (rediseño de P-07):
+    // `CEDULA_CON_FICHA`, `AUSENCIA_SOLAPADA` y `AUSENCIA_PASADA` (409) y
+    // `PERSONA_NO_ENCONTRADA_EN_AUTH` (422, alta desde Auth sin la persona en el directorio).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(37);
+    expect(CODIGOS_ERROR.CEDULA_CON_FICHA).toBe('CEDULA_CON_FICHA');
     expect(CODIGOS_ERROR.INSPECCION_NO_DISPONIBLE).toBe(
       'INSPECCION_NO_DISPONIBLE',
     );

@@ -223,6 +223,10 @@ enum EstadoDisponibilidad {
   CALAMIDAD
   PERMISO
   MANTENIMIENTO
+  /// Desde el 2026-10-08 (rediseño de P-07). Excluyen a la persona como las demás (RN-30).
+  LICENCIA
+  CAPACITACION
+  COMISION_SERVICIOS
 
   @@map("e_estado_disponibilidad")
 }

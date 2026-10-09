@@ -31,6 +31,11 @@ export const ESTADOS_QUE_EXCLUYEN: EstadoDisponibilidad[] = [
   EstadoDisponibilidad.REPOSO_MEDICO,
   EstadoDisponibilidad.CALAMIDAD,
   EstadoDisponibilidad.PERMISO,
+  // Rediseño de P-07, 2026-10-08: tres situaciones más, que excluyen igual que las cuatro de
+  // arriba. Se enumeran aquí —no entran «por omisión»— porque así lo decidió el negocio.
+  EstadoDisponibilidad.LICENCIA,
+  EstadoDisponibilidad.CAPACITACION,
+  EstadoDisponibilidad.COMISION_SERVICIOS,
 ];
 
 /** Estados que puede tener una persona. `MANTENIMIENTO` es solo de vehículos. */
@@ -109,14 +114,20 @@ export function tieneFormatoCedula(cedula: string): boolean {
 /**
  * RN-34. El teléfono vive únicamente en el maestro de personal.
  *
- * La comprobación es deliberadamente holgada: dígitos, espacios, guiones y un
- * prefijo internacional opcional. Rechazar formatos que el negocio usa —«98 514
- * 4231»— obligaría al administrador a pelear con el campo, y el teléfono no es una
- * clave: es un dato de contacto.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * CELULAR ECUATORIANO: 10 DÍGITOS QUE EMPIEZAN POR 09. Desde el 2026-10-08 (rediseño de
+ * P-07). Antes era holgada —de 7 a 13 dígitos—, y en el maestro acabaron fijos de oficina y
+ * números con prefijo internacional a los que no se puede escribir por mensajería, que es
+ * para lo que se pide el dato. Se toleran los espacios y guiones de quien lo dicta por
+ * partes («098 514 4231»): se miran solo los dígitos.
+ *
+ * Solo se exige AL ESCRIBIR. Las fichas que ya tienen un número con el formato anterior no se
+ * tocan hasta que alguien las edite y envíe el teléfono.
+ * ═══════════════════════════════════════════════════════════════════════════════
  */
 export function esTelefonoValido(telefono: string): boolean {
-  const soloDigitos = telefono.replace(/[\s\-()+]/g, '');
-  return /^\d{7,13}$/.test(soloDigitos);
+  const soloDigitos = telefono.replace(/[\s-]/g, '');
+  return /^09\d{8}$/.test(soloDigitos);
 }
 
 /**
@@ -153,6 +164,27 @@ export function esCorreoValido(correo: string): boolean {
  */
 export function seSolapan(uno: Periodo, otro: Periodo): boolean {
   return uno.desde <= otro.hasta && otro.desde <= uno.hasta;
+}
+
+/** En qué momento está una ausencia respecto de hoy. */
+export type EstadoDeAusencia = 'EN_CURSO' | 'PROXIMA' | 'PASADA';
+
+/**
+ * Estado de una ausencia respecto de «hoy», todo en `AAAA-MM-DD` (fechas de calendario,
+ * extremos inclusivos, como `seSolapan`). En ese formato el orden alfabético es el
+ * cronológico, así que se comparan cadenas y no hay huso que desplace un día.
+ *
+ * Decide dos cosas: qué distintivo se muestra (En curso / Próxima / Pasada) y si la ausencia
+ * se puede quitar (una PASADA ya no: B7 del rediseño de P-07).
+ */
+export function estadoDeAusencia(
+  desde: string,
+  hasta: string,
+  hoy: string,
+): EstadoDeAusencia {
+  if (hasta < hoy) return 'PASADA';
+  if (desde > hoy) return 'PROXIMA';
+  return 'EN_CURSO';
 }
 
 /** Un período cubre la fecha indicada. */

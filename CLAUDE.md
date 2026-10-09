@@ -460,6 +460,7 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | Agregados, objetos de valor, eventos | `docs/FASE3-analisis-dominio.md` |
 | Contratos de API | `docs/FASE4-arquitectura-tecnica.md` §8 |
 | **«Planificar el día» (DAF, 4 pasos): resumen, candidatos, simulación, vehículos que salen, acta y hojas de ruta** | **`docs/CONTRATO-planificar-dia.md`** |
+| **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas** | **`docs/CONTRATO-personal-rediseno.md`** |
 | Diccionario de datos, restricciones, índices | `docs/FASE4-diseno-base-datos.md` |
 
 ---
