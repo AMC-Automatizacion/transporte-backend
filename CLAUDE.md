@@ -69,7 +69,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 50 tablas, 21 enums, 42 restricciones, 13 índices parciales
+npm run prisma:verificar        # 52 tablas, 21 enums, 42 restricciones, 13 índices parciales
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
@@ -459,6 +459,7 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | Catálogos de los nueve formularios | `docs/FASE2-documentacion-funcional.md` §16.3 |
 | Agregados, objetos de valor, eventos | `docs/FASE3-analisis-dominio.md` |
 | Contratos de API | `docs/FASE4-arquitectura-tecnica.md` §8 |
+| **«Planificar el día» (DAF, 4 pasos): resumen, candidatos, simulación, vehículos que salen, acta y hojas de ruta** | **`docs/CONTRATO-planificar-dia.md`** |
 | Diccionario de datos, restricciones, índices | `docs/FASE4-diseno-base-datos.md` |
 
 ---

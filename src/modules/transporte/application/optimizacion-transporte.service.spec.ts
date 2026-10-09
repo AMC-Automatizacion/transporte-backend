@@ -194,6 +194,7 @@ const armar = (
   );
   return {
     servicio,
+    generarTramosDelDia: planificacion.generarTramosDelDia,
     asignarTramos,
     activar,
     compartirTramo,
@@ -423,7 +424,7 @@ describe('OptimizacionTransporteService · compartir carro al confirmar', () => 
 });
 
 describe('OptimizacionTransporteService · fin del día', () => {
-  it('termina tarde con acta vigente: sugiere DOMICILIO y avisa dejarlo con combustible', async () => {
+  it('termina tarde con acta vigente: sugiere el garaje más cercano: el domicilio es una excepción manual (2026-10-08)', async () => {
     const { servicio } = armar(
       dia({
         conductores: [
@@ -450,10 +451,18 @@ describe('OptimizacionTransporteService · fin del día', () => {
     expect(sugerencia).toEqual(
       expect.objectContaining({
         vehiculoId: 11,
-        tipo: 'DOMICILIO',
+        tipo: 'GARAJE',
+        ubicacionId: 1,
         conductorId: 1,
+        conductor: 'CONDUCTOR 1',
         tarde: true,
-        avisoCombustible: true,
+        avisoCombustible: false,
+        parqueadero: { autorizado: true, actaVigente: true },
+        ultimoOperativo: {
+          identificador: null,
+          horaFin: '22:00',
+          lugar: 'Norte',
+        },
       }),
     );
   });
@@ -537,4 +546,56 @@ describe('OptimizacionTransporteService · compartir con un macrooperativo (2026
       expect(compartirTramo).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('OptimizacionTransporteService · simular (2026-10-08)', () => {
+  it('compara sin y con libres en memoria y NO genera tramos ni escribe nada', async () => {
+    const { servicio, generarTramosDelDia, asignarTramos, activar, registrar } =
+      armar(
+        dia({
+          conductores: [
+            conductorFila(1, { vehiculoHabitualId: 11 }),
+            conductorFila(2, { vehiculoHabitualId: 12 }),
+          ] as unknown as DatosDelDia['conductores'],
+          turnos: new Map([
+            [1, TurnoConductor.DIA],
+            [2, TurnoConductor.LIBRE],
+          ]),
+          tramosHoy: [tramo(1), tramo(2)],
+        }),
+        {
+          operativos: [
+            {
+              id: 1,
+              identificador: 'IG-001',
+              personal: [{ funcionarioId: 50 }],
+              esMacrooperativo: false,
+            },
+            {
+              id: 2,
+              identificador: 'IG-002',
+              personal: [{ funcionarioId: 51 }],
+              esMacrooperativo: false,
+            },
+          ],
+        },
+      );
+
+    const r = await servicio.simular(FECHA, { compartirCarro: false });
+
+    expect(r.simulacion).toBe(true);
+    expect(r.total).toBe(2);
+    expect(r.cubiertosSinLibres).toBe(1);
+    expect(r.cubiertosConLibres).toBe(2);
+    expect(r.sugerencia).toEqual({
+      aplica: true,
+      pendientesSinLibres: 1,
+      operativosExtra: 1,
+      libres: [{ conductorId: 2, nombre: 'CONDUCTOR 2' }],
+    });
+    expect(generarTramosDelDia).not.toHaveBeenCalled();
+    expect(asignarTramos).not.toHaveBeenCalled();
+    expect(activar).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+  });
 });

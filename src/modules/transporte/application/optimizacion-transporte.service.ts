@@ -83,6 +83,10 @@ import {
   type ConductorOptimizable,
   type TramoFijo,
 } from './politicas/optimizador-transporte';
+import {
+  sugerirLibres,
+  type SugerenciaLibres,
+} from './politicas/sugerencia-libres';
 
 /** Lo que el front confirma (lo mismo que devolvió la propuesta, quizá recortado). */
 export interface PropuestaAConfirmar {
@@ -110,6 +114,8 @@ export interface GuardaDeclarada {
   ubicacionId: number | null;
   conductorId: number | null;
   observacion?: string | null;
+  /** N.º de acta (DOMICILIO, 2026-10-08): se valida contra el acta vigente del conductor. */
+  actaNumero?: string | null;
 }
 
 export const LEYENDA_MOVILIZACION =
@@ -203,6 +209,53 @@ export class OptimizacionTransporteService {
             ],
       ),
       avisos: propuesta.avisos,
+    };
+  }
+
+  /**
+   * SIMULACIÓN (2026-10-08, «Planificar el día», paso 2): corre el optimizador puro EN MEMORIA dos
+   * veces —sin libres y con libres— sobre los tramos que YA existen, y dice si con libres se
+   * cubrirían más operativos y con quiénes. NO genera tramos, NO audita y NO escribe nada: un
+   * operativo que aún no tiene tramos no cuenta (los tramos se generan al primer «Asignar» o al
+   * proponer).
+   */
+  async simular(
+    fecha: Date,
+    opciones: { compartirCarro: boolean },
+  ): Promise<{
+    simulacion: true;
+    total: number;
+    cubiertosSinLibres: number;
+    cubiertosConLibres: number;
+    sugerencia: SugerenciaLibres;
+  }> {
+    const [dia, operativos, extra] = await Promise.all([
+      this.planificacion.datosDelDia(fecha),
+      this.repositorio.operativosDeFecha(fecha),
+      this.parametros.leerOptimizacion(),
+    ]);
+    const correr = (activarLibres: boolean) =>
+      optimizar(
+        this.entradaDe(
+          dia,
+          operativos,
+          fecha,
+          { activarLibres, compartirCarro: opciones.compartirCarro },
+          extra.compartirVentanaMin,
+        ),
+      );
+    const sinLibres = correr(false);
+    const conLibres = correr(true);
+    return {
+      simulacion: true,
+      total: sinLibres.total,
+      cubiertosSinLibres: sinLibres.cubiertos,
+      cubiertosConLibres: conLibres.cubiertos,
+      sugerencia: sugerirLibres(
+        sinLibres,
+        conLibres,
+        new Map(dia.conductores.map((c) => [c.id, c.nombreCompleto])),
+      ),
     };
   }
 
@@ -504,9 +557,21 @@ export class OptimizacionTransporteService {
       declarada: {
         tipo: string | null;
         ubicacion: string | null;
+        ubicacionId: number | null;
         conductorId: number | null;
+        actaNumero: string | null;
       } | null;
       avisoCombustible: boolean;
+      /** Nombre del conductor del último tramo (2026-10-08, paso 3 de «Planificar el día»). */
+      conductor: string | null;
+      /** «Último operativo: ID · termina 17H00 en Centro». */
+      ultimoOperativo: {
+        identificador: string | null;
+        horaFin: string;
+        lugar: string | null;
+      };
+      /** Si el conductor puede dejarlo en su domicilio (Art. 8). El número de acta NO viaja. */
+      parqueadero: { autorizado: boolean; actaVigente: boolean };
     })[] = [];
     for (const [vehiculoId, tramos] of porVehiculo) {
       const ultimo = [...tramos].sort(
@@ -555,12 +620,25 @@ export class OptimizacionTransporteService {
                 yaDeclarada.tipo ??
                 (yaDeclarada.domicilio ? 'DOMICILIO' : 'GARAJE'),
               ubicacion: yaDeclarada.ubicacion?.nombre ?? null,
+              ubicacionId: yaDeclarada.ubicacion?.id ?? null,
               conductorId: yaDeclarada.conductorId,
+              actaNumero: yaDeclarada.actaNumero ?? null,
             }
           : null,
         avisoCombustible:
           saleManana.has(vehiculoId) ||
           sugerida.continuidad.includes('mismo conductor'),
+        conductor: conductor?.nombreCompleto ?? null,
+        ultimoOperativo: {
+          identificador:
+            ultimo.operativo?.identificador ?? ultimo.descripcion ?? null,
+          horaFin: ultimo.horaFin,
+          lugar: destino?.nombre ?? null,
+        },
+        parqueadero: {
+          autorizado: conductor?.parqueaderoAutorizado ?? false,
+          actaVigente: conductor ? actaVigente(conductor, fecha) : false,
+        },
       });
     }
     return sugerencias.sort((a, b) => a.placa.localeCompare(b.placa));
@@ -591,6 +669,8 @@ export class OptimizacionTransporteService {
             ubicacionId: g.tipo === 'DOMICILIO' ? null : g.ubicacionId,
             conductorId: g.conductorId ?? undefined,
             observacion: g.observacion ?? null,
+            actaNumero: g.actaNumero ?? null,
+            exigirNumeroActa: g.tipo === 'DOMICILIO',
           },
           usuarioId,
         );

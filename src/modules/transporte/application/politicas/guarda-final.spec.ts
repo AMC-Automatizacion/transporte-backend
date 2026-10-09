@@ -56,7 +56,7 @@ const vehiculo = (
 });
 
 describe('guarda final · puntos 17 y 18', () => {
-  it('termina tarde con acta vigente: se lo lleva a su domicilio y mañana repite vehículo', () => {
+  it('termina tarde con acta vigente: igual sugiere el garaje más cercano a su último punto (2026-10-08)', () => {
     const g = sugerirGuarda(
       vehiculo('22:00', {
         conductor: {
@@ -70,17 +70,31 @@ describe('guarda final · puntos 17 y 18', () => {
       PARAMETROS,
     );
 
-    expect(g.tipo).toBe('DOMICILIO');
+    expect(g.tipo).toBe('GARAJE');
+    expect(g.ubicacionId).toBe(1);
     expect(g.conductorId).toBe(3);
     expect(g.tarde).toBe(true);
-    expect(g.continuidad).toBe('Mañana: mismo conductor y vehículo.');
+    expect(g.motivo).toBe(
+      'Garaje autorizado más cercano a su último operativo.',
+    );
   });
 
-  it('termina tarde sin acta: el garaje más cercano a SU domicilio, no al último punto', () => {
+  it('termina tarde sin acta: el garaje más cercano a su último punto, no a su domicilio', () => {
     const g = sugerirGuarda(vehiculo('22:00'), GARAJES, PARAMETROS);
 
     expect(g.tipo).toBe('GARAJE');
+    expect(g.ubicacionId).toBe(1);
+  });
+
+  it('el garaje sugerido sigue a la zona del último operativo', () => {
+    const g = sugerirGuarda(
+      vehiculo('15:00', { ultimoPunto: { zonalId: 4, sector: 'SUR' } }),
+      GARAJES,
+      PARAMETROS,
+    );
+
     expect(g.ubicacionId).toBe(2);
+    expect(g.ubicacion).toBe('Garaje Sur');
   });
 
   it('termina temprano: el garaje más cercano a su último punto', () => {

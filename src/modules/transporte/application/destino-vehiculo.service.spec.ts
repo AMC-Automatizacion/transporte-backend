@@ -251,3 +251,77 @@ describe('RN-DAF-03 · volver a declarar corrige', () => {
     );
   });
 });
+
+describe('Art. 8 · número de acta al dejarlo en el domicilio (2026-10-08)', () => {
+  it('el fin del día exige el número: sin él, se rechaza', async () => {
+    const { servicio, declararDestino } = armar();
+
+    const error = await capturar(
+      servicio.declarar(
+        80,
+        JORNADA,
+        { tipo: 'DOMICILIO', exigirNumeroActa: true },
+        4,
+      ),
+    );
+
+    expect(error).toBeInstanceOf(ValidacionError);
+    expect((error as Error).message).toBe(
+      'Escriba el número del acta de parqueadero de PÉREZ JUAN para dejar el vehículo en su domicilio.',
+    );
+    expect(declararDestino).not.toHaveBeenCalled();
+  });
+
+  it('un número que no es el del acta vigente se rechaza', async () => {
+    const { servicio, declararDestino } = armar();
+
+    const error = await capturar(
+      servicio.declarar(
+        80,
+        JORNADA,
+        { tipo: 'DOMICILIO', actaNumero: 'ACTA-9', exigirNumeroActa: true },
+        4,
+      ),
+    );
+
+    expect((error as Error).message).toBe(
+      'El acta N.º ACTA-9 no es la vigente de PÉREZ JUAN: revise el número.',
+    );
+    expect(declararDestino).not.toHaveBeenCalled();
+  });
+
+  it('el número vigente se acepta sin distinguir mayúsculas ni espacios, y se guarda', async () => {
+    const { servicio, declararDestino } = armar();
+
+    await servicio.declarar(
+      80,
+      JORNADA,
+      {
+        tipo: 'DOMICILIO',
+        actaNumero: ' acta-2026-001 ',
+        exigirNumeroActa: true,
+      },
+      4,
+    );
+
+    expect(declararDestino).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipo: 'DOMICILIO',
+        conductorId: 12,
+        actaNumero: 'ACTA-2026-001',
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('en un garaje no se guarda número de acta', async () => {
+    const { servicio, declararDestino } = armar();
+
+    await servicio.declarar(80, JORNADA, { ubicacionId: 3 }, 4);
+
+    expect(declararDestino).toHaveBeenCalledWith(
+      expect.objectContaining({ actaNumero: null }),
+      expect.anything(),
+    );
+  });
+});

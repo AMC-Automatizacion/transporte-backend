@@ -400,6 +400,8 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       tipo: string | null;
       observacion: string | null;
       conductorId: number | null;
+      /** N.º de acta escrito al guardarlo en el domicilio (2026-10-08). */
+      actaNumero: string | null;
       ubicacion: {
         id: number;
         nombre: string;
@@ -415,6 +417,7 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
         tipo: true,
         observacion: true,
         conductorId: true,
+        actaNumero: true,
         ubicacion: {
           select: {
             id: true,

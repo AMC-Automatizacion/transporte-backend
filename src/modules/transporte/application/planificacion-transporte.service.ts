@@ -242,6 +242,26 @@ export class PlanificacionTransporteService {
     operativoIds: number[],
     tramoIds?: number[],
   ): Promise<EvaluacionConductor[]> {
+    return (await this.evaluarConContexto(fecha, operativoIds, tramoIds))
+      .evaluaciones;
+  }
+
+  /**
+   * Lo mismo que `evaluarBloque`, con lo que hace falta para redactar los candidatos del diálogo
+   * «Asignar / Cambiar conductor» (2026-10-08): los datos del día, los operativos, sus tramos y las
+   * franjas del bloque. No escribe nada.
+   */
+  async evaluarConContexto(
+    fecha: Date,
+    operativoIds: number[],
+    tramoIds?: number[],
+  ): Promise<{
+    evaluaciones: EvaluacionConductor[];
+    dia: DatosDelDia;
+    operativos: OperativoDePlanificacion[];
+    existentes: TramoCompleto[];
+    bloque: { tramos: TramoEvaluado[]; idsTramos: number[] };
+  }> {
     const [dia, operativos, existentes] = await Promise.all([
       this.datosDelDia(fecha),
       this.exigirOperativosDe(fecha, operativoIds),
@@ -255,7 +275,7 @@ export class PlanificacionTransporteService {
     );
     const ids = new Set(bloque.idsTramos);
 
-    return dia.conductores
+    const evaluaciones = dia.conductores
       .map((c) =>
         this.evaluarConductor(c, null, bloque.evaluado, ids, fecha, dia),
       )
@@ -265,6 +285,13 @@ export class PlanificacionTransporteService {
           a.costo - b.costo ||
           a.nombre.localeCompare(b.nombre),
       );
+    return {
+      evaluaciones,
+      dia,
+      operativos,
+      existentes,
+      bloque: { tramos: bloque.evaluado.tramos, idsTramos: bloque.idsTramos },
+    };
   }
 
   /**

@@ -664,6 +664,7 @@ model Conductor {
   checklists       ChecklistVehiculo[]
   kilometrajes     KilometrajeVehiculo[]
   vales            ValeCombustible[]
+  hojasRuta        HojaRutaEmision[]
 
   @@index([vehiculoHabitualId], map: "idx_conductor_vehiculo")
   @@map("t_conductor")
@@ -689,6 +690,7 @@ model Vehiculo {
   checklists       ChecklistVehiculo[]
   kilometrajes     KilometrajeVehiculo[]
   vales            ValeCombustible[]
+  jornadas         VehiculoJornada[]
 
   @@map("t_vehiculo")
 }
@@ -732,6 +734,9 @@ model DestinoVehiculo {
   tipo          TipoUbicacionVehiculo? @map("dest_tipo")
   /// Quien se lleva el vehiculo a su domicilio (2026-10-06): al dia siguiente se le repite el vehiculo.
   conductorId   Int?                   @map("cond_id")
+  /// N.º del acta de parqueadero con que se dejo en el domicilio (2026-10-08, Art. 8). Se valida
+  /// contra el acta vigente del conductor; nulo en garaje o taller y en filas anteriores.
+  actaNumero    String?                @map("dest_acta_numero") @db.VarChar(60)
   registradoPor Int                    @map("dest_registrado_por")
   creadoEn      DateTime               @default(now()) @map("dest_creado_en") @db.Timestamptz(3)
 
@@ -1443,6 +1448,42 @@ model TramoTransporte {
   @@index([fecha], map: "idx_tramo_fecha")
   @@index([mantenimientoId], map: "idx_tramo_mantenimiento")
   @@map("t_tramo_transporte")
+}
+
+/// Vehiculos que SALEN un dia (2026-10-08, «Planificar el dia», paso 1). Una fila por vehiculo
+/// activo y fecha: la DAF confirma la lista entera de una vez. El conteo sigue viviendo en
+/// t_capacidad_flota (RN-46); esta tabla guarda QUE vehiculos, para poder corregir uno a uno.
+model VehiculoJornada {
+  id            Int      @id @default(autoincrement()) @map("vejo_id")
+  fecha         DateTime @map("vejo_fecha") @db.Date
+  vehiculoId    Int      @map("vehi_id")
+  sale          Boolean  @map("vejo_sale")
+  registradoPor Int      @map("vejo_registrado_por")
+  registradoEn  DateTime @default(now()) @map("vejo_registrado_en") @db.Timestamptz(3)
+
+  vehiculo Vehiculo @relation(fields: [vehiculoId], references: [id], onDelete: Cascade, map: "fk_vehiculo_jornada_vehiculo")
+
+  @@unique([fecha, vehiculoId], map: "uq_vehiculo_jornada")
+  @@index([fecha], map: "idx_vehiculo_jornada_fecha")
+  @@map("t_vehiculo_jornada")
+}
+
+/// Emision de la hoja de ruta de un conductor en un dia (2026-10-08, paso 4). Guarda la HUELLA de
+/// sus tramos al emitir: si despues cambian, la hoja vuelve a «pendiente (cambio posterior)». El
+/// PDF NO se guarda: se sigue generando al momento.
+model HojaRutaEmision {
+  id          Int      @id @default(autoincrement()) @map("hore_id")
+  fecha       DateTime @map("hore_fecha") @db.Date
+  conductorId Int      @map("cond_id")
+  huella      String   @map("hore_huella") @db.VarChar(64)
+  emitidaPor  Int      @map("hore_emitida_por")
+  emitidaEn   DateTime @default(now()) @map("hore_emitida_en") @db.Timestamptz(3)
+
+  conductor Conductor @relation(fields: [conductorId], references: [id], onDelete: Cascade, map: "fk_hoja_ruta_conductor")
+
+  @@unique([fecha, conductorId], map: "uq_hoja_ruta_fecha_conductor")
+  @@index([fecha], map: "idx_hoja_ruta_fecha")
+  @@map("t_hoja_ruta_emision")
 }
 
 /// Minutos de traslado entre dos zonales (2026-10-06). Sin fila, se usa el valor por defecto
