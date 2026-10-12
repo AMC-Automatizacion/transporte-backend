@@ -49,6 +49,9 @@ import { FlotaRepository } from './infrastructure/flota.repository';
 import { OperacionFlotaRepository } from './infrastructure/operacion-flota.repository';
 import { PlanificacionTransporteRepository } from './infrastructure/planificacion-transporte.repository';
 import { PreparacionTransporteService } from './application/preparacion-transporte.service';
+import { JornadaDafService } from './application/jornada-daf.service';
+import { JornadaDafRepository } from './infrastructure/jornada-daf.repository';
+import { JornadaDafController } from './presentation/jornada-daf.controller';
 import { PreparacionTransporteController } from './presentation/preparacion-transporte.controller';
 import { MantenimientoSemanaController } from './presentation/mantenimiento-semana.controller';
 import { AdministracionFlotaController } from './presentation/administracion-flota.controller';
@@ -78,6 +81,7 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     OperacionFlotaController,
     PreparacionTransporteController,
     MantenimientoSemanaController,
+    JornadaDafController,
     CargaInicialController,
   ],
   providers: [
@@ -99,6 +103,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     OperacionFlotaRepository,
     PreparacionTransporteService,
     CargaInicialService,
+    JornadaDafService,
+    JornadaDafRepository,
   ],
   /** Lo consumirá M-24 (matriz consolidada) para la cabecera de P-04. */
   exports: [TransporteService, FlotaService, CapacidadFlotaService],

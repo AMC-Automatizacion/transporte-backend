@@ -14,6 +14,8 @@
  *
  * `POST /transporte/optimizar` NO guarda asignaciones: es POST porque genera los tramos que falten
  * (idempotente) y porque las opciones viajan en el cuerpo. Guardar es `/optimizar/confirmar`.
+ * Con `simular: true` (2026-10-08) ni siquiera genera tramos: compara sin/con libres en memoria.
+ * Sigue bajo la ventana de la DAF: con la ventana cerrada no hay nada que sugerir asignar.
  */
 
 import {
@@ -73,6 +75,11 @@ export class OptimizacionTransporteController {
     @Body() dto: OptimizarDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ) {
+    if (dto.simular === true) {
+      return this.optimizacion.simular(exigirFecha(dto.fecha), {
+        compartirCarro: dto.compartirCarro ?? true,
+      });
+    }
     return this.optimizacion.proponer(
       exigirFecha(dto.fecha),
       {
@@ -161,6 +168,7 @@ export class OptimizacionTransporteController {
         ubicacionId: g.ubicacionId ?? null,
         conductorId: g.conductorId ?? null,
         observacion: g.observacion ?? null,
+        actaNumero: g.actaNumero ?? null,
       })),
       usuario.usuarioId,
     );

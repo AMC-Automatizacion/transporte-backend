@@ -111,7 +111,19 @@ describe('Jerarquía de errores', () => {
     // que ya existe (sin distinguir tildes ni mayúsculas).
     // El veintinueve, `MES_NO_PUBLICADO`, es del 2026-10-07: un 409 al pedir el reporte de turnos
     // de conductores de un mes que sigue en borrador.
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(29);
+    // El treinta y el treinta y uno, `INSPECCION_NO_DISPONIBLE` y `TRAMITE_INSPECCION_NO_VALIDO`,
+    // son del 2026-10-07: el trámite de Inspección que se copia a un inspector asignado.
+    // Del treinta y cuatro al treinta y siete, del 2026-10-08 (rediseño de P-07):
+    // `CEDULA_CON_FICHA`, `AUSENCIA_SOLAPADA` y `AUSENCIA_PASADA` (409) y
+    // `PERSONA_NO_ENCONTRADA_EN_AUTH` (422, alta desde Auth sin la persona en el directorio).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(37);
+    expect(CODIGOS_ERROR.CEDULA_CON_FICHA).toBe('CEDULA_CON_FICHA');
+    expect(CODIGOS_ERROR.INSPECCION_NO_DISPONIBLE).toBe(
+      'INSPECCION_NO_DISPONIBLE',
+    );
+    expect(CODIGOS_ERROR.TRAMITE_INSPECCION_NO_VALIDO).toBe(
+      'TRAMITE_INSPECCION_NO_VALIDO',
+    );
     expect(CODIGOS_ERROR.MES_NO_PUBLICADO).toBe('MES_NO_PUBLICADO');
     expect(CODIGOS_ERROR.ASIGNACION_NO_VIABLE).toBe('ASIGNACION_NO_VIABLE');
     expect(CODIGOS_ERROR.NOMBRE_DUPLICADO).toBe('NOMBRE_DUPLICADO');

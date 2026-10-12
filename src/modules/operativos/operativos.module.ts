@@ -34,12 +34,15 @@ import { CalculadorAlertasService } from './application/calculador-alertas.servi
 import { GeneradorIdentificadorService } from './application/generador-identificador.service';
 import { OperativosService } from './application/operativos.service';
 import { SolicitudApoyoService } from './application/solicitud-apoyo.service';
+import { TramitesInspeccionService } from './application/tramites-inspeccion.service';
 import { AsignacionPersonalRepository } from './infrastructure/asignacion-personal.repository';
+import { InspeccionTramitesClient } from './infrastructure/inspeccion-tramites.client';
 import { OperativosRepository } from './infrastructure/operativos.repository';
 import { SolicitudApoyoRepository } from './infrastructure/solicitud-apoyo.repository';
 import { AdicionalesController } from './presentation/adicionales.controller';
 import { OperativosController } from './presentation/operativos.controller';
 import { SolicitudesApoyoController } from './presentation/solicitudes-apoyo.controller';
+import { TramitesInspeccionController } from './presentation/tramites-inspeccion.controller';
 
 @Module({
   imports: [ConfiguracionModule, CuadroDiarioModule, TalentoOperativoModule],
@@ -52,12 +55,15 @@ import { SolicitudesApoyoController } from './presentation/solicitudes-apoyo.con
     OperativosController,
     AdicionalesController,
     SolicitudesApoyoController,
+    TramitesInspeccionController,
   ],
   providers: [
     OperativosService,
     GeneradorIdentificadorService,
     CalculadorAlertasService,
     SolicitudApoyoService,
+    TramitesInspeccionService,
+    InspeccionTramitesClient,
     OperativosRepository,
     AsignacionPersonalRepository,
     SolicitudApoyoRepository,

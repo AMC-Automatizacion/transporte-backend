@@ -455,6 +455,9 @@ function enPalabras(estado: string): string {
     REPOSO_MEDICO: 'reposo médico',
     CALAMIDAD: 'calamidad doméstica',
     PERMISO: 'permiso',
+    LICENCIA: 'licencia',
+    CAPACITACION: 'capacitación',
+    COMISION_SERVICIOS: 'comisión de servicios',
   };
   return palabras[estado] ?? estado.toLowerCase().replace('_', ' ');
 }

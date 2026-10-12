@@ -30,7 +30,7 @@ import {
   Prisma,
   type Operativo,
   type RolDepartamental,
-  type TipoTransporte,
+  TipoTransporte,
 } from '@prisma/client';
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
@@ -52,7 +52,7 @@ export type OperativoCompleto = Prisma.OperativoGetPayload<{
     tiposControl: { include: { tipo: true } };
     zonales: { include: { zonal: true } };
     instituciones: { include: { institucion: true } };
-    personal: { include: { funcionario: true } };
+    personal: { include: { funcionario: true; tramiteInspeccion: true } };
     observaciones: true;
     origen: { select: { id: true; identificador: true } };
     _count: { select: { adicionales: true } };
@@ -82,7 +82,8 @@ const RELACIONES = {
     orderBy: { institucion: { sigla: 'asc' } },
   },
   personal: {
-    include: { funcionario: true },
+    // Con el trámite de Inspección copiado a cada inspector (2026-10-07), para la fila y la orden.
+    include: { funcionario: true, tramiteInspeccion: true },
     // El responsable primero: es el nombre que encabeza la fila del cuadro.
     orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
   },
@@ -509,8 +510,69 @@ export class OperativosRepository extends RepositorioPrisma {
         activo: true,
         cuadro: { fecha },
         estadoTransporte: { not: EstadoTransporte.PROPIOS_MEDIOS },
+        // Transporte requerido (2026-10-07): quien registra pidió PROPIOS_MEDIOS, así que no
+        // solicita vehículo a la DAF y no es demanda de flota.
+        tipoTransporte: { not: TipoTransporte.PROPIOS_MEDIOS },
         formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
       },
+    });
+  }
+
+  /**
+   * Transporte requerido (2026-10-07). ¿El operativo ya tiene transporte asignado? Lo tiene si la
+   * DAF le puso conductor (asignación clásica) o si alguno de sus tramos tiene conductor
+   * (planificación por tramos). Es lo que obliga a CONFIRMAR antes de cambiarle el tipo.
+   */
+  async tieneTransporteAsignado(id: number): Promise<boolean> {
+    const [operativo, tramos] = await Promise.all([
+      this.prisma.operativo.findUnique({
+        where: { id },
+        select: { conductorId: true },
+      }),
+      this.prisma.tramoTransporte.count({
+        where: { operativoId: id, conductorId: { not: null } },
+      }),
+    ]);
+    return (operativo?.conductorId ?? null) !== null || tramos > 0;
+  }
+
+  /**
+   * Transporte requerido (2026-10-07). El registro cambió el tipo de transporte: los tramos ya no
+   * corresponden y se BORRAN (la DAF los regenera con el tipo nuevo). Si había transporte
+   * asignado, además se libera el conductor y el vehículo del operativo, vuelve a PENDIENTE y,
+   * cuando el tipo nuevo sigue pidiendo vehículo, se marca `oper_transporte_liberado_en` para que
+   * la DAF vea la alerta ALV-07 hasta reasignarlo.
+   *
+   * Es la ÚNICA escritura de transporte que no hace la DAF, y no la decide el cliente: solo
+   * libera (pone a nulo), nunca asigna. RN-40 sigue intacta.
+   */
+  async liberarPorCambioDeTipo(
+    id: number,
+    opciones: { conTransporte: boolean; marcarLiberado: boolean },
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.tramoTransporte.deleteMany({ where: { operativoId: id } });
+    if (!opciones.conTransporte) return;
+    await cliente.operativo.update({
+      where: { id },
+      data: {
+        conductorId: null,
+        vehiculoId: null,
+        estadoTransporte: EstadoTransporte.PENDIENTE,
+        asignadoEn: null,
+        transporteLiberadoEn: opciones.marcarLiberado ? new Date() : null,
+      },
+    });
+  }
+
+  /** ALV-07 se apaga cuando la DAF vuelve a resolver el transporte del operativo. */
+  async limpiarTransporteLiberado(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativo.update({
+      where: { id },
+      data: { transporteLiberadoEn: null },
     });
   }
 

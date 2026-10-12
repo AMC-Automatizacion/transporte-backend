@@ -66,6 +66,7 @@ import {
   AsignacionPersonalDto,
   CrearOperativoDto,
   EditarPatrullaDto,
+  FijarTramitePersonalDto,
   FiltroOperativosDto,
   ReemplazarPersonalDto,
   RetirarOperativoDto,
@@ -133,6 +134,8 @@ export class OperativosController {
           cuadroFecha: exigirFecha(dto.cuadroFecha),
         },
         comoAutor(usuario),
+        // Para volver a preguntar a Inspección por los trámites elegidos (2026-10-07).
+        usuario.tokenAuth,
       ),
     );
   }
@@ -218,6 +221,32 @@ export class OperativosController {
         dto,
         comoAutor(usuario),
         usuario.roles,
+      ),
+    );
+  }
+
+  /**
+   * Fija o quita el trámite de Inspección de una persona ya asignada (2026-10-07).
+   *
+   * El servidor vuelve a preguntar a Inspección con el token de la sesión: lo que el navegador
+   * envía es solo el código. `codigoTramite: null` (o ausente) lo quita.
+   */
+  @Put(':id/personal/:funcionarioId/tramite')
+  @RequierePermiso('operativos:personal:gestionar')
+  async fijarTramitePersonal(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('funcionarioId', ParseIntPipe) funcionarioId: number,
+    @Body() dto: FijarTramitePersonalDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto> {
+    return aOperativoResponse(
+      await this.operativos.fijarTramitePersonal(
+        id,
+        funcionarioId,
+        dto.codigoTramite ?? null,
+        comoAutor(usuario),
+        usuario.roles,
+        usuario.tokenAuth,
       ),
     );
   }

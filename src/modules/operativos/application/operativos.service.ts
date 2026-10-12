@@ -38,7 +38,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
-  type TipoTransporte,
+  TipoTransporte,
   AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
@@ -81,7 +81,9 @@ import {
   type FiltroOperativos,
   type OperativoCompleto,
 } from '../infrastructure/operativos.repository';
+import type { TramiteDeInspeccion } from '../infrastructure/inspeccion-tramites.client';
 import { CalculadorAlertasService } from './calculador-alertas.service';
+import { TramitesInspeccionService } from './tramites-inspeccion.service';
 import { GeneradorIdentificadorService } from './generador-identificador.service';
 import {
   verificarComposicion,
@@ -166,6 +168,12 @@ export interface DatosEdicion {
   observacionesNuevas?: string[];
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
+  /**
+   * Transporte requerido (2026-10-07). Cambiar el tipo de un operativo que ya tiene transporte
+   * asignado LIBERA la asignación: sin esta confirmación expresa se rechaza con 409
+   * (`CAMBIO_TIPO_CON_TRANSPORTE`) para que la pantalla pregunte antes.
+   */
+  confirmarLiberacion?: boolean;
 }
 
 /**
@@ -183,6 +191,8 @@ interface CambiosGeneralesPreparados {
   tipoIds: number[];
   observacionesNuevas: string[];
   traza: CambioCampo[];
+  /** Transporte requerido (2026-10-07): el tipo de transporte cambia con esta edición. */
+  cambiaTipo: boolean;
 }
 
 export interface CriteriosConsulta {
@@ -238,6 +248,8 @@ interface AsignacionParaCrear {
   esResponsable: boolean;
   horaInicio: string | null;
   horaFin: string | null;
+  /** Trámite de Inspección ya comprobado, a copiar en la asignación (2026-10-07). */
+  tramite?: TramiteDeInspeccion | null;
 }
 
 @Injectable()
@@ -260,6 +272,8 @@ export class OperativosService {
     private readonly ventanas: VentanaCargaRepository,
     private readonly evaluadorDeVentana: VentanaCargaEvaluador,
     private readonly logger: LoggerService,
+    // Trámites de Inspección de los inspectores asignados (2026-10-07).
+    private readonly tramites: TramitesInspeccionService,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -365,6 +379,9 @@ export class OperativosService {
   async registrar(
     datos: DatosRegistro,
     autor: Autor,
+    // Token de Auth central de la sesión: con él se vuelve a preguntar a Inspección por los
+    // trámites elegidos (2026-10-07). Nunca se registra en la bitácora.
+    tokenAuth: string | null = null,
   ): Promise<OperativoCompleto> {
     // Regla del 2026-08-11: registrar ABRE la jornada si todavía no existe, en lugar de
     // exigir que el administrador la haya abierto antes. El motivo y su alcance están en
@@ -481,6 +498,9 @@ export class OperativosService {
       { fecha: cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
       autor,
     );
+    // Trámites de Inspección (2026-10-07): se comprueban contra Inspección ANTES de la
+    // transacción, igual que el personal. Con cantidad > 1 en el 8, las copias heredan el mismo.
+    await this.adjuntarTramites(personal, cuadro.fecha, tokenAuth);
 
     // VARIOS OPERATIVOS POR PERSONA (2026-09-10). Solo en los formularios con `variosPorPersona`
     // (el 8 y, desde 2026-09-14, el 5): cada persona genera SUS propios operativos —uno por unidad
@@ -528,7 +548,10 @@ export class OperativosService {
         // Sin tipo indicado, el del formulario (2026-10-07): el PMO nace INICIO_Y_FIN.
         tipoTransporte:
           datos.tipoTransporte ?? formulario.tipoTransporteDefecto,
-        esMacrooperativo: datos.esMacrooperativo,
+        esMacrooperativo: macroSegunTipo(
+          datos.tipoTransporte ?? formulario.tipoTransporteDefecto,
+          datos.esMacrooperativo,
+        ),
       },
       autor,
       operativos,
@@ -595,6 +618,7 @@ export class OperativosService {
     datos: DatosAdicional,
     autor: Autor,
     roles: readonly RolDepartamental[] = [autor.rol],
+    tokenAuth: string | null = null,
   ): Promise<OperativoCompleto> {
     // ═══════════════════════════════════════════════════════════════════════════
     // LA DIRECCIÓN SE MIDE CON OTRA VARA, Y ES LO QUE HACE UTILIZABLE ESTO. 2026-08-20.
@@ -691,6 +715,7 @@ export class OperativosService {
       { fecha: padre.cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
       autorEfectivo,
     );
+    await this.adjuntarTramites(personal, padre.cuadro.fecha, tokenAuth);
 
     const ventana = await this.estadoDeLaVentana(autorEfectivo.rol);
     const transporte = await this.heredarTransporte(padre, rango, formulario);
@@ -710,7 +735,10 @@ export class OperativosService {
         transporte,
         // El adicional pide el mismo tipo de transporte que su padre, salvo que diga otro.
         tipoTransporte: datos.tipoTransporte ?? padre.tipoTransporte,
-        esMacrooperativo: datos.esMacrooperativo ?? padre.esMacrooperativo,
+        esMacrooperativo: macroSegunTipo(
+          datos.tipoTransporte ?? padre.tipoTransporte,
+          datos.esMacrooperativo ?? padre.esMacrooperativo,
+        ),
         origen: {
           id: padre.id,
           identificador: padre.identificador,
@@ -854,6 +882,11 @@ export class OperativosService {
       actual.formulario.codigo,
     );
     const prep = await this.prepararCambiosGenerales(actual, datos, catalogos);
+    const liberacion = await this.exigirConfirmacionDeLiberacion(
+      [actual],
+      [prep],
+      datos.confirmarLiberacion,
+    );
 
     const editado = await this.repositorio.ejecutarEnTransaccion((cliente) =>
       this.escribirCambiosGenerales(
@@ -862,6 +895,7 @@ export class OperativosService {
         prep,
         datos.version,
         autorEfectivo,
+        liberacion.get(actual.id),
       ),
     );
 
@@ -930,19 +964,28 @@ export class OperativosService {
       miembros[0].formulario.codigo,
     );
 
+    // Se preparan TODOS antes de abrir la transacción: si alguno exige confirmar la liberación
+    // del transporte (2026-10-07), se pregunta una sola vez por toda la patrulla.
+    const preparados = await Promise.all(
+      miembros.map((miembro) =>
+        this.prepararCambiosGenerales(miembro, datos, catalogos),
+      ),
+    );
+    const liberacion = await this.exigirConfirmacionDeLiberacion(
+      miembros,
+      preparados,
+      datos.confirmarLiberacion,
+    );
+
     await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      for (const miembro of miembros) {
-        const prep = await this.prepararCambiosGenerales(
-          miembro,
-          datos,
-          catalogos,
-        );
+      for (const [indice, miembro] of miembros.entries()) {
         await this.escribirCambiosGenerales(
           cliente,
           miembro,
-          prep,
+          preparados[indice],
           miembro.version,
           autorEfectivo,
+          liberacion.get(miembro.id),
         );
       }
     });
@@ -1024,7 +1067,11 @@ export class OperativosService {
       tipoControlId: clasificacion.tipoId,
       tipoLibre: clasificacion.tipoLibre,
       tipoTransporte: datos.tipoTransporte ?? actual.tipoTransporte,
-      esMacrooperativo: datos.esMacrooperativo ?? actual.esMacrooperativo,
+      // Propios medios no pide vehículo: el macrooperativo se limpia (2026-10-07).
+      esMacrooperativo: macroSegunTipo(
+        datos.tipoTransporte ?? actual.tipoTransporte,
+        datos.esMacrooperativo ?? actual.esMacrooperativo,
+      ),
     };
 
     // Las notas ya escritas no cambian (bitácora append-only); solo se AGREGAN las nuevas.
@@ -1042,6 +1089,7 @@ export class OperativosService {
       tipoIds: clasificacion.tipoIds,
       observacionesNuevas,
       traza,
+      cambiaTipo: cambios.tipoTransporte !== actual.tipoTransporte,
     };
   }
 
@@ -1056,8 +1104,9 @@ export class OperativosService {
     prep: CambiosGeneralesPreparados,
     version: number,
     autorEfectivo: Autor,
+    liberacion?: { conTransporte: boolean },
   ): Promise<OperativoCompleto> {
-    const guardado = await this.repositorio.actualizar(
+    let guardado = await this.repositorio.actualizar(
       actual.id,
       version,
       prep.cambios,
@@ -1114,6 +1163,19 @@ export class OperativosService {
       );
     }
 
+    // Transporte requerido (2026-10-07). Cambió el tipo: los tramos ya no corresponden y, si había
+    // transporte asignado (ya confirmado por quien edita), se libera y la DAF ve ALV-07.
+    if (liberacion) {
+      await this.liberarTransportePorCambioDeTipo(
+        cliente,
+        guardado,
+        liberacion.conTransporte,
+        autorEfectivo,
+      );
+      guardado =
+        (await this.repositorio.buscarPorIdEn(actual.id, cliente)) ?? guardado;
+    }
+
     // Caso 8 del plan. POL-06 sobre el estado YA modificado: cambiar el horario de un operativo
     // con transporte puede volverlo nocturno, y con ello aparece ALV-04. Se recalcula el conjunto.
     await this.alertas.recalcular(guardado, cliente);
@@ -1132,6 +1194,84 @@ export class OperativosService {
     );
 
     return guardado;
+  }
+
+  /**
+   * Transporte requerido (2026-10-07). De los operativos que cambian de tipo, cuáles tienen ya
+   * transporte asignado. Si alguno lo tiene y no llegó `confirmarLiberacion`, se rechaza con 409:
+   * la pantalla pregunta y reenvía. Devuelve, por operativo que cambia de tipo, si hay que liberar.
+   */
+  private async exigirConfirmacionDeLiberacion(
+    operativos: readonly OperativoCompleto[],
+    preparados: readonly CambiosGeneralesPreparados[],
+    confirmado: boolean | undefined,
+  ): Promise<Map<number, { conTransporte: boolean }>> {
+    const liberacion = new Map<number, { conTransporte: boolean }>();
+    const conTransporte: string[] = [];
+    for (const [indice, operativo] of operativos.entries()) {
+      if (!preparados[indice].cambiaTipo) continue;
+      const asignado = await this.repositorio.tieneTransporteAsignado(
+        operativo.id,
+      );
+      liberacion.set(operativo.id, { conTransporte: asignado });
+      if (asignado) conTransporte.push(operativo.identificador);
+    }
+    if (conTransporte.length > 0 && confirmado !== true) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CAMBIO_TIPO_CON_TRANSPORTE,
+        'Este operativo ya tiene transporte asignado. Si cambia el tipo de transporte, la asignación se libera y la DAF tendrá que volver a resolverlo. Confirme el cambio para continuar.',
+        { operativos: conTransporte },
+      );
+    }
+    return liberacion;
+  }
+
+  /** Libera el transporte de un operativo cuyo tipo cambió, y deja la traza. */
+  private async liberarTransportePorCambioDeTipo(
+    cliente: Prisma.TransactionClient,
+    operativo: OperativoCompleto,
+    conTransporte: boolean,
+    autor: Autor,
+  ): Promise<void> {
+    await this.repositorio.liberarPorCambioDeTipo(
+      operativo.id,
+      {
+        conTransporte,
+        marcarLiberado:
+          operativo.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS,
+      },
+      cliente,
+    );
+    if (!conTransporte) return;
+
+    await this.auditoria.registrar(
+      {
+        entidad: 't_operativo',
+        entidadId: operativo.id,
+        operativoId: operativo.id,
+        accion: AccionAuditoria.ACTUALIZAR,
+        cambios: this.auditoria.compararCambios(
+          {
+            cond_id: operativo.conductorId,
+            vehi_id: operativo.vehiculoId,
+            oper_estado_transporte: operativo.estadoTransporte,
+          },
+          {
+            cond_id: null,
+            vehi_id: null,
+            oper_estado_transporte: EstadoTransporte.PENDIENTE,
+          },
+        ),
+        usuario: autor.usuarioId,
+        rol: autor.rol,
+      },
+      cliente,
+    );
+
+    this.logger.log('Transporte liberado por cambio de tipo', {
+      identificador: operativo.identificador,
+      tipoTransporte: operativo.tipoTransporte,
+    });
   }
 
   // ─────────────────────────── Baja ───────────────────────────
@@ -1950,6 +2090,159 @@ export class OperativosService {
     return actualizado;
   }
 
+  /**
+   * Fija o quita el trámite de Inspección de una persona ya asignada (2026-10-07).
+   *
+   * Es la edición del combo «Trámite de Inspección» en el cajón de corrección. Mismas guardas que
+   * el cambio de turno: jornada escribible, la persona figura en el operativo, y el compartido solo
+   * toca lo suyo. Con un código, el servidor vuelve a preguntar a Inspección antes de copiarlo;
+   * con `null`, lo quita sin preguntar a nadie.
+   *
+   * POR LOTE (decisión del usuario, 2026-10-07): las N copias que el form 8 genera para una persona
+   * comparten `grupoRegistro` y nacen con el MISMO trámite. Cambiarlo en una lo cambia en todas las
+   * de esa persona en ese registro, en una sola transacción y con su auditoría por operativo. Sin
+   * `grupoRegistro` (operativo suelto) solo se toca este operativo.
+   */
+  async fijarTramitePersonal(
+    operativoId: number,
+    funcionarioId: number,
+    codigoTramite: string | null,
+    autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
+    tokenAuth: string | null = null,
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.exigirOperativo(operativoId);
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: this.rolParticipanteEntre(operativo, roles),
+    };
+    await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+
+    const asignacion = operativo.personal.find(
+      (fila) => fila.funcionarioId === funcionarioId,
+    );
+
+    if (!asignacion) {
+      throw new RecursoNoEncontradoError(
+        `Esa persona no figura en el operativo ${operativo.identificador}, así que no tiene trámite que editar.`,
+        { operativoId, funcionarioId },
+      );
+    }
+
+    if (
+      autorEfectivo.rol !== operativo.formulario.rolDueno &&
+      asignacion.asignadoPorRol !== autorEfectivo.rol
+    ) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+        `Esa persona fue asignada por otro departamento: solicite el cambio de trámite a quien la asignó.`,
+        { operativoId, funcionarioId, rol: autorEfectivo.rol },
+      );
+    }
+
+    const codigo = codigoTramite?.trim() || null;
+    const copia = codigo
+      ? (
+          await this.tramites.copiasParaGuardar(
+            comoFecha(operativo.cuadro.fecha),
+            [
+              {
+                funcionarioId,
+                cedula: asignacion.funcionario.cedula,
+                area: asignacion.funcionario.area,
+                nombre: `${asignacion.funcionario.apellidos} ${asignacion.funcionario.nombres}`,
+                codigoTramite: codigo,
+              },
+            ],
+            tokenAuth,
+          )
+        ).get(funcionarioId)
+      : undefined;
+
+    const lote = await this.loteDeTramite(operativo, funcionarioId);
+
+    const actualizado = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        for (const copiaDelLote of lote) {
+          if (copia) {
+            await this.personal.guardarTramite(
+              copiaDelLote.asignacion.id,
+              copia,
+              autorEfectivo.usuarioId,
+              cliente,
+            );
+          } else {
+            await this.personal.quitarTramite(
+              copiaDelLote.asignacion.id,
+              cliente,
+            );
+          }
+
+          await this.auditoria.registrar(
+            {
+              entidad: 't_operativo_tramite_inspeccion',
+              entidadId: copiaDelLote.asignacion.id,
+              operativoId: copiaDelLote.operativoId,
+              accion: AccionAuditoria.ACTUALIZAR,
+              usuario: autorEfectivo.usuarioId,
+              rol: autorEfectivo.rol,
+              cambios: [
+                {
+                  campo: 'tramiteInspeccion',
+                  valorAnterior:
+                    copiaDelLote.asignacion.tramiteInspeccion?.codigoTramite,
+                  valorNuevo: copia?.codigoTramite,
+                },
+              ],
+            },
+            cliente,
+          );
+        }
+
+        return this.recalcularEn(operativoId, cliente);
+      },
+    );
+
+    this.logger.log('Trámite de Inspección actualizado', {
+      identificador: operativo.identificador,
+      funcionarioId,
+      tramite: copia?.codigoTramite ?? null,
+      copias: lote.length,
+    });
+
+    return actualizado;
+  }
+
+  /**
+   * Las asignaciones de la persona que comparten el trámite: este operativo y, si nació de un
+   * registro por lote (`grupoRegistro`), las demás copias activas de esa misma persona.
+   */
+  private async loteDeTramite(
+    operativo: OperativoCompleto,
+    funcionarioId: number,
+  ): Promise<
+    {
+      operativoId: number;
+      asignacion: OperativoCompleto['personal'][number];
+    }[]
+  > {
+    const propios = (op: OperativoCompleto) =>
+      op.personal
+        .filter((fila) => fila.funcionarioId === funcionarioId)
+        .map((asignacion) => ({ operativoId: op.id, asignacion }));
+
+    if (!operativo.grupoRegistro) return propios(operativo);
+
+    const delGrupo = await this.repositorio.buscarPorGrupoRegistro(
+      operativo.grupoRegistro,
+    );
+    const lote = delGrupo.flatMap(propios);
+    // El operativo que se edita siempre entra, aunque la lectura del grupo no lo trajera.
+    return lote.some((fila) => fila.operativoId === operativo.id)
+      ? lote
+      : [...propios(operativo), ...lote];
+  }
+
   // ─────────────────────────── Transporte (M-17) ───────────────────────────
 
   /**
@@ -2025,6 +2318,14 @@ export class OperativosService {
           },
           cliente,
         );
+
+        // ALV-07 (2026-10-07): la DAF volvió a resolver el transporte liberado.
+        if (actual.transporteLiberadoEn !== null) {
+          await this.repositorio.limpiarTransporteLiberado(
+            operativoId,
+            cliente,
+          );
+        }
 
         await this.auditoria.registrar(
           {
@@ -2295,10 +2596,51 @@ export class OperativosService {
         horaInicio: tienePropio ? asignacion.horaInicio! : null,
         horaFin: tienePropio ? asignacion.horaFin! : null,
         cantidad: asignacion.cantidad ?? 1,
+        cedula: funcionario.cedula,
+        nombre: `${funcionario.apellidos} ${funcionario.nombres}`,
+        codigoTramite:
+          asignacion.tramiteInspeccion?.codigoTramite?.trim() || null,
+        tramite: null,
       });
     }
 
     return admitidas;
+  }
+
+  /**
+   * Comprueba contra Inspección los trámites elegidos y los deja en cada persona (2026-10-07).
+   *
+   * UNA sola consulta para todo el registro. Si nadie eligió trámite, no se pregunta a Inspección:
+   * el registro de siempre no depende de que otro sistema conteste.
+   */
+  private async adjuntarTramites(
+    personal: PersonaVerificada[],
+    fecha: Date,
+    tokenAuth: string | null,
+  ): Promise<void> {
+    const solicitudes = personal.flatMap((persona) =>
+      persona.codigoTramite === null
+        ? []
+        : [
+            {
+              funcionarioId: persona.id,
+              cedula: persona.cedula,
+              area: persona.area,
+              nombre: persona.nombre,
+              codigoTramite: persona.codigoTramite,
+            },
+          ],
+    );
+    if (solicitudes.length === 0) return;
+
+    const copias = await this.tramites.copiasParaGuardar(
+      comoFecha(fecha),
+      solicitudes,
+      tokenAuth,
+    );
+    for (const persona of personal) {
+      persona.tramite = copias.get(persona.id) ?? null;
+    }
   }
 
   /**
@@ -2578,6 +2920,7 @@ export class OperativosService {
                 esResponsable: false,
                 horaInicio,
                 horaFin,
+                tramite: persona.tramite,
               })),
               autor,
               // El adicional lleva detalle en la traza (nace de una excepción); el ordinario no.
@@ -2660,6 +3003,34 @@ export class OperativosService {
         },
         cliente,
       );
+
+      // La COPIA del trámite de Inspección, en la misma transacción (2026-10-07).
+      if (asignacion.tramite) {
+        await this.personal.guardarTramite(
+          fila.id,
+          asignacion.tramite,
+          autor.usuarioId,
+          cliente,
+        );
+        await this.auditoria.registrar(
+          {
+            entidad: 't_operativo_tramite_inspeccion',
+            entidadId: fila.id,
+            operativoId: creado.id,
+            accion: AccionAuditoria.CREAR,
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+            cambios: [
+              {
+                campo: 'tramiteInspeccion',
+                valorAnterior: undefined,
+                valorNuevo: asignacion.tramite.codigoTramite,
+              },
+            ],
+          },
+          cliente,
+        );
+      }
     }
 
     if (asignaciones.length === 0) {
@@ -2940,6 +3311,13 @@ interface PersonaVerificada {
   horaFin: string | null;
   /** Cuántos operativos genera esta persona (2026-09-10). Por defecto 1; solo aplica en el 8. */
   cantidad: number;
+  /** De la ficha: con la cédula se cruza contra Inspección; el nombre va en los mensajes. */
+  cedula: string;
+  nombre: string;
+  /** Código del trámite de Inspección que se pidió (2026-10-07). Nulo si no se eligió. */
+  codigoTramite: string | null;
+  /** El trámite ya comprobado contra Inspección. Lo llena `adjuntarTramites`. */
+  tramite: TramiteDeInspeccion | null;
 }
 
 /** Una persona a asignar, con su ventana horaria opcional (override del operativo). */
@@ -2952,12 +3330,25 @@ interface AsignacionSolicitada {
    * los formularios con `variosPorPersona` (el 8 y el 5). Ver `componerOperativosDelRegistro`.
    */
   cantidad?: number;
+  /** Trámite de Inspección elegido para esta persona (2026-10-07). */
+  tramiteInspeccion?: { codigoTramite: string };
 }
 
 /**
  * Notas del operativo, limpias: recorta cada una y descarta las vacías (2026-09-09). Una
  * nota en blanco no es una nota, y guardarla ensuciaría la bitácora.
  */
+/**
+ * Transporte requerido (2026-10-07). El macrooperativo pide vehículo EXCLUSIVO: con PROPIOS_MEDIOS no
+ * se pide vehículo, así que la marca se limpia siempre.
+ */
+function macroSegunTipo(
+  tipo: TipoTransporte | undefined,
+  macro: boolean | undefined,
+): boolean {
+  return tipo === TipoTransporte.PROPIOS_MEDIOS ? false : macro === true;
+}
+
 function notasLimpias(notas?: string[]): string[] {
   return (notas ?? []).map((texto) => texto.trim()).filter(Boolean);
 }

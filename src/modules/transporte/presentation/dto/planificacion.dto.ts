@@ -170,6 +170,14 @@ export class OptimizarDto extends FechaDto {
   @IsOptional()
   @IsBoolean({ message: 'compartirCarro debe ser verdadero o falso.' })
   compartirCarro?: boolean;
+
+  /**
+   * SIMULACIÓN (2026-10-08): compara «sin libres» y «con libres» en memoria, sobre los tramos que ya
+   * existen, y devuelve la sugerencia de libres. No genera tramos ni escribe nada.
+   */
+  @IsOptional()
+  @IsBoolean({ message: 'simular debe ser verdadero o falso.' })
+  simular?: boolean;
 }
 
 export class AsignacionPropuestaDto {
@@ -284,6 +292,22 @@ export class GuardaFinalDto {
   @MaxLength(200, { message: 'La observación no supera los 200 caracteres.' })
   @IsString({ message: 'La observación debe ser texto.' })
   observacion?: string | null;
+
+  /**
+   * N.º del acta de parqueadero (2026-10-08, Art. 8). OBLIGATORIO en DOMICILIO: sin él la petición
+   * entera es 400. Que coincida con el acta vigente del conductor lo comprueba el servicio, por
+   * vehículo (un número equivocado va en `errores` y no impide las demás guardas).
+   */
+  @ValidateIf(
+    (dto: GuardaFinalDto) => dto.tipo === TipoUbicacionVehiculo.DOMICILIO,
+  )
+  @MaxLength(60, { message: 'El número de acta no supera los 60 caracteres.' })
+  @IsNotEmpty({
+    message:
+      'Escriba el número del acta de parqueadero para dejar el vehículo en el domicilio.',
+  })
+  @IsString({ message: 'El número de acta debe ser texto.' })
+  actaNumero?: string | null;
 }
 
 export class GuardarFinDelDiaDto {

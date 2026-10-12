@@ -66,6 +66,33 @@ const MENSAJE_HORA_FIN =
   'La hora de fin debe ser una hora en punto o y media, escrita como HH:MM.';
 
 /**
+ * El trámite de Inspección que el operador eligió para un inspector (2026-10-07).
+ *
+ * VIAJA SOLO EL CÓDIGO. El resto —SITRA, predio, zonal, materia— lo copia el servidor tras volver
+ * a preguntar a Inspección: lo que manda el navegador no se cree.
+ */
+export class TramiteElegidoDto {
+  @MaxLength(60, {
+    message: 'El código del trámite de Inspección es demasiado largo.',
+  })
+  @IsNotEmpty({ message: 'Indique el código del trámite de Inspección.' })
+  @IsString({ message: 'El código del trámite de Inspección no es válido.' })
+  codigoTramite: string;
+}
+
+/**
+ * Cambio del trámite de Inspección de una persona ya asignada (2026-10-07). `null` lo quita.
+ */
+export class FijarTramitePersonalDto {
+  @MaxLength(60, {
+    message: 'El código del trámite de Inspección es demasiado largo.',
+  })
+  @IsString({ message: 'El código del trámite de Inspección no es válido.' })
+  @IsOptional()
+  codigoTramite?: string | null;
+}
+
+/**
  * Una persona asignada con su VENTANA HORARIA PROPIA, opcional (2026-09-08).
  *
  * `horaInicio`/`horaFin` van juntas —o las dos, o ninguna— y, si faltan, la persona cumple
@@ -101,6 +128,15 @@ export class PersonaConHorarioDto {
   @IsInt({ message: 'La cantidad de operativos debe ser un número entero.' })
   @IsOptional()
   cantidad?: number;
+
+  /**
+   * Trámite de Inspección de esta persona (2026-10-07). Solo para inspectores (General o Técnico).
+   * Con cantidad > 1 en el 8, las N copias llevan el mismo trámite.
+   */
+  @ValidateNested()
+  @Type(() => TramiteElegidoDto)
+  @IsOptional()
+  tramiteInspeccion?: TramiteElegidoDto;
 }
 
 /**
@@ -542,6 +578,14 @@ export class ActualizarOperativoDto {
   @IsBoolean({ message: 'Indique si es un macrooperativo.' })
   @IsOptional()
   esMacrooperativo?: boolean;
+
+  /**
+   * Transporte requerido (2026-10-07). Confirma que, al cambiar el tipo de transporte de un
+   * operativo que YA tiene transporte asignado, se libera la asignación. Sin ella, 409.
+   */
+  @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
+  @IsOptional()
+  confirmarLiberacion?: boolean;
 }
 
 /** Baja lógica. Exige la versión por el mismo motivo que la edición. */
@@ -693,6 +737,11 @@ export class EditarPatrullaDto {
   @IsBoolean({ message: 'Indique si es un macrooperativo.' })
   @IsOptional()
   esMacrooperativo?: boolean;
+
+  /** Transporte requerido (2026-10-07). Ver `ActualizarOperativoDto.confirmarLiberacion`. */
+  @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
+  @IsOptional()
+  confirmarLiberacion?: boolean;
 }
 
 /**
@@ -803,6 +852,21 @@ export interface PersonaAsignadaDto {
    */
   horaInicio: string;
   horaFin: string;
+  /**
+   * Trámite de Inspección copiado a esta persona en este operativo (2026-10-07). Nulo si no tiene.
+   * Es la COPIA guardada al elegirlo, no una consulta en vivo a Inspección.
+   */
+  tramiteInspeccion: TramiteGuardadoDto | null;
+}
+
+/** El trámite de Inspección guardado de una persona asignada (2026-10-07). */
+export interface TramiteGuardadoDto {
+  codigoTramite: string;
+  nroSitra: string | null;
+  predio: string | null;
+  zonal: string | null;
+  materia: string | null;
+  tipoTramite: string | null;
 }
 
 /**
@@ -963,6 +1027,16 @@ export function aOperativoResponse(
       // Ventana efectiva: la propia si la tiene, o la del operativo (2026-09-08).
       horaInicio: fila.horaInicio ?? operativo.horaInicio,
       horaFin: fila.horaFin ?? operativo.horaFin,
+      tramiteInspeccion: fila.tramiteInspeccion
+        ? {
+            codigoTramite: fila.tramiteInspeccion.codigoTramite,
+            nroSitra: fila.tramiteInspeccion.nroSitra,
+            predio: fila.tramiteInspeccion.predio,
+            zonal: fila.tramiteInspeccion.zonal,
+            materia: fila.tramiteInspeccion.materia,
+            tipoTramite: fila.tramiteInspeccion.tipoTramite,
+          }
+        : null,
     })),
     composicion: composicionDe(operativo),
     estadoTransporte: operativo.estadoTransporte,

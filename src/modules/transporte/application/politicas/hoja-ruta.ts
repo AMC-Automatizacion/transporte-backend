@@ -36,10 +36,12 @@ export interface FilaHojaRuta extends TramoDeRuta {
   lugares: string;
 }
 
+// Transporte requerido (2026-10-07): los MISMOS nombres que «Planificar el día» (lineaTiempo.util del
+// frontend), para que la hoja de ruta y la pantalla de la DAF digan lo mismo.
 const NOMBRE_TIPO: Record<string, string> = {
-  DEJAR: 'Dejar personal',
-  RETIRAR: 'Retirar personal',
-  COMPLETO: 'Operativo completo',
+  DEJAR: 'Dejar',
+  RETIRAR: 'Retirar',
+  COMPLETO: 'Completo',
   TAREA: 'Tarea',
 };
 

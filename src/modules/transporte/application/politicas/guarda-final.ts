@@ -12,12 +12,15 @@
  * recoge un conductor del norte; si el conductor tiene parqueadero autorizado, se lo lleva y al día
  * siguiente repite vehículo.
  *
- * REGLAS (Art. 8 del Reglamento: el vehículo pernocta en un garaje autorizado o, con acta, en el
- * domicilio del conductor):
- *   · Si el último tramo termina TARDE (a partir de GUARDA_HORA_TARDE, parámetro):
- *       – con acta de parqueadero VIGENTE → su domicilio (el conductor no cruza la ciudad de noche);
- *       – sin acta → el garaje autorizado más cercano al SECTOR DE SU DOMICILIO.
- *   · Si termina temprano → el garaje autorizado más cercano a su ÚLTIMO PUNTO.
+ * REGLA (Art. 8 del Reglamento: el vehículo pernocta en un garaje autorizado o, con acta, en el
+ * domicilio del conductor). Desde el 2026-10-08 («Planificar el día», paso 3):
+ *   · Se sugiere SIEMPRE el garaje autorizado más cercano a su ÚLTIMO PUNTO (la zonal del último
+ *     operativo). La DAF cambia solo las excepciones.
+ *   · El domicilio (parqueadero con acta) ya NO se sugiere: es una excepción que la DAF elige a
+ *     mano, y al guardarla escribe el número de acta, que se valida contra la vigente del conductor.
+ *   · `tarde` (a partir de GUARDA_HORA_TARDE) se sigue informando, pero ya no cambia la sugerencia.
+ *     Antes, terminar tarde con acta vigente sugería el domicilio, y sin acta el garaje más cercano
+ *     al sector del domicilio del conductor.
  *   «Más cercano» = menor traslado según la misma regla de `traslados.ts`; empate, por nombre.
  *
  * CONTINUIDAD: «mismo conductor y vehículo» si se lo lleva a casa o si mañana tiene turno; si no,
@@ -101,45 +104,21 @@ export function sugerirGuarda(
   parametros: ParametrosGuarda,
 ): GuardaSugerida {
   const tarde = vehiculo.ultimoFin >= parametros.horaTarde;
-  const conductor = vehiculo.conductor;
-  const base = {
-    vehiculoId: vehiculo.vehiculoId,
-    placa: vehiculo.placa,
-    tarde,
-  };
-
-  if (tarde && conductor?.actaVigente) {
-    return {
-      ...base,
-      tipo: 'DOMICILIO',
-      ubicacionId: null,
-      ubicacion: null,
-      conductorId: conductor.id,
-      motivo: `Termina tarde y ${conductor.nombre} tiene acta de parqueadero vigente: se lo lleva a su domicilio.`,
-      continuidad: 'Mañana: mismo conductor y vehículo.',
-    };
-  }
-
-  const desde: Lugar | null =
-    tarde && conductor?.sector
-      ? { zonalId: null, sector: conductor.sector }
-      : vehiculo.ultimoPunto;
-  const garaje = garajeMasCercano(desde, garajes, parametros);
-  const motivo = tarde
-    ? `Termina tarde: queda en el garaje autorizado más cercano al domicilio de ${conductor?.nombre ?? 'su conductor'}.`
-    : 'Queda en el garaje autorizado más cercano a su último punto.';
+  const garaje = garajeMasCercano(vehiculo.ultimoPunto, garajes, parametros);
   const continuidad = vehiculo.conductorTrabajaManana
     ? 'Mañana: mismo conductor y vehículo.'
     : `Mañana lo toma un conductor del sector ${garaje?.lugar.sector ?? 'donde queda'}.`;
 
   return {
-    ...base,
+    vehiculoId: vehiculo.vehiculoId,
+    placa: vehiculo.placa,
+    tarde,
     tipo: 'GARAJE',
     ubicacionId: garaje?.ubicacionId ?? null,
     ubicacion: garaje?.nombre ?? null,
-    conductorId: conductor?.id ?? null,
+    conductorId: vehiculo.conductor?.id ?? null,
     motivo: garaje
-      ? motivo
+      ? 'Garaje autorizado más cercano a su último operativo.'
       : 'No hay garajes autorizados registrados: indique dónde queda.',
     continuidad,
   };

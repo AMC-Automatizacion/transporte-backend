@@ -231,3 +231,27 @@ describe('FormulariosAdminService · tipo de transporte por defecto (2026-10-07)
     );
   });
 });
+
+describe('FormulariosAdminService · transporte requerido (2026-10-07)', () => {
+  it('un formulario nuevo sin defecto explícito sugiere PROPIOS_MEDIOS', async () => {
+    const { servicio, crearFormulario } = armar();
+
+    await servicio.crear(NUEVO, 6);
+
+    expect(crearFormulario).toHaveBeenCalledWith(
+      expect.objectContaining({ tipoTransporteDefecto: 'PROPIOS_MEDIOS' }),
+      expect.anything(),
+    );
+  });
+
+  it('respeta el defecto que configura el administrador', async () => {
+    const { servicio, crearFormulario } = armar();
+
+    await servicio.crear({ ...NUEVO, tipoTransportePorDefecto: 'COMPLETO' }, 6);
+
+    expect(crearFormulario).toHaveBeenCalledWith(
+      expect.objectContaining({ tipoTransporteDefecto: 'COMPLETO' }),
+      expect.anything(),
+    );
+  });
+});

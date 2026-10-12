@@ -138,6 +138,43 @@ export const CODIGOS_ERROR = {
   NOMBRE_DUPLICADO: 'NOMBRE_DUPLICADO',
   /** Turnos de conductores · el reporte solo se emite de un mes publicado (2026-10-07). */
   MES_NO_PUBLICADO: 'MES_NO_PUBLICADO',
+  /**
+   * Trámites de Inspección (2026-10-07) · el sistema de Inspección no respondió, rechazó el token
+   * de la sesión o no está configurado. En la CONSULTA no se lanza (es un estado de la respuesta);
+   * al GUARDAR un trámite sí, porque sin Inspección no se puede comprobar que sea de esa persona.
+   */
+  INSPECCION_NO_DISPONIBLE: 'INSPECCION_NO_DISPONIBLE',
+  /**
+   * Trámites de Inspección (2026-10-07) · el trámite elegido no figura entre los asignados a esa
+   * persona en la fecha de la jornada, o la persona no es inspector.
+   */
+  TRAMITE_INSPECCION_NO_VALIDO: 'TRAMITE_INSPECCION_NO_VALIDO',
+  /**
+   * Transporte requerido (2026-10-07) · se cambió el tipo de transporte de un operativo que ya
+   * tiene conductor o tramos asignados. El registro debe CONFIRMAR que se libera la asignación
+   * (`confirmarLiberacion`); la DAF lo ve después como «Transporte liberado».
+   */
+  CAMBIO_TIPO_CON_TRANSPORTE: 'CAMBIO_TIPO_CON_TRANSPORTE',
+  /**
+   * Macrooperativo (2026-10-07) · se intentó compartir el vehículo con un operativo que pide
+   * vehículo exclusivo. Motivo: «Operativo con vehículo exclusivo».
+   */
+  COMPARTIR_CON_EXCLUSIVO: 'COMPARTIR_CON_EXCLUSIVO',
+  /**
+   * Rediseño de P-07 (2026-10-08) · La cédula ya tiene ficha en el maestro. 409: la petición
+   * es correcta, lo que choca es el estado (la ficha existe, quizá dada de baja y reactivable).
+   * Antes era un 400 de validación y el frontend no podía llevar el error al campo cédula.
+   */
+  CEDULA_CON_FICHA: 'CEDULA_CON_FICHA',
+  /** INV-14 · La ausencia se cruza con otra ya registrada de la misma persona. */
+  AUSENCIA_SOLAPADA: 'AUSENCIA_SOLAPADA',
+  /** Una ausencia que ya terminó es historia: no se quita (rediseño de P-07, B7). */
+  AUSENCIA_PASADA: 'AUSENCIA_PASADA',
+  /**
+   * Alta desde Auth central cuya cédula Auth no devuelve (o sin correo): el correo
+   * institucional lo pone Auth y no el navegador, así que sin ella no se puede completar.
+   */
+  PERSONA_NO_ENCONTRADA_EN_AUTH: 'PERSONA_NO_ENCONTRADA_EN_AUTH',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

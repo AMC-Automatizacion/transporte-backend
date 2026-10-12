@@ -39,6 +39,7 @@ export type TramoCompleto = Prisma.TramoTransporteGetPayload<{
         identificador: true;
         formularioId: true;
         creadoPorRol: true;
+        esMacrooperativo: true;
       };
     };
     conductor: { select: { id: true; nombreCompleto: true } };
@@ -55,6 +56,8 @@ const INCLUIR_TRAMO = {
       identificador: true,
       formularioId: true,
       creadoPorRol: true,
+      // Macrooperativo (2026-10-07): confirmar no comparte con un vehículo exclusivo.
+      esMacrooperativo: true,
     },
   },
   conductor: { select: { id: true, nombreCompleto: true } },
@@ -73,6 +76,7 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     cruzaMedianoche: true;
     tipoTransporte: true;
     esMacrooperativo: true;
+    transporteLiberadoEn: true;
     estadoTransporte: true;
     conductorId: true;
     vehiculoId: true;
@@ -102,6 +106,8 @@ const SELECCION_OPERATIVO = {
   cruzaMedianoche: true,
   tipoTransporte: true,
   esMacrooperativo: true,
+  // ALV-07 (2026-10-07): el registro cambió el tipo y liberó la asignación.
+  transporteLiberadoEn: true,
   estadoTransporte: true,
   conductorId: true,
   vehiculoId: true,
@@ -394,6 +400,8 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       tipo: string | null;
       observacion: string | null;
       conductorId: number | null;
+      /** N.º de acta escrito al guardarlo en el domicilio (2026-10-08). */
+      actaNumero: string | null;
       ubicacion: {
         id: number;
         nombre: string;
@@ -409,6 +417,7 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
         tipo: true,
         observacion: true,
         conductorId: true,
+        actaNumero: true,
         ubicacion: {
           select: {
             id: true,

@@ -119,6 +119,8 @@ export interface NuevoDestino {
   tipo?: TipoUbicacionVehiculo | null;
   /** Quién se lo lleva a su domicilio (Fase 5): al día siguiente se le repite el vehículo. */
   conductorId?: number | null;
+  /** N.º de acta con que queda en el domicilio (2026-10-08). Nulo fuera del domicilio. */
+  actaNumero?: string | null;
   registradoPor: number;
 }
 

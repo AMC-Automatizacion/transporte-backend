@@ -42,6 +42,14 @@
  * lleva además su TIPO (GARAJE, DOMICILIO o TALLER), que la línea de tiempo usa para decir dónde
  * amanece cada vehículo.
  * ═══════════════════════════════════════════════════════════════════════════════
+ * 2026-10-08 · EL NÚMERO DE ACTA SE ESCRIBE Y SE COMPRUEBA («Planificar el día», paso 3).
+ *
+ * El fin del día pide, para dejar un vehículo en el domicilio, el N.º DE ACTA. Llega en
+ * `actaNumero` con `exigirNumeroActa`: si falta, o no coincide con el acta vigente del conductor
+ * (sin distinguir mayúsculas ni espacios), 400. El número se guarda en `dest_acta_numero`. La
+ * declaración suelta (`PUT /transporte/vehiculos/:id/destino/:fecha`) no lo exige; si lo trae, se
+ * comprueba igual, y si no, se guarda el del acta vigente.
+ * ═══════════════════════════════════════════════════════════════════════════════
  */
 
 import { Injectable } from '@nestjs/common';
@@ -73,6 +81,10 @@ export interface DatosDestino {
   tipo?: TipoUbicacionVehiculo;
   /** Quién se lo lleva (DOMICILIO). Si no viaja, el conductor habitual del vehículo. */
   conductorId?: number;
+  /** N.º del acta de parqueadero escrito por la DAF (DOMICILIO). */
+  actaNumero?: string | null;
+  /** El fin del día lo exige: un DOMICILIO sin número se rechaza. */
+  exigirNumeroActa?: boolean;
 }
 
 @Injectable()
@@ -154,9 +166,10 @@ export class DestinoVehiculoService {
     }
 
     // Quién se lo lleva queda registrado: al día siguiente se le repite el vehículo (Fase 5).
-    const conductorId = domicilio
-      ? await this.exigirActaVigente(vehiculoId, fecha, datos.conductorId)
-      : (datos.conductorId ?? null);
+    const acta = domicilio
+      ? await this.exigirActaVigente(vehiculoId, fecha, datos)
+      : null;
+    const conductorId = acta ? acta.conductorId : (datos.conductorId ?? null);
 
     const anterior = await this.flota.buscarDestino(vehiculoId, fecha);
 
@@ -179,6 +192,7 @@ export class DestinoVehiculoService {
           observacion: datos.observacion ?? null,
           tipo,
           conductorId,
+          actaNumero: acta?.actaNumero ?? null,
           registradoPor: usuarioId,
         },
         cliente,
@@ -211,13 +225,14 @@ export class DestinoVehiculoService {
 
   /**
    * Art. 8 · DOMICILIO solo con un conductor que tenga acta de parqueadero vigente ese día.
-   * Devuelve quién se lo lleva.
+   * Devuelve quién se lo lleva y el número de acta que queda registrado.
    */
   private async exigirActaVigente(
     vehiculoId: number,
     fecha: Date,
-    conductorId?: number,
-  ): Promise<number> {
+    datos: DatosDestino,
+  ): Promise<{ conductorId: number; actaNumero: string }> {
+    const conductorId = datos.conductorId;
     const conductor =
       conductorId !== undefined
         ? await this.flota.buscarConductor(conductorId)
@@ -239,6 +254,26 @@ export class DestinoVehiculoService {
       );
     }
 
-    return conductor.id;
+    const vigente = conductor.actaParqueaderoNumero ?? '';
+    const escrito = datos.actaNumero?.trim() ?? '';
+    if (escrito === '' && datos.exigirNumeroActa) {
+      throw new ValidacionError(
+        `Escriba el número del acta de parqueadero de ${conductor.nombreCompleto} para dejar el vehículo en su domicilio.`,
+        { vehiculoId, conductorId: conductor.id },
+      );
+    }
+    if (escrito !== '' && normalizarActa(escrito) !== normalizarActa(vigente)) {
+      throw new ValidacionError(
+        `El acta N.º ${escrito} no es la vigente de ${conductor.nombreCompleto}: revise el número.`,
+        { vehiculoId, conductorId: conductor.id },
+      );
+    }
+
+    return { conductorId: conductor.id, actaNumero: vigente };
   }
+}
+
+/** El número de acta se compara sin espacios ni mayúsculas: «A-12 » = «a-12». */
+function normalizarActa(numero: string): string {
+  return numero.replace(/\s+/g, '').toUpperCase();
 }

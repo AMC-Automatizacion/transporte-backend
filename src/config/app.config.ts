@@ -50,6 +50,8 @@ export interface AppConfig {
    * poder cambiarse sin tocar la base ni reiniciar más que el proceso.
    */
   limitePeticiones: LimitePeticionesConfig;
+  /** Sistema de Inspección (2026-10-07). `urlApi` vacía = sin integración. */
+  inspeccion: { urlApi: string };
 }
 
 export interface LimitePeticionesConfig {
@@ -179,6 +181,15 @@ export const appConfig: AppConfig = {
       segura: aBooleano(process.env.AUTH_COOKIE_SECURE, false),
       sameSite: aSameSite(process.env.AUTH_COOKIE_SAME_SITE),
     },
+  },
+  /**
+   * Sistema de Inspección (2026-10-07). Base de su API, de la que cuelga `/operativos?fecha=`: los
+   * trámites que tiene asignados cada inspector en una fecha. Se llama DESDE EL SERVIDOR con el
+   * token de Auth central del usuario conectado; el navegador nunca habla con Inspección. Vacía
+   * significa **sin integración**: el registro funciona igual y el combo lo dice.
+   */
+  inspeccion: {
+    urlApi: (process.env.INSPECCION_API_URL ?? '').replace(/\/$/, ''),
   },
   limitePeticiones: {
     ventanaMs: aNumero(process.env.LIMITE_VENTANA_MS, 60000),
