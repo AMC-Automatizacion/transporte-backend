@@ -353,6 +353,7 @@ model Formulario {
   tiposControl  TipoControl[]
   instituciones Institucion[]
   operativos    Operativo[]
+  zonales       ZonalFormulario[]
 
   @@index([orden], map: "idx_formulario_orden")
   @@index([rolDueno], map: "idx_formulario_rol_dueno")
@@ -438,6 +439,8 @@ model Zonal {
   puntos       PuntoEncuentro[]
   operativos   OperativoZonal[]
   funcionarios Funcionario[]
+  /// Las zonales de cada formulario que corresponden a esta zona de la ciudad (2026-10-13).
+  formularios  ZonalFormulario[]
 
   trasladosDesde TrasladoZonal[]   @relation("TrasladoOrigen")
   trasladosHacia TrasladoZonal[]   @relation("TrasladoDestino")
@@ -447,6 +450,29 @@ model Zonal {
   talleres       Disponibilidad[]  @relation("DisponibilidadTaller")
 
   @@map("t_zonal")
+}
+
+/// ZONAL DE UN FORMULARIO (2026-10-13). Cada formulario tiene sus propias zonales, con nombre y
+/// estado propios: renombrar o desactivar en el 1 no toca al 2. `t_zonal` sigue siendo la ZONA DE LA
+/// CIUDAD —la que usan el personal, la flota, los traslados y Transporte para reconocer el mismo
+/// sitio entre formularios—, y cada zonal de formulario corresponde a una de ellas. Una por zona y
+/// formulario; el nombre, único en el formulario.
+model ZonalFormulario {
+  id           Int     @id @default(autoincrement()) @map("zofo_id")
+  formularioId Int     @map("form_id")
+  zonaId       Int     @map("zona_id")
+  nombre       String  @map("zofo_nombre") @db.VarChar(90)
+  activo       Boolean @default(true) @map("zofo_activo")
+  orden        Int     @map("zofo_orden")
+
+  formulario Formulario       @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_zonal_formulario_formulario")
+  zona       Zonal            @relation(fields: [zonaId], references: [id], onDelete: Restrict, map: "fk_zonal_formulario_zona")
+  puntos     PuntoEncuentro[]
+
+  @@unique([formularioId, zonaId], map: "uq_zonal_formulario_zona")
+  @@unique([formularioId, nombre], map: "uq_zonal_formulario_nombre")
+  @@index([zonaId], map: "idx_zonal_formulario_zona")
+  @@map("t_zonal_formulario")
 }
 
 /// Cada punto de encuentro PERTENECE A UN FORMULARIO (2026-09-29). Antes era un punto por
@@ -462,9 +488,11 @@ model PuntoEncuentro {
   zonalId      Int     @map("zona_id")
   activo       Boolean @default(true) @map("pcto_activo")
 
-  formulario Formulario  @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_punto_formulario")
-  zonal      Zonal       @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_punto_zonal")
-  operativos Operativo[]
+  formulario      Formulario      @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_punto_formulario")
+  zonal           Zonal           @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_punto_zonal")
+  /// La zonal DE SU FORMULARIO (2026-10-13): un punto solo cuelga de una zonal que su formulario tiene.
+  zonalFormulario ZonalFormulario @relation(fields: [formularioId, zonalId], references: [formularioId, zonaId], onDelete: NoAction, map: "fk_punto_zonal_formulario")
+  operativos      Operativo[]
 
   @@unique([formularioId, zonalId, nombre], map: "uq_punto_form_zona_nombre")
   @@index([zonalId], map: "idx_punto_zonal")

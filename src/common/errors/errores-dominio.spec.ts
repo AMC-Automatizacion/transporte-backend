@@ -116,7 +116,10 @@ describe('Jerarquía de errores', () => {
     // Del treinta y cuatro al treinta y siete, del 2026-10-08 (rediseño de P-07):
     // `CEDULA_CON_FICHA`, `AUSENCIA_SOLAPADA` y `AUSENCIA_PASADA` (409) y
     // `PERSONA_NO_ENCONTRADA_EN_AUTH` (422, alta desde Auth sin la persona en el directorio).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(37);
+    // El treinta y nueve, `FORMULARIO_DUPLICADO`, es del 2026-10-13 (rediseño de P-09): número,
+    // código o prefijo de formulario repetidos (409).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(39);
+    expect(CODIGOS_ERROR.FORMULARIO_DUPLICADO).toBe('FORMULARIO_DUPLICADO');
     expect(CODIGOS_ERROR.CEDULA_CON_FICHA).toBe('CEDULA_CON_FICHA');
     expect(CODIGOS_ERROR.INSPECCION_NO_DISPONIBLE).toBe(
       'INSPECCION_NO_DISPONIBLE',
@@ -131,6 +134,7 @@ describe('Jerarquía de errores', () => {
       'SERVICIO_FIRMA_NO_DISPONIBLE',
     );
     expect(CODIGOS_ERROR.CATALOGO_EN_USO).toBe('CATALOGO_EN_USO');
+    expect(CODIGOS_ERROR.CATALOGO_DUPLICADO).toBe('CATALOGO_DUPLICADO');
     expect(CODIGOS_ERROR.PERMISO_INSUFICIENTE).toBe('PERMISO_INSUFICIENTE');
     expect(CODIGOS_ERROR.PERSONA_EN_DESCANSO).toBe('PERSONA_EN_DESCANSO');
     expect(CODIGOS_ERROR.TURNO_FUERA_DE_RANGO).toBe('TURNO_FUERA_DE_RANGO');

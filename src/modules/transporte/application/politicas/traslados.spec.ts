@@ -76,4 +76,11 @@ describe('esTodoElDistrito (2026-10-06)', () => {
     expect(esTodoElDistrito('DMQ', 'NORTE')).toBe(false);
     expect(esTodoElDistrito('CAJA DEL SEGURO', null)).toBe(false);
   });
+
+  it('la marca esDmq basta aunque se haya renombrado (2026-10-13)', () => {
+    expect(esTodoElDistrito('Distrito Metropolitano', null, true)).toBe(true);
+    expect(describirZonal('Distrito Metropolitano', null, true)).toBe(
+      'Todo el distrito de Quito (sin sector: los traslados usan la regla de otro sector)',
+    );
+  });
 });

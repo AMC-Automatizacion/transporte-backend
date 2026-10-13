@@ -126,6 +126,16 @@ export const CODIGOS_ERROR = {
    */
   CATALOGO_EN_USO: 'CATALOGO_EN_USO',
   /**
+   * 409 · Ya existe ese valor de catálogo —zonal, punto en su zonal, tipo, sigla o denominación—
+   * (2026-10-12; antes era un 400). La comparación ignora tildes, mayúsculas y espacios.
+   */
+  CATALOGO_DUPLICADO: 'CATALOGO_DUPLICADO',
+  /**
+   * 409 · Ya existe un formulario con ese número o código, o su prefijo ya lo usa otro
+   * formulario (2026-10-13; antes número y código eran un 400). Ver `politicas/formulario-admin.ts`.
+   */
+  FORMULARIO_DUPLICADO: 'FORMULARIO_DUPLICADO',
+  /**
    * Transporte por tramos (2026-10-06): el conductor no puede tomar el bloque —se pisa, no llega
    * por el traslado, nombramiento fuera de horario, jornada máxima, libre sin activar, asientos o
    * vehículo en taller—. Ver `asignacion-conductor.policy.ts`.
