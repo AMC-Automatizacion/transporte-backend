@@ -69,8 +69,51 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 52 tablas, 21 enums, 42 restricciones, 13 índices parciales
+npm run prisma:verificar        # 53 tablas, 21 enums, 42 restricciones, 13 índices parciales
 ```
+
+### Zonales por formulario (2026-10-13)
+
+**Cada formulario tiene su configuración propia e independiente.** Áreas, puntos, tipos de control e instituciones ya eran de un formulario. Desde el 2026-10-13 también lo son las **zonales**: `t_zonal_formulario`, con nombre y estado propios.
+
+**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se elige al dar de alta una zonal. Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
+
+**Las rutas de administración cuelgan del formulario**: `/administracion/catalogos/:codigo/…`. Un valor de otro formulario responde **404**. Las copias entre formularios se retiraron.
+
+Contrato en `docs/CONTRATO-zonal-por-formulario.md`.
+
+**Migración `20261013120000_zonal_por_formulario`** (aditiva e idempotente, se aplica con `migrate deploy`):
+- crea la tabla;
+- borra las cuatro «zonales» que eran puntos, solo si nunca se usaron;
+- crea una zonal de formulario por cada par (formulario, zona) en uso;
+- agrega la FK compuesta punto → zonal de su formulario.
+
+**Pendiente:** Mis operativos, la matriz, la jornada y la orden de servicio todavía muestran el nombre de la zona de la ciudad. Hoy es idéntico al del formulario.
+
+### Limpieza de datos de los catálogos (2026-10-13)
+
+`src/scripts/limpieza-catalogos.ts` corrige datos heredados de los catálogos del cuadro:
+- zonales que en realidad son puntos de encuentro;
+- tipos de control que no están en MAYÚSCULAS;
+- instituciones, con el mapa aprobado por negocio: la denominación completa donde todavía repite la sigla (`DENOMINACIONES`) y la sigla corta `SS`, `CBQ` o `FF.AA.` donde la sigla es el nombre entero (`SIGLAS_CORTAS`);
+- zonales **de cada formulario** (`t_zonal_formulario`) que no están en formato título. Antes de la migración esta parte se reporta como pendiente.
+
+Se compila con `src/`, así que en producción corre sin `ts-node`. **Sin `--aplicar`, solo reporta y no escribe nada.**
+
+```bash
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js                     # reporte
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js --incluir-zonales   # reporte, con las zonales
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js --aplicar --usuario=<usua_id>
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js --aplicar --incluir-zonales --usuario=<usua_id>
+```
+
+- **Una sola transacción.** Cada cambio deja su traza en `t_auditoria` con el rol `ADMINISTRADOR` y la correlación `limpieza-catalogos-2026-10-13`. `--usuario` es quien firma la traza y es obligatorio para aplicar.
+- **Las zonales se aplican solo con `--incluir-zonales`.** La parte a) borra o fusiona **zonas de la ciudad**, junto con sus zonales de formulario. Con ese flag:
+  - la zonal que nunca se usó se elimina con sus puntos;
+  - la que tiene uso y destino en `DESTINOS_DE_FUSION` se fusiona con el punto equivalente de Zonal Eugenio Espejo, en el mismo formulario;
+  - la que tiene uso y no tiene destino se reporta como «requiere decisión» y no se toca.
+- **Idempotente.** La segunda corrida reporta 0 cambios. Un cambio que chocaría con un índice único se reporta y se salta.
+- **Antes de aplicarlo en producción**, hacer `pg_dump` y revisar el reporte con negocio.
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
 dependieran de la base dentro de `npm test`, esa suite fallaría por el entorno y dejaría de ser
@@ -461,6 +504,11 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | Contratos de API | `docs/FASE4-arquitectura-tecnica.md` §8 |
 | **«Planificar el día» (DAF, 4 pasos): resumen, candidatos, simulación, vehículos que salen, acta y hojas de ruta** | **`docs/CONTRATO-planificar-dia.md`** |
 | **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas** | **`docs/CONTRATO-personal-rediseno.md`** |
+| **Rediseño de «Catálogos del cuadro» (P-08): `puedeEliminar` en la lista, zonales de administración, copias en otros formularios, duplicados 409** | **`docs/CONTRATO-catalogos-rediseno.md`** |
+| **Ajustes de «Catálogos del cuadro» (2026-10-13): tipos en MAYÚSCULAS, zonales en formato título, DMQ editable, orden de motivos, script de limpieza** | **`docs/CONTRATO-catalogos-ajustes.md`** |
+| **Cada formulario con su configuración propia (2026-10-13): `t_zonal_formulario`, rutas `/administracion/catalogos/:codigo/…`, 404 con formulario ajeno, copias retiradas** | **`docs/CONTRATO-zonal-por-formulario.md`** |
+| **Rediseño de «Formularios del cuadro» (P-09, 2026-10-13): sin áreas al crear/editar (solo en Catálogos), número/código/áreas → 400, duplicados 409 `FORMULARIO_DUPLICADO`, prefijo general único entre formularios, nombre en MAYÚSCULAS, `GET numero-libre`** | **`docs/CONTRATO-formularios-rediseno.md`** |
+| **«Mis operativos» por rango (P-02, 2026-10-13): `desde`/`hasta` (y `fecha` por compatibilidad), máximo `MIS_OPERATIVOS_RANGO_MAX_DIAS`, `GET /operativos/rango`, `cuadroEstado` y `admiteEdicion` por fila, orden fecha desc + identificador** | **`docs/CONTRATO-mis-operativos-rango.md`** |
 | Diccionario de datos, restricciones, índices | `docs/FASE4-diseno-base-datos.md` |
 
 ---

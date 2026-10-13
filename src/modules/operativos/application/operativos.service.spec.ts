@@ -97,12 +97,14 @@ const CATALOGOS = {
       nombre: 'Redondel del Ciclista',
       zonalId: 1,
       zonal: { nombre: 'La Delicia' },
+      zonalFormulario: { nombre: 'La Delicia' },
     },
     {
       id: 20,
       nombre: 'Parque Bicentenario',
       zonalId: 2,
       zonal: { nombre: 'Eugenio Espejo' },
+      zonalFormulario: { nombre: 'Eugenio Espejo' },
     },
   ],
   tiposControl: [{ id: 30, nombre: 'CONTROL DE VENTAS' }],
@@ -293,6 +295,12 @@ const armar = (
     .fn()
     .mockResolvedValue(opciones.transporteAsignado ?? false);
   const liberarPorCambioDeTipo = jest.fn().mockResolvedValue(undefined);
+  // Conductor y placa del listado (2026-10-13).
+  const transporteDeOperativos = jest
+    .fn()
+    .mockResolvedValue(
+      new Map([[7, [{ conductor: 'PÉREZ JUAN', placa: 'PEA-1234' }]]]),
+    );
   const limpiarTransporteLiberado = jest.fn().mockResolvedValue(undefined);
   // RN-66 (2026-09-09): re-derivar la ventana del operativo al editar un turno.
   const actualizarVentana = jest.fn().mockResolvedValue(undefined);
@@ -466,6 +474,7 @@ const armar = (
         ),
       actualizarVentana,
       tieneTransporteAsignado,
+      transporteDeOperativos,
       liberarPorCambioDeTipo,
       limpiarTransporteLiberado,
       actualizarTransporte: jest.fn().mockResolvedValue(undefined),
@@ -500,6 +509,8 @@ const armar = (
             clave === 'FRANJA_NOCTURNA_INICIO' ? '18:00' : '06:00',
           ),
         ),
+      // Rango de «Mis operativos» (2026-10-13): sin sembrar, rige el valor por defecto.
+      obtenerTextoOpcional: jest.fn().mockResolvedValue(''),
     } as unknown as ParametroPoliticaService,
     {
       generar,
@@ -566,6 +577,7 @@ const armar = (
     quitarTramite,
     copiasParaGuardar,
     tieneTransporteAsignado,
+    transporteDeOperativos,
     liberarPorCambioDeTipo,
     limpiarTransporteLiberado,
   };
@@ -2741,6 +2753,115 @@ describe('OperativosService · consulta (PER-02)', () => {
     });
 
     expect(operativo.id).toBe(500);
+  });
+});
+
+describe('OperativosService · rango y edición por fila (2026-10-13)', () => {
+  // 10H00 del 13 de octubre en Quito: el cuadro vigente es el del 14.
+  const AHORA = new Date('2026-10-13T15:00:00Z');
+
+  const fila = (
+    fecha: string,
+    estado: EstadoCuadro = EstadoCuadro.BORRADOR,
+    creadoPorRol: RolDepartamental = RolDepartamental.DMIP_OPERATIVOS,
+  ): OperativoCompleto =>
+    ({
+      cuadro: { fecha: new Date(fecha + 'T00:00:00Z'), estado },
+      creadoPorRol,
+    }) as unknown as OperativoCompleto;
+
+  it('expone la fecha vigente y el máximo por defecto si el parámetro falta', async () => {
+    const { servicio } = armar();
+
+    await expect(servicio.parametrosDeRango(AHORA)).resolves.toEqual({
+      fechaVigente: '2026-10-14',
+      rangoMaxDias: 31,
+    });
+  });
+
+  it('el cuadro vigente con la ventana abierta admite edición', async () => {
+    const { servicio } = armar({ ventanaAbierta: true });
+
+    await expect(
+      servicio.admisionDeEdicion(
+        [fila('2026-10-14')],
+        [RolDepartamental.DMIP_OPERATIVOS],
+        AHORA,
+      ),
+    ).resolves.toEqual([true]);
+  });
+
+  it('el cuadro vigente con la ventana cerrada no admite edición', async () => {
+    const { servicio } = armar({ ventanaAbierta: false });
+
+    await expect(
+      servicio.admisionDeEdicion(
+        [fila('2026-10-14')],
+        [RolDepartamental.DMIP_OPERATIVOS],
+        AHORA,
+      ),
+    ).resolves.toEqual([false]);
+  });
+
+  it('un cuadro pasado o cerrado no admite edición aunque la ventana esté abierta', async () => {
+    const { servicio } = armar({ ventanaAbierta: true });
+
+    await expect(
+      servicio.admisionDeEdicion(
+        [
+          fila('2026-10-13'),
+          fila('2026-10-14', EstadoCuadro.CERRADO),
+          fila('2026-10-14'),
+        ],
+        [RolDepartamental.DMIP_OPERATIVOS],
+        AHORA,
+      ),
+    ).resolves.toEqual([false, false, true]);
+  });
+
+  it('evalúa la ventana una vez por rol y no la evalúa si ninguna fila es del vigente', async () => {
+    const { servicio, evaluarVentana } = armar({ ventanaAbierta: true });
+
+    await servicio.admisionDeEdicion(
+      [fila('2026-10-14'), fila('2026-10-14'), fila('2026-10-14')],
+      [RolDepartamental.DMIP_OPERATIVOS, RolDepartamental.DIRECTOR],
+      AHORA,
+    );
+    expect(evaluarVentana).toHaveBeenCalledTimes(1);
+
+    evaluarVentana.mockClear();
+    await servicio.admisionDeEdicion(
+      [fila('2026-10-10')],
+      [RolDepartamental.DMIP_OPERATIVOS],
+      AHORA,
+    );
+    expect(evaluarVentana).not.toHaveBeenCalled();
+  });
+
+  it('trae conductor y placa de toda la página en una sola llamada, en el orden de las filas', async () => {
+    const { servicio, transporteDeOperativos } = armar();
+    const filas = [{ id: 9 }, { id: 7 }] as unknown as OperativoCompleto[];
+
+    await expect(servicio.transporteDelListado(filas)).resolves.toEqual([
+      [],
+      [{ conductor: 'PÉREZ JUAN', placa: 'PEA-1234' }],
+    ]);
+    expect(transporteDeOperativos).toHaveBeenCalledTimes(1);
+    expect(transporteDeOperativos).toHaveBeenCalledWith([9, 7]);
+  });
+
+  it('pasa el rango al repositorio', async () => {
+    const { servicio, listar } = armar();
+    const desde = new Date('2026-10-01T00:00:00Z');
+    const hasta = new Date('2026-10-14T00:00:00Z');
+
+    await servicio.consultar({ desde, hasta, pagina: 1, tamanio: 25 }, [
+      RolDepartamental.DMIP_OPERATIVOS,
+    ]);
+
+    expect(listar).toHaveBeenCalledWith(
+      expect.objectContaining({ desde, hasta }),
+    );
   });
 });
 

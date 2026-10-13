@@ -50,7 +50,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-import { TipoTransporte, type PoliticaVehiculo } from '@prisma/client';
+import {
+  TipoTransporte,
+  type EstadoCuadro,
+  type PoliticaVehiculo,
+} from '@prisma/client';
 
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
 import type { Alerta } from '../../application/politicas/alertas-operativo';
@@ -764,6 +768,19 @@ export class FiltroOperativosDto extends PaginacionDto {
   @IsOptional()
   fecha?: string;
 
+  /** Rango Desde–Hasta (2026-10-13), fechas locales inclusive. No se mezcla con `fecha`. */
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'La fecha «Desde» se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  desde?: string;
+
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'La fecha «Hasta» se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  hasta?: string;
+
   @MaxLength(40, { message: 'El código de formulario es demasiado largo.' })
   @IsOptional()
   formulario?: string;
@@ -899,6 +916,8 @@ export interface OperativoResponseDto {
   /** Lote del registro-patrulla (Form 5/6): agrupa los N en las listas. Nulo en el resto. */
   grupoRegistro: string | null;
   cuadroFecha: string;
+  /** Estado del cuadro de la fila (2026-10-13): con un rango, cada fila puede ser de otro. */
+  cuadroEstado: EstadoCuadro;
   /**
    * RN-20 no tiene nada que ver con esto: aquí «adicional» es la salida extraordinaria
    * del 2026-08-20, no la captura libre de un punto o un tipo de control.
@@ -946,6 +965,28 @@ export interface OperativoResponseDto {
   creadoEn: string;
 }
 
+/**
+ * Fila del listado «Mis operativos» (2026-10-13). `admiteEdicion` lo decide el servidor —cuadro
+ * no cerrado, cuadro vigente y ventana abierta— para que la pantalla no lo recalcule. La
+ * propiedad de la fila (si es del usuario) sigue resolviéndola el cliente.
+ */
+export interface OperativoListadoDto extends OperativoResponseDto {
+  admiteEdicion: boolean;
+  /**
+   * Conductor y placa que asignó la DAF (2026-10-13), para la celda «Conductor». Vacío si aún no
+   * hay. Varios pares si los tramos van con conductores distintos. Solo lectura: RN-40 intacta.
+   */
+  transporteAsignado: { conductor: string; placa: string | null }[];
+}
+
+/** Lo que la pantalla necesita para validar un rango sin consultar (2026-10-13). */
+export interface RangoConsultaDto {
+  /** Fecha del cuadro vigente, AAAA-MM-DD: mañana en America/Guayaquil. */
+  fechaVigente: string;
+  /** `MIS_OPERATIVOS_RANGO_MAX_DIAS`. */
+  rangoMaxDias: number;
+}
+
 export function aOperativoResponse(
   operativo: OperativoCompleto,
 ): OperativoResponseDto {
@@ -955,6 +996,7 @@ export function aOperativoResponse(
     secuencial: operativo.secuencial,
     grupoRegistro: operativo.grupoRegistro,
     cuadroFecha: operativo.cuadro.fecha.toISOString().slice(0, 10),
+    cuadroEstado: operativo.cuadro.estado,
     // Se deriva de `origenId` y no de `origen`, que es la relación cargada: los dos dicen
     // lo mismo, pero la columna es la fuente y la relación su reflejo.
     esAdicional: operativo.origenId !== null,

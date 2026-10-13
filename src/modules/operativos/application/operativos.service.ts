@@ -90,6 +90,12 @@ import {
   type AsignacionExistente,
   type FormularioParaComposicion,
 } from './politicas/composicion-personal';
+import {
+  admiteEdicion,
+  CLAVE_RANGO_MAX_DIAS,
+  fechaVigente,
+  interpretarRangoMax,
+} from './politicas/rango-consulta';
 
 /** Quién realiza la operación. Lo resuelve `IdentidadGuard`, nunca el cuerpo. */
 export interface Autor {
@@ -196,7 +202,9 @@ interface CambiosGeneralesPreparados {
 }
 
 export interface CriteriosConsulta {
-  fecha?: Date;
+  /** Rango de fechas del cuadro, inclusive (2026-10-13). Un día: desde = hasta. */
+  desde?: Date;
+  hasta?: Date;
   formularioCodigo?: string;
   pagina: number;
   tamanio: number;
@@ -307,7 +315,8 @@ export class OperativosService {
       roles.some((rol) => VEN_TODO.includes(rol));
 
     const filtro: FiltroOperativos = {
-      fecha: criterios.fecha,
+      desde: criterios.desde,
+      hasta: criterios.hasta,
       formularioCodigo: criterios.formularioCodigo,
       visiblesPara: veTodo ? null : departamentales,
       pagina: criterios.pagina,
@@ -315,6 +324,83 @@ export class OperativosService {
     };
 
     return this.repositorio.listar(filtro);
+  }
+
+  /**
+   * Lo que la pantalla necesita ANTES de consultar un rango (2026-10-13): la fecha del cuadro
+   * vigente y el rango máximo, para validar sin pedir. Si el parámetro aún no está sembrado,
+   * rige el valor por defecto en vez de romper el listado.
+   */
+  async parametrosDeRango(
+    ahora: Date = new Date(),
+  ): Promise<{ fechaVigente: string; rangoMaxDias: number }> {
+    return {
+      fechaVigente: fechaVigente(ahora),
+      rangoMaxDias: interpretarRangoMax(
+        await this.parametros.obtenerTextoOpcional(CLAVE_RANGO_MAX_DIAS),
+      ),
+    };
+  }
+
+  /**
+   * Conductor y placa de cada fila del listado (2026-10-13), en el mismo orden que `operativos`.
+   * Solo lectura de lo que asignó la DAF; dos consultas para toda la página.
+   */
+  async transporteDelListado(
+    operativos: readonly OperativoCompleto[],
+  ): Promise<{ conductor: string; placa: string | null }[][]> {
+    const porId = await this.repositorio.transporteDeOperativos(
+      operativos.map((op) => op.id),
+    );
+    return operativos.map((op) => porId.get(op.id) ?? []);
+  }
+
+  /**
+   * Si cada fila admite edición (2026-10-13): su cuadro no está cerrado, es el vigente y la
+   * ventana está abierta. La ventana se evalúa UNA vez por rol en toda la petición, con el
+   * mismo evaluador que `VentanaCargaGuard`. Para cada fila manda el rol que la creó si el
+   * usuario lo tiene; si no —participa o aporta—, basta con que alguno de sus roles
+   * departamentales tenga la ventana abierta. La propiedad sigue decidiéndola el cliente.
+   */
+  async admisionDeEdicion(
+    operativos: readonly OperativoCompleto[],
+    roles: readonly RolDepartamental[],
+    ahora: Date = new Date(),
+  ): Promise<boolean[]> {
+    const vigente = fechaVigente(ahora);
+    const propios = roles.filter((rol) => DEPARTAMENTALES.includes(rol));
+    const abiertaPorRol = new Map<RolDepartamental, boolean>();
+
+    // Solo hace falta evaluar la ventana si alguna fila es del cuadro vigente.
+    if (
+      operativos.some(
+        (op) => op.cuadro.fecha.toISOString().slice(0, 10) === vigente,
+      )
+    ) {
+      for (const rol of propios) {
+        const veredicto = this.evaluadorDeVentana.evaluar(
+          await this.ventanas.buscarPorRol(rol),
+          ahora,
+        );
+        abiertaPorRol.set(rol, veredicto.puedeEscribir);
+      }
+    }
+
+    const algunaAbierta = [...abiertaPorRol.values()].some(Boolean);
+
+    return operativos.map((op) => {
+      const abierta = abiertaPorRol.has(op.creadoPorRol)
+        ? (abiertaPorRol.get(op.creadoPorRol) ?? false)
+        : algunaAbierta;
+      return admiteEdicion(
+        {
+          cuadroFecha: op.cuadro.fecha.toISOString().slice(0, 10),
+          cuadroEstado: op.cuadro.estado,
+        },
+        vigente,
+        abierta,
+      );
+    });
   }
 
   /**
@@ -3142,7 +3228,7 @@ export class OperativosService {
       // INV-07. El punto pertenece a alguna de las zonales del operativo.
       if (!ubicacion.incluyeZonal(punto.zonalId)) {
         throw new ValidacionError(
-          `El punto ${punto.nombre} pertenece a la zonal ${punto.zonal.nombre}, que no está entre las seleccionadas.`,
+          `El punto ${punto.nombre} pertenece a la zonal ${punto.zonalFormulario.nombre}, que no está entre las seleccionadas.`,
           { puntoId: punto.id, zonalId: punto.zonalId },
         );
       }

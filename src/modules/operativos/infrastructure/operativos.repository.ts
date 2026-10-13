@@ -174,7 +174,12 @@ export interface CambiosOperativo {
 
 /** Criterios de la consulta. El filtro por rol NO es opcional: lo impone PER-02. */
 export interface FiltroOperativos {
-  fecha?: Date;
+  /**
+   * Rango de fechas del cuadro, ambos extremos inclusive (2026-10-13). Un solo día es
+   * desde = hasta. Sin ninguno de los dos, no se filtra por fecha.
+   */
+  desde?: Date;
+  hasta?: Date;
   formularioCodigo?: string;
   /**
    * Roles bajo los que se ve. `null` = ve la jornada completa (Dirección/DAF). Es una
@@ -243,11 +248,9 @@ export class OperativosRepository extends RepositorioPrisma {
       this.prisma.operativo.findMany({
         where,
         include: RELACIONES,
-        orderBy: [
-          { cuadroId: 'desc' },
-          { formularioId: 'asc' },
-          { secuencial: 'asc' },
-        ],
+        // Fecha del cuadro descendente y luego identificador (2026-10-13): con un rango, lo más
+        // reciente primero; dentro del día, el orden del identificador que ve la pantalla.
+        orderBy: [{ cuadro: { fecha: 'desc' } }, { identificador: 'asc' }],
         skip: (filtro.pagina - 1) * filtro.tamanio,
         take: filtro.tamanio,
       }),
@@ -537,6 +540,75 @@ export class OperativosRepository extends RepositorioPrisma {
   }
 
   /**
+   * Conductor y placa de cada operativo del listado (2026-10-13), para la celda «Conductor» de
+   * «Mis operativos». Es solo LECTURA de lo que escribió la DAF (RN-40 intacta). Dos consultas
+   * para toda la página —la asignación clásica y los tramos—, nunca una por fila. Cada operativo
+   * recibe los pares distintos en el orden en que aparecen: primero la asignación clásica, luego
+   * los tramos por hora de inicio.
+   */
+  async transporteDeOperativos(
+    ids: readonly number[],
+  ): Promise<Map<number, { conductor: string; placa: string | null }[]>> {
+    const resultado = new Map<
+      number,
+      { conductor: string; placa: string | null }[]
+    >();
+    if (ids.length === 0) return resultado;
+
+    const [clasicos, tramos] = await Promise.all([
+      this.prisma.operativo.findMany({
+        where: { id: { in: [...ids] }, conductorId: { not: null } },
+        select: {
+          id: true,
+          conductor: { select: { nombreCompleto: true } },
+          vehiculo: { select: { placa: true } },
+        },
+      }),
+      this.prisma.tramoTransporte.findMany({
+        where: { operativoId: { in: [...ids] }, conductorId: { not: null } },
+        select: {
+          operativoId: true,
+          conductor: { select: { nombreCompleto: true } },
+          vehiculo: { select: { placa: true } },
+        },
+        orderBy: [{ horaInicio: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+
+    const sumar = (
+      id: number,
+      conductor: string | undefined,
+      placa: string | null,
+    ): void => {
+      if (!conductor) return;
+      const lista = resultado.get(id) ?? [];
+      if (
+        !lista.some((par) => par.conductor === conductor && par.placa === placa)
+      ) {
+        lista.push({ conductor, placa });
+      }
+      resultado.set(id, lista);
+    };
+
+    for (const fila of clasicos) {
+      sumar(
+        fila.id,
+        fila.conductor?.nombreCompleto,
+        fila.vehiculo?.placa ?? null,
+      );
+    }
+    for (const tramo of tramos) {
+      if (tramo.operativoId === null) continue;
+      sumar(
+        tramo.operativoId,
+        tramo.conductor?.nombreCompleto,
+        tramo.vehiculo?.placa ?? null,
+      );
+    }
+    return resultado;
+  }
+
+  /**
    * Transporte requerido (2026-10-07). El registro cambió el tipo de transporte: los tramos ya no
    * corresponden y se BORRAN (la DAF los regenera con el tipo nuevo). Si había transporte
    * asignado, además se libera el conductor y el vehículo del operativo, vuelve a PENDIENTE y,
@@ -784,8 +856,13 @@ export class OperativosRepository extends RepositorioPrisma {
 function condiciones(filtro: FiltroOperativos): Prisma.OperativoWhereInput {
   const where: Prisma.OperativoWhereInput = { activo: true };
 
-  if (filtro.fecha) {
-    where.cuadro = { fecha: filtro.fecha };
+  if (filtro.desde || filtro.hasta) {
+    where.cuadro = {
+      fecha: {
+        ...(filtro.desde ? { gte: filtro.desde } : {}),
+        ...(filtro.hasta ? { lte: filtro.hasta } : {}),
+      },
+    };
   }
 
   if (filtro.formularioCodigo) {
