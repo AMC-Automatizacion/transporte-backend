@@ -19,13 +19,15 @@ import {
 } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
-import { ValidacionError } from '../../../common/errors/errores-dominio';
+import {
+  ReglaNegocioError,
+  ValidacionError,
+} from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
 import {
   FormulariosRepository,
   type FormularioCompleto,
 } from '../infrastructure/formularios.repository';
-import { AreasFormularioService } from './areas-formulario.service';
 import { FormulariosAdminService } from './formularios-admin.service';
 import { CrearFormularioDto } from '../presentation/dto/administrar-formularios.dto';
 
@@ -74,7 +76,7 @@ const formularioCompleto = (
     ...parcial,
   }) as FormularioCompleto;
 
-/** El cuerpo de un alta válida. Color de la paleta, un área, un prefijo. */
+/** El cuerpo de un alta válida. Color de la paleta y un prefijo; nace sin áreas. */
 const NUEVO: CrearFormularioDto = {
   numero: 10,
   codigo: 'OCFIJ',
@@ -84,7 +86,6 @@ const NUEVO: CrearFormularioDto = {
   colorNombre: 'Verde azulado',
   rolDueno: RolDepartamental.DMIP_OPERATIVOS,
   prefijo: 'OCF',
-  areas: [AreaPersonal.OPERATIVOS],
 };
 
 const armar = (
@@ -92,15 +93,23 @@ const armar = (
     usados?: { numero: number; codigo: string }[];
     existente?: FormularioCompleto;
     usos?: number;
+    prefijosEnUso?: { formularioId: number; prefijo: string }[];
   } = {},
 ) => {
-  const { usados = [], existente = formularioCompleto(), usos = 0 } = opciones;
+  const {
+    usados = [],
+    existente = formularioCompleto(),
+    usos = 0,
+    prefijosEnUso = [],
+  } = opciones;
 
   const numerosYCodigosUsados = jest.fn().mockResolvedValue(usados);
   const crearFormulario = jest.fn().mockResolvedValue(existente);
   const igualarAreas = jest.fn().mockResolvedValue(undefined);
   const sincronizarRolDueno = jest.fn().mockResolvedValue(undefined);
-  const fijarPrefijoPredeterminado = jest.fn().mockResolvedValue(undefined);
+  const crearPrefijoGeneral = jest.fn().mockResolvedValue(undefined);
+  const actualizarPrefijo = jest.fn().mockResolvedValue(undefined);
+  const prefijosEnUsoFn = jest.fn().mockResolvedValue(prefijosEnUso);
   const actualizarFormulario = jest.fn().mockResolvedValue(undefined);
   const buscarPorCodigoIncluidosInactivos = jest
     .fn()
@@ -112,7 +121,6 @@ const armar = (
       operacion({}),
     );
   const registrar = jest.fn().mockResolvedValue(undefined);
-  const reemplazar = jest.fn().mockResolvedValue(undefined);
 
   const servicio = new FormulariosAdminService(
     {
@@ -120,13 +128,14 @@ const armar = (
       crearFormulario,
       igualarAreas,
       sincronizarRolDueno,
-      fijarPrefijoPredeterminado,
+      crearPrefijoGeneral,
+      actualizarPrefijo,
+      prefijosEnUso: prefijosEnUsoFn,
       actualizarFormulario,
       buscarPorCodigoIncluidosInactivos,
       contarOperativos,
       ejecutarEnTransaccion,
     } as unknown as FormulariosRepository,
-    { reemplazar } as unknown as AreasFormularioService,
     { registrar } as unknown as AuditoriaService,
     { log: jest.fn() } as unknown as LoggerService,
   );
@@ -136,27 +145,60 @@ const armar = (
     crearFormulario,
     igualarAreas,
     sincronizarRolDueno,
-    fijarPrefijoPredeterminado,
+    crearPrefijoGeneral,
+    actualizarPrefijo,
     actualizarFormulario,
-    reemplazar,
     registrar,
   };
 };
 
 describe('FormulariosAdminService · alta', () => {
-  it('rechaza un número ya usado', async () => {
+  it('rechaza un número ya usado con 409', async () => {
     const { servicio } = armar({ usados: [{ numero: 10, codigo: 'OTRO' }] });
 
-    await expect(servicio.crear(NUEVO, 6)).rejects.toBeInstanceOf(
-      ValidacionError,
-    );
+    await expect(servicio.crear(NUEVO, 6)).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Ya existe un formulario con el número 10.',
+    });
   });
 
-  it('rechaza un código ya usado (sin importar mayúsculas)', async () => {
+  it('rechaza un código ya usado (sin importar mayúsculas) con 409', async () => {
     const { servicio } = armar({ usados: [{ numero: 99, codigo: 'ocfij' }] });
 
     await expect(servicio.crear(NUEVO, 6)).rejects.toBeInstanceOf(
-      ValidacionError,
+      ReglaNegocioError,
+    );
+  });
+
+  it('rechaza un prefijo que ya usa otro formulario', async () => {
+    const { servicio, crearFormulario } = armar({
+      prefijosEnUso: [{ formularioId: 3, prefijo: 'ocf' }],
+    });
+
+    await expect(servicio.crear(NUEVO, 6)).rejects.toMatchObject({
+      statusCode: 409,
+      message:
+        'El prefijo OCF ya lo usa otro formulario: los identificadores se confundirían.',
+    });
+    expect(crearFormulario).not.toHaveBeenCalled();
+  });
+
+  it('guarda el nombre en MAYÚSCULAS y el prefijo normalizado', async () => {
+    const { servicio, crearFormulario, crearPrefijoGeneral } = armar();
+
+    await servicio.crear(
+      { ...NUEVO, nombre: ' control  fijo ', prefijo: ' ocf ' },
+      6,
+    );
+
+    expect(crearFormulario).toHaveBeenCalledWith(
+      expect.objectContaining({ nombre: 'CONTROL FIJO' }),
+      expect.anything(),
+    );
+    expect(crearPrefijoGeneral).toHaveBeenCalledWith(
+      99,
+      'OCF',
+      expect.anything(),
     );
   });
 
@@ -171,23 +213,124 @@ describe('FormulariosAdminService · alta', () => {
     ).rejects.toBeInstanceOf(ValidacionError);
   });
 
-  it('crea el formulario con sus áreas, su rol dueño y su prefijo', async () => {
+  it('crea el formulario SIN áreas, con su rol dueño y su prefijo', async () => {
     const {
       servicio,
       crearFormulario,
       igualarAreas,
       sincronizarRolDueno,
-      fijarPrefijoPredeterminado,
+      crearPrefijoGeneral,
       registrar,
     } = armar();
 
     await servicio.crear(NUEVO, 6);
 
     expect(crearFormulario).toHaveBeenCalled();
-    expect(igualarAreas).toHaveBeenCalled();
+    expect(igualarAreas).not.toHaveBeenCalled();
     expect(sincronizarRolDueno).toHaveBeenCalled();
-    expect(fijarPrefijoPredeterminado).toHaveBeenCalled();
+    expect(crearPrefijoGeneral).toHaveBeenCalled();
     expect(registrar).toHaveBeenCalled();
+  });
+
+  it('sugiere el número libre más bajo', async () => {
+    const { servicio } = armar({
+      usados: [
+        { numero: 1, codigo: 'A' },
+        { numero: 2, codigo: 'B' },
+        { numero: 4, codigo: 'C' },
+      ],
+    });
+
+    await expect(servicio.numeroLibre()).resolves.toBe(3);
+  });
+});
+
+describe('FormulariosAdminService · prefijo al editar (2026-10-13)', () => {
+  /** Como el formulario 8: numera solo por área, sin prefijo general. */
+  const POR_AREA = formularioCompleto({
+    prefijos: [
+      {
+        id: 84,
+        formularioId: 99,
+        prefijo: 'IG',
+        areaAplica: AreaPersonal.GENERAL,
+        esPredeterminado: false,
+        esAdicional: false,
+      },
+      {
+        id: 85,
+        formularioId: 99,
+        prefijo: 'IT',
+        areaAplica: AreaPersonal.TECNICO,
+        esPredeterminado: false,
+        esAdicional: false,
+      },
+    ],
+  });
+
+  it('guardar con el mismo prefijo no toca la tabla de prefijos', async () => {
+    const { servicio, actualizarPrefijo, registrar } = armar();
+
+    await servicio.actualizar('OCFIJ', { prefijo: 'ocf' }, 6);
+
+    expect(actualizarPrefijo).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it('un prefijo nuevo actualiza la fila general por su id y queda en la traza', async () => {
+    const { servicio, actualizarPrefijo, registrar } = armar();
+
+    await servicio.actualizar('OCFIJ', { prefijo: 'OCX' }, 6);
+
+    expect(actualizarPrefijo).toHaveBeenCalledWith(1, 'OCX', expect.anything());
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cambios: [
+          { campo: 'fpre_prefijo', valorAnterior: 'OCF', valorNuevo: 'OCX' },
+        ],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('rechaza con 409 un prefijo que ya usa otro formulario', async () => {
+    const { servicio, actualizarPrefijo } = armar({
+      prefijosEnUso: [
+        { formularioId: 99, prefijo: 'OCF' },
+        { formularioId: 3, prefijo: 'OCL' },
+      ],
+    });
+
+    await expect(
+      servicio.actualizar('OCFIJ', { prefijo: 'OCL' }, 6),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(actualizarPrefijo).not.toHaveBeenCalled();
+  });
+
+  it('un formulario que numera por área rechaza un prefijo distinto y acepta el mostrado', async () => {
+    const { servicio, actualizarPrefijo } = armar({ existente: POR_AREA });
+
+    await expect(
+      servicio.actualizar('OCFIJ', { prefijo: 'XX' }, 6),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    await servicio.actualizar('OCFIJ', { prefijo: 'IG' }, 6);
+    expect(actualizarPrefijo).not.toHaveBeenCalled();
+  });
+
+  it('guarda el nombre editado en MAYÚSCULAS', async () => {
+    const { servicio, actualizarFormulario } = armar();
+
+    await servicio.actualizar(
+      'OCFIJ',
+      { nombre: 'operativos de control fijos' },
+      6,
+    );
+
+    expect(actualizarFormulario).toHaveBeenCalledWith(
+      99,
+      { nombre: 'OPERATIVOS DE CONTROL FIJOS' },
+      expect.anything(),
+    );
   });
 });
 
