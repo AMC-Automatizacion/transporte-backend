@@ -8,7 +8,11 @@
  * Fecha: 2026-10-07
  */
 
-import { alertasDeVencimiento, hoyEnGuayaquil } from './vencimiento-documentos';
+import {
+  alertasDeVencimiento,
+  estadoDocumentos,
+  hoyEnGuayaquil,
+} from './vencimiento-documentos';
 
 const dia = (texto: string) => new Date(`${texto}T00:00:00.000Z`);
 
@@ -85,5 +89,86 @@ describe('hoyEnGuayaquil', () => {
         30,
       )[0].estado,
     ).toBe('POR_VENCER');
+  });
+});
+
+describe('estadoDocumentos (Flota y garajes, 2026-10-14)', () => {
+  const HOY = '2026-10-14';
+
+  it('un documento VENCIDO gana a uno POR_VENCER', () => {
+    expect(
+      estadoDocumentos(dia('2026-09-30'), dia('2026-10-20'), HOY, 30),
+    ).toEqual({
+      estado: 'VENCIDO',
+      documento: 'MATRICULA',
+      vence: '2026-09-30',
+      dias: -14,
+    });
+  });
+
+  it('POR_VENCER con el documento que vence primero', () => {
+    expect(
+      estadoDocumentos(dia('2026-11-05'), dia('2026-11-02'), HOY, 30),
+    ).toEqual({
+      estado: 'POR_VENCER',
+      documento: 'SOAT',
+      vence: '2026-11-02',
+      dias: 19,
+    });
+  });
+
+  it('vence hoy cuenta como POR_VENCER con 0 días', () => {
+    expect(estadoDocumentos(dia(HOY), null, HOY, 30)).toMatchObject({
+      estado: 'POR_VENCER',
+      dias: 0,
+    });
+  });
+
+  it('AL_DIA con las dos fechas y ninguna alerta', () => {
+    expect(
+      estadoDocumentos(dia('2027-06-01'), dia('2027-06-01'), HOY, 30),
+    ).toEqual({
+      estado: 'AL_DIA',
+      documento: null,
+      vence: null,
+      dias: null,
+    });
+  });
+
+  it('SIN_FECHAS sin matrícula ni SOAT', () => {
+    expect(estadoDocumentos(null, null, HOY, 30).estado).toBe('SIN_FECHAS');
+  });
+
+  it('el aviso es el parámetro: con 10 días, a 19 días está AL_DIA', () => {
+    expect(
+      estadoDocumentos(dia('2027-06-01'), dia('2026-11-02'), HOY, 10).estado,
+    ).toBe('AL_DIA');
+  });
+
+  it('INCOMPLETO con el documento que falta: «Falta SOAT»', () => {
+    expect(estadoDocumentos(dia('2027-06-01'), null, HOY, 30)).toEqual({
+      estado: 'INCOMPLETO',
+      documento: 'SOAT',
+      vence: null,
+      dias: null,
+    });
+  });
+
+  it('INCOMPLETO con el documento que falta: «Falta matrícula»', () => {
+    expect(estadoDocumentos(null, dia('2027-06-01'), HOY, 30)).toMatchObject({
+      estado: 'INCOMPLETO',
+      documento: 'MATRICULA',
+    });
+  });
+
+  it('la alerta de la fecha que sí está gana a la que falta', () => {
+    expect(estadoDocumentos(null, dia('2026-10-01'), HOY, 30)).toMatchObject({
+      estado: 'VENCIDO',
+      documento: 'SOAT',
+    });
+    expect(estadoDocumentos(dia('2026-11-02'), null, HOY, 30)).toMatchObject({
+      estado: 'POR_VENCER',
+      documento: 'MATRICULA',
+    });
   });
 });

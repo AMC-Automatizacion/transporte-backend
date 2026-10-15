@@ -79,3 +79,64 @@ export function alertasDeVencimiento(
   }
   return alertas;
 }
+
+/** El estado de los documentos de un vehículo, resumido en uno solo para la tabla de flota. */
+export interface EstadoDocumentos {
+  estado: 'VENCIDO' | 'POR_VENCER' | 'INCOMPLETO' | 'AL_DIA' | 'SIN_FECHAS';
+  /**
+   * El documento que decide el estado: el que vence (VENCIDO, POR_VENCER) o el que FALTA
+   * (INCOMPLETO); `null` en AL_DIA y SIN_FECHAS.
+   */
+  documento: DocumentoVehiculo | null;
+  /** AAAA-MM-DD de ese documento, o `null`. */
+  vence: string | null;
+  /** Días que le faltan (negativo si venció), o `null`. */
+  dias: number | null;
+}
+
+/**
+ * Flota y garajes (2026-10-14). El estado MÁS CRÍTICO de matrícula y SOAT: un documento vencido
+ * gana a uno por vencer y, entre dos del mismo estado, el que vence antes. Sin ninguna fecha
+ * registrada es SIN_FECHAS; con al menos una y ninguna alerta, AL_DIA. Es lo que cuenta el
+ * indicador «Documentos por vencer» (VENCIDO o POR_VENCER) y lo que pinta la insignia de la fila.
+ *
+ * INCOMPLETO (2026-10-15): falta exactamente UNA de las dos fechas. Se evalúa primero la que sí
+ * está: si está vencida o por vencer, gana esa alerta (VENCIDO > POR_VENCER > INCOMPLETO >
+ * AL_DIA). Si no, INCOMPLETO con `documento` = el que falta, para que la fila diga «Falta SOAT» o
+ * «Falta matrícula» en lugar de un «Al día» que no lo es.
+ */
+export function estadoDocumentos(
+  matricula: Date | null,
+  soat: Date | null,
+  hoy: string,
+  diasAviso: number,
+): EstadoDocumentos {
+  if (!matricula && !soat) {
+    return { estado: 'SIN_FECHAS', documento: null, vence: null, dias: null };
+  }
+  const alertas = alertasDeVencimiento(
+    { matriculaVencimiento: matricula, soatVencimiento: soat },
+    hoy,
+    diasAviso,
+  );
+  if (alertas.length === 0) {
+    if (!matricula || !soat) {
+      return {
+        estado: 'INCOMPLETO',
+        documento: matricula ? 'SOAT' : 'MATRICULA',
+        vence: null,
+        dias: null,
+      };
+    }
+    return { estado: 'AL_DIA', documento: null, vence: null, dias: null };
+  }
+  const critica = alertas.reduce((peor, alerta) =>
+    alerta.dias < peor.dias ? alerta : peor,
+  );
+  return {
+    estado: critica.estado,
+    documento: critica.documento,
+    vence: critica.vence,
+    dias: critica.dias,
+  };
+}

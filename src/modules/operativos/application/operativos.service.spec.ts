@@ -43,6 +43,10 @@ import type {
 } from '../infrastructure/operativos.repository';
 import type { CalculadorAlertasService } from './calculador-alertas.service';
 import type { GeneradorIdentificadorService } from './generador-identificador.service';
+import {
+  RegistroHerenciaTransporte,
+  type ResultadoHerencia,
+} from './herencia-transporte.puerto';
 import { OperativosService, type DatosRegistro } from './operativos.service';
 
 const CLIENTE = { marca: 'transaccion' };
@@ -245,6 +249,11 @@ const armar = (
     grupo?: OperativoCompleto[];
     /** Transporte requerido (2026-10-07): si el operativo ya tiene transporte asignado. */
     transporteAsignado?: boolean;
+    /**
+     * Herencia del transporte del adicional (2026-10-14): lo que responde `transporte` por el
+     * puerto, o un error. Ausente = `transporte` no está cargado (nadie inscrito).
+     */
+    herencia?: { resultado?: ResultadoHerencia; error?: Error };
   } = {},
 ) => {
   const {
@@ -294,7 +303,7 @@ const armar = (
   const tieneTransporteAsignado = jest
     .fn()
     .mockResolvedValue(opciones.transporteAsignado ?? false);
-  const liberarPorCambioDeTipo = jest.fn().mockResolvedValue(undefined);
+  const liberarPorCambio = jest.fn().mockResolvedValue(undefined);
   // Conductor y placa del listado (2026-10-13).
   const transporteDeOperativos = jest
     .fn()
@@ -422,11 +431,6 @@ const armar = (
     .fn()
     .mockResolvedValue({ ...FUNCIONARIO, ...funcionario });
   const verificar = jest.fn().mockResolvedValue(veredictoDescanso);
-  // Desde el 2026-08-21 el adicional también pregunta por el CONDUCTOR del operativo
-  // original antes de heredarle el transporte. Comparte `veredictoDescanso` con el
-  // personal a propósito: las dos preguntas son la misma —¿puede salir a esta hora?— y
-  // tenerlas separadas obligaría a preparar dos veces el mismo caso en cada prueba.
-  const verificarConductor = jest.fn().mockResolvedValue(veredictoDescanso);
 
   // PUNTO NUEVO al registrar (Unidad de Operativos, 2026-09-24). `validar…` corre antes de la
   // transacción y devuelve el nombre recortado; `crear…EnTransaccion` escribe dentro de ella y
@@ -442,6 +446,16 @@ const armar = (
     zonalId: 1,
     activo: true,
   });
+
+  const heredar = opciones.herencia?.error
+    ? jest.fn().mockRejectedValue(opciones.herencia.error)
+    : jest
+        .fn()
+        .mockResolvedValue(
+          opciones.herencia?.resultado ?? { heredado: false, motivo: null },
+        );
+  const registroHerencia = new RegistroHerenciaTransporte();
+  if (opciones.herencia) registroHerencia.registrar({ heredar });
 
   const servicio = new OperativosService(
     {
@@ -475,7 +489,7 @@ const armar = (
       actualizarVentana,
       tieneTransporteAsignado,
       transporteDeOperativos,
-      liberarPorCambioDeTipo,
+      liberarPorCambio,
       limpiarTransporteLiberado,
       actualizarTransporte: jest.fn().mockResolvedValue(undefined),
     } as unknown as OperativosRepository,
@@ -520,10 +534,7 @@ const armar = (
     } as unknown as GeneradorIdentificadorService,
     { recalcular } as unknown as CalculadorAlertasService,
     { obtener: obtenerFuncionario } as unknown as FuncionariosService,
-    {
-      verificar,
-      verificarConductor,
-    } as unknown as ElegibilidadService,
+    { verificar } as unknown as ElegibilidadService,
     {
       registrar,
       compararCambios: jest
@@ -536,10 +547,12 @@ const armar = (
     { evaluar: evaluarVentana } as unknown as VentanaCargaEvaluador,
     { log, warn } as unknown as LoggerService,
     { copiasParaGuardar } as unknown as TramitesInspeccionService,
+    registroHerencia,
   );
 
   return {
     servicio,
+    heredar,
     crearAsignacion,
     retirarResponsabilidad,
     eliminarAsignacion,
@@ -547,7 +560,6 @@ const armar = (
     actualizarVentana,
     recalcular,
     verificar,
-    verificarConductor,
     crear,
     enviados,
     contarDelFormulario,
@@ -578,7 +590,7 @@ const armar = (
     copiasParaGuardar,
     tieneTransporteAsignado,
     transporteDeOperativos,
-    liberarPorCambioDeTipo,
+    liberarPorCambio,
     limpiarTransporteLiberado,
   };
 };
@@ -1877,7 +1889,6 @@ describe('OperativosService · aporte a una patrulla CREA operativo propio (Form
       secuencial: 2,
       grupoRegistro: 'lote-1',
       origenId: null,
-      transporte: null,
       puntoEncuentroId: 10,
       tipoControlId: 30,
       zonalIds: [1],
@@ -2372,6 +2383,63 @@ describe('OperativosService · editar el turno de una persona (RN-66, 2026-09-09
         { ...conPersonal(200), horaInicio: '10:00', horaFin: '14:00' },
       ],
     } as Partial<OperativoCompleto>);
+
+  it('D4 · si la ventana cambia y hay transporte asignado, exige confirmar (409)', async () => {
+    const { servicio, actualizarTurnoAsignacion } = armar({
+      existente: conDosPersonas(),
+      transporteAsignado: true,
+    });
+
+    const fallo = (await capturar(
+      servicio.actualizarTurnoPersonal(
+        500,
+        100,
+        { horaInicio: '06:00', horaFin: '12:00' },
+        AUTOR,
+      ),
+    )) as ReglaNegocioError;
+
+    expect(fallo.code).toBe('CAMBIO_CON_TRANSPORTE');
+    expect(actualizarTurnoAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('D4 · confirmado, libera el transporte y borra los tramos en la misma transacción', async () => {
+    const { servicio, liberarPorCambio } = armar({
+      existente: conDosPersonas(),
+      transporteAsignado: true,
+    });
+
+    await servicio.actualizarTurnoPersonal(
+      500,
+      100,
+      { horaInicio: '06:00', horaFin: '12:00', confirmarLiberacion: true },
+      AUTOR,
+    );
+
+    expect(liberarPorCambio).toHaveBeenCalledWith(
+      500,
+      expect.objectContaining({ conTransporte: true }),
+      CLIENTE,
+    );
+  });
+
+  it('D4 · un turno que NO cambia la ventana no toca el transporte', async () => {
+    const { servicio, tieneTransporteAsignado, liberarPorCambio } = armar({
+      existente: conDosPersonas(),
+      transporteAsignado: true,
+    });
+
+    // Se reescribe el mismo turno 10:00–14:00: la envolvente sigue en 08:00–14:00.
+    await servicio.actualizarTurnoPersonal(
+      500,
+      200,
+      { horaInicio: '10:00', horaFin: '14:00' },
+      AUTOR,
+    );
+
+    expect(tieneTransporteAsignado).not.toHaveBeenCalled();
+    expect(liberarPorCambio).not.toHaveBeenCalled();
+  });
 
   it('cambia el turno de la asignación y re-deriva la ventana del operativo', async () => {
     const {
@@ -3248,24 +3316,15 @@ describe('OperativosService · adicional del día', () => {
 
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
-   * EL TRANSPORTE HEREDADO · 2026-08-21
+   * EL ADICIONAL YA NO HEREDA EL TRANSPORTE · 2026-10-14 (decisión D3)
    *
-   * Un adicional se dispone cuando la ventana de la DAF —15H00 a 16H30— también ha
-   * cerrado. Sin heredar, nacería sin conductor ni vehículo y nadie podría asignárselos
-   * hasta el día siguiente: llegaría al operativo sin transporte.
-   *
-   * LO QUE SE PROTEGE AQUÍ SON LAS DOS MITADES:
-   *
-   *   · que se herede, porque si no la funcionalidad no sirve;
-   *   · que **se verifique**, porque el mismo conductor no puede estar en dos operativos
-   *     con horario cruzado (RN-28), y heredarlo a ciegas produciría un cuadro que afirma
-   *     algo físicamente imposible **sin dar ningún error**.
-   *
-   * Y que la traza diga de dónde salió: un operativo `ASIGNADO` sin que la DAF lo haya
-   * tocado contradice lo que RN-40 hace esperar a quien audite.
+   * Hasta entonces copiaba conductor y vehículo del original al operativo, sin tramos: la
+   * agenda del conductor —que desde esa fecha sale SOLO de `t_tramo_transporte`— no lo veía
+   * y podía asignársele otra cosa a la misma hora. Ahora nace PENDIENTE y la DAF lo asigna
+   * por tramos, y la traza lo dice.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
-  describe('el transporte heredado del operativo original', () => {
+  describe('el transporte del adicional', () => {
     const conTransporte = () =>
       operativoGuardado({
         id: 500,
@@ -3274,78 +3333,71 @@ describe('OperativosService · adicional del día', () => {
         estadoTransporte: 'ASIGNADO',
       } as Partial<OperativoCompleto>);
 
-    it('hereda conductor y vehículo cuando el conductor puede', async () => {
-      const { servicio, crear, verificarConductor } = armar({
+    /**
+     * Herencia por tramos (2026-10-14). El alta crea el operativo sin conductor —la columna no
+     * viaja en el `crear`— y DESPUÉS pide a `transporte`, por el puerto, que cree los tramos del
+     * adicional ya asignados. Lo que se valida allí se prueba en `planificacion-transporte`.
+     */
+    it('pide a transporte que el adicional herede del original, después del alta', async () => {
+      const { servicio, crear, heredar } = armar({
+        existente: conTransporte(),
+        herencia: { resultado: { heredado: true, motivo: null } },
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      const datos = (crear.mock.calls[0] as [Record<string, unknown>])[0];
+      expect(datos).not.toHaveProperty('transporte');
+      expect(heredar).toHaveBeenCalledWith(
+        { padreId: 500, adicionalId: expect.any(Number) as number },
+        expect.objectContaining({ usuarioId: AUTOR.usuarioId }),
+      );
+      expect(crear.mock.invocationCallOrder[0]).toBeLessThan(
+        heredar.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('si la herencia falla a mitad, el adicional no se pierde y queda pendiente', async () => {
+      const { servicio, crear, warn } = armar({
+        existente: conTransporte(),
+        herencia: { error: new Error('se cayó la base') },
+      });
+
+      await expect(
+        servicio.registrarAdicional(500, ADICIONAL, AUTOR),
+      ).resolves.toBeDefined();
+
+      expect(crear).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        'El adicional no pudo heredar el transporte',
+        expect.objectContaining({ error: 'se cayó la base' }),
+      );
+    });
+
+    it('con la ventana de carga cerrada hereda igual: la herencia no mira la ventana (regla 9)', async () => {
+      const { servicio, heredar } = armar({
+        existente: conTransporte(),
+        ventanaAbierta: false,
+        herencia: { resultado: { heredado: true, motivo: null } },
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      expect(heredar).toHaveBeenCalledTimes(1);
+    });
+
+    it('sin transporte cargado (nadie inscrito en el puerto), el adicional nace igual', async () => {
+      const { servicio, crear, heredar } = armar({
         existente: conTransporte(),
       });
 
       await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
 
-      // Se le preguntó a `talento-operativo`, que es quien sabe de descanso.
-      expect(verificarConductor).toHaveBeenCalled();
-      expect(crear).toHaveBeenCalledWith(
-        expect.objectContaining({
-          transporte: { conductorId: 77, vehiculoId: 88 },
-        }),
-        CLIENTE,
-      );
+      expect(crear).toHaveBeenCalled();
+      expect(heredar).not.toHaveBeenCalled();
     });
 
-    /**
-     * LA VERIFICACIÓN NO SE SALTA. Si el adicional cruza el horario del padre, el mismo
-     * conductor no puede estar en los dos. Ésta es la prueba que impide que heredar se
-     * convierta en un atajo para escribir un imposible.
-     */
-    it('NO lo hereda si el conductor no puede, y el adicional nace PENDIENTE', async () => {
-      const { servicio, crear } = armar({
-        existente: conTransporte(),
-        veredictoDescanso: {
-          elegible: false,
-          motivo: 'El conductor ya conduce en otro operativo de 08H30 a 16H30.',
-        },
-      });
-
-      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
-
-      expect(crear).toHaveBeenCalledWith(
-        expect.objectContaining({ transporte: null }),
-        CLIENTE,
-      );
-    });
-
-    /** Sin transporte en el original no hay nada que heredar, y no es un fallo. */
-    it('si el original no tiene transporte, el adicional nace sin él', async () => {
-      const { servicio, crear, verificarConductor } = armar({
-        existente: PADRE(),
-      });
-
-      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
-
-      expect(crear).toHaveBeenCalledWith(
-        expect.objectContaining({ transporte: null }),
-        CLIENTE,
-      );
-      // Ni siquiera se pregunta: no hay conductor por el que preguntar.
-      expect(verificarConductor).not.toHaveBeenCalled();
-    });
-
-    /**
-     * RN-40 SIGUE EN PIE PARA EL REGISTRO ORDINARIO. Es la prueba que caería si alguien
-     * extendiera la herencia más allá del adicional: un operativo normal nace sin
-     * conductor ni vehículo, y solo la DAF los completa.
-     */
-    it('el registro ordinario sigue naciendo sin transporte', async () => {
-      const { servicio, crear } = armar();
-
-      await servicio.registrar(REGISTRO_VALIDO, AUTOR);
-
-      expect(crear).toHaveBeenCalledWith(
-        expect.objectContaining({ transporte: null }),
-        CLIENTE,
-      );
-    });
-
-    it('la traza dice que el transporte se heredó, y de dónde', async () => {
+    it('la traza del alta ya no habla del transporte: la deja la herencia', async () => {
       const { servicio, registrar } = armar({ existente: conTransporte() });
 
       await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
@@ -3353,27 +3405,7 @@ describe('OperativosService · adicional del día', () => {
       const asiento = primeraTraza(registrar).cambios?.find(
         (cambio) => cambio.campo === 'transporte',
       );
-
-      expect(asiento?.valorNuevo).toContain('heredado de');
-      expect(asiento?.valorNuevo).toContain('DAF');
-    });
-
-    it('y cuando no se hereda, dice el motivo del servidor', async () => {
-      const { servicio, registrar } = armar({
-        existente: conTransporte(),
-        veredictoDescanso: {
-          elegible: false,
-          motivo: 'El conductor ya conduce en otro operativo de 08H30 a 16H30.',
-        },
-      });
-
-      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
-
-      const asiento = primeraTraza(registrar).cambios?.find(
-        (cambio) => cambio.campo === 'transporte',
-      );
-
-      expect(asiento?.valorNuevo).toContain('ya conduce en otro operativo');
+      expect(asiento).toBeUndefined();
     });
   });
 
@@ -3481,7 +3513,7 @@ describe('OperativosService · tipo de transporte por defecto del formulario (20
 
 describe('OperativosService · transporte requerido (2026-10-07)', () => {
   it('cambiar el tipo con transporte asignado y SIN confirmar se rechaza (409)', async () => {
-    const { servicio, actualizar, liberarPorCambioDeTipo } = armar({
+    const { servicio, actualizar, liberarPorCambio } = armar({
       existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
       transporteAsignado: true,
     });
@@ -3499,11 +3531,11 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
       'CAMBIO_TIPO_CON_TRANSPORTE',
     );
     expect(actualizar).not.toHaveBeenCalled();
-    expect(liberarPorCambioDeTipo).not.toHaveBeenCalled();
+    expect(liberarPorCambio).not.toHaveBeenCalled();
   });
 
   it('con la confirmación, libera el transporte en la misma transacción y lo audita', async () => {
-    const { servicio, liberarPorCambioDeTipo, registrar } = armar({
+    const { servicio, liberarPorCambio, registrar } = armar({
       existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
       transporteAsignado: true,
     });
@@ -3514,7 +3546,7 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
       AUTOR,
     );
 
-    expect(liberarPorCambioDeTipo).toHaveBeenCalledWith(
+    expect(liberarPorCambio).toHaveBeenCalledWith(
       500,
       { conTransporte: true, marcarLiberado: true },
       CLIENTE,
@@ -3526,7 +3558,7 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
   });
 
   it('a Propios medios no deja alerta de liberado y limpia el macrooperativo', async () => {
-    const { servicio, actualizar, liberarPorCambioDeTipo } = armar({
+    const { servicio, actualizar, liberarPorCambio } = armar({
       existente: operativoGuardado({ esMacrooperativo: true, conductorId: 3 }),
       transporteAsignado: true,
     });
@@ -3555,7 +3587,7 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
       CLIENTE,
       [],
     );
-    expect(liberarPorCambioDeTipo).toHaveBeenCalledWith(
+    expect(liberarPorCambio).toHaveBeenCalledWith(
       500,
       { conTransporte: true, marcarLiberado: false },
       CLIENTE,
@@ -3563,7 +3595,7 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
   });
 
   it('sin transporte asignado no pide confirmar: solo borra los tramos para regenerarlos', async () => {
-    const { servicio, liberarPorCambioDeTipo } = armar({
+    const { servicio, liberarPorCambio } = armar({
       existente: operativoGuardado(),
     });
 
@@ -3573,25 +3605,82 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
       AUTOR,
     );
 
-    expect(liberarPorCambioDeTipo).toHaveBeenCalledWith(
+    expect(liberarPorCambio).toHaveBeenCalledWith(
       500,
       { conTransporte: false, marcarLiberado: true },
       CLIENTE,
     );
   });
 
-  it('sin cambio de tipo no toca el transporte', async () => {
-    const { servicio, tieneTransporteAsignado, liberarPorCambioDeTipo } = armar(
-      {
-        existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
-        transporteAsignado: true,
-      },
+  it('sin cambio de tipo, horario ni zonal no toca el transporte', async () => {
+    const { servicio, tieneTransporteAsignado, liberarPorCambio } = armar({
+      existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+      transporteAsignado: true,
+    });
+
+    await servicio.editar(
+      500,
+      { version: 1, observacionesNuevas: ['Llevar chalecos.'] },
+      AUTOR,
     );
+
+    expect(tieneTransporteAsignado).not.toHaveBeenCalled();
+    expect(liberarPorCambio).not.toHaveBeenCalled();
+  });
+
+  /**
+   * D4 (2026-10-14). Los tramos se cortan con el horario y la zonal del operativo: si cambian, ya
+   * no corresponden. Con transporte asignado hay que confirmar (409 CAMBIO_CON_TRANSPORTE); sin
+   * él, solo se borran para que transporte los regenere.
+   */
+  it('D4 · cambiar el horario de un operativo con tramos asignados exige confirmar', async () => {
+    const { servicio, actualizar, liberarPorCambio } = armar({
+      existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+      transporteAsignado: true,
+    });
+
+    const fallo = (await capturar(
+      servicio.editar(500, { version: 1, horaFin: '13:00' }, AUTOR),
+    )) as ReglaNegocioError;
+
+    expect(fallo.code).toBe('CAMBIO_CON_TRANSPORTE');
+    expect(fallo.message).toContain('horario o su zonal');
+    expect(actualizar).not.toHaveBeenCalled();
+    expect(liberarPorCambio).not.toHaveBeenCalled();
+  });
+
+  it('D4 · con la confirmación, el cambio de horario libera el transporte y borra sus tramos', async () => {
+    const { servicio, liberarPorCambio } = armar({
+      existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+      transporteAsignado: true,
+    });
+
+    await servicio.editar(
+      500,
+      { version: 1, horaFin: '13:00', confirmarLiberacion: true },
+      AUTOR,
+    );
+
+    expect(liberarPorCambio).toHaveBeenCalledWith(
+      500,
+      expect.objectContaining({ conTransporte: true }),
+      CLIENTE,
+    );
+  });
+
+  it('D4 · sin transporte asignado, cambiar el horario solo borra los tramos para regenerarlos', async () => {
+    const { servicio, liberarPorCambio } = armar({
+      existente: operativoGuardado(),
+      transporteAsignado: false,
+    });
 
     await servicio.editar(500, { version: 1, horaFin: '13:00' }, AUTOR);
 
-    expect(tieneTransporteAsignado).not.toHaveBeenCalled();
-    expect(liberarPorCambioDeTipo).not.toHaveBeenCalled();
+    expect(liberarPorCambio).toHaveBeenCalledWith(
+      500,
+      expect.objectContaining({ conTransporte: false }),
+      CLIENTE,
+    );
   });
 
   it('al registrar con Propios medios, el macrooperativo se limpia', async () => {

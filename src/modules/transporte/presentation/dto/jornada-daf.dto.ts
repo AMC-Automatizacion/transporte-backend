@@ -11,14 +11,17 @@
  * contrato y su propio endpoint.
  */
 
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsDateString,
   IsInt,
   IsOptional,
   IsString,
   Matches,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -27,6 +30,47 @@ const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 export class CandidatosQueryDto {
   @Matches(PATRON_FECHA, { message: 'La fecha se escribe como AAAA-MM-DD.' })
   fecha!: string;
+}
+
+/**
+ * Query de `GET /transporte/huecos/:fecha` (2026-10-14). Sin filtros, todos los conductores y
+ * vehículos activos del día. Con `zonalId`, cada hueco trae además los minutos APROVECHABLES para
+ * un servicio en esa zonal (descontando los traslados reales de ida y vuelta).
+ */
+export class HuecosQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Indique el conductor con su identificador.' })
+  @Min(1, { message: 'Indique el conductor con su identificador.' })
+  conductorId?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Indique el vehículo con su identificador.' })
+  @Min(1, { message: 'Indique el vehículo con su identificador.' })
+  vehiculoId?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Indique la zonal con su identificador.' })
+  @Min(1, { message: 'Indique la zonal con su identificador.' })
+  zonalId?: number;
+}
+
+/** Query de `GET /transporte/conductores/:id/huecos-libres` (2026-10-14). */
+export class HuecosConductorQueryDto {
+  @Matches(PATRON_FECHA, { message: 'La fecha se escribe como AAAA-MM-DD.' })
+  @IsDateString(
+    { strict: true },
+    { message: 'La fecha indicada no existe en el calendario.' },
+  )
+  fecha!: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Indique la zonal con su identificador.' })
+  @Min(1, { message: 'Indique la zonal con su identificador.' })
+  zonalId?: number;
 }
 
 /** Cuerpo de `PUT /transporte/vehiculos-jornada/:fecha`: la lista de los que SALEN. */

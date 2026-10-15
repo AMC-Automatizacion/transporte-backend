@@ -55,6 +55,12 @@ export class BloqueOperativosDto {
   tramoIds?: number[];
 }
 
+/** Las placas del día para UN conductor y un bloque (sustitución de flota, 2026-10-15). */
+export class EvaluarVehiculosDto extends BloqueOperativosDto {
+  @IsInt({ message: 'Debe seleccionar un conductor.' })
+  conductorId!: number;
+}
+
 export class AsignarBloqueDto extends BloqueOperativosDto {
   @IsInt({ message: 'Debe seleccionar un conductor.' })
   conductorId!: number;
@@ -232,6 +238,17 @@ export class ConfirmarOptimizacionDto extends FechaDto {
   @ValidateNested({ each: true })
   @Type(() => CompartidoPropuestoDto)
   compartidos?: CompartidoPropuestoDto[];
+
+  /**
+   * La estrategia que ganó en la propuesta («por dificultad, sin activar libres»), tal como la
+   * devolvió `POST /transporte/optimizar`. Solo para la traza (2026-10-14); no decide nada.
+   */
+  @IsOptional()
+  @IsString({ message: 'La estrategia debe ser un texto.' })
+  @MaxLength(120, {
+    message: 'La estrategia no puede pasar de 120 caracteres.',
+  })
+  estrategia?: string;
 }
 
 export const OPCIONES_PRIORIZACION = [

@@ -16,10 +16,15 @@ import { EstadoTransporte } from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
+  RecursoNoEncontradoError,
   ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { OperativosService } from '../../operativos/application/operativos.service';
+import type {
+  ElegibilidadService,
+  EvaluadorConduccion,
+} from '../../talento-operativo/application/elegibilidad.service';
 import type { PlanificacionTransporteRepository } from '../infrastructure/planificacion-transporte.repository';
 import type {
   ParametrosPlanificacion,
@@ -35,7 +40,8 @@ const ZONAL = { id: 1, nombre: 'ELOY ALFARO', sector: 'SUR' };
 
 const PARAMETROS: ParametrosPlanificacion = {
   inicioJornada: '05:00',
-  duracionTramoPmoMin: 30,
+  duracionTramo: { dejar: 30, retirar: 30 },
+  huecoMinimoMin: 60,
   ventanaNombramiento: franjaDe('08:00', '16:30', '05:00'),
   ventanasTurno: {
     DIA: franjaDe('06:00', '18:00', '05:00'),
@@ -151,6 +157,8 @@ const armar = (
     turnos?: { conductorId: number; fecha: Date; turno: string }[];
     activaciones?: { conductorId: number }[];
     asignadosDelConductor?: number;
+    /** RN-44/RN-25 (2026-10-14): lo que decide talento-operativo por conductor y bloque. */
+    restriccion?: EvaluadorConduccion;
   } = {},
 ) => {
   const operativos = opciones.operativos ?? [operativo(1, '08:00', '12:00')];
@@ -198,6 +206,32 @@ const armar = (
         }
         return Promise.resolve();
       }),
+    crearTramosDevolviendo: jest
+      .fn()
+      .mockImplementation((nuevos: Partial<TramoFalso>[]) =>
+        Promise.resolve(
+          nuevos.map((n) => {
+            const creado = tramo(
+              siguiente++,
+              n.operativoId as number,
+              n.horaInicio as string,
+              n.horaFin as string,
+              {
+                tipo: n.tipo,
+                conductorId: n.conductorId ?? null,
+                vehiculoId: n.vehiculoId ?? null,
+              },
+            );
+            tramos.push(creado);
+            return {
+              id: creado.id,
+              tipo: creado.tipo,
+              conductorId: creado.conductorId,
+              vehiculoId: creado.vehiculoId,
+            };
+          }),
+        ),
+      ),
     asignarTramos: jest
       .fn()
       .mockImplementation(
@@ -249,6 +283,7 @@ const armar = (
     desasignarTransporte: jest.fn().mockResolvedValue(undefined),
   };
   const registrar = jest.fn().mockResolvedValue(undefined);
+  const registrarVarios = jest.fn().mockResolvedValue(undefined);
 
   const servicio = new PlanificacionTransporteService(
     repositorio as unknown as PlanificacionTransporteRepository,
@@ -256,10 +291,22 @@ const armar = (
       leer: jest.fn().mockResolvedValue(PARAMETROS),
     } as unknown as ParametrosTransporteService,
     operativosServicio as unknown as OperativosService,
-    { registrar } as unknown as AuditoriaService,
+    { registrar, registrarVarios } as unknown as AuditoriaService,
+    {
+      evaluadorDeConduccion: jest
+        .fn()
+        .mockResolvedValue(opciones.restriccion ?? (() => [])),
+    } as unknown as ElegibilidadService,
   );
 
-  return { servicio, repositorio, operativosServicio, registrar, tramos };
+  return {
+    servicio,
+    repositorio,
+    operativosServicio,
+    registrar,
+    registrarVarios,
+    tramos,
+  };
 };
 
 const capturar = async (promesa: Promise<unknown>): Promise<unknown> =>
@@ -470,6 +517,135 @@ describe('Asignar un bloque y sincronizar el operativo (regla 10)', () => {
   });
 });
 
+describe('Una sola fuente de ocupación: los tramos (2026-10-14)', () => {
+  it('el conductor de un «dejar y retirar» queda libre en el intervalo medio', async () => {
+    const { servicio, repositorio } = armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', { tipoTransporte: 'INICIO_Y_FIN' }),
+        operativo(2, '10:00', '12:00'),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', {
+          tipo: 'DEJAR',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        tramo(11, 1, '15:30', '16:00', {
+          tipo: 'RETIRAR',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        tramo(12, 2, '10:00', '12:00'),
+      ],
+    });
+
+    const { evaluacion } = await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [2], conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+
+    // Entre el «dejar» (08H30) y el «retirar» (15H30) el conductor y su placa están libres.
+    expect(evaluacion.estado).not.toBe('DURO');
+    expect(repositorio.asignarTramos).toHaveBeenCalledWith(
+      [12],
+      7,
+      80,
+      expect.anything(),
+    );
+  });
+
+  it('RN-44 · la patrulla consecutiva que decide talento-operativo es un ✕ y no escribe', async () => {
+    const restriccion = jest.fn().mockReturnValue([
+      {
+        elegible: false,
+        codigo: 'CONDUCTOR_PATRULLA_CONSECUTIVA',
+        motivo:
+          'PÉREZ JUAN condujo en patrulla el día anterior y no puede repetir.',
+      },
+    ]);
+    const { servicio, repositorio } = armar({
+      operativos: [
+        operativo(1, '08:00', '12:00', {
+          formulario: { numero: 5, nombre: 'Patrulla', esPatrulla: true },
+        }),
+      ],
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+      restriccion,
+    });
+
+    const fallo = (await capturar(
+      servicio.asignarBloque(
+        { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: 80 },
+        AUTOR,
+      ),
+    )) as ReglaNegocioError;
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect(fallo.message).toContain('condujo en patrulla');
+    expect(restriccion).toHaveBeenCalledWith(7, {
+      esPatrulla: true,
+      esNocturno: false,
+      operativoIds: [1],
+    });
+    expect(repositorio.asignarTramos).not.toHaveBeenCalled();
+  });
+
+  it('RN-25 · el tope de salidas pesadas aparece como ✕ en la evaluación', async () => {
+    const { servicio } = armar({
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+      restriccion: (conductorId) =>
+        conductorId === 7
+          ? [
+              {
+                elegible: false,
+                codigo: 'TOPE_SALIDAS_PESADAS',
+                motivo: 'PÉREZ JUAN alcanzó el tope de 3 salidas nocturnas.',
+              },
+            ]
+          : [],
+    });
+
+    const evaluaciones = await servicio.evaluarBloque(FECHA, [1]);
+    const perez = evaluaciones.find((e) => e.conductorId === 7);
+
+    expect(perez?.estado).toBe('DURO');
+    expect(perez?.motivos.map((m) => m.codigo)).toContain(
+      'TOPE_SALIDAS_PESADAS',
+    );
+    expect(evaluaciones.find((e) => e.conductorId === 8)?.estado).toBe('OK');
+  });
+
+  it('liberar un operativo vacía TODOS sus tramos, con traza por tramo, y lo devuelve a PENDIENTE', async () => {
+    const { servicio, repositorio, operativosServicio, registrar } = armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', {
+          tipoTransporte: 'INICIO_Y_FIN',
+          estadoTransporte: EstadoTransporte.ASIGNADO,
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', { conductorId: 7, vehiculoId: 80 }),
+        tramo(11, 1, '15:30', '16:00', { conductorId: 7, vehiculoId: 80 }),
+      ],
+    });
+
+    expect(await servicio.liberarOperativo(1, AUTOR)).toBe(2);
+    expect(repositorio.asignarTramos).toHaveBeenCalledWith(
+      [10, 11],
+      null,
+      null,
+      expect.anything(),
+    );
+    expect(registrar).toHaveBeenCalledTimes(2);
+    expect(operativosServicio.desasignarTransporte).toHaveBeenCalledWith(
+      1,
+      AUTOR,
+    );
+  });
+});
+
 describe('Evaluar un bloque', () => {
   it('ordena ✓ antes que ✕', async () => {
     const { servicio } = armar({
@@ -547,5 +723,468 @@ describe('Plan del día · escala de la línea y nombres de unidad (2026-10-07)'
       departamento: 'DMIP · Unidad de Operativos',
       departamentoCodigo: 'DMIP_OPERATIVOS',
     });
+  });
+});
+
+describe('El adicional hereda el transporte de su original, por tramos (2026-10-14)', () => {
+  /** Los asientos que dejó la herencia: el de cada tramo y el `transporte` del adicional. */
+  const asientos = (registrarVarios: jest.Mock) =>
+    (
+      registrarVarios.mock.calls[0] as [
+        {
+          entidad: string;
+          entidadId: number;
+          cambios: { campo: string; valorNuevo: string }[];
+        }[],
+      ]
+    )[0];
+  const textoTransporte = (registrarVarios: jest.Mock) =>
+    asientos(registrarVarios)
+      .find((a) => a.entidad === 't_operativo')
+      ?.cambios.find((c) => c.campo === 'transporte')?.valorNuevo;
+
+  it('crea los tramos del adicional ya asignados al conductor y vehículo del original', async () => {
+    const { servicio, repositorio, registrarVarios, operativosServicio } =
+      armar({
+        operativos: [
+          operativo(1, '08:00', '12:00', { conductorId: 7, vehiculoId: 80 }),
+          operativo(2, '13:00', '15:00', { origenId: 1 }),
+        ],
+        tramos: [
+          tramo(10, 1, '08:00', '12:00', { conductorId: 7, vehiculoId: 80 }),
+        ],
+      });
+
+    const resultado = await servicio.heredarDeOriginal(
+      { padreId: 1, adicionalId: 2 },
+      AUTOR,
+    );
+
+    expect(resultado).toEqual({ heredado: true, motivo: null });
+    expect(repositorio.crearTramosDevolviendo).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          operativoId: 2,
+          tipo: 'COMPLETO',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+      ],
+      expect.anything(),
+    );
+    // Una traza por tramo heredado, que dice de dónde salió, y el asiento del adicional.
+    const tramoHeredado = asientos(registrarVarios).find(
+      (a) => a.entidad === 't_tramo_transporte',
+    );
+    expect(tramoHeredado?.cambios).toEqual(
+      expect.arrayContaining([
+        { campo: 'cond_id', valorNuevo: '7' },
+        {
+          campo: 'herencia',
+          valorNuevo: 'heredado de OPE-001, donde lo asignó la DAF',
+        },
+      ]),
+    );
+    expect(textoTransporte(registrarVarios)).toBe(
+      'heredado de OPE-001, donde lo asignó la DAF',
+    );
+    // El reflejo del operativo se sincroniza con el primer tramo (regla 10).
+    expect(operativosServicio.asignarTransporte).toHaveBeenCalledWith(
+      2,
+      { conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+  });
+
+  it('si el conductor no puede, el adicional nace PENDIENTE y la traza dice por qué', async () => {
+    const { servicio, repositorio, registrarVarios, operativosServicio } =
+      armar({
+        operativos: [
+          operativo(1, '08:00', '12:00', { conductorId: 7, vehiculoId: 80 }),
+          // Se cruza con el original: el mismo conductor no puede estar en los dos (RN-28).
+          operativo(2, '11:00', '13:00', { origenId: 1 }),
+        ],
+        tramos: [
+          tramo(10, 1, '08:00', '12:00', { conductorId: 7, vehiculoId: 80 }),
+        ],
+      });
+
+    const resultado = await servicio.heredarDeOriginal(
+      { padreId: 1, adicionalId: 2 },
+      AUTOR,
+    );
+
+    expect(resultado.heredado).toBe(false);
+    expect(resultado.motivo).toContain('Se pisa con OPE-001');
+    // Los tramos nacen igual, LIBRES: la DAF los asigna como cualquier otro.
+    expect(repositorio.crearTramosDevolviendo).toHaveBeenCalledWith(
+      [expect.objectContaining({ conductorId: null, vehiculoId: null })],
+      expect.anything(),
+    );
+    expect(textoTransporte(registrarVarios)).toContain(
+      'sin heredar · No se puede asignar a PÉREZ JUAN',
+    );
+    expect(operativosServicio.asignarTransporte).not.toHaveBeenCalled();
+  });
+
+  it('si el original no tenía transporte, no hereda y lo deja asentado', async () => {
+    const { servicio, repositorio, registrar } = armar({
+      operativos: [
+        operativo(1, '08:00', '12:00'),
+        operativo(2, '13:00', '15:00', { origenId: 1 }),
+      ],
+    });
+
+    const resultado = await servicio.heredarDeOriginal(
+      { padreId: 1, adicionalId: 2 },
+      AUTOR,
+    );
+
+    expect(resultado).toEqual({ heredado: false, motivo: null });
+    expect(repositorio.crearTramosDevolviendo).not.toHaveBeenCalled();
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_operativo',
+        entidadId: 2,
+        cambios: [
+          {
+            campo: 'transporte',
+            valorNuevo:
+              'sin heredar · el operativo original no tenía transporte asignado',
+          },
+        ],
+      }),
+    );
+  });
+
+  it('«dejar y retirar» con dos conductores: cada tramo recibe el del tramo del mismo tipo', async () => {
+    const { servicio, repositorio } = armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', {
+          tipoTransporte: 'INICIO_Y_FIN',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        operativo(2, '17:00', '21:00', {
+          tipoTransporte: 'INICIO_Y_FIN',
+          origenId: 1,
+        }),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', {
+          tipo: 'DEJAR',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        tramo(11, 1, '15:30', '16:00', {
+          tipo: 'RETIRAR',
+          conductorId: 8,
+          vehiculoId: 81,
+        }),
+      ],
+    });
+
+    const resultado = await servicio.heredarDeOriginal(
+      { padreId: 1, adicionalId: 2 },
+      AUTOR,
+    );
+
+    expect(resultado).toEqual({ heredado: true, motivo: null });
+    expect(repositorio.crearTramosDevolviendo).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          tipo: 'DEJAR',
+          horaInicio: '17:00',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        expect.objectContaining({
+          tipo: 'RETIRAR',
+          horaFin: '21:00',
+          conductorId: 8,
+          vehiculoId: 81,
+        }),
+      ],
+      expect.anything(),
+    );
+  });
+
+  it('sin tramo del mismo tipo en el original, usa su reflejo (conductor y vehículo del operativo)', async () => {
+    const { servicio, repositorio } = armar({
+      operativos: [
+        // Asignado por la ruta clásica antes de los tramos: solo tiene el reflejo.
+        operativo(1, '08:00', '12:00', { conductorId: 8, vehiculoId: 81 }),
+        operativo(2, '13:00', '15:00', { origenId: 1 }),
+      ],
+    });
+
+    await servicio.heredarDeOriginal({ padreId: 1, adicionalId: 2 }, AUTOR);
+
+    expect(repositorio.crearTramosDevolviendo).toHaveBeenCalledWith(
+      [expect.objectContaining({ conductorId: 8, vehiculoId: 81 })],
+      expect.anything(),
+    );
+  });
+
+  it('si el adicional ya tiene tramos, no los toca (idempotente)', async () => {
+    const { servicio, repositorio, registrar } = armar({
+      operativos: [
+        operativo(1, '08:00', '12:00', { conductorId: 7, vehiculoId: 80 }),
+        operativo(2, '13:00', '15:00', { origenId: 1 }),
+      ],
+      tramos: [tramo(20, 2, '13:00', '15:00')],
+    });
+
+    const resultado = await servicio.heredarDeOriginal(
+      { padreId: 1, adicionalId: 2 },
+      AUTOR,
+    );
+
+    expect(resultado).toEqual({ heredado: false, motivo: null });
+    expect(repositorio.crearTramosDevolviendo).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+  });
+});
+
+describe('Tramos sin vehículo: se evalúa con lo que se guarda (2026-10-15)', () => {
+  it('asignar sin vehículo no choca con el taller de la placa habitual', async () => {
+    const { servicio, repositorio } = armar({
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+    });
+    repositorio.vehiculosEnTaller.mockResolvedValue(new Set([80]));
+
+    const { evaluacion } = await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: null },
+      AUTOR,
+    );
+
+    // Solo el aviso de que falta la placa (G2): ni taller ni nada de la habitual.
+    expect(evaluacion.estado).toBe('AVISO');
+    expect(evaluacion.vehiculoId).toBeNull();
+    expect(evaluacion.motivos).toEqual([
+      {
+        codigo: 'SIN_VEHICULO',
+        mensaje: 'Asignado sin vehículo: falta la placa.',
+        tipo: 'AVISO',
+      },
+    ]);
+    expect(repositorio.asignarTramos).toHaveBeenCalledWith(
+      [10],
+      7,
+      null,
+      expect.anything(),
+    );
+  });
+
+  it('asignar sin vehículo no aplica los asientos de la placa habitual', async () => {
+    const personal = [1, 2, 3].map((n) => ({
+      funcionarioId: 200 + n,
+      funcionario: { apellidos: 'A', nombres: 'B' },
+    }));
+    const { servicio, repositorio } = armar({
+      operativos: [operativo(1, '08:00', '12:00', { personal })],
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+    });
+    repositorio.vehiculosActivos.mockResolvedValue([
+      { id: 80, placa: 'PMA-7056', asientos: 1 },
+      { id: 81, placa: 'PMA-7057', asientos: 10 },
+    ]);
+
+    const { evaluacion } = await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: null },
+      AUTOR,
+    );
+
+    expect(evaluacion.motivos.map((m) => m.codigo)).not.toContain('ASIENTOS');
+  });
+
+  it('la lista de candidatos sigue proponiendo la placa habitual, con su taller', async () => {
+    const { servicio, repositorio } = armar({
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+    });
+    repositorio.vehiculosEnTaller.mockResolvedValue(new Set([80]));
+
+    const resultado = await servicio.evaluarBloque(FECHA, [1]);
+    const juan = resultado.find((r) => r.conductorId === 7);
+
+    expect(juan?.vehiculoId).toBe(80);
+    expect(juan?.motivos.map((m) => m.codigo)).toContain('VEHICULO_EN_TALLER');
+  });
+
+  it('el adicional hereda sin vehículo si la placa del original ya no está activa', async () => {
+    const { servicio, repositorio } = armar({
+      operativos: [
+        operativo(1, '08:00', '12:00', { conductorId: 7, vehiculoId: 99 }),
+        operativo(2, '13:00', '15:00', { origenId: 1 }),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '12:00', { conductorId: 7, vehiculoId: 99 }),
+      ],
+    });
+    repositorio.vehiculosEnTaller.mockResolvedValue(new Set([80]));
+
+    const resultado = await servicio.heredarDeOriginal(
+      { padreId: 1, adicionalId: 2 },
+      AUTOR,
+    );
+
+    expect(resultado.heredado).toBe(true);
+    const creados = (
+      repositorio.crearTramosDevolviendo.mock.calls[0] as [
+        { conductorId: number | null; vehiculoId: number | null }[],
+      ]
+    )[0];
+    expect(creados.every((t) => t.conductorId === 7)).toBe(true);
+    expect(creados.every((t) => t.vehiculoId === null)).toBe(true);
+  });
+});
+
+describe('vehiculoPropuesto', () => {
+  const diaDe = async (
+    opciones: Parameters<typeof armar>[0],
+    vehiculos?: { id: number; placa: string; asientos: number }[],
+  ) => {
+    const { servicio, repositorio } = armar(opciones);
+    if (vehiculos) repositorio.vehiculosActivos.mockResolvedValue(vehiculos);
+    const dia = await servicio.datosDelDia(FECHA);
+    return { servicio, dia };
+  };
+
+  it('la que ya usa hoy gana a la habitual', async () => {
+    const { servicio, dia } = await diaDe({
+      tramos: [
+        tramo(10, 1, '08:00', '09:00', { conductorId: 7, vehiculoId: 81 }),
+      ],
+    });
+    expect(servicio.vehiculoPropuesto(dia.conductores[0], new Set(), dia)).toBe(
+      81,
+    );
+  });
+
+  it('sin tramos hoy propone la habitual; excluir el tramo de hoy también', async () => {
+    const { servicio, dia } = await diaDe({
+      tramos: [
+        tramo(10, 1, '08:00', '09:00', { conductorId: 7, vehiculoId: 81 }),
+      ],
+    });
+    expect(
+      servicio.vehiculoPropuesto(dia.conductores[0], new Set([10]), dia),
+    ).toBe(80);
+  });
+
+  it('una habitual dada de baja no se propone: null', async () => {
+    const { servicio, dia } = await diaDe({}, [
+      { id: 81, placa: 'PMA-7057', asientos: 10 },
+    ]);
+    expect(
+      servicio.vehiculoPropuesto(dia.conductores[0], new Set(), dia),
+    ).toBeNull();
+  });
+});
+
+describe('Sustitución de flota: evaluarVehiculos (2026-10-15)', () => {
+  const escenario = () => {
+    const armado = armar({
+      tramos: [
+        tramo(10, 1, '08:00', '12:00'),
+        // La 81 ya está con ZAMORA ANA en la misma franja.
+        tramo(11, 2, '09:00', '11:00', {
+          conductorId: 8,
+          vehiculoId: 81,
+          conductor: { id: 8, nombreCompleto: 'ZAMORA ANA' },
+          vehiculo: { id: 81, placa: 'PMA-7057' },
+        }),
+      ],
+    });
+    armado.repositorio.vehiculosActivos.mockResolvedValue([
+      {
+        id: 80,
+        placa: 'PMA-7056',
+        asientos: 10,
+        tipo: null,
+        descripcion: null,
+      },
+      {
+        id: 81,
+        placa: 'PMA-7057',
+        asientos: 10,
+        tipo: null,
+        descripcion: null,
+      },
+      {
+        id: 82,
+        placa: 'PMA-7058',
+        asientos: 10,
+        tipo: null,
+        descripcion: 'Blanca',
+      },
+    ]);
+    armado.repositorio.vehiculosEnTaller.mockResolvedValue(new Set([82]));
+    return armado;
+  };
+
+  it('cada placa con su veredicto: la propuesta primero, ocupada y en taller como DURO', async () => {
+    const { servicio } = escenario();
+
+    const r = await servicio.evaluarVehiculos(FECHA, [1], undefined, 7);
+
+    expect(r.propuestoId).toBe(80);
+    expect(r.vehiculos.map((v) => v.vehiculoId)).toEqual([80, 81, 82]);
+    const [propia, ocupada, taller] = r.vehiculos;
+    expect(propia).toMatchObject({
+      propuesto: true,
+      estado: 'OK',
+      ocupadaPor: null,
+    });
+    expect(ocupada.estado).toBe('DURO');
+    expect(ocupada.ocupadaPor).toEqual({
+      conductorId: 8,
+      nombre: 'ZAMORA ANA',
+      horaInicio: '09:00',
+      horaFin: '11:00',
+    });
+    expect(ocupada.motivos[0]).toMatchObject({
+      codigo: 'PLACA_OCUPADA',
+      tipo: 'DURO',
+    });
+    expect(taller).toMatchObject({ estado: 'DURO', descripcion: 'Blanca' });
+    expect(taller.motivos.map((m) => m.codigo)).toContain('VEHICULO_EN_TALLER');
+  });
+
+  it('no escribe nada', async () => {
+    const { servicio, repositorio, registrar } = escenario();
+
+    await servicio.evaluarVehiculos(FECHA, [1], undefined, 7);
+
+    expect(repositorio.asignarTramos).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it('conductor inexistente → 404', async () => {
+    const { servicio } = escenario();
+    await expect(
+      servicio.evaluarVehiculos(FECHA, [1], undefined, 999),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+
+  it('asignar con otra placa libre que la propuesta funciona y no avisa SIN_VEHICULO', async () => {
+    const { servicio, repositorio } = escenario();
+    repositorio.vehiculosEnTaller.mockResolvedValue(new Set());
+
+    const { evaluacion } = await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: 82 },
+      AUTOR,
+    );
+
+    expect(evaluacion.vehiculoId).toBe(82);
+    expect(evaluacion.motivos.map((m) => m.codigo)).not.toContain(
+      'SIN_VEHICULO',
+    );
+    expect(repositorio.asignarTramos).toHaveBeenCalledWith(
+      [10],
+      7,
+      82,
+      expect.anything(),
+    );
   });
 });

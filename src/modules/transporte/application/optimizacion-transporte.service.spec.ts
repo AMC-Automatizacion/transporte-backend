@@ -25,6 +25,7 @@ import type {
   EvaluacionConductor,
   PlanificacionTransporteService,
 } from './planificacion-transporte.service';
+import { obtenerContexto } from '../../../common/contexto/contexto-peticion';
 import { franjaDe } from './politicas/linea-de-tiempo';
 
 const INICIO = '05:00';
@@ -70,7 +71,8 @@ const dia = (cambios: Partial<DatosDelDia> = {}): DatosDelDia =>
   ({
     parametros: {
       inicioJornada: INICIO,
-      duracionTramoPmoMin: 60,
+      duracionTramo: { dejar: 60, retirar: 60 },
+      huecoMinimoMin: 60,
       ventanaNombramiento: franjaDe('08:00', '16:30', INICIO),
       ventanasTurno: {
         DIA: franjaDe('06:00', '18:00', INICIO),
@@ -123,9 +125,15 @@ const armar = (
   opciones: { evaluar?: EvaluacionConductor; operativos?: unknown[] } = {},
 ) => {
   const asignarTramos = jest.fn().mockResolvedValue(undefined);
-  const activar = jest.fn().mockResolvedValue(undefined);
+  const activar = jest.fn().mockResolvedValue({ id: 77 });
   const compartirTramo = jest.fn().mockResolvedValue(undefined);
   const registrar = jest.fn().mockResolvedValue(undefined);
+  // La correlación con la que se escribió cada lote de trazas (la del contexto en ese momento).
+  const correlaciones: (string | undefined)[] = [];
+  const registrarVarios = jest.fn().mockImplementation(() => {
+    correlaciones.push(obtenerContexto()?.correlacionId);
+    return Promise.resolve();
+  });
   const sincronizarOperativos = jest.fn().mockResolvedValue(undefined);
   const evaluarConductor = jest
     .fn()
@@ -146,6 +154,12 @@ const armar = (
     bloquesDe: (operativos: { id: number }[]) =>
       operativos.map((o) => ({ operativoIds: [o.id] })),
     ultimoFinAyer: () => null,
+    conduccionDe: (ops: { id: number }[]) => ({
+      esPatrulla: false,
+      esNocturno: false,
+      operativoIds: ops.map((o) => o.id),
+    }),
+    restriccionesDe: () => [],
   };
   const repositorio = {
     operativosDeFecha: jest.fn().mockResolvedValue(
@@ -190,7 +204,7 @@ const armar = (
     parametros as unknown as ParametrosTransporteService,
     { declarar } as unknown as DestinoVehiculoService,
     {} as unknown as SolicitudApoyoService,
-    { registrar } as unknown as AuditoriaService,
+    { registrar, registrarVarios } as unknown as AuditoriaService,
   );
   return {
     servicio,
@@ -199,6 +213,8 @@ const armar = (
     activar,
     compartirTramo,
     registrar,
+    registrarVarios,
+    correlaciones,
     sincronizarOperativos,
     evaluarConductor,
     declarar,
@@ -266,9 +282,8 @@ describe('OptimizacionTransporteService · proponer', () => {
 
 describe('OptimizacionTransporteService · confirmar re-evalúa', () => {
   it('aplica lo viable en una transacción, audita y sincroniza el operativo (regla 10)', async () => {
-    const { servicio, asignarTramos, registrar, sincronizarOperativos } = armar(
-      dia({ tramosHoy: [tramo(1)] }),
-    );
+    const { servicio, asignarTramos, registrarVarios, sincronizarOperativos } =
+      armar(dia({ tramosHoy: [tramo(1)] }));
 
     const r = await servicio.confirmar(
       FECHA,
@@ -282,8 +297,89 @@ describe('OptimizacionTransporteService · confirmar re-evalúa', () => {
 
     expect(r.aplicadas).toBe(1);
     expect(asignarTramos).toHaveBeenCalledWith([1], 1, 11, expect.anything());
-    expect(registrar).toHaveBeenCalledTimes(1);
+    expect(registrarVarios).toHaveBeenCalledTimes(1);
     expect(sincronizarOperativos).toHaveBeenCalledWith([1], AUTOR);
+  });
+
+  /**
+   * Fase 2 del plan (2026-10-14): una fila por tramo asignado con su conductor y placa de antes y
+   * de después, el resumen con la estrategia y las omitidas, todo con la correlación PROPIA de la
+   * confirmación —que se devuelve— y en la misma transacción.
+   */
+  it('traza · una fila por tramo, el resumen con estrategia y omitidas, y una correlación propia', async () => {
+    const { servicio, registrarVarios, correlaciones } = armar(
+      dia({
+        tramosHoy: [tramo(1), tramo(2, { conductorId: 9, vehiculoId: 12 })],
+      }),
+    );
+
+    const r = await servicio.confirmar(
+      FECHA,
+      {
+        asignaciones: [
+          { tramoIds: [1], conductorId: 1, vehiculoId: 11 },
+          // El 2 ya lo asignó alguien a mano: se omite y el motivo queda en el resumen.
+          { tramoIds: [2], conductorId: 1, vehiculoId: 11 },
+        ],
+        activaciones: [],
+        compartidos: [],
+        estrategia: 'por dificultad, sin activar libres',
+      },
+      AUTOR,
+    );
+
+    const [trazas] = registrarVarios.mock.calls[0] as [
+      {
+        entidad: string;
+        entidadId: number;
+        cambios: {
+          campo: string;
+          valorAnterior?: string;
+          valorNuevo?: string;
+        }[];
+      }[],
+    ];
+    const porTramo = trazas.find((t) => t.entidadId === 1);
+    expect(porTramo?.cambios).toEqual([
+      { campo: 'cond_id', valorAnterior: '', valorNuevo: '1' },
+      { campo: 'vehi_id', valorAnterior: '', valorNuevo: '11' },
+    ]);
+    const resumen = trazas.find((t) => t.entidadId === 0);
+    expect(resumen?.cambios).toEqual(
+      expect.arrayContaining([
+        {
+          campo: 'optimizador_estrategia',
+          valorNuevo: 'por dificultad, sin activar libres',
+        },
+        { campo: 'optimizador_asignaciones', valorNuevo: '1' },
+        { campo: 'optimizador_omitidas', valorNuevo: '1' },
+      ]),
+    );
+    expect(
+      resumen?.cambios.find((c) => c.campo === 'optimizador_omitida')
+        ?.valorNuevo,
+    ).toContain('Tramos 2');
+    expect(r.correlacionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(correlaciones).toEqual([r.correlacionId]);
+  });
+
+  it('traza · si TODO se omite, igual queda el resumen con los motivos', async () => {
+    const { servicio, registrarVarios, asignarTramos } = armar(
+      dia({ tramosHoy: [tramo(1, { conductorId: 9, vehiculoId: 12 })] }),
+    );
+
+    await servicio.confirmar(
+      FECHA,
+      {
+        asignaciones: [{ tramoIds: [1], conductorId: 1, vehiculoId: 11 }],
+        activaciones: [],
+        compartidos: [],
+      },
+      AUTOR,
+    );
+
+    expect(asignarTramos).not.toHaveBeenCalled();
+    expect(registrarVarios).toHaveBeenCalledTimes(1);
   });
 
   it('un tramo que alguien asignó entre medias se omite y se informa', async () => {

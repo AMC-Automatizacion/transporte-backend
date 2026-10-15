@@ -85,6 +85,7 @@ import type { TramiteDeInspeccion } from '../infrastructure/inspeccion-tramites.
 import { CalculadorAlertasService } from './calculador-alertas.service';
 import { TramitesInspeccionService } from './tramites-inspeccion.service';
 import { GeneradorIdentificadorService } from './generador-identificador.service';
+import { RegistroHerenciaTransporte } from './herencia-transporte.puerto';
 import {
   verificarComposicion,
   type AsignacionExistente,
@@ -199,6 +200,11 @@ interface CambiosGeneralesPreparados {
   traza: CambioCampo[];
   /** Transporte requerido (2026-10-07): el tipo de transporte cambia con esta edición. */
   cambiaTipo: boolean;
+  /**
+   * Ocupación por tramos (2026-10-14): cambia el horario o la zonal. Los tramos se cortaron con
+   * los anteriores, así que dejan de corresponder (D4).
+   */
+  cambiaFranja: boolean;
 }
 
 export interface CriteriosConsulta {
@@ -282,6 +288,8 @@ export class OperativosService {
     private readonly logger: LoggerService,
     // Trámites de Inspección de los inspectores asignados (2026-10-07).
     private readonly tramites: TramitesInspeccionService,
+    // El adicional hereda el transporte del original (2026-10-14): lo implementa `transporte`.
+    private readonly herencia: RegistroHerenciaTransporte,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -804,7 +812,6 @@ export class OperativosService {
     await this.adjuntarTramites(personal, padre.cuadro.fecha, tokenAuth);
 
     const ventana = await this.estadoDeLaVentana(autorEfectivo.rol);
-    const transporte = await this.heredarTransporte(padre, rango, formulario);
 
     const adicional = await this.registrarConSecuencial(
       {
@@ -818,7 +825,6 @@ export class OperativosService {
         institucionIds: [...new Set(datos.institucionesIds)],
         observaciones: notasLimpias(datos.observaciones),
         personal,
-        transporte,
         // El adicional pide el mismo tipo de transporte que su padre, salvo que diga otro.
         tipoTransporte: datos.tipoTransporte ?? padre.tipoTransporte,
         esMacrooperativo: macroSegunTipo(
@@ -849,74 +855,56 @@ export class OperativosService {
       horario: rango.toString(),
       ventanaDeCarga: ventana.abierta ? 'abierta' : 'cerrada',
       estadoCuadro: padre.cuadro.estado,
-      transporte: transporte.conductorId === null ? 'sin heredar' : 'heredado',
     });
 
-    return adicional;
+    return this.heredarTransporte(padre, adicional, autorEfectivo);
   }
 
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
-   * EL TRANSPORTE DEL OPERATIVO ORIGINAL, SI SIGUE SIENDO VIABLE. 2026-08-21.
+   * EL TRANSPORTE DEL OPERATIVO ORIGINAL, SI SIGUE SIENDO VIABLE. 2026-08-21; por tramos desde
+   * el 2026-10-14.
    *
-   * POR QUÉ SE HEREDA. Un adicional se dispone cuando la ventana de la DAF —15H00 a
-   * 16H30— **también ha cerrado**. Sin heredar, el adicional nacería sin conductor ni
-   * vehículo y nadie podría asignárselos hasta el día siguiente: llegaría al operativo
-   * sin transporte, que es tanto como no existir.
+   * POR QUÉ SE HEREDA. Un adicional se dispone cuando la ventana de la DAF —15H00 a 16H30—
+   * **también ha cerrado**. Sin heredar, nacería sin conductor y nadie podría asignárselo hasta
+   * que la ventana vuelva a abrir: llegaría al operativo sin transporte.
    *
-   * POR QUÉ NO CONTRADICE RN-40. La regla dice que la DAF es quien escribe conductor y
-   * vehículo, y sigue siendo cierta: **no llegan del cliente** —`CrearAdicionalDto` no los
-   * admite y el servidor los rechazaría con `400`— sino que se copian del operativo del
-   * que nace, donde ya los puso ella. Se hereda una decisión de la DAF, no se toma una
-   * nueva en su nombre.
+   * POR QUÉ NO CONTRADICE RN-40. Conductor y vehículo no llegan del cliente —`CrearAdicionalDto`
+   * no los admite—: se copian del original, donde ya los puso la DAF. Se reutiliza una decisión
+   * suya, no se toma una nueva en su nombre.
    *
-   * PERO SE VERIFICA, y por eso esto no es una copia. El conductor pasa por
-   * `ElegibilidadService`, que es quien sabe de descanso, solapamiento y jornada: si el
-   * adicional cruza el horario del padre, el mismo conductor **no puede estar en los dos**
-   * (RN-28), y heredarlo produciría un cuadro que afirma algo imposible. Igual que con el
-   * personal: se hereda a quien puede, y de quien no, se dice el motivo.
+   * POR TRAMOS (2026-10-14). La ocupación sale solo de `t_tramo_transporte`, así que heredar es
+   * crear los tramos del adicional YA asignados, validados con las mismas reglas que la
+   * asignación de la DAF (`asignarBloque`). Lo hace `transporte`, detrás del puerto
+   * `RegistroHerenciaTransporte`. Se hereda a quien puede, y de quien no, la traza dice el motivo.
    *
-   * LOS DOS O NINGUNO. `ck_operativo_transporte` exige que `ASIGNADO` lleve conductor y
-   * vehículo; si el conductor no puede, el adicional nace `PENDIENTE` y la DAF lo resuelve
-   * cuando su ventana vuelva a abrirse.
+   * DESPUÉS DE CONFIRMAR EL ALTA (regla 6). Si la herencia falla a mitad, el adicional ya existe
+   * y queda PENDIENTE: la DAF lo asigna como cualquier otro. El fallo queda en la bitácora; el
+   * operativo no se pierde.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   private async heredarTransporte(
     padre: OperativoCompleto,
-    rango: RangoHorario,
-    formulario: { esPatrulla: boolean },
-  ): Promise<TransporteHeredado> {
-    // El padre no tiene transporte asignado: no hay nada que heredar, y no es un fallo.
-    if (padre.conductorId === null || padre.vehiculoId === null) {
-      return { conductorId: null, vehiculoId: null, motivo: null };
+    adicional: OperativoCompleto,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const implementacion = this.herencia.obtener();
+    if (!implementacion) return adicional;
+    try {
+      const resultado = await implementacion.heredar(
+        { padreId: padre.id, adicionalId: adicional.id },
+        autor,
+      );
+      if (!resultado.heredado) return adicional;
+    } catch (error) {
+      this.logger.warn('El adicional no pudo heredar el transporte', {
+        identificador: adicional.identificador,
+        origen: padre.identificador,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return adicional;
     }
-
-    const veredicto = await this.elegibilidad.verificarConductor(
-      padre.conductorId,
-      {
-        fecha: padre.cuadro.fecha,
-        horaInicio: rango.horaInicio,
-        horaFin: rango.horaFin,
-        esPatrulla: formulario.esPatrulla,
-      },
-    );
-
-    if (!veredicto.elegible) {
-      return {
-        conductorId: null,
-        vehiculoId: null,
-        // Redactado por `talento-operativo`, que es quien decidió. Se traslada tal cual.
-        motivo:
-          veredicto.motivo ??
-          'El conductor del operativo original no puede conducir en este horario.',
-      };
-    }
-
-    return {
-      conductorId: padre.conductorId,
-      vehiculoId: padre.vehiculoId,
-      motivo: null,
-    };
+    return (await this.repositorio.buscarPorId(adicional.id)) ?? adicional;
   }
 
   /**
@@ -1176,6 +1164,13 @@ export class OperativosService {
       observacionesNuevas,
       traza,
       cambiaTipo: cambios.tipoTransporte !== actual.tipoTransporte,
+      cambiaFranja:
+        rango.horaInicio !== actual.horaInicio ||
+        rango.horaFin !== actual.horaFin ||
+        cambiaronNumeros(
+          zonalIds,
+          actual.zonales.map((f) => f.zonal.id),
+        ),
     };
   }
 
@@ -1249,10 +1244,11 @@ export class OperativosService {
       );
     }
 
-    // Transporte requerido (2026-10-07). Cambió el tipo: los tramos ya no corresponden y, si había
-    // transporte asignado (ya confirmado por quien edita), se libera y la DAF ve ALV-07.
+    // Transporte requerido (2026-10-07). Cambió el tipo —o, desde el 2026-10-14, el horario o la
+    // zonal—: los tramos ya no corresponden y se borran (transporte los regenera al planificar). Si
+    // había transporte asignado (ya confirmado por quien edita), se libera y la DAF ve ALV-07.
     if (liberacion) {
-      await this.liberarTransportePorCambioDeTipo(
+      await this.liberarTransportePorCambio(
         cliente,
         guardado,
         liberacion.conTransporte,
@@ -1283,9 +1279,13 @@ export class OperativosService {
   }
 
   /**
-   * Transporte requerido (2026-10-07). De los operativos que cambian de tipo, cuáles tienen ya
-   * transporte asignado. Si alguno lo tiene y no llegó `confirmarLiberacion`, se rechaza con 409:
-   * la pantalla pregunta y reenvía. Devuelve, por operativo que cambia de tipo, si hay que liberar.
+   * Transporte requerido (2026-10-07). De los operativos que cambian de tipo —o de horario o zonal,
+   * desde el 2026-10-14 (D4)—, cuáles tienen ya transporte asignado. Si alguno lo tiene y no llegó
+   * `confirmarLiberacion`, se rechaza con 409: la pantalla pregunta y reenvía. Devuelve, por
+   * operativo que cambia, si hay que liberar.
+   *
+   * EL CÓDIGO: `CAMBIO_TIPO_CON_TRANSPORTE` si solo cambia el tipo (el de siempre, para no romper
+   * la pantalla que ya lo conoce) y `CAMBIO_CON_TRANSPORTE` si cambia el horario o la zonal.
    */
   private async exigirConfirmacionDeLiberacion(
     operativos: readonly OperativoCompleto[],
@@ -1294,32 +1294,42 @@ export class OperativosService {
   ): Promise<Map<number, { conTransporte: boolean }>> {
     const liberacion = new Map<number, { conTransporte: boolean }>();
     const conTransporte: string[] = [];
+    let porFranja = false;
     for (const [indice, operativo] of operativos.entries()) {
-      if (!preparados[indice].cambiaTipo) continue;
+      const { cambiaTipo, cambiaFranja } = preparados[indice];
+      if (!cambiaTipo && !cambiaFranja) continue;
       const asignado = await this.repositorio.tieneTransporteAsignado(
         operativo.id,
       );
       liberacion.set(operativo.id, { conTransporte: asignado });
-      if (asignado) conTransporte.push(operativo.identificador);
+      if (asignado) {
+        conTransporte.push(operativo.identificador);
+        porFranja ||= cambiaFranja;
+      }
     }
     if (conTransporte.length > 0 && confirmado !== true) {
-      throw new ReglaNegocioError(
-        CODIGOS_ERROR.CAMBIO_TIPO_CON_TRANSPORTE,
-        'Este operativo ya tiene transporte asignado. Si cambia el tipo de transporte, la asignación se libera y la DAF tendrá que volver a resolverlo. Confirme el cambio para continuar.',
-        { operativos: conTransporte },
-      );
+      throw porFranja
+        ? errorCambioConTransporte(conTransporte)
+        : new ReglaNegocioError(
+            CODIGOS_ERROR.CAMBIO_TIPO_CON_TRANSPORTE,
+            'Este operativo ya tiene transporte asignado. Si cambia el tipo de transporte, la asignación se libera y la DAF tendrá que volver a resolverlo. Confirme el cambio para continuar.',
+            { operativos: conTransporte },
+          );
     }
     return liberacion;
   }
 
-  /** Libera el transporte de un operativo cuyo tipo cambió, y deja la traza. */
-  private async liberarTransportePorCambioDeTipo(
+  /**
+   * Libera el transporte de un operativo cuyo tipo, horario o zonal cambió, y deja la traza. Sus
+   * tramos se borran siempre (ya no corresponden); conductor y vehículo, solo si los tenía.
+   */
+  private async liberarTransportePorCambio(
     cliente: Prisma.TransactionClient,
     operativo: OperativoCompleto,
     conTransporte: boolean,
     autor: Autor,
   ): Promise<void> {
-    await this.repositorio.liberarPorCambioDeTipo(
+    await this.repositorio.liberarPorCambio(
       operativo.id,
       {
         conTransporte,
@@ -1354,7 +1364,7 @@ export class OperativosService {
       cliente,
     );
 
-    this.logger.log('Transporte liberado por cambio de tipo', {
+    this.logger.log('Transporte liberado por cambio del operativo', {
       identificador: operativo.identificador,
       tipoTransporte: operativo.tipoTransporte,
     });
@@ -1727,7 +1737,6 @@ export class OperativosService {
               // El aporte viaja con la patrulla: mismo transporte pedido.
               tipoTransporte: patrulla.tipoTransporte,
               esMacrooperativo: patrulla.esMacrooperativo,
-              transporte: null,
               rol: autor.rol,
               usuarioId: autor.usuarioId,
             },
@@ -2042,7 +2051,12 @@ export class OperativosService {
   async actualizarTurnoPersonal(
     operativoId: number,
     funcionarioId: number,
-    datos: { horaInicio: string; horaFin: string },
+    datos: {
+      horaInicio: string;
+      horaFin: string;
+      /** Ocupación por tramos (2026-10-14): confirma liberar el transporte si la ventana cambia. */
+      confirmarLiberacion?: boolean;
+    },
     autor: Autor,
     roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<OperativoCompleto> {
@@ -2116,6 +2130,18 @@ export class OperativosService {
       );
     }
 
+    // D4 (2026-10-14): si la ventana del operativo cambia, sus tramos de transporte ya no
+    // corresponden. Con transporte asignado, se exige confirmar que se libera.
+    const cambiaVentana =
+      envolvente.horaInicio !== operativo.horaInicio ||
+      envolvente.horaFin !== operativo.horaFin;
+    const conTransporte =
+      cambiaVentana &&
+      (await this.repositorio.tieneTransporteAsignado(operativoId));
+    if (conTransporte && datos.confirmarLiberacion !== true) {
+      throw errorCambioConTransporte([operativo.identificador]);
+    }
+
     const actualizado = await this.repositorio.ejecutarEnTransaccion(
       async (cliente) => {
         await this.personal.actualizarTurno(
@@ -2163,6 +2189,15 @@ export class OperativosService {
           },
           cliente,
         );
+
+        if (cambiaVentana) {
+          await this.liberarTransportePorCambio(
+            cliente,
+            operativo,
+            conTransporte,
+            autorEfectivo,
+          );
+        }
 
         return this.recalcularEn(operativoId, cliente);
       },
@@ -2986,17 +3021,6 @@ export class OperativosService {
                 grupoRegistro: contexto.grupoRegistro ?? null,
                 tipoTransporte: contexto.tipoTransporte,
                 esMacrooperativo: contexto.esMacrooperativo,
-                // Los dos juntos o ninguno: `ck_operativo_transporte` no admite un
-                // `ASIGNADO` a medias.
-                transporte:
-                  contexto.transporte?.conductorId !== undefined &&
-                  contexto.transporte.conductorId !== null &&
-                  contexto.transporte.vehiculoId !== null
-                    ? {
-                        conductorId: contexto.transporte.conductorId,
-                        vehiculoId: contexto.transporte.vehiculoId,
-                      }
-                    : null,
                 rol: autor.rol,
                 usuarioId: autor.usuarioId,
               },
@@ -3010,9 +3034,7 @@ export class OperativosService {
               })),
               autor,
               // El adicional lleva detalle en la traza (nace de una excepción); el ordinario no.
-              contexto.origen
-                ? trazaDelAdicional(contexto.origen, contexto.transporte)
-                : undefined,
+              contexto.origen ? trazaDelAdicional(contexto.origen) : undefined,
             );
             creados.push(creado);
           }
@@ -3347,11 +3369,6 @@ interface ContextoRegistro {
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
   /**
-   * Transporte heredado del operativo original, ya verificado. Solo en los adicionales;
-   * un registro ordinario nace siempre sin conductor ni vehículo (RN-40).
-   */
-  transporte?: TransporteHeredado;
-  /**
    * Presente **solo si el operativo nace como adicional**. Su ausencia es lo que
    * distingue un registro ordinario, y de ella dependen las tres cosas que cambian:
    * la serie del secuencial, el prefijo del identificador y lo que se escribe en la traza.
@@ -3372,19 +3389,6 @@ interface ContextoRegistro {
 interface EstadoDeVentana {
   abierta: boolean;
   horaCierre: string | null;
-}
-
-/**
- * Resultado de intentar heredar el transporte del operativo original.
- *
- * `motivo` no es un error: es la explicación de por qué el adicional nace `PENDIENTE`
- * pudiendo haber nacido `ASIGNADO`. Sin él, quien lo captura no sabría si el original no
- * tenía transporte o si el conductor no podía, que son dos situaciones muy distintas.
- */
-interface TransporteHeredado {
-  conductorId: number | null;
-  vehiculoId: number | null;
-  motivo: string | null;
 }
 
 /** Persona que ya pasó composición y descanso, lista para asignarse al registrar. */
@@ -3625,15 +3629,12 @@ function cambiaronNumeros(nuevos: number[], anteriores: number[]): boolean {
  * EL TEXTO ES LEGIBLE A PROPÓSITO. Quien consulte la auditoría es un funcionario, no
  * quien escribió esto: un `false` no dice qué significaba estar cerrada.
  */
-function trazaDelAdicional(
-  origen: {
-    identificador: string;
-    ventana: EstadoDeVentana;
-    estadoCuadro: EstadoCuadro;
-    laDisponeLaDireccion: boolean;
-  },
-  transporte: TransporteHeredado | undefined,
-): CambioCampo[] {
+function trazaDelAdicional(origen: {
+  identificador: string;
+  ventana: EstadoDeVentana;
+  estadoCuadro: EstadoCuadro;
+  laDisponeLaDireccion: boolean;
+}): CambioCampo[] {
   const cierre = origen.ventana.horaCierre
     ? ` (cerró a las ${origen.ventana.horaCierre.replace(':', 'H')})`
     : '';
@@ -3653,23 +3654,23 @@ function trazaDelAdicional(
           ? 'CERRADO · dispuesto por la Dirección sobre un cuadro ya cerrado (RN-58)'
           : `${origen.estadoCuadro}${origen.laDisponeLaDireccion ? ' · dispuesto por la Dirección' : ''}`,
     },
-    /**
-     * DE DÓNDE SALIÓ EL TRANSPORTE, Y ESTE ASIENTO ES OBLIGATORIO.
-     *
-     * Un operativo que nace `ASIGNADO` **sin que la DAF lo haya tocado** contradice lo
-     * que RN-40 hace esperar a cualquiera que audite. La traza tiene que decir que se
-     * heredó, y de qué operativo: entonces deja de ser una anomalía y pasa a ser una
-     * decisión de la DAF reutilizada.
-     */
-    {
-      campo: 'transporte',
-      valorNuevo:
-        transporte?.conductorId != null
-          ? `heredado de ${origen.identificador}, donde lo asignó la DAF`
-          : (transporte?.motivo ??
-            'sin heredar · el operativo original no tenía transporte asignado'),
-    },
+    // DE DÓNDE SALE EL TRANSPORTE no va aquí desde el 2026-10-14: la herencia ocurre después de
+    // confirmar el alta y deja su propio asiento `transporte` (ver `HerenciaTransporteService`).
   ];
+}
+
+/**
+ * D4 (2026-10-14): el horario o la zonal de un operativo con transporte asignado cambió. Sus
+ * tramos se cortaron con los anteriores; para seguir, quien edita confirma que se liberan.
+ */
+function errorCambioConTransporte(
+  identificadores: string[],
+): ReglaNegocioError {
+  return new ReglaNegocioError(
+    CODIGOS_ERROR.CAMBIO_CON_TRANSPORTE,
+    'Este operativo ya tiene transporte asignado. Si cambia su horario o su zonal, los tramos de transporte dejan de corresponder: la asignación se libera y la DAF tendrá que volver a resolverlo. Confirme el cambio para continuar.',
+    { operativos: identificadores },
+  );
 }
 
 /** P2002 es la violación de restricción única de Prisma. */

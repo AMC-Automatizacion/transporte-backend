@@ -132,27 +132,6 @@ export interface DatosOperativo {
   /** Transporte pedido y macrooperativo (2026-10-06). Sin valor, los del esquema. */
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
-  /**
-   * ═══════════════════════════════════════════════════════════════════════════════
-   * TRANSPORTE HEREDADO DE OTRO OPERATIVO. Solo para adicionales. 2026-08-21.
-   *
-   * **NO CONTRADICE RN-40.** La regla dice que la DAF es quien escribe conductor y
-   * vehículo, y sigue siendo cierta: estos valores **no llegan del cliente** —
-   * `CrearAdicionalDto` no los admite y el servidor los rechazaría— sino que el servicio
-   * los **copia del operativo del que nace el adicional**, donde ya los puso la DAF.
-   *
-   * Se hereda una decisión suya, no se toma una nueva. Y queda en la traza, porque un
-   * operativo que nace `ASIGNADO` sin que la DAF lo haya tocado es algo que quien audite
-   * tiene que poder explicar.
-   *
-   * LOS DOS VIAJAN JUNTOS O NINGUNO: `ck_operativo_transporte` exige que `ASIGNADO`
-   * lleve conductor **y** vehículo, y que los otros dos estados no lleven ninguno.
-   * ═══════════════════════════════════════════════════════════════════════════════
-   */
-  transporte: {
-    conductorId: number;
-    vehiculoId: number;
-  } | null;
   rol: RolDepartamental;
   usuarioId: number;
 }
@@ -353,17 +332,13 @@ export class OperativosRepository extends RepositorioPrisma {
         grupoRegistro: datos.grupoRegistro,
         tipoTransporte: datos.tipoTransporte,
         esMacrooperativo: datos.esMacrooperativo,
-        // Sin transporte heredado, los tres campos quedan como nacen siempre (RN-40):
-        // conductor y vehículo nulos, estado PENDIENTE. Es el valor por defecto del
-        // esquema, y se escribe explícito para que la alternativa se lea de un vistazo.
-        conductorId: datos.transporte?.conductorId ?? null,
-        vehiculoId: datos.transporte?.vehiculoId ?? null,
-        estadoTransporte: datos.transporte
-          ? EstadoTransporte.ASIGNADO
-          : EstadoTransporte.PENDIENTE,
-        // El momento del servidor, no un dato del cliente. Mismo criterio que
-        // `actualizarTransporte`, donde lo pone la DAF.
-        asignadoEn: datos.transporte ? new Date() : null,
+        // RN-40: conductor y vehículo nacen nulos y el estado PENDIENTE, también en el adicional
+        // (desde el 2026-10-14 ya no hereda: la DAF lo asigna por tramos). Es el valor por
+        // defecto del esquema, y se escribe explícito para que se lea de un vistazo.
+        conductorId: null,
+        vehiculoId: null,
+        estadoTransporte: EstadoTransporte.PENDIENTE,
+        asignadoEn: null,
         creadoPorRol: datos.rol,
         creadoPor: datos.usuarioId,
         modificadoPorRol: datos.rol,
@@ -618,7 +593,7 @@ export class OperativosRepository extends RepositorioPrisma {
    * Es la ÚNICA escritura de transporte que no hace la DAF, y no la decide el cliente: solo
    * libera (pone a nulo), nunca asigna. RN-40 sigue intacta.
    */
-  async liberarPorCambioDeTipo(
+  async liberarPorCambio(
     id: number,
     opciones: { conTransporte: boolean; marcarLiberado: boolean },
     cliente: Prisma.TransactionClient,

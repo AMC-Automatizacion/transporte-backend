@@ -23,6 +23,8 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { Injectable } from '@nestjs/common';
 import { AccionAuditoria, TipoTramo, TurnoConductor } from '@prisma/client';
 import type {
@@ -31,7 +33,14 @@ import type {
   TDocumentDefinitions,
 } from 'pdfmake/interfaces';
 
-import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import {
+  AuditoriaService,
+  type DatosAuditoria,
+} from '../../../common/auditoria/auditoria.service';
+import {
+  ejecutarConContexto,
+  obtenerContexto,
+} from '../../../common/contexto/contexto-peticion';
 import {
   RecursoNoEncontradoError,
   ValidacionError,
@@ -97,9 +106,17 @@ export interface PropuestaAConfirmar {
   }[];
   activaciones: { conductorId: number; motivo: string }[];
   compartidos: { tramoId: number; compartidoConTramoId: number }[];
+  /** La estrategia de la propuesta, solo para la traza (2026-10-14). */
+  estrategia?: string | null;
 }
 
 export interface ResultadoConfirmacion {
+  /**
+   * La correlación de ESTA confirmación (2026-10-14): todas sus filas de `t_auditoria` —una por
+   * tramo asignado, compartido o libre activado, más el resumen y la sincronización de cada
+   * operativo— la llevan, así que el historial la reconstruye entera.
+   */
+  correlacionId: string;
   aplicadas: number;
   omitidas: { tramoIds: number[]; conductorId: number; motivo: string }[];
   activados: number[];
@@ -262,8 +279,33 @@ export class OptimizacionTransporteService {
   /**
    * Aplica la propuesta en UNA transacción, re-evaluando cada asignación contra el estado actual
    * (y lo ya aplicado en esta misma confirmación). Lo que ya no sea viable se omite e informa.
+   *
+   * TRAZABILIDAD (2026-10-14). Toda la confirmación corre con una correlación PROPIA, que se
+   * devuelve: el historial guarda una fila por tramo asignado, compartido o libre activado —con el
+   * conductor y la placa de antes y de después— y un resumen con la estrategia y cada omitida con
+   * su motivo. Antes quedaba una sola fila con los totales.
    */
   async confirmar(
+    fecha: Date,
+    propuesta: PropuestaAConfirmar,
+    autor: Autor,
+  ): Promise<ResultadoConfirmacion> {
+    const correlacionId = randomUUID();
+    const contexto = obtenerContexto();
+    return ejecutarConContexto(
+      {
+        metodo: contexto?.metodo ?? 'POST',
+        ruta: contexto?.ruta ?? '/transporte/optimizar/confirmar',
+        usuarioId: contexto?.usuarioId,
+        rol: contexto?.rol,
+        correlacionId,
+      },
+      () => this.confirmarCon(correlacionId, fecha, propuesta, autor),
+    );
+  }
+
+  private async confirmarCon(
+    correlacionId: string,
     fecha: Date,
     propuesta: PropuestaAConfirmar,
     autor: Autor,
@@ -275,6 +317,7 @@ export class OptimizacionTransporteService {
     const personasDe = new Map(
       operativos.map((o) => [o.id, o.personal.map((p) => p.funcionarioId)]),
     );
+    const operativoPorId = new Map(operativos.map((o) => [o.id, o]));
     const porId = new Map(dia.tramosHoy.map((t) => [t.id, t]));
 
     // Activaciones primero: un libre activado ya puede tomar sus bloques.
@@ -292,6 +335,13 @@ export class OptimizacionTransporteService {
       conductorId: number;
       vehiculoId: number | null;
     }[] = [];
+    // Conductor y placa ANTES de esta confirmación, para la traza (en memoria se van pisando).
+    const antes = new Map(
+      dia.tramosHoy.map((t) => [
+        t.id,
+        { conductorId: t.conductorId, vehiculoId: t.vehiculoId },
+      ]),
+    );
     const omitidas: ResultadoConfirmacion['omitidas'] = [];
     for (const a of propuesta.asignaciones) {
       const tramos = a.tramoIds.map((id) => porId.get(id));
@@ -325,6 +375,9 @@ export class OptimizacionTransporteService {
         ),
       );
       const vehiculoId = esTarea ? lista[0].vehiculoId : a.vehiculoId;
+      const operativosDelBloque = [...new Set(lista.map((t) => t.operativoId))]
+        .map((id) => (id === null ? undefined : operativoPorId.get(id)))
+        .filter((o): o is OperativoDePlanificacion => o !== undefined);
       const evaluacion = this.planificacion.evaluarConductor(
         conductor,
         vehiculoId,
@@ -334,6 +387,9 @@ export class OptimizacionTransporteService {
           ),
           personas: personas.size,
           esTareaTaller: esTarea,
+          conduccion: esTarea
+            ? undefined
+            : this.planificacion.conduccionDe(operativosDelBloque),
         },
         new Set(a.tramoIds),
         fecha,
@@ -405,18 +461,58 @@ export class OptimizacionTransporteService {
       compartidos.push({ tramoId: c.tramoId, anfitrion });
     }
 
-    if (activados.length + aplicadas.length + compartidos.length > 0) {
+    // Se escribe también si TODO se omitió: el resumen con los motivos es justamente lo que queda.
+    const hayAlgo =
+      activados.length +
+        aplicadas.length +
+        compartidos.length +
+        omitidas.length +
+        compartidosOmitidos.length >
+      0;
+    if (hayAlgo) {
       await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+        const trazas: DatosAuditoria[] = [];
+        const traza = (
+          entidad: string,
+          entidadId: number,
+          cambios: DatosAuditoria['cambios'],
+          operativoId?: number | null,
+        ) =>
+          trazas.push({
+            entidad,
+            entidadId,
+            accion: AccionAuditoria.ACTUALIZAR,
+            operativoId: operativoId ?? undefined,
+            cambios,
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          });
+        const comoTexto = (valor: number | null | undefined): string =>
+          valor === null || valor === undefined ? '' : String(valor);
+
         for (const conductorId of activados) {
-          await this.repositorio.activar(
-            conductorId,
-            fecha,
+          const motivo =
             propuesta.activaciones
               .find((a) => a.conductorId === conductorId)
-              ?.motivo?.trim() || 'Activado al confirmar «Cubrir al máximo».',
+              ?.motivo?.trim() || 'Activado al confirmar «Cubrir al máximo».';
+          const fila = await this.repositorio.activar(
+            conductorId,
+            fecha,
+            motivo,
             autor.usuarioId,
             cliente,
           );
+          trazas.push({
+            entidad: 't_activacion_conductor',
+            entidadId: fila.id,
+            accion: AccionAuditoria.CREAR,
+            cambios: [
+              { campo: 'cond_id', valorNuevo: String(conductorId) },
+              { campo: 'acco_motivo', valorNuevo: motivo },
+            ],
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          });
         }
         for (const a of aplicadas) {
           await this.repositorio.asignarTramos(
@@ -425,6 +521,26 @@ export class OptimizacionTransporteService {
             a.vehiculoId,
             cliente,
           );
+          for (const id of a.ids) {
+            const previo = antes.get(id);
+            traza(
+              't_tramo_transporte',
+              id,
+              [
+                {
+                  campo: 'cond_id',
+                  valorAnterior: comoTexto(previo?.conductorId),
+                  valorNuevo: String(a.conductorId),
+                },
+                {
+                  campo: 'vehi_id',
+                  valorAnterior: comoTexto(previo?.vehiculoId),
+                  valorNuevo: comoTexto(a.vehiculoId),
+                },
+              ],
+              porId.get(id)?.operativoId,
+            );
+          }
         }
         for (const c of compartidos) {
           await this.repositorio.compartirTramo(
@@ -436,31 +552,60 @@ export class OptimizacionTransporteService {
             },
             cliente,
           );
-        }
-        await this.auditoria.registrar(
-          {
-            entidad: 't_tramo_transporte',
-            entidadId: aplicadas[0]?.ids[0] ?? compartidos[0]?.tramoId ?? 0,
-            accion: AccionAuditoria.ACTUALIZAR,
-            cambios: [
+          traza(
+            't_tramo_transporte',
+            c.tramoId,
+            [
               {
-                campo: 'optimizador_asignaciones',
-                valorNuevo: String(aplicadas.length),
+                campo: 'trtr_compartido_con_id',
+                valorNuevo: String(c.anfitrion.id),
               },
               {
-                campo: 'optimizador_compartidos',
-                valorNuevo: String(compartidos.length),
+                campo: 'cond_id',
+                valorAnterior: comoTexto(antes.get(c.tramoId)?.conductorId),
+                valorNuevo: comoTexto(c.anfitrion.conductorId),
               },
               {
-                campo: 'optimizador_activados',
-                valorNuevo: activados.join(','),
+                campo: 'vehi_id',
+                valorAnterior: comoTexto(antes.get(c.tramoId)?.vehiculoId),
+                valorNuevo: comoTexto(c.anfitrion.vehiculoId),
               },
             ],
-            usuario: autor.usuarioId,
-            rol: autor.rol,
+            porId.get(c.tramoId)?.operativoId,
+          );
+        }
+        // El RESUMEN de la confirmación: qué estrategia, cuánto se aplicó y qué se omitió y por qué.
+        traza('t_tramo_transporte', 0, [
+          {
+            campo: 'optimizador_estrategia',
+            valorNuevo: propuesta.estrategia?.trim() || 'sin indicar',
           },
-          cliente,
-        );
+          {
+            campo: 'optimizador_asignaciones',
+            valorNuevo: String(aplicadas.length),
+          },
+          {
+            campo: 'optimizador_compartidos',
+            valorNuevo: String(compartidos.length),
+          },
+          {
+            campo: 'optimizador_activados',
+            valorNuevo: activados.join(','),
+          },
+          {
+            campo: 'optimizador_omitidas',
+            valorNuevo: String(omitidas.length + compartidosOmitidos.length),
+          },
+          ...omitidas.map((o) => ({
+            campo: 'optimizador_omitida',
+            valorNuevo: `Tramos ${o.tramoIds.join(',')} · conductor ${o.conductorId}: ${o.motivo}`,
+          })),
+          ...compartidosOmitidos.map((o) => ({
+            campo: 'optimizador_omitida',
+            valorNuevo: `Compartir el tramo ${o.tramoId}: ${o.motivo}`,
+          })),
+        ]);
+        await this.auditoria.registrarVarios(trazas, cliente);
       });
     }
 
@@ -480,6 +625,7 @@ export class OptimizacionTransporteService {
       );
 
     return {
+      correlacionId,
       aplicadas: aplicadas.length,
       omitidas,
       activados,
@@ -790,6 +936,22 @@ export class OptimizacionTransporteService {
         const operativoIds = [
           ...new Set(tramos.map((t) => t.operativoId as number)),
         ];
+        const conduccion = this.planificacion.conduccionDe(
+          operativoIds
+            .map((id) => porOperativo.get(id))
+            .filter((o): o is OperativoDePlanificacion => o !== undefined),
+        );
+        const restricciones = new Map(
+          dia.conductores
+            .map(
+              (c) =>
+                [
+                  c.id,
+                  this.planificacion.restriccionesDe(dia, c.id, conduccion),
+                ] as const,
+            )
+            .filter(([, motivos]) => motivos.length > 0),
+        );
         bloques.push({
           clave: `c${indice}`,
           tramoIds: tramos.map((t) => t.id),
@@ -802,6 +964,7 @@ export class OptimizacionTransporteService {
           esMacrooperativo: esMacro(operativoIds),
           esTareaTaller: false,
           vehiculoFijoId: null,
+          restricciones,
         });
       });
     for (const t of pendientes.filter((p) => p.operativoId === null)) {

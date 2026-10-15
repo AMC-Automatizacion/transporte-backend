@@ -20,6 +20,7 @@ import { ValidacionError } from '../../../common/errors/errores-dominio';
 import type { Autor } from '../../operativos/application/operativos.service';
 import { PlanificacionTransporteRepository } from '../infrastructure/planificacion-transporte.repository';
 import { ParametrosTransporteService } from './parametros-transporte.service';
+import { paresSinTiempo } from './politicas/traslados';
 
 export interface ParTraslado {
   zonalOrigenId: number;
@@ -66,7 +67,10 @@ export class TrasladosService {
     private readonly auditoria: AuditoriaService,
   ) {}
 
-  /** Zonales (con sector), los pares explícitos y la regla general vigente. */
+  /**
+   * Zonales (con sector), los pares explícitos, la regla general vigente y `cobertura`
+   * (`{ posibles, sinTiempo }`): cuántos pares usan todavía la regla general.
+   */
   async matriz() {
     const [zonales, pares, parametros] = await Promise.all([
       this.repositorio.zonalesActivas(),
@@ -91,6 +95,13 @@ export class TrasladosService {
             z.sector === null && !esTodoElDistrito(z.nombre, z.sector, z.esDmq),
         )
         .map((z) => ({ id: z.id, nombre: z.nombre })),
+      // G7 (2026-10-15): cuántos pares (sin el DMQ) siguen con la regla general, para el aviso.
+      cobertura: paresSinTiempo(
+        zonales
+          .filter((z) => !esTodoElDistrito(z.nombre, z.sector, z.esDmq))
+          .map((z) => z.id),
+        pares,
+      ),
     };
   }
 

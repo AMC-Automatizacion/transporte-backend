@@ -15,7 +15,11 @@
  *   · emitir la hoja de ruta no cambia ninguna asignación: deja constancia de qué se entregó.
  * Las asignaciones siguen pasando por los endpoints de planificación, que sí llevan la guarda.
  *
- * PERMISOS QUE YA EXISTEN: `transporte:asignar` (resumen, candidatos, emitir) y
+ * HORAS LIBRES (2026-10-14): `GET /transporte/huecos/:fecha` y el atajo por conductor
+ * `GET /transporte/conductores/:id/huecos-libres?fecha=` son LECTURAS (sin ventana, igual que el
+ * resumen) con `transporte:asignar`.
+ *
+ * PERMISOS QUE YA EXISTEN: `transporte:asignar` (resumen, candidatos, huecos, emitir) y
  * `flota:capacidad:ver` / `flota:capacidad:declarar` (vehículos que salen). No hay permiso nuevo.
  */
 
@@ -44,6 +48,8 @@ import {
   CandidatosQueryDto,
   ConfirmarVehiculosDto,
   EmitirHojasDto,
+  HuecosConductorQueryDto,
+  HuecosQueryDto,
 } from './dto/jornada-daf.dto';
 
 @Controller('transporte')
@@ -66,6 +72,37 @@ export class JornadaDafController {
     @Query() consulta: CandidatosQueryDto,
   ) {
     return this.jornada.candidatos(exigirFecha(consulta.fecha), operativoId);
+  }
+
+  /**
+   * Las horas libres del día (2026-10-14): por conductor y por vehículo, con lo que mide cada hueco
+   * (bruto, útil mínimo y, con `zonalId`, aprovechable para un servicio en esa zonal).
+   */
+  @Get('huecos/:fecha')
+  @RequierePermiso('transporte:asignar')
+  async huecos(
+    @Param('fecha') fecha: string,
+    @Query() consulta: HuecosQueryDto,
+  ) {
+    return this.jornada.huecosDelDia(exigirFecha(fecha), {
+      conductorId: consulta.conductorId,
+      vehiculoId: consulta.vehiculoId,
+      zonalId: consulta.zonalId,
+    });
+  }
+
+  /** Atajo: las horas libres de UN conductor (la misma consulta, filtrada). */
+  @Get('conductores/:id/huecos-libres')
+  @RequierePermiso('transporte:asignar')
+  async huecosDelConductor(
+    @Param('id', ParseIntPipe) conductorId: number,
+    @Query() consulta: HuecosConductorQueryDto,
+  ) {
+    return this.jornada.huecosDelConductor(
+      exigirFecha(consulta.fecha),
+      conductorId,
+      consulta.zonalId,
+    );
   }
 
   /** Qué vehículos salen ese día (o `sale: null` si aún no se confirmó). */

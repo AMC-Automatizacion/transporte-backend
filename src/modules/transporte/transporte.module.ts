@@ -16,7 +16,7 @@
  * | Módulo | Para qué |
  * |---|---|
  * | `operativos` | `consultarPendientesDeTransporte()` y `asignarTransporte()`, que es el contrato declarado en CLAUDE.md §4 |
- * | `talento-operativo` | `ElegibilidadService.verificarConductor()` (POL-02) |
+ * | `talento-operativo` | `ElegibilidadService.evaluadorDeConduccion()` (POL-02: RN-44, RN-25) |
  * | `cuadro-diario` | `exigirEscritura()`, para no tocar una jornada cerrada |
  *
  * NO ESCRIBE `t_operativo` POR SU CUENTA. `FlotaRepository` toca `t_conductor`,
@@ -49,6 +49,7 @@ import { FlotaRepository } from './infrastructure/flota.repository';
 import { OperacionFlotaRepository } from './infrastructure/operacion-flota.repository';
 import { PlanificacionTransporteRepository } from './infrastructure/planificacion-transporte.repository';
 import { PreparacionTransporteService } from './application/preparacion-transporte.service';
+import { HerenciaTransporteService } from './application/herencia-transporte.service';
 import { JornadaDafService } from './application/jornada-daf.service';
 import { JornadaDafRepository } from './infrastructure/jornada-daf.repository';
 import { JornadaDafController } from './presentation/jornada-daf.controller';
@@ -105,6 +106,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     CargaInicialService,
     JornadaDafService,
     JornadaDafRepository,
+    // Inscribe en `operativos` la herencia del transporte del adicional (2026-10-14).
+    HerenciaTransporteService,
   ],
   /** Lo consumirá M-24 (matriz consolidada) para la cabecera de P-04. */
   exports: [TransporteService, FlotaService, CapacidadFlotaService],

@@ -13,6 +13,10 @@
  * SIN `VentanaCargaGuard`, por el mismo motivo que en M-06 y M-10: la ventana gobierna
  * la carga del cuadro, no la administración de catálogos. Un conductor nuevo tiene que
  * poder darse de alta a las siete de la tarde.
+ *
+ * FLOTA Y GARAJES (2026-10-14): indicadores (`GET flota/resumen`), aviso previo a la baja
+ * (`GET …/:id/impacto-baja`), reactivar (`PATCH …/:id/reactivar`) y baja del garaje
+ * (`DELETE ubicaciones-flota/:id`). Contrato: `docs/CONTRATO-flota-y-garajes.md`.
  */
 
 import {
@@ -33,7 +37,8 @@ import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.de
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
-import { FlotaService } from '../application/flota.service';
+import { FlotaService, type ImpactoBaja } from '../application/flota.service';
+import type { ResumenFlota } from '../application/politicas/datos-flota';
 import { ParametrosTransporteService } from '../application/parametros-transporte.service';
 import {
   ActualizarConductorDto,
@@ -56,6 +61,16 @@ interface BajaResponseDto<T> {
   registro: T;
   operativosHistoricos: number;
   mensaje: string;
+  /** Conductores activos que quedaron sin vehículo habitual (baja de un vehículo; si no, vacío). */
+  conductoresSinVehiculo: { id: number; nombreCompleto: string }[];
+}
+
+/** Los indicadores de la pantalla y la anticipación del aviso de documentos. */
+interface ResumenFlotaResponseDto extends ResumenFlota {
+  /** DAF_DIAS_AVISO_VENCIMIENTO: «vence en ≤ N días». */
+  diasAviso: number;
+  /** DAF_KM_MAXIMO: tope del kilometraje (A2), para avisar en el formulario antes de guardar. */
+  kmMaximo: number;
 }
 
 /**
@@ -80,6 +95,17 @@ export class AdministracionFlotaController {
     private readonly flota: FlotaService,
     private readonly parametros: ParametrosTransporteService,
   ) {}
+
+  // ─────────────────────────── Indicadores ───────────────────────────
+
+  @Get('flota/resumen')
+  async resumen(): Promise<ResumenFlotaResponseDto> {
+    const [diasAviso, kmMaximo] = await Promise.all([
+      this.parametros.leerDiasAvisoVencimiento(),
+      this.parametros.leerKmMaximo(),
+    ]);
+    return { ...(await this.flota.resumen(diasAviso)), diasAviso, kmMaximo };
+  }
 
   // ─────────────────────────── Conductores ───────────────────────────
 
@@ -133,6 +159,30 @@ export class AdministracionFlotaController {
       registro: { id: baja.registro.id, activo: baja.registro.activo },
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
+      conductoresSinVehiculo: baja.conductoresSinVehiculo,
+    };
+  }
+
+  @Get('conductores/:id/impacto-baja')
+  async impactoBajaConductor(
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<ImpactoBaja> {
+    return this.flota.impactoBajaConductor(id);
+  }
+
+  @Patch('conductores/:id/reactivar')
+  async reactivarConductor(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ id: number; nombreCompleto: string; activo: boolean }> {
+    const conductor = await this.flota.reactivarConductor(
+      id,
+      usuario.usuarioId,
+    );
+    return {
+      id: conductor.id,
+      nombreCompleto: conductor.nombreCompleto,
+      activo: conductor.activo,
     };
   }
 
@@ -194,7 +244,26 @@ export class AdministracionFlotaController {
       ),
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
+      conductoresSinVehiculo: baja.conductoresSinVehiculo,
     };
+  }
+
+  @Get('vehiculos/:id/impacto-baja')
+  async impactoBajaVehiculo(
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<ImpactoBaja> {
+    return this.flota.impactoBajaVehiculo(id);
+  }
+
+  @Patch('vehiculos/:id/reactivar')
+  async reactivarVehiculo(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<VehiculoResponseDto> {
+    return aVehiculoResponse(
+      await this.flota.reactivarVehiculo(id, usuario.usuarioId),
+      await this.parametros.leerDiasAvisoVencimiento(),
+    );
   }
 
   // ─────────── Ubicaciones de reposo de la flota · RN-DAF-03 ───────────
@@ -231,7 +300,8 @@ export class AdministracionFlotaController {
     const filas = await this.flota.listarUbicaciones(
       incluirInactivas === 'true',
     );
-    return filas.map(aUbicacionResponse);
+    const usos = await this.flota.usosDeUbicaciones();
+    return filas.map((u) => aUbicacionResponse(u, usos.get(u.id)));
   }
 
   @Post('ubicaciones-flota')
@@ -241,7 +311,6 @@ export class AdministracionFlotaController {
   ): Promise<UbicacionResponseDto> {
     return aUbicacionResponse(
       await this.flota.crearUbicacion(dto.nombre, usuario.usuarioId, {
-        garajeAutorizado: dto.garajeAutorizado,
         zonalId: dto.zonalId,
       }),
     );
@@ -260,9 +329,37 @@ export class AdministracionFlotaController {
     @Body() dto: ActualizarUbicacionDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<UbicacionResponseDto> {
-    return aUbicacionResponse(
+    return this.conUsos(
       await this.flota.actualizarUbicacion(id, dto, usuario.usuarioId),
     );
+  }
+
+  /** Baja del garaje (D2): deja de estar activo y autorizado. Lo ya declarado se conserva. */
+  @Delete('ubicaciones-flota/:id')
+  async darDeBajaUbicacion(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<UbicacionResponseDto> {
+    return this.conUsos(
+      await this.flota.darDeBajaUbicacion(id, usuario.usuarioId),
+    );
+  }
+
+  @Patch('ubicaciones-flota/:id/reactivar')
+  async reactivarUbicacion(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<UbicacionResponseDto> {
+    return this.conUsos(
+      await this.flota.reactivarUbicacion(id, usuario.usuarioId),
+    );
+  }
+
+  private async conUsos(
+    ubicacion: Parameters<typeof aUbicacionResponse>[0],
+  ): Promise<UbicacionResponseDto> {
+    const usos = await this.flota.usosDeUbicaciones([ubicacion.id]);
+    return aUbicacionResponse(ubicacion, usos.get(ubicacion.id));
   }
 }
 

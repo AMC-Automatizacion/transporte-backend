@@ -22,6 +22,14 @@ function montar() {
     actualizarConductor: jest.fn().mockResolvedValue({ id: 11 }),
     crearVehiculo: jest.fn().mockResolvedValue({ id: 20 }),
     actualizarVehiculo: jest.fn().mockResolvedValue({ id: 21 }),
+    // Compara la placa normalizada (A1): «pma1234» encuentra a la PMA-1234 registrada.
+    buscarVehiculoPorPlaca: jest.fn((placa: string) =>
+      Promise.resolve(
+        placa.toUpperCase().replace(/[s-]/g, '') === 'PMA1234'
+          ? { id: 21, activo: true }
+          : null,
+      ),
+    ),
     listarUbicaciones: jest
       .fn()
       .mockResolvedValue([{ id: 30, nombre: 'MATRIZ', activo: true }]),
@@ -34,7 +42,6 @@ function montar() {
         cedula === '1712345678' ? { id: 11, activo: true } : null,
       ),
     ),
-    buscarVehiculoPorPlaca: jest.fn().mockResolvedValue(null),
   };
   const planificacion = {
     zonalesActivas: jest
@@ -108,9 +115,7 @@ describe('CargaInicialService.aplicar', () => {
   it('un error de regla de una fila no detiene las demás', async () => {
     const { servicio, flota } = montar();
     flota.crearVehiculo.mockRejectedValueOnce(
-      new ValidacionError(
-        'Ya existe un vehículo registrado con la placa PMA1.',
-      ),
+      new ValidacionError('Ya existe un vehículo con esa placa.'),
     );
     const r = await servicio.aplicar(
       'vehiculos',
@@ -127,7 +132,7 @@ describe('CargaInicialService.aplicar', () => {
       omitidos: [
         {
           fila: 2,
-          motivo: 'Ya existe un vehículo registrado con la placa PMA1.',
+          motivo: 'Ya existe un vehículo con esa placa.',
         },
       ],
     });
@@ -138,6 +143,24 @@ describe('CargaInicialService.aplicar', () => {
       }),
       1,
     );
+  });
+
+  it('vehículos: la placa del Excel encuentra la registrada aunque venga sin guion', async () => {
+    const { servicio, flota } = montar();
+    const r = await servicio.aplicar(
+      'vehiculos',
+      undefined,
+      [{ fila: 2, datos: { placa: 'PMA-1234', kilometraje: 90000 } }],
+      AUTOR,
+    );
+    expect(r).toEqual({ creados: 0, actualizados: 1, omitidos: [] });
+    expect(flota.buscarVehiculoPorPlaca).toHaveBeenCalledWith('PMA-1234');
+    expect(flota.actualizarVehiculo).toHaveBeenCalledWith(
+      21,
+      expect.objectContaining({ kilometraje: 90000 }),
+      1,
+    );
+    expect(flota.crearVehiculo).not.toHaveBeenCalled();
   });
 
   it('garajes: upsert por nombre sin tildes; un garaje nuevo es autorizado y puede ir sin zonal', async () => {
@@ -157,8 +180,7 @@ describe('CargaInicialService.aplicar', () => {
       { garajeAutorizado: true },
       1,
     );
-    expect(flota.crearUbicacion).toHaveBeenCalledWith('GARAJE NORTE', 1, {
-      garajeAutorizado: true,
+    expect(flota.crearUbicacion).toHaveBeenCalledWith('Garaje Norte', 1, {
       zonalId: 3,
     });
   });

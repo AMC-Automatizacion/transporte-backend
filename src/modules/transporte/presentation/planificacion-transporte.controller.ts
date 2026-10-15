@@ -11,7 +11,8 @@
  * mismo permiso `transporte:asignar` para todo: es la misma persona haciendo el mismo trabajo, con
  * otra herramienta. No hay permiso nuevo que sembrar.
  *
- * `POST /transporte/evaluar` no escribe; es POST porque el bloque viaja en el cuerpo.
+ * `POST /transporte/evaluar` y `POST /transporte/evaluar/vehiculos` no escriben; son POST porque el
+ * bloque viaja en el cuerpo.
  */
 
 import {
@@ -39,11 +40,13 @@ import type { Autor } from '../../operativos/application/operativos.service';
 import {
   PlanificacionTransporteService,
   type EvaluacionConductor,
+  type EvaluacionDeVehiculos,
 } from '../application/planificacion-transporte.service';
 import {
   ActivarConductorDto,
   AsignarBloqueDto,
   BloqueOperativosDto,
+  EvaluarVehiculosDto,
   FechaDto,
 } from './dto/planificacion.dto';
 
@@ -75,6 +78,23 @@ export class PlanificacionTransporteController {
       exigirFecha(dto.fecha),
       dto.operativoIds,
       dto.tramoIds,
+    );
+  }
+
+  /**
+   * Cada placa activa del día para un conductor y un bloque, con su ✓ / ⚠ / ✕ y el motivo (taller,
+   * asientos, placa con otro conductor). Para elegir otra que la propuesta. No escribe.
+   */
+  @Post('evaluar/vehiculos')
+  @HttpCode(HttpStatus.OK)
+  async evaluarVehiculos(
+    @Body() dto: EvaluarVehiculosDto,
+  ): Promise<EvaluacionDeVehiculos> {
+    return this.planificacion.evaluarVehiculos(
+      exigirFecha(dto.fecha),
+      dto.operativoIds,
+      dto.tramoIds,
+      dto.conductorId,
     );
   }
 

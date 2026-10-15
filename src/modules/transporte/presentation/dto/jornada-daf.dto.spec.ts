@@ -13,7 +13,12 @@ import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { ConfirmarVehiculosDto, EmitirHojasDto } from './jornada-daf.dto';
+import {
+  ConfirmarVehiculosDto,
+  EmitirHojasDto,
+  HuecosConductorQueryDto,
+  HuecosQueryDto,
+} from './jornada-daf.dto';
 import { GuardaFinalDto, OptimizarDto } from './planificacion.dto';
 
 const errores = async (
@@ -79,6 +84,29 @@ describe('contratos de «Planificar el día»', () => {
   it('EmitirHojasDto: el conductor es opcional', async () => {
     expect(await errores(EmitirHojasDto, {})).toEqual([]);
     expect(await errores(EmitirHojasDto, { conductorId: 'x' })).toEqual([
+      'conductorId',
+    ]);
+  });
+});
+
+describe('Consultas de horas libres (2026-10-14)', () => {
+  it('una fecha que no existe en el calendario es 400', async () => {
+    expect(
+      await errores(HuecosConductorQueryDto, { fecha: '2026-02-30' }),
+    ).toEqual(['fecha']);
+    expect(
+      await errores(HuecosConductorQueryDto, { fecha: '2026-10-14' }),
+    ).toEqual([]);
+  });
+
+  it('los filtros llegan como texto de la query y se convierten; un id no válido es 400', async () => {
+    expect(
+      await errores(HuecosQueryDto, { conductorId: '7', zonalId: '3' }),
+    ).toEqual([]);
+    expect(await errores(HuecosQueryDto, { vehiculoId: 'x' })).toEqual([
+      'vehiculoId',
+    ]);
+    expect(await errores(HuecosQueryDto, { conductorId: '0' })).toEqual([
       'conductorId',
     ]);
   });

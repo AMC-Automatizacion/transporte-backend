@@ -3,16 +3,20 @@
  * Módulo: Cuadro de Colores
  * Feature: Flota · garajes y ubicaciones
  * Archivo: flota-ubicaciones.service.spec.ts
- * Responsabilidad: Verificar que el nombre de una ubicación de flota no se repita.
+ * Responsabilidad: Verificar el nombre único, la zonal y la baja y reactivación de los garajes.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-10-06
  */
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
-import { ReglaNegocioError } from '../../../common/errors/errores-dominio';
+import {
+  RecursoNoEncontradoError,
+  ReglaNegocioError,
+} from '../../../common/errors/errores-dominio';
 import type { FlotaRepository } from '../infrastructure/flota.repository';
 import { FlotaService } from './flota.service';
+import type { ParametrosTransporteService } from './parametros-transporte.service';
 
 const EXISTENTES = [
   { id: 1, nombre: 'MATRIZ' },
@@ -44,6 +48,9 @@ const armar = () => {
     );
   const repositorio = {
     nombresDeUbicaciones: jest.fn().mockResolvedValue(EXISTENTES),
+    existeZonal: jest
+      .fn()
+      .mockImplementation((id: number) => Promise.resolve(id !== 999)),
     crearUbicacion,
     actualizarUbicacion,
     buscarUbicacion: jest.fn().mockResolvedValue({
@@ -62,9 +69,13 @@ const armar = () => {
     registrar: jest.fn().mockResolvedValue(undefined),
     compararCambios: jest.fn().mockReturnValue([{ campo: 'ubic_nombre' }]),
   };
+  const parametros = {
+    leerKmMaximo: jest.fn().mockResolvedValue(999_999),
+  };
   const servicio = new FlotaService(
     repositorio as unknown as FlotaRepository,
     auditoria as unknown as AuditoriaService,
+    parametros as unknown as ParametrosTransporteService,
   );
   return { servicio, crearUbicacion, actualizarUbicacion };
 };
@@ -89,26 +100,66 @@ describe('FlotaService · nombre único de ubicación (2026-10-06)', () => {
 
     await servicio.crearUbicacion('Eloy Alfaro', 1);
 
-    // Desde el 2026-10-07 un garaje dado de alta es AUTORIZADO salvo que se diga lo contrario.
+    // Tal cual se escribió, sin mayúsculas forzadas (A3, 2026-10-15), y AUTORIZADO.
     expect(crearUbicacion).toHaveBeenCalledWith(
-      'ELOY ALFARO',
+      'Eloy Alfaro',
       expect.anything(),
-      { garajeAutorizado: true },
+      { garajeAutorizado: true, zonalId: undefined },
     );
   });
 
-  it('respeta garajeAutorizado = false si se indica, y un garaje sin zonal es válido', async () => {
+  it('un garaje nuevo nace SIEMPRE autorizado (D2, 2026-10-14) y sin zonal es válido', async () => {
     const { servicio, crearUbicacion } = armar();
 
-    await servicio.crearUbicacion('Bodega', 1, {
-      garajeAutorizado: false,
-      zonalId: null,
-    });
+    await servicio.crearUbicacion('Bodega', 1, { zonalId: null });
 
-    expect(crearUbicacion).toHaveBeenCalledWith('BODEGA', expect.anything(), {
-      garajeAutorizado: false,
+    expect(crearUbicacion).toHaveBeenCalledWith('Bodega', expect.anything(), {
+      garajeAutorizado: true,
       zonalId: null,
     });
+  });
+
+  it('guarda el nombre con trim y sin cambiar mayúsculas, al crear y al editar (A3)', async () => {
+    const { servicio, crearUbicacion, actualizarUbicacion } = armar();
+
+    await servicio.crearUbicacion('  Los   Pinos ', 1);
+    expect(crearUbicacion).toHaveBeenCalledWith(
+      'Los   Pinos',
+      expect.anything(),
+      expect.anything(),
+    );
+
+    await servicio.actualizarUbicacion(3, { nombre: ' Calderón Norte ' }, 1);
+    expect(actualizarUbicacion).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ nombre: 'Calderón Norte' }),
+      expect.anything(),
+    );
+  });
+
+  it('guardarlo tal cual no abre la puerta a otra grafía: «matriz» choca con «MATRIZ»', async () => {
+    const { servicio, crearUbicacion } = armar();
+
+    await expect(servicio.crearUbicacion('Matriz', 1)).rejects.toMatchObject({
+      code: CODIGOS_ERROR.NOMBRE_DUPLICADO,
+    });
+    await expect(servicio.crearUbicacion('calderon', 1)).rejects.toMatchObject({
+      code: CODIGOS_ERROR.NOMBRE_DUPLICADO,
+    });
+    expect(crearUbicacion).not.toHaveBeenCalled();
+  });
+
+  it('una zonal inexistente es 404, al crear y al editar', async () => {
+    const { servicio, crearUbicacion, actualizarUbicacion } = armar();
+
+    await expect(
+      servicio.crearUbicacion('Bodega', 1, { zonalId: 999 }),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+    await expect(
+      servicio.actualizarUbicacion(3, { zonalId: 999 }, 1),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+    expect(crearUbicacion).not.toHaveBeenCalled();
+    expect(actualizarUbicacion).not.toHaveBeenCalled();
   });
 
   it('al editar, renombrar a otro existente da 409; conservar el propio nombre no', async () => {
@@ -120,5 +171,36 @@ describe('FlotaService · nombre único de ubicación (2026-10-06)', () => {
 
     await servicio.actualizarUbicacion(3, { nombre: 'Calderon' }, 1);
     expect(actualizarUbicacion).toHaveBeenCalled();
+  });
+});
+
+describe('FlotaService · baja y reactivación del garaje (D2, 2026-10-14)', () => {
+  it('dar de baja apaga activo Y autorizado; reactivar enciende los dos', async () => {
+    const { servicio, actualizarUbicacion } = armar();
+
+    await servicio.darDeBajaUbicacion(3, 1);
+    expect(actualizarUbicacion).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ activo: false, garajeAutorizado: false }),
+      expect.anything(),
+    );
+
+    await servicio.reactivarUbicacion(3, 1);
+    expect(actualizarUbicacion).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ activo: true, garajeAutorizado: true }),
+      expect.anything(),
+    );
+  });
+
+  it('un PATCH con solo «activo» arrastra la autorización', async () => {
+    const { servicio, actualizarUbicacion } = armar();
+
+    await servicio.actualizarUbicacion(3, { activo: false }, 1);
+    expect(actualizarUbicacion).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ activo: false, garajeAutorizado: false }),
+      expect.anything(),
+    );
   });
 });

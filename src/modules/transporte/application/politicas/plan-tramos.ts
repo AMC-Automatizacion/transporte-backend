@@ -13,13 +13,17 @@
  * la asignación se hace por TRAMO y no por operativo entero:
  *
  *   · COMPLETO      → un tramo de inicio a fin (el conductor acompaña todo el operativo).
- *   · SOLO_INICIO   → DEJAR: desde el inicio, DAF_DURACION_TRAMO_MIN minutos.
- *   · SOLO_FIN      → RETIRAR: los últimos DAF_DURACION_TRAMO_MIN minutos.
+ *   · SOLO_INICIO   → DEJAR: desde el inicio, DAF_DURACION_DEJAR_MIN minutos.
+ *   · SOLO_FIN      → RETIRAR: los últimos DAF_DURACION_RETIRAR_MIN minutos.
  *   · INICIO_Y_FIN  → DEJAR + RETIRAR. Si el operativo es tan corto que se pisan, un solo COMPLETO.
  *   · PROPIOS_MEDIOS → ninguno.
  *
- * La duración es un parámetro (regla 2). Un tramo nunca se sale del operativo. Las horas se
- * devuelven como HH:MM con su `cruzaMedianoche`, igual que el operativo.
+ * Las duraciones son parámetros (regla 2), una por tipo de tramo desde el 2026-10-14 (decisión
+ * D7); si alguna no está configurada vale DAF_DURACION_TRAMO_MIN. NO se calculan con la matriz de
+ * traslados: el tramo empieza y termina en la zonal del operativo, así que la matriz daría siempre
+ * «misma zonal» y el viaje desde donde viene el conductor —que ya mide `NO_LLEGA` entre tramos—
+ * se contaría dos veces. Un tramo nunca se sale del operativo. Las horas se devuelven como HH:MM
+ * con su `cruzaMedianoche`, igual que el operativo.
  *
  * ES PURA.
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -44,6 +48,12 @@ export interface OperativoAPlanificar {
   zonalId: number | null;
 }
 
+/** Minutos de cada tipo de tramo corto (DAF_DURACION_DEJAR_MIN / _RETIRAR_MIN). */
+export interface DuracionesTramo {
+  dejar: number;
+  retirar: number;
+}
+
 export interface TramoPlanificado {
   tipo: TipoTramoPlan;
   horaInicio: string;
@@ -56,14 +66,17 @@ export interface TramoPlanificado {
 /** Los tramos que pide el operativo. Ver la tabla en la cabecera. */
 export function planificarTramos(
   operativo: OperativoAPlanificar,
-  duracionTramoMin: number,
+  duraciones: DuracionesTramo,
 ): TramoPlanificado[] {
   if (operativo.tipoTransporte === 'PROPIOS_MEDIOS') return [];
 
   const inicio = aMinutos(operativo.horaInicio);
   let fin = aMinutos(operativo.horaFin);
   if (fin <= inicio) fin += MINUTOS_DIA;
-  const duracion = Math.max(1, Math.min(duracionTramoMin, fin - inicio));
+  const acotar = (minutos: number): number =>
+    Math.max(1, Math.min(minutos, fin - inicio));
+  const dejar = acotar(duraciones.dejar);
+  const retirar = acotar(duraciones.retirar);
 
   const tramo = (
     tipo: TipoTramoPlan,
@@ -80,16 +93,17 @@ export function planificarTramos(
 
   switch (operativo.tipoTransporte) {
     case 'SOLO_INICIO':
-      return [tramo('DEJAR', inicio, inicio + duracion)];
+      return [tramo('DEJAR', inicio, inicio + dejar)];
     case 'SOLO_FIN':
-      return [tramo('RETIRAR', fin - duracion, fin)];
+      return [tramo('RETIRAR', fin - retirar, fin)];
     case 'INICIO_Y_FIN':
       // Si el operativo es tan corto que dejar y retirar se pisan, el conductor no alcanza a irse:
       // es un solo tramo completo.
-      if (fin - inicio <= 2 * duracion) return [tramo('COMPLETO', inicio, fin)];
+      if (fin - inicio <= dejar + retirar)
+        return [tramo('COMPLETO', inicio, fin)];
       return [
-        tramo('DEJAR', inicio, inicio + duracion),
-        tramo('RETIRAR', fin - duracion, fin),
+        tramo('DEJAR', inicio, inicio + dejar),
+        tramo('RETIRAR', fin - retirar, fin),
       ];
     default:
       return [tramo('COMPLETO', inicio, fin)];

@@ -584,8 +584,9 @@ export class ActualizarOperativoDto {
   esMacrooperativo?: boolean;
 
   /**
-   * Transporte requerido (2026-10-07). Confirma que, al cambiar el tipo de transporte de un
-   * operativo que YA tiene transporte asignado, se libera la asignación. Sin ella, 409.
+   * Transporte requerido (2026-10-07). Confirma que, al cambiar el tipo de transporte —o, desde el
+   * 2026-10-14, el horario o la zonal— de un operativo que YA tiene transporte asignado, se libera
+   * la asignación. Sin ella, 409.
    */
   @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
   @IsOptional()
@@ -651,6 +652,15 @@ export class ActualizarTurnoPersonalDto {
   @IsNotEmpty({ message: 'Indique la hora de fin del turno de la persona.' })
   @IsString({ message: 'La hora de fin del turno no es válida.' })
   horaFin: string;
+
+  /**
+   * Ocupación por tramos (2026-10-14). Si el nuevo turno cambia la ventana del operativo y este ya
+   * tiene transporte asignado, sus tramos dejan de corresponder: confirma que se libera. Sin ella,
+   * 409 `CAMBIO_CON_TRANSPORTE`.
+   */
+  @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
+  @IsOptional()
+  confirmarLiberacion?: boolean;
 }
 
 /**

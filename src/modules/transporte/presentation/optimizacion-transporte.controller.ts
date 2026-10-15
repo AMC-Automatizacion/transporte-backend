@@ -108,6 +108,7 @@ export class OptimizacionTransporteController {
         })),
         activaciones: dto.activaciones ?? [],
         compartidos: dto.compartidos ?? [],
+        estrategia: dto.estrategia ?? null,
       },
       comoAutor(usuario),
     );

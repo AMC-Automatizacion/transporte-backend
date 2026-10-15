@@ -118,7 +118,13 @@ describe('Jerarquía de errores', () => {
     // `PERSONA_NO_ENCONTRADA_EN_AUTH` (422, alta desde Auth sin la persona en el directorio).
     // El treinta y nueve, `FORMULARIO_DUPLICADO`, es del 2026-10-13 (rediseño de P-09): número,
     // código o prefijo de formulario repetidos (409).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(39);
+    // El cuarenta, `CAMBIO_CON_TRANSPORTE`, es del 2026-10-14 (ocupación por tramos): se cambió el
+    // horario o la zonal de un operativo con transporte asignado y hay que confirmar (409).
+    // El cuarenta y uno, `RECURSO_CON_ASIGNACION`, es del 2026-10-14 (Flota y garajes): baja de
+    // un vehículo o un conductor con transporte asignado desde hoy (409).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(41);
+    expect(CODIGOS_ERROR.RECURSO_CON_ASIGNACION).toBe('RECURSO_CON_ASIGNACION');
+    expect(CODIGOS_ERROR.CAMBIO_CON_TRANSPORTE).toBe('CAMBIO_CON_TRANSPORTE');
     expect(CODIGOS_ERROR.FORMULARIO_DUPLICADO).toBe('FORMULARIO_DUPLICADO');
     expect(CODIGOS_ERROR.CEDULA_CON_FICHA).toBe('CEDULA_CON_FICHA');
     expect(CODIGOS_ERROR.INSPECCION_NO_DISPONIBLE).toBe(

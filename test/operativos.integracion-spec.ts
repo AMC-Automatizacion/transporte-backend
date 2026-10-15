@@ -1430,8 +1430,7 @@ describe('Operativos · integración', () => {
               institucionIds: [institucion],
               origenId: null,
               // Un operativo nace sin transporte: los dos campos son de la DAF (RN-40).
-              // Solo un adicional los recibe al nacer, heredados de su origen.
-              transporte: null,
+              // El adicional también nace sin ellos y luego hereda por tramos (2026-10-14).
               rol: RolDepartamental.DMIP_INSPECCIONES,
               usuarioId: 2,
             },

@@ -28,10 +28,17 @@
  * tomar otro bloque si le da el traslado. Dentro de un mismo bloque (una cadena del mismo
  * funcionario) no se exige traslado entre sus tramos: es el mismo recorrido con la misma gente.
  *
- * RELACIÓN CON `descanso-conductor.policy` (talento-operativo): esa sigue gobernando la asignación
- * clásica 1 operativo → 1 conductor (`PATCH /transporte/operativos/:id`, regla 3). Esta es la de la
- * asignación por TRAMOS: trabaja en minutos sobre la línea de tiempo 05H00→05H00 y mide traslados,
- * cosa que aquella no hace. No se duplican: cada una gobierna su endpoint.
+ * RELACIÓN CON `descanso-conductor.policy` (talento-operativo), desde el 2026-10-14: la asignación
+ * es SOLO por tramos (también `PATCH /transporte/operativos/:id`, que delega aquí). Las dos reglas
+ * que necesitan el historial de otros días —RN-44 patrulla consecutiva y RN-25 tope de salidas
+ * pesadas— las decide `talento-operativo` y llegan HECHAS en `bloque.restricciones` (veredictos,
+ * nunca antecedentes): aquí solo se suman a los DUROS. El resto se mide aquí, en minutos sobre la
+ * línea de tiempo 05H00→05H00 y con traslados.
+ *
+ * DOS MEDIDAS PARA ORDENAR CANDIDATOS (2026-10-14, prioridades del optimizador): el traslado desde
+ * el tramo ANTERIOR del conductor (continuidad territorial; si aún no tiene tramos, desde donde
+ * amanece su vehículo) y cuánto se ALARGA su jornada (0 si el bloque cae en un hueco que ya tiene).
+ * No cambian ni los duros ni los avisos.
  *
  * ES PURA: sin base de datos ni reloj.
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -98,6 +105,11 @@ export interface BloqueEvaluado {
   /** Personas a transportar en el bloque. */
   personas: number;
   /**
+   * Restricciones de descanso que `talento-operativo` ya decidió para ESTE conductor y ESTE bloque
+   * (RN-44, RN-25). Se suman a los DUROS tal cual. Ausente = ninguna.
+   */
+  restricciones?: readonly Motivo[];
+  /**
    * La TAREA «Llevar a taller» (Fase 5): usa justamente el vehículo que ese día está en taller, así
    * que a ella no se le aplica VEHICULO_EN_TALLER. Ausente = un bloque de operativos.
    */
@@ -135,7 +147,13 @@ export type CodigoMotivo =
   | 'FUERA_DE_TURNO'
   | 'DESCANSO_INSUFICIENTE'
   | 'JORNADA_LARGA'
-  | 'ARRANQUE_LEJOS';
+  | 'ARRANQUE_LEJOS'
+  | 'PATRULLA_DIA_ANTERIOR'
+  | 'TOPE_SALIDAS_PESADAS'
+  /** AVISO (2026-10-15): el tramo se asigna sin placa. Lo agrega el servicio, no esta política. */
+  | 'SIN_VEHICULO'
+  /** DURO (2026-10-15): la placa ya está con otro conductor (RN-DAF-01). También del servicio. */
+  | 'PLACA_OCUPADA';
 
 export interface Motivo {
   codigo: CodigoMotivo;
@@ -147,6 +165,13 @@ export interface Evaluacion {
   avisos: Motivo[];
   costo: number;
   estado: 'OK' | 'AVISO' | 'DURO';
+  /**
+   * Minutos de traslado desde el tramo ANTERIOR del conductor (o desde donde amanece su vehículo)
+   * hasta el primer tramo del bloque. `null` = no se sabe de dónde viene.
+   */
+  trasladoPrevioMin: number | null;
+  /** Cuánto crece el lapso de su jornada (primer inicio → último fin) al sumar el bloque. */
+  ampliacionJornadaMin: number;
 }
 
 const horas = (minutos: number): string =>
@@ -164,6 +189,9 @@ export function evaluar(
   const duros: Motivo[] = [];
   const avisos: Motivo[] = [];
   let costo = 0;
+
+  // RN-44 y RN-25, decididas en talento-operativo.
+  duros.push(...(bloque.restricciones ?? []));
 
   if (conductor.ausente) {
     duros.push({
@@ -319,7 +347,72 @@ export function evaluar(
     avisos,
     costo,
     estado: duros.length > 0 ? 'DURO' : avisos.length > 0 ? 'AVISO' : 'OK',
+    trasladoPrevioMin: trasladoPrevio(
+      bloque,
+      tramosDelDia,
+      vehiculo,
+      parametros,
+    ),
+    ampliacionJornadaMin: ampliacionJornada(bloque, tramosDelDia),
   };
+}
+
+/**
+ * Continuidad territorial: de dónde llega el conductor al primer tramo del bloque. Desde su último
+ * tramo que termina antes; si no tiene ninguno, desde donde amanece su vehículo. Si no se sabe
+ * dónde está alguno de los dos lugares, `null` (no 0: un conductor sin origen conocido no debe
+ * ganar por «estar cerca»).
+ */
+function trasladoPrevio(
+  bloque: BloqueEvaluado,
+  tramosDelDia: readonly TramoEvaluado[],
+  vehiculo: VehiculoEvaluado | null,
+  parametros: ParametrosAsignacion,
+): number | null {
+  if (bloque.tramos.length === 0) return null;
+  const primero = [...bloque.tramos].sort(
+    (a, b) => a.franja.inicio - b.franja.inicio,
+  )[0];
+  const anteriores = tramosDelDia
+    .filter((t) => t.franja.fin <= primero.franja.inicio)
+    .sort((a, b) => b.franja.fin - a.franja.fin);
+  const desde =
+    anteriores.length > 0
+      ? (anteriores[0].destino ?? anteriores[0].origen)
+      : (vehiculo?.amaneceEn ?? null);
+  if (!esConocido(desde) || !esConocido(primero.origen)) return null;
+  return minutosTraslado(
+    desde,
+    primero.origen,
+    parametros.tablaTraslados,
+    parametros.traslado,
+  );
+}
+
+/** Un lugar del que se sabe algo: zonal, sector o «conocido sin sector» (un garaje). */
+function esConocido(lugar: Lugar | null): lugar is Lugar {
+  return (
+    lugar !== null &&
+    (lugar.zonalId !== null ||
+      lugar.sector !== null ||
+      lugar.sinSector === true)
+  );
+}
+
+/** Minutos que el bloque alarga el lapso de la jornada del conductor (0 si cae en un hueco). */
+function ampliacionJornada(
+  bloque: BloqueEvaluado,
+  tramosDelDia: readonly TramoEvaluado[],
+): number {
+  const lapso = (franjas: readonly Franja[]): number =>
+    franjas.length === 0
+      ? 0
+      : Math.max(...franjas.map((f) => f.fin)) -
+        Math.min(...franjas.map((f) => f.inicio));
+  const antes = tramosDelDia.map((t) => t.franja);
+  return (
+    lapso([...antes, ...bloque.tramos.map((t) => t.franja)]) - lapso(antes)
+  );
 }
 
 /** El fin de un tramo de AYER llevado a la línea de tiempo de HOY. */

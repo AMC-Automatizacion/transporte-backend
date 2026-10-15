@@ -32,6 +32,7 @@ import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
 import { CalculadorAlertasService } from './application/calculador-alertas.service';
 import { GeneradorIdentificadorService } from './application/generador-identificador.service';
+import { RegistroHerenciaTransporte } from './application/herencia-transporte.puerto';
 import { OperativosService } from './application/operativos.service';
 import { SolicitudApoyoService } from './application/solicitud-apoyo.service';
 import { TramitesInspeccionService } from './application/tramites-inspeccion.service';
@@ -63,12 +64,20 @@ import { TramitesInspeccionController } from './presentation/tramites-inspeccion
     CalculadorAlertasService,
     SolicitudApoyoService,
     TramitesInspeccionService,
+    RegistroHerenciaTransporte,
     InspeccionTramitesClient,
     OperativosRepository,
     AsignacionPersonalRepository,
     SolicitudApoyoRepository,
   ],
-  /** Lo consumirán M-15, M-17 y M-19 para asignar personal, transporte y apoyo. */
-  exports: [OperativosService, SolicitudApoyoService],
+  /**
+   * Lo consumirán M-15, M-17 y M-19 para asignar personal, transporte y apoyo.
+   * `RegistroHerenciaTransporte`: `transporte` inscribe ahí la herencia del adicional (2026-10-14).
+   */
+  exports: [
+    OperativosService,
+    SolicitudApoyoService,
+    RegistroHerenciaTransporte,
+  ],
 })
 export class OperativosModule {}

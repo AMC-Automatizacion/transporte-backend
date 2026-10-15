@@ -19,6 +19,20 @@
  * LA CÉDULA SE VALIDA CON EL MISMO ALGORITMO que el personal (`reglas-personal.ts`).
  * Reimplementarlo aquí daría dos versiones del dígito verificador ecuatoriano, y la que
  * se corrigiera primero dejaría a la otra aceptando cédulas inválidas.
+ *
+ * FLOTA Y GARAJES (2026-10-14):
+ *   · La baja de un vehículo o un conductor con transporte asignado desde HOY (Quito) se rechaza
+ *     con 409 `RECURSO_CON_ASIGNACION`: dejaría un operativo sin conductor o sin vehículo.
+ *   · Dar de baja un vehículo deja «sin vehículo» a sus conductores habituales, en la misma
+ *     transacción y con su traza (D3): antes quedaban apuntando a una placa que nadie ofrece.
+ *   · Lo dado de baja se REACTIVA; la baja ya no es un callejón sin salida.
+ *   · Garaje: «dar de baja» apaga a la vez `activo` y `garajeAutorizado`, y reactivar los
+ *     enciende (D2). Vigente = activo y autorizado (`esGarajeVigente`).
+ *   · La placa nueva o cambiada tiene que ser AAA-999 / AAA-9999 (D4) y siempre se guarda con
+ *     `normalizarPlaca` (A1): la unicidad compara la placa normalizada.
+ *   · El kilometraje no supera DAF_KM_MAXIMO (A2, 2026-10-15).
+ *   · El nombre del garaje se guarda tal cual se escribió, sin espacios sobrantes (A3); la
+ *     unicidad sigue sin distinguir mayúsculas ni tildes.
  */
 
 import { Injectable } from '@nestjs/common';
@@ -31,6 +45,7 @@ import {
   ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
+import { fechaIsoEnZona } from '../../../common/utilidades/marca-tiempo';
 import { normalizarParaComparar } from '../../../common/utilidades/texto';
 import {
   tieneFormatoCedula,
@@ -45,15 +60,40 @@ import {
   type DatosVehiculo,
   type UbicacionConZonal,
 } from '../infrastructure/flota.repository';
+import { ParametrosTransporteService } from './parametros-transporte.service';
+import {
+  esPlacaValida,
+  kilometrajeExcedeTope,
+  normalizarPlaca as normalizarFormaPlaca,
+  resumenDeFlota,
+  type ResumenFlota,
+} from './politicas/datos-flota';
 
 /** Resultado de una baja, con lo que el administrador necesita saber. */
 export interface ResultadoBajaFlota<T> {
   registro: T;
   operativosHistoricos: number;
   mensaje: string;
+  /** Conductores que quedaron sin vehículo habitual (solo en la baja de un vehículo). */
+  conductoresSinVehiculo: { id: number; nombreCompleto: string }[];
 }
 
-/** `vehi_placa` admite diez caracteres. Formato libre: ninguna fuente lo define. */
+/** Lo que pasaría al dar de baja: para avisar ANTES de confirmar. */
+export interface ImpactoBaja {
+  /** Operativos con transporte asignado desde hoy: si hay alguno, la baja se rechaza. */
+  asignacionesVigentes: number;
+  primeraAsignacion: {
+    fecha: string;
+    horaInicio: string;
+    identificador: string;
+  } | null;
+  /** Conductores activos que quedarían sin vehículo habitual (vacío para un conductor). */
+  conductoresHabituales: { id: number; nombreCompleto: string }[];
+}
+
+const MENSAJE_PLACA_REPETIDA = 'Ya existe un vehículo con esa placa.';
+
+/** `vehi_placa` admite diez caracteres. */
 const LARGO_MAXIMO_PLACA = 10;
 
 @Injectable()
@@ -61,6 +101,7 @@ export class FlotaService {
   constructor(
     private readonly repositorio: FlotaRepository,
     private readonly auditoria: AuditoriaService,
+    private readonly parametros: ParametrosTransporteService,
   ) {}
 
   // ─────────────────────────── Conductores ───────────────────────────
@@ -168,14 +209,24 @@ export class FlotaService {
     });
   }
 
-  /** Baja lógica. El conductor sale del desplegable y conserva su historial. */
+  /**
+   * Baja lógica. El conductor deja de ofrecerse a la DAF y conserva su historial. Con transporte
+   * asignado desde hoy se rechaza (409 `RECURSO_CON_ASIGNACION`).
+   */
   async desactivarConductor(
     id: number,
     usuarioId: number,
   ): Promise<ResultadoBajaFlota<Conductor>> {
     const actual = await this.exigirConductor(id);
-    const historicos = await this.repositorio.contarOperativosDeConductor(id);
 
+    if (actual.activo) {
+      await this.exigirSinAsignaciones(
+        { conductorId: id },
+        `${actual.nombreCompleto}`,
+      );
+    }
+
+    const historicos = await this.repositorio.contarOperativosDeConductor(id);
     const registro = actual.activo
       ? await this.actualizarConductor(id, { activo: false }, usuarioId)
       : actual;
@@ -183,11 +234,22 @@ export class FlotaService {
     return {
       registro,
       operativosHistoricos: historicos,
-      mensaje:
-        historicos > 0
-          ? `${actual.nombreCompleto} deja de ofrecerse en el desplegable. Sigue figurando en ${historicos} operativo${historicos === 1 ? '' : 's'} ya registrado${historicos === 1 ? '' : 's'}.`
-          : `${actual.nombreCompleto} deja de ofrecerse en el desplegable.`,
+      mensaje: `${actual.nombreCompleto} dejó de ofrecerse a la DAF. No se borró nada; puede reactivarlo después.`,
+      conductoresSinVehiculo: [],
     };
+  }
+
+  /** Vuelve a ofrecer a un conductor dado de baja. Idempotente. */
+  async reactivarConductor(id: number, usuarioId: number): Promise<Conductor> {
+    const actual = await this.exigirConductor(id);
+    if (actual.activo) return actual;
+    return this.actualizarConductor(id, { activo: true }, usuarioId);
+  }
+
+  /** Qué pasaría al dar de baja al conductor. */
+  async impactoBajaConductor(id: number): Promise<ImpactoBaja> {
+    await this.exigirConductor(id);
+    return this.impactoBaja({ conductorId: id }, []);
   }
 
   // ─────────────────────────── Vehículos ───────────────────────────
@@ -201,13 +263,12 @@ export class FlotaService {
     usuarioId: number,
   ): Promise<Vehiculo> {
     const placa = normalizarPlaca(datos.placa);
+    exigirFormatoPlaca(placa);
+    await this.exigirKilometraje(datos.kilometraje);
 
-    const repetida = await this.repositorio.buscarVehiculoPorPlaca(placa);
+    const repetida = await this.buscarVehiculoPorPlaca(placa);
     if (repetida) {
-      throw new ValidacionError(
-        `Ya existe un vehículo registrado con la placa ${placa}.`,
-        { placa },
-      );
+      throw new ValidacionError(MENSAJE_PLACA_REPETIDA, { placa });
     }
 
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
@@ -236,16 +297,28 @@ export class FlotaService {
     usuarioId: number,
   ): Promise<Vehiculo> {
     const actual = await this.exigirVehiculo(id);
-    const placa = cambios.placa ? normalizarPlaca(cambios.placa) : undefined;
+    // La misma placa que ya tiene, escrita de otra forma, no es un cambio.
+    const placa =
+      cambios.placa && normalizarPlaca(cambios.placa) !== actual.placa
+        ? normalizarPlaca(cambios.placa)
+        : undefined;
 
-    if (placa && placa !== actual.placa) {
-      const repetida = await this.repositorio.buscarVehiculoPorPlaca(placa);
-      if (repetida) {
-        throw new ValidacionError(
-          `Ya existe un vehículo registrado con la placa ${placa}.`,
-          { placa },
-        );
+    if (placa) {
+      // D4: solo una placa que CAMBIA tiene que cumplir el formato; las registradas no se rompen.
+      exigirFormatoPlaca(placa);
+      const repetida = await this.buscarVehiculoPorPlaca(placa);
+      // Ponerle el guion a la propia placa (PMA7056 → PMA-7056) no choca consigo misma.
+      if (repetida && repetida.id !== id) {
+        throw new ValidacionError(MENSAJE_PLACA_REPETIDA, { placa });
       }
+    }
+    // A2: solo un kilometraje que cambia se valida; el registrado sobre el tope no bloquea la
+    // edición de otros campos (se reporta, no se corrige).
+    if (
+      cambios.kilometraje !== undefined &&
+      cambios.kilometraje !== actual.kilometraje
+    ) {
+      await this.exigirKilometraje(cambios.kilometraje);
     }
 
     const propuesta = { ...cambios, placa: placa ?? actual.placa };
@@ -278,6 +351,10 @@ export class FlotaService {
     });
   }
 
+  /**
+   * Baja lógica del vehículo. Con transporte asignado desde hoy se rechaza (409). Sus conductores
+   * habituales quedan sin vehículo en la MISMA transacción, cada uno con su traza (D3).
+   */
   async desactivarVehiculo(
     id: number,
     usuarioId: number,
@@ -285,18 +362,112 @@ export class FlotaService {
     const actual = await this.exigirVehiculo(id);
     const historicos = await this.repositorio.contarOperativosDeVehiculo(id);
 
-    const registro = actual.activo
-      ? await this.actualizarVehiculo(id, { activo: false }, usuarioId)
-      : actual;
+    if (!actual.activo) {
+      return {
+        registro: actual,
+        operativosHistoricos: historicos,
+        mensaje: `El vehículo de placa ${actual.placa} ya estaba dado de baja.`,
+        conductoresSinVehiculo: [],
+      };
+    }
+
+    await this.exigirSinAsignaciones(
+      { vehiculoId: id },
+      `El vehículo de placa ${actual.placa}`,
+    );
+
+    const habituales =
+      await this.repositorio.conductoresConVehiculoHabitual(id);
+
+    const registro = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        const guardado = await this.repositorio.actualizarVehiculo(
+          id,
+          { activo: false },
+          cliente,
+        );
+        await this.repositorio.quitarVehiculoHabitual(
+          habituales.map((c) => c.id),
+          cliente,
+        );
+
+        await this.auditoria.registrarVarios(
+          [
+            {
+              entidad: 't_vehiculo',
+              entidadId: id,
+              accion: AccionAuditoria.ACTUALIZAR,
+              cambios: this.auditoria.compararCambios(
+                { vehi_activo: true },
+                { vehi_activo: false },
+              ),
+              usuario: usuarioId,
+            },
+            ...habituales.map((c) => ({
+              entidad: 't_conductor',
+              entidadId: c.id,
+              accion: AccionAuditoria.ACTUALIZAR,
+              cambios: this.auditoria.compararCambios(
+                { vehi_id: id },
+                { vehi_id: null },
+              ),
+              usuario: usuarioId,
+            })),
+          ],
+          cliente,
+        );
+
+        return guardado;
+      },
+    );
+
+    // Se limpian todos (también los dados de baja), pero solo se nombra a los activos.
+    const sinVehiculo = habituales
+      .filter((c) => c.activo)
+      .map((c) => ({ id: c.id, nombreCompleto: c.nombreCompleto }));
+    const aviso =
+      sinVehiculo.length > 0
+        ? ` Quedaron sin vehículo habitual: ${sinVehiculo.map((c) => c.nombreCompleto).join(', ')}.`
+        : '';
 
     return {
       registro,
       operativosHistoricos: historicos,
-      mensaje:
-        historicos > 0
-          ? `El vehículo de placa ${actual.placa} deja de ofrecerse. Sigue figurando en ${historicos} operativo${historicos === 1 ? '' : 's'} ya registrado${historicos === 1 ? '' : 's'}.`
-          : `El vehículo de placa ${actual.placa} deja de ofrecerse.`,
+      mensaje: `El vehículo de placa ${actual.placa} dejó de ofrecerse en la asignación de transporte. Su historial se conserva.${aviso}`,
+      conductoresSinVehiculo: sinVehiculo,
     };
+  }
+
+  /** Vuelve a ofrecer un vehículo dado de baja. No le devuelve sus conductores habituales. */
+  async reactivarVehiculo(id: number, usuarioId: number): Promise<Vehiculo> {
+    const actual = await this.exigirVehiculo(id);
+    if (actual.activo) return actual;
+    return this.actualizarVehiculo(id, { activo: true }, usuarioId);
+  }
+
+  /** Qué pasaría al dar de baja el vehículo: asignaciones y conductores que quedan sin él. */
+  async impactoBajaVehiculo(id: number): Promise<ImpactoBaja> {
+    await this.exigirVehiculo(id);
+    const habituales =
+      await this.repositorio.conductoresConVehiculoHabitual(id);
+    return this.impactoBaja(
+      { vehiculoId: id },
+      habituales
+        .filter((c) => c.activo)
+        .map((c) => ({ id: c.id, nombreCompleto: c.nombreCompleto })),
+    );
+  }
+
+  // ─────────────────────────── Indicadores ───────────────────────────
+
+  /** Los indicadores de la pantalla Flota y garajes (sin N+1: tres consultas). */
+  async resumen(
+    diasAviso: number,
+    hoy = fechaIsoEnZona(),
+  ): Promise<ResumenFlota> {
+    const [vehiculos, conductores, garajes] =
+      await this.repositorio.datosDelResumen();
+    return resumenDeFlota(vehiculos, conductores, garajes, hoy, diasAviso);
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────
@@ -330,6 +501,103 @@ export class FlotaService {
     await this.exigirVehiculo(id);
   }
 
+  /**
+   * La placa repetida se busca con guion y SIN él: hay placas registradas antes del formato D4
+   * como `PMA7056`, y `PMA-7056` es el mismo vehículo.
+   */
+  /**
+   * El vehículo con esa placa, comparando normalizada. Busca también la forma sin guion por si
+   * una placa no pudo migrarse (colisión): así nunca se cuelan dos grafías de la misma.
+   */
+  async buscarVehiculoPorPlaca(texto: string): Promise<Vehiculo | null> {
+    const placa = normalizarFormaPlaca(texto);
+    const sinGuion = placa.replace('-', '');
+    return (
+      (await this.repositorio.buscarVehiculoPorPlaca(placa)) ??
+      (sinGuion === placa
+        ? null
+        : await this.repositorio.buscarVehiculoPorPlaca(sinGuion))
+    );
+  }
+
+  /** A2: entero de 0 a DAF_KM_MAXIMO (el mínimo y el entero los exige el DTO). */
+  private async exigirKilometraje(
+    kilometraje: number | null | undefined,
+  ): Promise<void> {
+    if (kilometraje === null || kilometraje === undefined) return;
+    const kmMaximo = await this.parametros.leerKmMaximo();
+    if (kilometrajeExcedeTope(kilometraje, kmMaximo)) {
+      throw new ValidacionError(
+        'Revise el kilometraje: parece demasiado alto.',
+        { kilometraje, kmMaximo },
+      );
+    }
+  }
+
+  /** «Desde hoy» es el día de calendario de Quito, como columna @db.Date. */
+  private hoy(): Date {
+    return new Date(`${fechaIsoEnZona()}T00:00:00.000Z`);
+  }
+
+  private async impactoBaja(
+    filtro: { conductorId: number } | { vehiculoId: number },
+    conductoresHabituales: { id: number; nombreCompleto: string }[],
+  ): Promise<ImpactoBaja> {
+    const asignaciones = await this.repositorio.asignacionesVigentes(
+      filtro,
+      this.hoy(),
+    );
+    const primera = asignaciones[0];
+    return {
+      asignacionesVigentes: asignaciones.length,
+      primeraAsignacion: primera
+        ? {
+            fecha: primera.fecha.toISOString().slice(0, 10),
+            horaInicio: primera.horaInicio,
+            identificador: primera.identificador,
+          }
+        : null,
+      conductoresHabituales,
+    };
+  }
+
+  /**
+   * 409 `RECURSO_CON_ASIGNACION` si tiene operativos con transporte desde hoy. El mensaje nombra
+   * el primero (fecha dd/mm/aaaa, hora y operativo) para que el administrador sepa dónde liberarlo.
+   */
+  private async exigirSinAsignaciones(
+    filtro: { conductorId: number } | { vehiculoId: number },
+    sujeto: string,
+  ): Promise<void> {
+    const asignaciones = await this.repositorio.asignacionesVigentes(
+      filtro,
+      this.hoy(),
+    );
+    if (asignaciones.length === 0) return;
+
+    const primera = asignaciones[0];
+    const [anio, mes, dia] = primera.fecha
+      .toISOString()
+      .slice(0, 10)
+      .split('-');
+    const mas =
+      asignaciones.length > 1
+        ? ` y ${asignaciones.length - 1} operativo${asignaciones.length === 2 ? '' : 's'} más`
+        : '';
+    throw new ReglaNegocioError(
+      CODIGOS_ERROR.RECURSO_CON_ASIGNACION,
+      `${sujeto} tiene transporte asignado el ${dia}/${mes}/${anio} a las ${primera.horaInicio.replace(':', 'H')} (operativo ${primera.identificador})${mas}. Libere esa asignación en «Planificar el día» antes de darlo de baja.`,
+      {
+        asignacionesVigentes: asignaciones.length,
+        primeraAsignacion: {
+          fecha: primera.fecha.toISOString().slice(0, 10),
+          horaInicio: primera.horaInicio,
+          identificador: primera.identificador,
+        },
+      },
+    );
+  }
+
   // ─────────── Ubicaciones de reposo de la flota · RN-DAF-03 ───────────
 
   /**
@@ -349,21 +617,22 @@ export class FlotaService {
   async crearUbicacion(
     nombre: string,
     usuarioId: number,
-    extra: { garajeAutorizado?: boolean; zonalId?: number | null } = {},
+    extra: { zonalId?: number | null } = {},
   ): Promise<UbicacionConZonal> {
-    const limpio = nombre.trim().toUpperCase();
+    const limpio = nombre.trim();
 
-    // Mayúsculas y sin espacios sobrantes, igual que la placa. El Excel escribe la misma
-    // zonal como CALDERON, «LA CALDERON» y con tilde; el catálogo existe para acabar con
-    // eso, y admitir dos grafías del mismo sitio lo reintroduciría por la puerta de atrás.
+    // Tal cual se escribió, sin espacios sobrantes (A3, 2026-10-15): «Eloy Alfaro», no
+    // «ELOY ALFARO». Dos grafías del mismo sitio (CALDERON, «Calderón») las sigue frenando
+    // `exigirNombreLibre`, que compara sin tildes ni mayúsculas.
     await this.exigirNombreLibre(limpio);
+    await this.exigirZonalSiSeIndica(extra.zonalId);
 
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      // Un garaje dado de alta ES un garaje autorizado salvo que se diga lo contrario
-      // (2026-10-07); sin zonal es válido (la Matriz) y no produce ningún aviso.
+      // Un garaje dado de alta ES un garaje autorizado, siempre (D2, 2026-10-14): ya no hay
+      // garajes «vigentes sin autorizar». Sin zonal es válido (la Matriz).
       const creada = await this.repositorio.crearUbicacion(limpio, cliente, {
-        ...extra,
-        garajeAutorizado: extra.garajeAutorizado ?? true,
+        zonalId: extra.zonalId,
+        garajeAutorizado: true,
       });
 
       await this.auditoria.registrar(
@@ -420,11 +689,19 @@ export class FlotaService {
     }
 
     const nombre =
-      cambios.nombre === undefined
-        ? undefined
-        : cambios.nombre.trim().toUpperCase();
+      cambios.nombre === undefined ? undefined : cambios.nombre.trim();
 
     if (nombre !== undefined) await this.exigirNombreLibre(nombre, id);
+    await this.exigirZonalSiSeIndica(cambios.zonalId);
+
+    // D2: la vigencia se mueve con las dos marcas juntas. Un `activo` sin `garajeAutorizado`
+    // explícito arrastra la autorización; quien manda las dos (compatibilidad) decide él.
+    if (
+      cambios.activo !== undefined &&
+      cambios.garajeAutorizado === undefined
+    ) {
+      cambios = { ...cambios, garajeAutorizado: cambios.activo };
+    }
 
     const traza = this.auditoria.compararCambios(
       {
@@ -471,17 +748,54 @@ export class FlotaService {
       return guardada;
     });
   }
+
+  /** Baja del garaje (D2): deja de ser vigente — ni activo ni autorizado —. */
+  async darDeBajaUbicacion(
+    id: number,
+    usuarioId: number,
+  ): Promise<UbicacionConZonal> {
+    return this.actualizarUbicacion(
+      id,
+      { activo: false, garajeAutorizado: false },
+      usuarioId,
+    );
+  }
+
+  /** Reactivar el garaje (D2): vuelve a ser vigente — activo y autorizado —. */
+  async reactivarUbicacion(
+    id: number,
+    usuarioId: number,
+  ): Promise<UbicacionConZonal> {
+    return this.actualizarUbicacion(
+      id,
+      { activo: true, garajeAutorizado: true },
+      usuarioId,
+    );
+  }
+
+  /** «Vehículos que lo usan»: la última fecha de cada vehículo en cada garaje. */
+  async usosDeUbicaciones(ubicacionIds?: readonly number[]) {
+    return this.repositorio.usosDeUbicaciones(ubicacionIds);
+  }
+
+  /** La zonal del garaje tiene que existir (404); hoy solo la protegía la FK, con un 500. */
+  private async exigirZonalSiSeIndica(zonalId?: number | null): Promise<void> {
+    if (zonalId === undefined || zonalId === null) return;
+    if (!(await this.repositorio.existeZonal(zonalId))) {
+      throw new RecursoNoEncontradoError(
+        `No existe una zonal con identificador ${zonalId}.`,
+        { zonalId },
+      );
+    }
+  }
 }
 
 /**
- * La placa se guarda en mayúsculas y sin espacios.
- *
- * Ninguna fuente define su formato —`PBA-1234`, `PBA1234`, con guion o sin él—, así que
- * no se impone uno: solo se normaliza lo que no cambia el dato, para que `uq_vehiculo_placa`
- * no admita la misma placa escrita de dos maneras.
+ * La placa se guarda en mayúsculas, sin espacios y con guion (`PBA1234` → `PBA-1234`), para que
+ * `uq_vehiculo_placa` no admita la misma placa escrita de dos maneras.
  */
 function normalizarPlaca(placa: string): string {
-  const normalizada = placa.trim().toUpperCase().replace(/\s+/g, '');
+  const normalizada = normalizarFormaPlaca(placa);
 
   if (normalizada.length === 0) {
     throw new ValidacionError('Indique la placa del vehículo.', {});
@@ -495,6 +809,16 @@ function normalizarPlaca(placa: string): string {
   }
 
   return normalizada;
+}
+
+/** D4 (2026-10-14): AAA-999 o AAA-9999. */
+function exigirFormatoPlaca(placa: string): void {
+  if (!esPlacaValida(placa)) {
+    throw new ValidacionError(
+      `La placa ${placa} no tiene un formato válido: se escribe AAA-999 o AAA-9999.`,
+      { placa },
+    );
+  }
 }
 
 /** La traza nombra columnas, no propiedades del modelo. */
