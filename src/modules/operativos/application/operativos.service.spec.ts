@@ -334,6 +334,12 @@ const armar = (
   const reemplazarTiposControl = jest.fn().mockResolvedValue(undefined);
   const buscarPorGrupoRegistro = jest.fn().mockResolvedValue(grupo);
   const listar = jest.fn().mockResolvedValue({ datos: [], total: 0 });
+  // «N hoy» del selector (2026-10-16): el formulario 1 lleva 3; el 2, ninguno.
+  const contarPorFormulario = jest.fn().mockResolvedValue(new Map([[1, 3]]));
+  const obtenerPermitidos = jest.fn().mockResolvedValue([
+    { formulario: { id: 1 }, acceso: 'ESCRITURA' },
+    { formulario: { id: 2 }, acceso: 'ESCRITURA' },
+  ]);
   const registrar = jest.fn().mockResolvedValue(undefined);
   const generar = jest
     .fn()
@@ -469,6 +475,7 @@ const armar = (
           Promise.resolve(existente ?? operativoGuardado()),
         ),
       listar,
+      contarPorFormulario,
       contarDelFormulario,
       contarDelPrefijo,
       buscarPorGrupoRegistro,
@@ -507,6 +514,7 @@ const armar = (
     } as unknown as CuadroDiarioService,
     {
       obtenerDefinicion: jest.fn().mockResolvedValue(FORMULARIO),
+      obtenerPermitidos,
     } as unknown as FormulariosService,
     {
       obtenerCatalogos: jest
@@ -568,6 +576,8 @@ const armar = (
     reemplazarZonales,
     reemplazarInstituciones,
     listar,
+    contarPorFormulario,
+    obtenerPermitidos,
     registrar,
     generar,
     resolverPrefijo,
@@ -2821,6 +2831,63 @@ describe('OperativosService · consulta (PER-02)', () => {
     });
 
     expect(operativo.id).toBe(500);
+  });
+});
+
+describe('OperativosService · conteo por formulario (2026-10-16)', () => {
+  const FECHA = new Date(Date.UTC(2026, 9, 17));
+
+  it('devuelve todos los formularios permitidos, con 0 los que no tienen operativos', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.contarPorFormulario(FECHA, [RolDepartamental.DMIP_OPERATIVOS]),
+    ).resolves.toEqual([
+      { formularioId: 1, total: 3 },
+      { formularioId: 2, total: 0 },
+    ]);
+  });
+
+  it('cuenta el día pedido con la misma visibilidad que el listado (PER-02)', async () => {
+    const { servicio, contarPorFormulario, obtenerPermitidos } = armar();
+
+    await servicio.contarPorFormulario(FECHA, [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DIRECTOR,
+    ]);
+
+    // Camino B: Dirección encima de un rol departamental no amplía lo que se cuenta.
+    expect(contarPorFormulario).toHaveBeenCalledWith({
+      desde: FECHA,
+      hasta: FECHA,
+      visiblesPara: [RolDepartamental.DMIP_OPERATIVOS],
+    });
+    expect(obtenerPermitidos).toHaveBeenCalledWith([
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DIRECTOR,
+    ]);
+  });
+
+  it('la Dirección «pura» cuenta la jornada entera', async () => {
+    const { servicio, contarPorFormulario } = armar();
+
+    await servicio.contarPorFormulario(FECHA, [RolDepartamental.DIRECTOR]);
+
+    expect(contarPorFormulario).toHaveBeenCalledWith(
+      expect.objectContaining({ visiblesPara: null }),
+    );
+  });
+
+  it('una fecha sin cuadro da todo en 0, no un error', async () => {
+    const { servicio, contarPorFormulario } = armar();
+    contarPorFormulario.mockResolvedValueOnce(new Map());
+
+    await expect(
+      servicio.contarPorFormulario(FECHA, [RolDepartamental.DMIP_OPERATIVOS]),
+    ).resolves.toEqual([
+      { formularioId: 1, total: 0 },
+      { formularioId: 2, total: 0 },
+    ]);
   });
 });
 

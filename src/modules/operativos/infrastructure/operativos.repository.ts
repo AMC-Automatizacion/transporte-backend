@@ -240,6 +240,26 @@ export class OperativosRepository extends RepositorioPrisma {
   }
 
   /**
+   * Cuántos operativos VIGENTES tiene cada formulario con el mismo filtro del listado
+   * (2026-10-16), sin paginar. Alimenta el «N hoy» del selector de formularios del registro.
+   * Mismo `condiciones` que `listar`: los activos, del rango y visibles para los roles. Una
+   * sola consulta agrupada; el formulario sin operativos no aparece en el mapa.
+   */
+  async contarPorFormulario(
+    filtro: Omit<FiltroOperativos, 'pagina' | 'tamanio'>,
+  ): Promise<Map<number, number>> {
+    const grupos = await this.prisma.operativo.groupBy({
+      by: ['formularioId'],
+      where: condiciones(filtro),
+      _count: { _all: true },
+    });
+
+    return new Map(
+      grupos.map((grupo) => [grupo.formularioId, grupo._count._all]),
+    );
+  }
+
+  /**
    * RN-12. Cuántos operativos lleva el formulario en esa jornada.
    *
    * Cuenta también los dados de baja: el secuencial de un operativo retirado NO se
@@ -828,7 +848,9 @@ export class OperativosRepository extends RepositorioPrisma {
  * listado y la consulta directa no pueden discrepar, o la pantalla mostraría una fila
  * que al abrirse responde 403.
  */
-function condiciones(filtro: FiltroOperativos): Prisma.OperativoWhereInput {
+function condiciones(
+  filtro: Omit<FiltroOperativos, 'pagina' | 'tamanio'>,
+): Prisma.OperativoWhereInput {
   const where: Prisma.OperativoWhereInput = { activo: true };
 
   if (filtro.desde || filtro.hasta) {

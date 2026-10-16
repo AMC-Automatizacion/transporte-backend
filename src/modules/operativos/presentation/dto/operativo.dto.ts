@@ -796,6 +796,15 @@ export class FiltroOperativosDto extends PaginacionDto {
   formulario?: string;
 }
 
+/** `GET /operativos/conteo` (2026-10-16): la fecha del cuadro es obligatoria. */
+export class FiltroConteoDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'La fecha se escribe como AAAA-MM-DD.',
+  })
+  @IsNotEmpty({ message: 'Indique la fecha de la jornada.' })
+  fecha: string;
+}
+
 // ─────────────────────────── Respuesta ───────────────────────────
 
 /**
@@ -987,6 +996,15 @@ export interface OperativoListadoDto extends OperativoResponseDto {
    * hay. Varios pares si los tramos van con conductores distintos. Solo lectura: RN-40 intacta.
    */
   transporteAsignado: { conductor: string; placa: string | null }[];
+}
+
+/**
+ * Operativos vigentes de un formulario en la jornada (2026-10-16): el «N hoy» del selector de
+ * formularios del registro. Va una fila por formulario permitido, con 0 si no tiene.
+ */
+export interface ConteoFormularioDto {
+  formularioId: number;
+  total: number;
 }
 
 /** Lo que la pantalla necesita para validar un rango sin consultar (2026-10-13). */

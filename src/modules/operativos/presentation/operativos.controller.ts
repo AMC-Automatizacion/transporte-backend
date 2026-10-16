@@ -66,10 +66,12 @@ import {
   AsignacionPersonalDto,
   CrearOperativoDto,
   EditarPatrullaDto,
+  FiltroConteoDto,
   FijarTramitePersonalDto,
   FiltroOperativosDto,
   ReemplazarPersonalDto,
   RetirarOperativoDto,
+  type ConteoFormularioDto,
   type OperativoListadoDto,
   type OperativoResponseDto,
   type RangoConsultaDto,
@@ -137,6 +139,23 @@ export class OperativosController {
   @RequierePermiso('operativos:leer')
   async rango(): Promise<RangoConsultaDto> {
     return this.operativos.parametrosDeRango();
+  }
+
+  /**
+   * Operativos vigentes de cada formulario permitido en la jornada `fecha` (2026-10-16): el
+   * «N hoy» del selector del registro. Misma visibilidad que el listado (PER-02). Una fecha sin
+   * cuadro devuelve todo en 0, no 404. Va ANTES de `:id`, como `rango`.
+   */
+  @Get('conteo')
+  @RequierePermiso('operativos:leer')
+  async conteo(
+    @Query() filtro: FiltroConteoDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ConteoFormularioDto[]> {
+    return this.operativos.contarPorFormulario(
+      exigirFecha(filtro.fecha),
+      usuario.roles,
+    );
   }
 
   @Get(':id')

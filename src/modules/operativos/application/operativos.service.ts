@@ -250,6 +250,30 @@ const DEPARTAMENTALES: RolDepartamental[] = [
   RolDepartamental.DMIT_INSTRUCTOR,
 ];
 
+/**
+ * Bajo qué roles se ve el listado (PER-02). `null` = la jornada entera.
+ *
+ * Los roles con ámbito departamental propio (escriben o aportan) ACOTAN la consulta si el
+ * usuario tiene ALGUNO: un rol de lectura total (Dirección/DAF) que lleve encima NO amplía las
+ * pantallas departamentales (Camino B, 2026-09-10). Así, el listado sigue mostrando la UNIÓN
+ * de lo departamental —DMIP Operativos + Inspecciones ve 1–4 y el 8—, pero tener DIRECTOR
+ * entre los roles ya no revela lo de los demás departamentos.
+ *
+ * Ve todo SOLO quien es de lectura total y NO tiene ningún rol departamental que acotar: la
+ * Dirección o la DAF «puras». Su visión completa vive en sus propias pantallas (matriz,
+ * órdenes, transporte); aquí, sin departamento, ven la jornada entera.
+ */
+function visiblesPara(
+  roles: readonly RolDepartamental[],
+): RolDepartamental[] | null {
+  const departamentales = roles.filter((rol) => DEPARTAMENTALES.includes(rol));
+
+  const veTodo =
+    departamentales.length === 0 && roles.some((rol) => VEN_TODO.includes(rol));
+
+  return veTodo ? null : departamentales;
+}
+
 const INTENTOS_SECUENCIAL = 3;
 
 /** Clave del `Map` de conteo cuando se numera por FORMULARIO (una serie única), no por prefijo. */
@@ -306,32 +330,43 @@ export class OperativosService {
     // multi-rol promete: «ve la unión de los formularios de cada uno».
     roles: readonly RolDepartamental[],
   ): Promise<{ datos: OperativoCompleto[]; total: number }> {
-    // Los roles con ámbito departamental propio (escriben o aportan). Si el usuario tiene
-    // ALGUNO, la consulta se ACOTA a ellos: un rol de lectura total (Dirección/DAF) que lleve
-    // encima NO amplía las pantallas departamentales (Camino B, 2026-09-10). Así, el listado
-    // sigue mostrando la UNIÓN de lo departamental —DMIP Operativos + Inspecciones ve 1–4 y
-    // el 8—, pero tener DIRECTOR entre los roles ya no revela lo de los demás departamentos.
-    const departamentales = roles.filter((rol) =>
-      DEPARTAMENTALES.includes(rol),
-    );
-
-    // Ve todo SOLO quien es de lectura total y NO tiene ningún rol departamental que acotar:
-    // la Dirección o la DAF «puras». Su visión completa vive en sus propias pantallas
-    // (matriz, órdenes, transporte); aquí, sin departamento, ven la jornada entera.
-    const veTodo =
-      departamentales.length === 0 &&
-      roles.some((rol) => VEN_TODO.includes(rol));
-
     const filtro: FiltroOperativos = {
       desde: criterios.desde,
       hasta: criterios.hasta,
       formularioCodigo: criterios.formularioCodigo,
-      visiblesPara: veTodo ? null : departamentales,
+      visiblesPara: visiblesPara(roles),
       pagina: criterios.pagina,
       tamanio: criterios.tamanio,
     };
 
     return this.repositorio.listar(filtro);
+  }
+
+  /**
+   * Cuántos operativos vigentes lleva cada formulario permitido en el cuadro de `fecha`
+   * (2026-10-16): el «N hoy» del selector de formularios del registro.
+   *
+   * Cuenta con la MISMA visibilidad que `consultar` (PER-02, Camino B), así el número coincide
+   * con lo que el usuario ve en la tabla. Devuelve TODOS los formularios de
+   * `obtenerPermitidos`, con 0 los que no tienen operativos; una fecha sin cuadro da todo en 0.
+   */
+  async contarPorFormulario(
+    fecha: Date,
+    roles: readonly RolDepartamental[],
+  ): Promise<{ formularioId: number; total: number }[]> {
+    const [permitidos, conteo] = await Promise.all([
+      this.formularios.obtenerPermitidos([...roles]),
+      this.repositorio.contarPorFormulario({
+        desde: fecha,
+        hasta: fecha,
+        visiblesPara: visiblesPara(roles),
+      }),
+    ]);
+
+    return permitidos.map(({ formulario }) => ({
+      formularioId: formulario.id,
+      total: conteo.get(formulario.id) ?? 0,
+    }));
   }
 
   /**
