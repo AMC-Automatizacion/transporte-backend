@@ -56,9 +56,16 @@ import type {
 import type { OperativoCompleto } from '../../../operativos/infrastructure/operativos.repository';
 import {
   alertasDeVencimiento,
+  estadoDocumentos,
   hoyEnGuayaquil,
   type AlertaVencimiento,
+  type EstadoDocumentos,
 } from '../../application/politicas/vencimiento-documentos';
+import {
+  esGarajeVigente,
+  faltantesDeConductor,
+  type FaltanteConductor,
+} from '../../application/politicas/datos-flota';
 import type {
   ConductorDisponible,
   VehiculoDeLaFlota,
@@ -296,7 +303,10 @@ export class CrearUbicacionDto {
   @MaxLength(120, { message: 'El nombre no supera los 120 caracteres.' })
   @IsNotEmpty({ message: 'Indique el nombre de la zonal.' })
   nombre: string;
-  /** Garaje autorizado por el Reglamento (Art. 8). */
+  /**
+   * Garaje autorizado por el Reglamento (Art. 8). SE IGNORA desde el 2026-10-14 (D2): todo garaje
+   * nuevo nace autorizado. Se conserva para no rechazar a un cliente que todavía lo envía.
+   */
   @IsBoolean({ message: 'Indique si es un garaje autorizado.' })
   @IsOptional()
   garajeAutorizado?: boolean;
@@ -370,6 +380,13 @@ export interface UbicacionResponseDto {
   zonalId: number | null;
   /** El zonal asociado, con su nombre; `null` si no tiene (p. ej. el garaje «Matriz»). */
   zonal: { id: number; nombre: string } | null;
+  /** Activo Y autorizado (D2, 2026-10-14): el único que se ofrece a la DAF. */
+  vigente: boolean;
+  /**
+   * «Vehículos que lo usan» (2026-10-14): la última fecha (AAAA-MM-DD) en que cada vehículo quedó
+   * en este garaje, de la más reciente a la más antigua. Vacío si nunca se usó.
+   */
+  usos: { vehiculoId: number; placa: string; ultimaFecha: string }[];
 }
 
 export interface DestinoResponseDto {
@@ -384,8 +401,19 @@ export interface DestinoResponseDto {
 
 export function aUbicacionResponse(
   ubicacion: UbicacionConZonal,
+  usos: readonly {
+    vehiculoId: number;
+    placa: string;
+    ultimaFecha: Date;
+  }[] = [],
 ): UbicacionResponseDto {
   return {
+    vigente: esGarajeVigente(ubicacion),
+    usos: usos.map((u) => ({
+      vehiculoId: u.vehiculoId,
+      placa: u.placa,
+      ultimaFecha: u.ultimaFecha.toISOString().slice(0, 10),
+    })),
     id: ubicacion.id,
     nombre: ubicacion.nombre,
     activo: ubicacion.activo,
@@ -546,8 +574,19 @@ export interface ConductorResponseDto {
   nombreCompleto: string;
   telefono: string | null;
   licenciaTipo: string | null;
-  vehiculoHabitual: { id: number; placa: string } | null;
+  /** `descripcion` y `activo` del 2026-10-14 (Flota y garajes): la tabla los muestra. */
+  vehiculoHabitual: {
+    id: number;
+    placa: string;
+    descripcion: string | null;
+    activo: boolean;
+  } | null;
   activo: boolean;
+  /**
+   * Lo que le falta para que la DAF lo planifique bien (2026-10-14): VEHICULO_HABITUAL (ninguno o
+   * dado de baja), TIPO_CONTRATO, PATRON_ROTACION. Vacío = completo. Ver `politicas/datos-flota.ts`.
+   */
+  faltantes: FaltanteConductor[];
   /** Los tres del 2026-08-31. `null` significa «no consta», no un valor por defecto. */
   sector: SectorCiudad | null;
   parqueaderoAutorizado: boolean;
@@ -571,6 +610,8 @@ export interface VehiculoResponseDto {
   soatVencimiento: string | null;
   /** SOAT y matrícula vencidos o por vencer (DAF_DIAS_AVISO_VENCIMIENTO), con el día de Quito. */
   alertasVencimiento: AlertaVencimiento[];
+  /** El estado más crítico de matrícula y SOAT, para la insignia de la tabla (2026-10-14). */
+  documentos: EstadoDocumentos;
 }
 
 export function aPendienteResponse(
@@ -627,9 +668,12 @@ export function aConductorResponse(
       ? {
           id: conductor.vehiculoHabitual.id,
           placa: conductor.vehiculoHabitual.placa,
+          descripcion: conductor.vehiculoHabitual.descripcion,
+          activo: conductor.vehiculoHabitual.activo,
         }
       : null,
     activo: conductor.activo,
+    faltantes: faltantesDeConductor(conductor),
     sector: conductor.sector,
     parqueaderoAutorizado: conductor.parqueaderoAutorizado,
     tipoContrato: conductor.tipoContrato,
@@ -657,6 +701,12 @@ export function aVehiculoResponse(
     soatVencimiento: diaONulo(vehiculo.soatVencimiento),
     alertasVencimiento: alertasDeVencimiento(
       vehiculo,
+      hoy,
+      diasAvisoVencimiento,
+    ),
+    documentos: estadoDocumentos(
+      vehiculo.matriculaVencimiento,
+      vehiculo.soatVencimiento,
       hoy,
       diasAvisoVencimiento,
     ),

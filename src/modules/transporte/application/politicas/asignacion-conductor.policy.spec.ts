@@ -360,28 +360,55 @@ describe('traslados', () => {
   });
 });
 
+/** DAF_DURACION_DEJAR_MIN y DAF_DURACION_RETIRAR_MIN de la semilla (2026-10-14). */
+const D30 = { dejar: 30, retirar: 30 };
+
 describe('plan de tramos por tipo de transporte', () => {
   const op = { horaInicio: '08:00', horaFin: '14:00', zonalId: 3 };
-  it('COMPLETO: un tramo de inicio a fin', () => {
-    expect(planificarTramos({ ...op, tipoTransporte: 'COMPLETO' }, 30)).toEqual(
-      [
-        expect.objectContaining({
-          tipo: 'COMPLETO',
+  it('D7 · dejar y retirar pueden durar distinto (un parámetro por tipo de tramo)', () => {
+    expect(
+      planificarTramos(
+        { ...op, tipoTransporte: 'INICIO_Y_FIN' },
+        { dejar: 20, retirar: 40 },
+      ).map((t) => [t.tipo, t.horaInicio, t.horaFin]),
+    ).toEqual([
+      ['DEJAR', '08:00', '08:20'],
+      ['RETIRAR', '13:20', '14:00'],
+    ]);
+  });
+  it('D7 · el operativo corto se degrada a COMPLETO cuando dejar + retirar no caben', () => {
+    expect(
+      planificarTramos(
+        {
           horaInicio: '08:00',
-          horaFin: '14:00',
-        }),
-      ],
-    );
+          horaFin: '09:00',
+          zonalId: 3,
+          tipoTransporte: 'INICIO_Y_FIN',
+        },
+        { dejar: 20, retirar: 40 },
+      ).map((t) => t.tipo),
+    ).toEqual(['COMPLETO']);
+  });
+  it('COMPLETO: un tramo de inicio a fin', () => {
+    expect(
+      planificarTramos({ ...op, tipoTransporte: 'COMPLETO' }, D30),
+    ).toEqual([
+      expect.objectContaining({
+        tipo: 'COMPLETO',
+        horaInicio: '08:00',
+        horaFin: '14:00',
+      }),
+    ]);
   });
   it('SOLO_INICIO, SOLO_FIN e INICIO_Y_FIN generan tramos cortos', () => {
     expect(
-      planificarTramos({ ...op, tipoTransporte: 'SOLO_INICIO' }, 30)[0],
+      planificarTramos({ ...op, tipoTransporte: 'SOLO_INICIO' }, D30)[0],
     ).toMatchObject({ tipo: 'DEJAR', horaInicio: '08:00', horaFin: '08:30' });
     expect(
-      planificarTramos({ ...op, tipoTransporte: 'SOLO_FIN' }, 30)[0],
+      planificarTramos({ ...op, tipoTransporte: 'SOLO_FIN' }, D30)[0],
     ).toMatchObject({ tipo: 'RETIRAR', horaInicio: '13:30', horaFin: '14:00' });
     expect(
-      planificarTramos({ ...op, tipoTransporte: 'INICIO_Y_FIN' }, 30).map(
+      planificarTramos({ ...op, tipoTransporte: 'INICIO_Y_FIN' }, D30).map(
         (t) => t.tipo,
       ),
     ).toEqual(['DEJAR', 'RETIRAR']);
@@ -395,13 +422,13 @@ describe('plan de tramos por tipo de transporte', () => {
           zonalId: 3,
           tipoTransporte: 'INICIO_Y_FIN',
         },
-        30,
+        D30,
       ).map((t) => t.tipo),
     ).toEqual(['COMPLETO']);
   });
   it('PROPIOS_MEDIOS no genera tramos; el cruce de medianoche se marca', () => {
     expect(
-      planificarTramos({ ...op, tipoTransporte: 'PROPIOS_MEDIOS' }, 30),
+      planificarTramos({ ...op, tipoTransporte: 'PROPIOS_MEDIOS' }, D30),
     ).toEqual([]);
     expect(
       planificarTramos(
@@ -411,7 +438,7 @@ describe('plan de tramos por tipo de transporte', () => {
           zonalId: 3,
           tipoTransporte: 'COMPLETO',
         },
-        30,
+        D30,
       )[0].cruzaMedianoche,
     ).toBe(true);
   });
@@ -427,13 +454,16 @@ describe('PMO en INICIO_Y_FIN (versión consolidada, 2026-10-07)', () => {
 
   it('ocupa SOLO el dejar y el retirar, con la duración del parámetro DAF_DURACION_TRAMO_MIN', () => {
     expect(
-      planificarTramos(pmo, 30).map((t) => [t.tipo, t.horaInicio, t.horaFin]),
+      planificarTramos(pmo, D30).map((t) => [t.tipo, t.horaInicio, t.horaFin]),
     ).toEqual([
       ['DEJAR', '08:00', '08:30'],
       ['RETIRAR', '15:30', '16:00'],
     ]);
     expect(
-      planificarTramos(pmo, 45).map((t) => [t.horaInicio, t.horaFin]),
+      planificarTramos(pmo, { dejar: 45, retirar: 45 }).map((t) => [
+        t.horaInicio,
+        t.horaFin,
+      ]),
     ).toEqual([
       ['08:00', '08:45'],
       ['15:15', '16:00'],
@@ -441,7 +471,7 @@ describe('PMO en INICIO_Y_FIN (versión consolidada, 2026-10-07)', () => {
   });
 
   it('entre el dejar y el retirar el conductor queda libre y puede ENCADENAR otro operativo', () => {
-    const delPmo = planificarTramos(pmo, 30).map((t) =>
+    const delPmo = planificarTramos(pmo, D30).map((t) =>
       tramo(t.horaInicio, t.horaFin, NORTE, `PMO (${t.tipo})`),
     );
     const otro = evaluar(

@@ -184,7 +184,8 @@ export class CargaInicialService {
       matriculaVencimiento: aFecha(d.matriculaVencimiento),
       soatVencimiento: aFecha(d.soatVencimiento),
     };
-    const existente = await this.flotaRepositorio.buscarVehiculoPorPlaca(
+    // Normalizada (A1): «PMA3370» del Excel encuentra al «PMA-3370» registrado.
+    const existente = await this.flota.buscarVehiculoPorPlaca(
       d.placa as string,
     );
     if (existente) {
@@ -226,7 +227,6 @@ export class CargaInicialService {
       return false;
     }
     await this.flota.crearUbicacion(nombre, usuarioId, {
-      garajeAutorizado: true,
       zonalId,
     });
     return true;

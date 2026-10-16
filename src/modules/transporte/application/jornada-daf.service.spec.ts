@@ -158,6 +158,11 @@ const armar = (
     evaluarConductor:
       opciones.evaluarConductor ??
       jest.fn().mockReturnValue({ estado: 'OK', motivos: [] }),
+    conduccionDe: (ops: { id: number }[]) => ({
+      esPatrulla: false,
+      esNocturno: false,
+      operativoIds: ops.map((o) => o.id),
+    }),
     tramoEvaluado: (t: TramoCompleto, inicio: string) => ({
       franja: franjaDe(t.horaInicio, t.horaFin, inicio),
       origen: null,
@@ -192,6 +197,9 @@ const armar = (
       .fn()
       .mockResolvedValue(opciones.tramosDeFecha ?? datos.tramosHoy),
     conductoresActivos: jest.fn().mockResolvedValue(datos.conductores),
+    zonalesActivas: jest
+      .fn()
+      .mockResolvedValue([{ ...CALDERON, esDmq: false }]),
     garajesAutorizados: jest.fn().mockResolvedValue([
       {
         id: 3,
@@ -346,6 +354,28 @@ describe('JornadaDafService · resumen', () => {
     expect(marco?.hojaRuta).toEqual({ estado: 'PENDIENTE', emitidaEn: null });
     expect(r.totales.cubiertos).toBe(1);
     expect(r.totales.avisos).toBe(1);
+  });
+
+  it('un tramo sin vehículo se evalúa sin vehículo, no con la placa habitual (2026-10-15)', async () => {
+    const evaluarConductor = jest
+      .fn()
+      .mockReturnValue({ estado: 'OK', motivos: [] });
+    const sinPlaca = tramo(1, {
+      conductorId: 2,
+      vehiculoId: null,
+      conductor: { id: 2, nombreCompleto: 'Marco Toapanta' },
+      vehiculo: null,
+    });
+    const { servicio } = armar(dia({ tramosHoy: [sinPlaca] }), {
+      evaluarConductor,
+    });
+
+    await servicio.resumen(FECHA);
+
+    expect(evaluarConductor).toHaveBeenCalled();
+    for (const llamada of evaluarConductor.mock.calls as unknown[][]) {
+      expect(llamada[1]).toBeNull();
+    }
   });
 
   it('una hoja emitida vuelve a PENDIENTE_CAMBIO si sus tramos cambian', async () => {
@@ -535,5 +565,106 @@ describe('JornadaDafService · emitir hojas de ruta', () => {
     const error = await capturar(servicio.emitirHojas(FECHA, 5, AUTOR));
 
     expect(error).toBeInstanceOf(ValidacionError);
+  });
+});
+
+/**
+ * Horas libres (2026-10-14). La resta de intervalos la prueba `huecos-libres.spec.ts`; aquí, que el
+ * servicio arme bien la ventana de cada uno y respete los filtros.
+ */
+describe('JornadaDafService · horas libres', () => {
+  const conHuecos = (cambios: Partial<DatosDelDia> = {}) =>
+    dia({
+      parametros: {
+        inicioJornada: INICIO,
+        huecoMinimoMin: 60,
+        ventanaNombramiento: franjaDe('08:00', '16:30', INICIO),
+        ventanasTurno: {
+          DIA: franjaDe('06:00', '18:00', INICIO),
+          NOCHE: franjaDe('18:00', '07:00', INICIO),
+          ECU_NOCHE: franjaDe('20:00', '04:00', INICIO),
+        },
+      },
+      asignacion: {
+        maxJornadaHoras: 14,
+        traslado: { mismaZona: 15, mismoSector: 30, otroSector: 60 },
+        tablaTraslados: new Map(),
+      },
+      amaneceEn: new Map(),
+      ...cambios,
+    } as unknown as Partial<DatosDelDia>);
+
+  it('el conductor de un «dejar y retirar» tiene libre el intervalo medio', async () => {
+    const { servicio } = armar(
+      conHuecos({
+        tramosHoy: [
+          tramo(1, { horaInicio: '08:00', horaFin: '08:30', conductorId: 1 }),
+          tramo(2, { horaInicio: '15:30', horaFin: '16:00', conductorId: 1 }),
+        ],
+      }),
+    );
+
+    const r = await servicio.huecosDelDia(FECHA, { conductorId: 1 });
+
+    expect(r.conductores).toHaveLength(1);
+    expect(r.vehiculos).toHaveLength(0);
+    const medio = r.conductores[0].huecos.find((h) => h.horaInicio === '08:30');
+    expect(medio).toMatchObject({
+      horaFin: '15:30',
+      brutoMin: 420,
+      horasExtra: false,
+    });
+  });
+
+  it('sin filtros devuelve todos los conductores y vehículos; el vehículo en taller no tiene huecos', async () => {
+    const { servicio } = armar(conHuecos());
+
+    const r = await servicio.huecosDelDia(FECHA, {});
+
+    expect(r.conductores.map((c) => c.conductorId)).toEqual([1, 2]);
+    expect(r.vehiculos.find((v) => v.vehiculoId === 13)).toMatchObject({
+      enTaller: true,
+      huecos: [],
+    });
+    expect(
+      r.vehiculos.find((v) => v.vehiculoId === 11)?.huecos.length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('un conductor de LIBRE sin activar no tiene ventana ni huecos', async () => {
+    const { servicio } = armar(
+      conHuecos({ turnos: new Map([[1, TurnoConductor.LIBRE]]) }),
+    );
+
+    const r = await servicio.huecosDelConductor(FECHA, 1);
+
+    expect(r.ventana).toBeNull();
+    expect(r.huecos).toEqual([]);
+  });
+
+  it('con zonal de destino, cada hueco trae el aprovechable', async () => {
+    const { servicio } = armar(conHuecos());
+
+    const r = await servicio.huecosDelDia(FECHA, {
+      conductorId: 1,
+      zonalId: CALDERON.id,
+    });
+
+    expect(r.zonalDestino).toMatchObject({ id: CALDERON.id });
+    expect(r.conductores[0].huecos[0].aprovechableMin).not.toBeNull();
+  });
+
+  it('un conductor, vehículo o zonal que no existe es 404', async () => {
+    const { servicio } = armar(conHuecos());
+
+    await expect(
+      servicio.huecosDelDia(FECHA, { conductorId: 99 }),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+    await expect(
+      servicio.huecosDelDia(FECHA, { vehiculoId: 99 }),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+    await expect(
+      servicio.huecosDelDia(FECHA, { zonalId: 99 }),
+    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
   });
 });

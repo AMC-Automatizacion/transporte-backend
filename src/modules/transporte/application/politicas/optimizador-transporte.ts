@@ -26,7 +26,22 @@
  *
  * VEHÍCULO: el que el conductor ya usa ese día; si no, el que se llevó a su casa (dónde amanece) o
  * su habitual; si no, el más chico en el que caben las personas. Nunca una placa en dos conductores
- * a la vez, nunca uno en taller (salvo la TAREA de llevarlo).
+ * a la vez, nunca uno en taller (salvo la TAREA de llevarlo). Si el que ya usa hoy está en el
+ * taller (p. ej. lo llevó él), se le busca otro (G6, 2026-10-15); por otra razón, no se le cambia.
+ *
+ * ENTRE LOS CANDIDATOS VIABLES DE UN BLOQUE GANA, EN ESTE ORDEN ESTRICTO (2026-10-14):
+ *   1. CONTINUIDAD TERRITORIAL — menos minutos de traslado desde su tramo anterior (o desde donde
+ *      amanece su vehículo). Sin origen conocido va AL FINAL: no gana por «estar a 0 minutos».
+ *   2. APROVECHAR UN HUECO — menos minutos que se alarga su jornada; 0 = cae en un hueco que ya
+ *      tiene, antes que gastar a un conductor sin asignaciones.
+ *   3. MISMO VEHÍCULO — el que ya usa hoy, luego el que se llevó a casa, luego su habitual.
+ *   4. ASIENTOS — el vehículo más ajustado a las personas.
+ *   5. El costo (avisos, libres, arranque lejos) y, por último, el id.
+ * Entre ESTRATEGIAS el desempate no cambia (más cubiertos primero), así que este orden no puede
+ * bajar la cobertura de la estrategia ganadora.
+ *
+ * RN-44 Y RN-25 (descanso del conductor) llegan HECHAS por bloque y conductor en
+ * `bloque.restricciones`: las decide `talento-operativo`, aquí solo se aplican como DUROS.
  *
  * COMPARTIR CARRO (si se pide), para lo que siga sin conductor: misma zonal o sector, inicio a
  * ±COMPARTIR_VENTANA_MIN, mismo tipo de tramo, NINGUNO macrooperativo y caben las personas. Lo que
@@ -68,6 +83,8 @@ export interface BloqueOptimizable {
   esTareaTaller: boolean;
   /** La TAREA de taller trae su vehículo; un bloque de operativos, `null`. */
   vehiculoFijoId: number | null;
+  /** RN-44 y RN-25 por conductor (id → motivos), ya decididas. Ausente o sin clave = ninguna. */
+  restricciones?: ReadonlyMap<number, readonly Motivo[]>;
 }
 
 export interface ConductorOptimizable {
@@ -147,6 +164,8 @@ interface Estrategia {
 interface Estado {
   tramosDe: Map<number, TramoEvaluado[]>;
   vehiculoDe: Map<number, number>;
+  /** Placas en el taller ese día (G6): la «de hoy» que entra al taller no ata al conductor. */
+  enTaller: Set<number>;
   /** Ocupación de cada placa: quién la usa y en qué franja. */
   placas: { vehiculoId: number; conductorId: number; franja: Franja }[];
   activados: Set<number>;
@@ -158,8 +177,31 @@ interface Estado {
 interface Candidato {
   conductorId: number;
   vehiculoId: number | null;
+  /** 0 = el que ya usa hoy, 1 = el que se llevó a casa, 2 = su habitual, 3 = otro. */
+  rangoVehiculo: number;
+  /** Asientos que sobran con las personas del bloque; `null` = asientos no registrados. */
+  asientosSobrantes: number | null;
   evaluacion: Evaluacion;
   activa: boolean;
+}
+
+/** `null` al final en un orden ascendente. */
+const nulosAlFinal = (a: number | null, b: number | null): number =>
+  a === b ? 0 : a === null ? 1 : b === null ? -1 : a - b;
+
+/** El orden estricto de la cabecera: continuidad, hueco, vehículo, asientos, costo, id. */
+function compararCandidatos(a: Candidato, b: Candidato): number {
+  return (
+    nulosAlFinal(
+      a.evaluacion.trasladoPrevioMin,
+      b.evaluacion.trasladoPrevioMin,
+    ) ||
+    a.evaluacion.ampliacionJornadaMin - b.evaluacion.ampliacionJornadaMin ||
+    a.rangoVehiculo - b.rangoVehiculo ||
+    nulosAlFinal(a.asientosSobrantes, b.asientosSobrantes) ||
+    a.evaluacion.costo - b.evaluacion.costo ||
+    a.conductorId - b.conductorId
+  );
 }
 
 const NOMBRE_ESTRATEGIA: Record<OrdenBloques, string> = {
@@ -206,6 +248,9 @@ function estadoInicial(entrada: EntradaOptimizador): Estado {
   const estado: Estado = {
     tramosDe: new Map(),
     vehiculoDe: new Map(),
+    enTaller: new Set(
+      entrada.vehiculos.filter((v) => v.enTaller).map((v) => v.id),
+    ),
     placas: [],
     activados: new Set(
       entrada.conductores
@@ -354,11 +399,7 @@ function elegir(
   libres: UsoLibres,
 ): Candidato | null {
   const mejorDe = (lista: Candidato[]): Candidato | null =>
-    lista.sort(
-      (a, b) =>
-        a.evaluacion.costo - b.evaluacion.costo ||
-        a.conductorId - b.conductorId,
-    )[0] ?? null;
+    lista.sort(compararCandidatos)[0] ?? null;
 
   if (libres === 'RESPALDO') {
     return (
@@ -387,8 +428,9 @@ function candidatosDe(
     if (filtro === 'SIN_LIBRES' && esLibre && !activado) continue;
     if (filtro === 'SOLO_LIBRES' && !esLibre) continue;
 
-    const vehiculoId = vehiculoPara(c, bloque, entrada, estado);
-    if (vehiculoId === undefined) continue; // sin vehículo posible
+    const eleccion = vehiculoPara(c, bloque, entrada, estado);
+    if (eleccion === undefined) continue; // sin vehículo posible
+    const vehiculoId = eleccion.id;
     const vehiculo =
       vehiculoId === null
         ? null
@@ -400,6 +442,7 @@ function candidatosDe(
         tramos: bloque.tramos,
         personas: bloque.personas,
         esTareaTaller: bloque.esTareaTaller,
+        restricciones: bloque.restricciones?.get(c.conductor.id),
       },
       estado.tramosDe.get(c.conductor.id) ?? [],
       { ...entrada.contexto, ventanaTurno: c.ventanaTurno },
@@ -409,6 +452,9 @@ function candidatosDe(
     resultado.push({
       conductorId: c.conductor.id,
       vehiculoId,
+      rangoVehiculo: eleccion.rango,
+      asientosSobrantes:
+        vehiculo?.asientos == null ? null : vehiculo.asientos - bloque.personas,
       evaluacion,
       activa: esLibre && !activado,
     });
@@ -417,15 +463,15 @@ function candidatosDe(
 }
 
 /**
- * El vehículo con el que el conductor tomaría el bloque: `null` = TAREA sin vehículo (no ocurre),
- * `undefined` = no hay ninguno posible.
+ * El vehículo con el que el conductor tomaría el bloque, con su rango de preferencia (0 = el que ya
+ * usa hoy … 3 = otro): `id: null` = TAREA sin vehículo (no ocurre), `undefined` = ninguno posible.
  */
 function vehiculoPara(
   c: ConductorOptimizable,
   bloque: BloqueOptimizable,
   entrada: EntradaOptimizador,
   estado: Estado,
-): number | null | undefined {
+): { id: number | null; rango: number } | undefined {
   const franjas = bloque.tramos.map((t) => t.franja);
   const libre = (vehiculoId: number): boolean =>
     !estado.placas.some(
@@ -436,7 +482,9 @@ function vehiculoPara(
     );
 
   if (bloque.vehiculoFijoId !== null) {
-    return libre(bloque.vehiculoFijoId) ? bloque.vehiculoFijoId : undefined;
+    return libre(bloque.vehiculoFijoId)
+      ? { id: bloque.vehiculoFijoId, rango: 0 }
+      : undefined;
   }
 
   const sirve = (vehiculoId: number | null | undefined): boolean => {
@@ -447,12 +495,17 @@ function vehiculoPara(
     return libre(vehiculoId);
   };
 
-  // El que ya usa hoy manda: un conductor no cambia de carro a mitad de jornada.
+  // El que ya usa hoy manda: un conductor no cambia de carro a mitad de jornada, SALVO que ese
+  // carro esté en el taller (G6, 2026-10-15): entonces se le busca otro como a cualquiera.
   const actual = estado.vehiculoDe.get(c.conductor.id);
-  if (actual !== undefined) return sirve(actual) ? actual : undefined;
+  if (actual !== undefined) {
+    if (sirve(actual)) return { id: actual, rango: 0 };
+    if (!estado.enTaller.has(actual)) return undefined;
+  }
 
-  for (const preferido of [c.vehiculoLlevadoId, c.vehiculoHabitualId]) {
-    if (sirve(preferido)) return preferido as number;
+  const preferidos = [c.vehiculoLlevadoId, c.vehiculoHabitualId];
+  for (const [indice, preferido] of preferidos.entries()) {
+    if (sirve(preferido)) return { id: preferido as number, rango: indice + 1 };
   }
   const otros = entrada.vehiculos
     .filter((v) => sirve(v.id))
@@ -461,7 +514,7 @@ function vehiculoPara(
         (a.asientos ?? Number.MAX_SAFE_INTEGER) -
           (b.asientos ?? Number.MAX_SAFE_INTEGER) || a.id - b.id,
     );
-  return otros[0]?.id ?? undefined;
+  return otros[0] ? { id: otros[0].id, rango: 3 } : undefined;
 }
 
 function aplicar(
@@ -473,7 +526,11 @@ function aplicar(
   lista.push(...bloque.tramos);
   estado.tramosDe.set(elegido.conductorId, lista);
   if (elegido.vehiculoId !== null) {
-    if (!estado.vehiculoDe.has(elegido.conductorId) && !bloque.esTareaTaller)
+    const actual = estado.vehiculoDe.get(elegido.conductorId);
+    if (
+      !bloque.esTareaTaller &&
+      (actual === undefined || estado.enTaller.has(actual))
+    )
       estado.vehiculoDe.set(elegido.conductorId, elegido.vehiculoId);
     for (const t of bloque.tramos) {
       estado.placas.push({
@@ -597,11 +654,12 @@ function motivoDominante(
   for (const c of entrada.conductores) {
     const esLibre = c.conductor.turno === 'LIBRE';
     const activado = estado.activados.has(c.conductor.id);
-    const vehiculoId = vehiculoPara(c, bloque, entrada, estado);
-    if (vehiculoId === undefined) {
+    const eleccion = vehiculoPara(c, bloque, entrada, estado);
+    if (eleccion === undefined) {
       sinVehiculo += 1;
       continue;
     }
+    const vehiculoId = eleccion.id;
     const vehiculo =
       vehiculoId === null
         ? null
@@ -616,6 +674,7 @@ function motivoDominante(
         tramos: bloque.tramos,
         personas: bloque.personas,
         esTareaTaller: bloque.esTareaTaller,
+        restricciones: bloque.restricciones?.get(c.conductor.id),
       },
       estado.tramosDe.get(c.conductor.id) ?? [],
       { ...entrada.contexto, ventanaTurno: c.ventanaTurno },

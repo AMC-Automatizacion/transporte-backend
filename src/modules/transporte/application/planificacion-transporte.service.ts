@@ -46,6 +46,11 @@ import {
   type Autor,
 } from '../../operativos/application/operativos.service';
 import {
+  ElegibilidadService,
+  type BloqueDeConduccion,
+  type EvaluadorConduccion,
+} from '../../talento-operativo/application/elegibilidad.service';
+import {
   PlanificacionTransporteRepository,
   type NuevoTramo,
   type OperativoDePlanificacion,
@@ -58,6 +63,7 @@ import {
 import {
   evaluar,
   finDeAyerEnHoy,
+  type CodigoMotivo,
   type ConductorEvaluado,
   type Evaluacion,
   type Motivo,
@@ -92,8 +98,35 @@ export interface EvaluacionConductor {
   estado: Evaluacion['estado'];
   motivos: (Motivo & { tipo: 'DURO' | 'AVISO' })[];
   costo: number;
-  /** Vehículo con el que se evaluó (el que ya usa ese día, o su habitual). */
+  /** Vehículo con el que se evaluó: el enviado o, en la lista de candidatos, el propuesto. */
   vehiculoId: number | null;
+}
+
+/** Una placa del día evaluada para un conductor y un bloque (sustitución de flota, 2026-10-15). */
+export interface VehiculoParaElBloque {
+  vehiculoId: number;
+  placa: string;
+  descripcion: string | null;
+  tipo: string | null;
+  asientos: number | null;
+  /** La que se le propondría (`vehiculoPropuesto`): la que ya usa hoy o su habitual. */
+  propuesto: boolean;
+  estado: Evaluacion['estado'];
+  motivos: EvaluacionConductor['motivos'];
+  /** RN-DAF-01: con quién está esa placa en una franja que se cruza con el bloque. */
+  ocupadaPor: {
+    conductorId: number | null;
+    nombre: string | null;
+    horaInicio: string;
+    horaFin: string;
+  } | null;
+}
+
+export interface EvaluacionDeVehiculos {
+  conductorId: number;
+  propuestoId: number | null;
+  /** La propuesta primero; luego ✓ / ⚠ / ✕ y por placa. */
+  vehiculos: VehiculoParaElBloque[];
 }
 
 /** Lo que se asigna: un bloque de operativos (o unos tramos concretos) a un conductor. */
@@ -125,6 +158,43 @@ export interface DatosDelDia {
   amaneceEn: Map<number, Lugar>;
   /** Vehículo → conductor que se lo llevó anoche a su domicilio (mañana se le repite). */
   llevadoPor: Map<number, number>;
+  /**
+   * RN-44 y RN-25 (2026-10-14): las restricciones de descanso que decide `talento-operativo`, con
+   * los antecedentes de todos los conductores del día ya cargados por lote.
+   */
+  restriccion: EvaluadorConduccion;
+}
+
+/**
+ * Cómo se llama en la política de tramos un veredicto de descanso de `talento-operativo`. El
+ * evaluador de conducción solo devuelve dos: RN-44 (patrulla consecutiva) y RN-25 (tope).
+ */
+function codigoDeRestriccion(codigo: string | undefined): CodigoMotivo {
+  return codigo === CODIGOS_ERROR.CONDUCTOR_PATRULLA_CONSECUTIVA
+    ? 'PATRULLA_DIA_ANTERIOR'
+    : 'TOPE_SALIDAS_PESADAS';
+}
+
+/** G2 (2026-10-15): asignar sin placa vale, pero el operativo no queda completo sin ella. */
+const AVISO_SIN_VEHICULO: Motivo = {
+  codigo: 'SIN_VEHICULO',
+  mensaje: 'Asignado sin vehículo: falta la placa.',
+};
+
+/** RN-DAF-01, en palabras del funcionario: la placa ya está con otro conductor a esa hora. */
+function mensajePlacaOcupada(choque: TramoCompleto): string {
+  return `La placa ${choque.vehiculo?.placa ?? ''} ya está con ${choque.conductor?.nombreCompleto ?? 'otro conductor'} de ${choque.horaInicio} a ${choque.horaFin}.`;
+}
+
+/** Los motivos DUROS de una evaluación, en una frase. */
+function mensajeNoViable(
+  nombre: string,
+  evaluacion: EvaluacionConductor,
+): string {
+  return `No se puede asignar a ${nombre}: ${evaluacion.motivos
+    .filter((m) => m.tipo === 'DURO')
+    .map((m) => m.mensaje)
+    .join(' ')}`;
 }
 
 @Injectable()
@@ -134,6 +204,7 @@ export class PlanificacionTransporteService {
     private readonly parametros: ParametrosTransporteService,
     private readonly operativos: OperativosService,
     private readonly auditoria: AuditoriaService,
+    private readonly elegibilidad: ElegibilidadService,
   ) {}
 
   // ─────────────────────────── Lectura ───────────────────────────
@@ -274,10 +345,21 @@ export class PlanificacionTransporteService {
       dia.parametros,
     );
     const ids = new Set(bloque.idsTramos);
+    const conBloque = {
+      ...bloque.evaluado,
+      conduccion: this.conduccionDe(operativos),
+    };
 
     const evaluaciones = dia.conductores
       .map((c) =>
-        this.evaluarConductor(c, null, bloque.evaluado, ids, fecha, dia),
+        this.evaluarConductor(
+          c,
+          this.vehiculoPropuesto(c, ids, dia),
+          conBloque,
+          ids,
+          fecha,
+          dia,
+        ),
       )
       .sort(
         (a, b) =>
@@ -368,6 +450,92 @@ export class PlanificacionTransporteService {
   }
 
   /**
+   * SUSTITUCIÓN DE FLOTA (2026-10-15). Cada placa activa del día evaluada para UN conductor y UN
+   * bloque, para que el diálogo de candidatos deje elegir otra que la propuesta (MD §1: un
+   * conductor no está amarrado a su vehículo). Mismas reglas que `asignarBloque`: la política de
+   * tramos con ese vehículo (taller, asientos, arranque lejos) y RN-DAF-01 (placa con otro
+   * conductor a esa hora, como `PLACA_OCUPADA`). Todo sale de `datosDelDia`: una lectura por día,
+   * no una por placa. No escribe.
+   */
+  async evaluarVehiculos(
+    fecha: Date,
+    operativoIds: number[],
+    tramoIds: number[] | undefined,
+    conductorId: number,
+  ): Promise<EvaluacionDeVehiculos> {
+    const [dia, operativos, existentes] = await Promise.all([
+      this.datosDelDia(fecha),
+      this.exigirOperativosDe(fecha, operativoIds),
+      this.repositorio.tramosDeOperativos(operativoIds),
+    ]);
+    const conductor = dia.conductores.find((c) => c.id === conductorId);
+    if (!conductor) {
+      throw new RecursoNoEncontradoError(
+        'El conductor indicado no existe o está dado de baja.',
+        { conductorId },
+      );
+    }
+    const bloque = this.bloqueEvaluado(
+      operativos,
+      existentes,
+      tramoIds,
+      dia.parametros,
+    );
+    const ids = new Set(bloque.idsTramos);
+    const conBloque = {
+      ...bloque.evaluado,
+      conduccion: this.conduccionDe(operativos),
+    };
+    const propuestoId = this.vehiculoPropuesto(conductor, ids, dia);
+
+    const vehiculos = dia.vehiculos.map((v): VehiculoParaElBloque => {
+      const { evaluacion, choque } = this.viabilidad(
+        conductor,
+        v.id,
+        conBloque,
+        ids,
+        fecha,
+        dia,
+      );
+      const motivos = choque
+        ? [
+            {
+              codigo: 'PLACA_OCUPADA' as const,
+              mensaje: mensajePlacaOcupada(choque),
+              tipo: 'DURO' as const,
+            },
+            ...evaluacion.motivos,
+          ]
+        : evaluacion.motivos;
+      return {
+        vehiculoId: v.id,
+        placa: v.placa,
+        descripcion: v.descripcion,
+        tipo: v.tipo,
+        asientos: v.asientos,
+        propuesto: v.id === propuestoId,
+        estado: choque ? 'DURO' : evaluacion.estado,
+        motivos,
+        ocupadaPor: choque
+          ? {
+              conductorId: choque.conductorId,
+              nombre: choque.conductor?.nombreCompleto ?? null,
+              horaInicio: choque.horaInicio,
+              horaFin: choque.horaFin,
+            }
+          : null,
+      };
+    });
+    vehiculos.sort(
+      (a, b) =>
+        Number(b.propuesto) - Number(a.propuesto) ||
+        ORDEN_ESTADO[a.estado] - ORDEN_ESTADO[b.estado] ||
+        a.placa.localeCompare(b.placa),
+    );
+    return { conductorId, propuestoId, vehiculos };
+  }
+
+  /**
    * Asigna un bloque (o unos tramos) a un conductor y su vehículo. Si la política da algún DURO, se
    * rechaza con todos los motivos; los AVISOS se devuelven para mostrarlos.
    */
@@ -419,44 +587,25 @@ export class PlanificacionTransporteService {
         { operativoIds: datos.operativoIds },
       );
     }
-    const evaluacion = this.evaluarConductor(
+    const { evaluacion, choque } = this.viabilidad(
       conductor,
       datos.vehiculoId,
-      bloque.evaluado,
+      { ...bloque.evaluado, conduccion: this.conduccionDe(operativos) },
       new Set(bloque.idsTramos),
       datos.fecha,
       dia,
     );
-    // RN-DAF-01 · la misma placa no puede estar en dos tramos que se cruzan con OTRO conductor.
-    if (datos.vehiculoId !== null) {
-      const ids = new Set(bloque.idsTramos);
-      const choque = dia.tramosHoy.find(
-        (t) =>
-          !ids.has(t.id) &&
-          t.vehiculoId === datos.vehiculoId &&
-          t.conductorId !== datos.conductorId &&
-          bloque.evaluado.tramos.some((b) =>
-            seSolapan(
-              b.franja,
-              franjaDe(t.horaInicio, t.horaFin, dia.parametros.inicioJornada),
-            ),
-          ),
+    if (choque) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.VEHICULO_OCUPADO,
+        mensajePlacaOcupada(choque),
+        { tramoId: choque.id },
       );
-      if (choque) {
-        throw new ReglaNegocioError(
-          CODIGOS_ERROR.VEHICULO_OCUPADO,
-          `La placa ${choque.vehiculo?.placa ?? ''} ya está con ${choque.conductor?.nombreCompleto ?? 'otro conductor'} de ${choque.horaInicio} a ${choque.horaFin}.`,
-          { tramoId: choque.id },
-        );
-      }
     }
     if (evaluacion.estado === 'DURO') {
       throw new ReglaNegocioError(
         CODIGOS_ERROR.ASIGNACION_NO_VIABLE,
-        `No se puede asignar a ${conductor.nombreCompleto}: ${evaluacion.motivos
-          .filter((m) => m.tipo === 'DURO')
-          .map((m) => m.mensaje)
-          .join(' ')}`,
+        mensajeNoViable(conductor.nombreCompleto, evaluacion),
         { motivos: evaluacion.motivos },
       );
     }
@@ -492,6 +641,227 @@ export class PlanificacionTransporteService {
 
     await this.sincronizarOperativos(datos.operativoIds, autor);
     return { evaluacion, tramosAsignados: bloque.idsTramos.length };
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * EL ADICIONAL HEREDA EL TRANSPORTE DE SU ORIGINAL, POR TRAMOS (2026-10-14).
+   *
+   * Lo pide `operativos` al crear un adicional, por el puerto `RegistroHerenciaTransporte`
+   * (`HerenciaTransporteService` lo inscribe). Se crean los tramos del adicional con el mismo
+   * plan que «generar» y, a cada uno, el conductor y el vehículo del tramo del original DEL MISMO
+   * TIPO; si el original no tiene un tramo asignado de ese tipo, el reflejo del operativo
+   * (`t_operativo.cond_id/vehi_id`, su primer tramo asignado).
+   *
+   * MISMAS REGLAS QUE LA DAF: cada conductor pasa por `viabilidad`, la misma que `asignarBloque`
+   * (política de tramos, placa ocupada, RN-44/RN-25). Se hereda a quien puede; el tramo de quien
+   * no, nace libre y la traza dice el motivo.
+   *
+   * SIN VENTANA: el adicional se dispone por urgencia con la ventana de la DAF cerrada (regla 9).
+   * Este método no la consulta y no tiene endpoint propio; solo lo alcanza el puerto.
+   *
+   * UNA TRANSACCIÓN para crear los tramos y su traza (regla 5): una fila por tramo heredado y el
+   * asiento `transporte` del adicional, que dice de dónde salió. El reflejo del operativo se
+   * sincroniza después, como en toda asignación.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async heredarDeOriginal(
+    datos: { padreId: number; adicionalId: number },
+    autor: Autor,
+  ): Promise<{ heredado: boolean; motivo: string | null }> {
+    const [operativos, tramosPadre, existentes] = await Promise.all([
+      this.repositorio.operativosPorId([datos.padreId, datos.adicionalId]),
+      this.repositorio.tramosDeOperativos([datos.padreId]),
+      this.repositorio.tramosDeOperativos([datos.adicionalId]),
+    ]);
+    const padre = operativos.find((o) => o.id === datos.padreId);
+    const adicional = operativos.find((o) => o.id === datos.adicionalId);
+    // Ya tiene tramos (o no existe): no se toca lo que haya. Idempotente.
+    if (!padre || !adicional || existentes.length > 0) {
+      return { heredado: false, motivo: null };
+    }
+
+    const asignadosPadre = tramosPadre.filter((t) => t.conductorId !== null);
+    const reflejo =
+      padre.conductorId !== null && padre.vehiculoId !== null
+        ? { conductorId: padre.conductorId, vehiculoId: padre.vehiculoId }
+        : null;
+    const sinHeredar = (texto: string) =>
+      this.asentarHerencia(adicional.id, `sin heredar · ${texto}`, autor);
+
+    if (asignadosPadre.length === 0 && !reflejo) {
+      await sinHeredar('el operativo original no tenía transporte asignado');
+      return { heredado: false, motivo: null };
+    }
+
+    const fecha = adicional.cuadro.fecha;
+    const dia = await this.datosDelDia(fecha);
+    const plan = this.planDeOperativo(adicional, fecha, dia.parametros, autor);
+    if (plan.length === 0) {
+      await sinHeredar('el adicional no pide transporte (propios medios)');
+      return { heredado: false, motivo: null };
+    }
+
+    // De quién es cada tramo: el del original del mismo tipo, o su reflejo.
+    const fuenteDe = (tipo: TipoTramo) => {
+      const tramo = asignadosPadre.find((t) => t.tipo === tipo);
+      return tramo
+        ? {
+            conductorId: tramo.conductorId as number,
+            vehiculoId: tramo.vehiculoId,
+          }
+        : reflejo;
+    };
+
+    // Un bloque por conductor: dos tramos del mismo conductor se evalúan juntos (jornada,
+    // traslado). El vehículo es el del primero que lo trae.
+    const porConductor = new Map<
+      number,
+      { vehiculoId: number | null; indices: number[] }
+    >();
+    const motivos: string[] = [];
+    plan.forEach((tramo, indice) => {
+      const fuente = fuenteDe(tramo.tipo);
+      if (!fuente) {
+        motivos.push(
+          `El tramo «${NOMBRE_TIPO[tramo.tipo]}» no tiene conductor en ${padre.identificador}.`,
+        );
+        return;
+      }
+      const grupo = porConductor.get(fuente.conductorId) ?? {
+        vehiculoId: null,
+        indices: [],
+      };
+      grupo.vehiculoId ??= fuente.vehiculoId;
+      grupo.indices.push(indice);
+      porConductor.set(fuente.conductorId, grupo);
+    });
+
+    const zonal = adicional.zonales[0]?.zonal ?? null;
+    const lugar = zonal ? { zonalId: zonal.id, sector: zonal.sector } : null;
+    const personas = new Set(adicional.personal.map((p) => p.funcionarioId))
+      .size;
+    const asignacion = new Map<
+      number,
+      { conductorId: number; vehiculoId: number | null }
+    >();
+
+    for (const [conductorId, grupo] of porConductor) {
+      const conductor = dia.conductores.find((c) => c.id === conductorId);
+      if (!conductor) {
+        motivos.push(
+          `El conductor de ${padre.identificador} ya no está activo.`,
+        );
+        continue;
+      }
+      const vehiculoId =
+        grupo.vehiculoId !== null &&
+        dia.vehiculos.some((v) => v.id === grupo.vehiculoId)
+          ? grupo.vehiculoId
+          : null;
+      const { evaluacion, choque } = this.viabilidad(
+        conductor,
+        vehiculoId,
+        {
+          tramos: grupo.indices.map((i) => ({
+            franja: franjaDe(
+              plan[i].horaInicio,
+              plan[i].horaFin,
+              dia.parametros.inicioJornada,
+            ),
+            origen: lugar,
+            destino: lugar,
+            etiqueta: `${adicional.identificador} (${NOMBRE_TIPO[plan[i].tipo]})`,
+          })),
+          personas,
+          conduccion: this.conduccionDe([adicional]),
+        },
+        new Set(),
+        fecha,
+        dia,
+      );
+      if (choque) {
+        motivos.push(mensajePlacaOcupada(choque));
+        continue;
+      }
+      if (evaluacion.estado === 'DURO') {
+        motivos.push(mensajeNoViable(conductor.nombreCompleto, evaluacion));
+        continue;
+      }
+      grupo.indices.forEach((i) =>
+        asignacion.set(i, { conductorId, vehiculoId }),
+      );
+    }
+
+    const nuevos: NuevoTramo[] = plan.map((tramo, indice) => ({
+      ...tramo,
+      conductorId: asignacion.get(indice)?.conductorId ?? null,
+      vehiculoId: asignacion.get(indice)?.vehiculoId ?? null,
+    }));
+    const motivo = motivos.length > 0 ? motivos.join(' ') : null;
+    const origenTexto = `heredado de ${padre.identificador}, donde lo asignó la DAF`;
+
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const creados = await this.repositorio.crearTramosDevolviendo(
+        nuevos,
+        cliente,
+      );
+      await this.auditoria.registrarVarios(
+        [
+          ...creados
+            .filter((t) => t.conductorId !== null)
+            .map((t) => ({
+              entidad: 't_tramo_transporte',
+              entidadId: t.id,
+              accion: AccionAuditoria.CREAR,
+              operativoId: adicional.id,
+              cambios: [
+                { campo: 'cond_id', valorNuevo: String(t.conductorId) },
+                { campo: 'vehi_id', valorNuevo: String(t.vehiculoId ?? '') },
+                { campo: 'herencia', valorNuevo: origenTexto },
+              ],
+              usuario: autor.usuarioId,
+              rol: autor.rol,
+            })),
+          this.datosAsiento(
+            adicional.id,
+            asignacion.size > 0
+              ? `${origenTexto}${motivo ? ` · sin heredar en parte: ${motivo}` : ''}`
+              : `sin heredar · ${motivo ?? 'no se pudo heredar'}`,
+            autor,
+          ),
+        ],
+        cliente,
+      );
+    });
+
+    if (asignacion.size > 0) {
+      await this.sincronizarOperativos([adicional.id], autor);
+    }
+    return { heredado: asignacion.size > 0, motivo };
+  }
+
+  /** El asiento `transporte` del adicional: de dónde salió (o por qué no se heredó). */
+  private datosAsiento(operativoId: number, texto: string, autor: Autor) {
+    return {
+      entidad: 't_operativo',
+      entidadId: operativoId,
+      accion: AccionAuditoria.ACTUALIZAR,
+      operativoId,
+      cambios: [{ campo: 'transporte', valorNuevo: texto }],
+      usuario: autor.usuarioId,
+      rol: autor.rol,
+    };
+  }
+
+  private async asentarHerencia(
+    operativoId: number,
+    texto: string,
+    autor: Autor,
+  ): Promise<void> {
+    await this.auditoria.registrar(
+      this.datosAsiento(operativoId, texto, autor),
+    );
   }
 
   /**
@@ -595,6 +965,56 @@ export class PlanificacionTransporteService {
     });
     if (tramo.operativoId !== null)
       await this.sincronizarOperativos([tramo.operativoId], autor);
+  }
+
+  /**
+   * Quita conductor y vehículo de TODOS los tramos de un operativo (2026-10-14). Lo usa
+   * `PATCH /transporte/operativos/:id/desasignar`, que desde la ocupación por tramos ya no puede
+   * limitarse a vaciar el operativo: si quedaran sus tramos asignados, el conductor seguiría
+   * ocupado. Una escritura, con su traza por tramo; después se sincroniza el operativo.
+   */
+  async liberarOperativo(operativoId: number, autor: Autor): Promise<number> {
+    const asignados = (
+      await this.repositorio.tramosDeOperativos([operativoId])
+    ).filter((t) => t.conductorId !== null);
+    if (asignados.length > 0) {
+      await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+        await this.repositorio.asignarTramos(
+          asignados.map((t) => t.id),
+          null,
+          null,
+          cliente,
+        );
+        for (const tramo of asignados) {
+          await this.auditoria.registrar(
+            {
+              entidad: 't_tramo_transporte',
+              entidadId: tramo.id,
+              accion: AccionAuditoria.ACTUALIZAR,
+              operativoId,
+              cambios: [
+                {
+                  campo: 'cond_id',
+                  valorAnterior: String(tramo.conductorId),
+                  valorNuevo: '',
+                },
+                {
+                  campo: 'vehi_id',
+                  valorAnterior:
+                    tramo.vehiculoId === null ? '' : String(tramo.vehiculoId),
+                  valorNuevo: '',
+                },
+              ],
+              usuario: autor.usuarioId,
+              rol: autor.rol,
+            },
+            cliente,
+          );
+        }
+      });
+    }
+    await this.sincronizarOperativos([operativoId], autor);
+    return asignados.length;
   }
 
   /**
@@ -822,7 +1242,7 @@ export class PlanificacionTransporteService {
         tipoTransporte: operativo.tipoTransporte,
         zonalId,
       },
-      parametros.duracionTramoPmoMin,
+      parametros.duracionTramo,
     ).map((t) => ({
       operativoId: operativo.id,
       fecha,
@@ -833,6 +1253,38 @@ export class PlanificacionTransporteService {
       zonalOrigenId: t.zonalOrigenId,
       zonalDestinoId: t.zonalDestinoId,
       creadoPor: autor.usuarioId,
+    }));
+  }
+
+  /**
+   * Lo que `talento-operativo` necesita saber del bloque para RN-44 y RN-25: si es de patrulla, si
+   * es nocturno (`oper_es_nocturno`, que ya decidió la franja al registrar) y qué operativos lleva.
+   */
+  conduccionDe(
+    operativos: readonly Pick<
+      OperativoDePlanificacion,
+      'id' | 'esNocturno' | 'formulario'
+    >[],
+  ): BloqueDeConduccion {
+    return {
+      esPatrulla: operativos.some((o) => o.formulario.esPatrulla),
+      esNocturno: operativos.some((o) => o.esNocturno),
+      operativoIds: operativos.map((o) => o.id),
+    };
+  }
+
+  /**
+   * RN-44 y RN-25 para un conductor y un bloque, como motivos DUROS de la política de tramos. Los
+   * decide `talento-operativo` (`dia.restriccion`); aquí solo se les pone el código de la política.
+   */
+  restriccionesDe(
+    dia: DatosDelDia,
+    conductorId: number,
+    conduccion: BloqueDeConduccion,
+  ): Motivo[] {
+    return dia.restriccion(conductorId, conduccion).map((veredicto) => ({
+      codigo: codigoDeRestriccion(veredicto.codigo),
+      mensaje: veredicto.motivo ?? 'El conductor no puede tomar el bloque.',
     }));
   }
 
@@ -886,7 +1338,7 @@ export class PlanificacionTransporteService {
             tipoTransporte: o.tipoTransporte,
             zonalId: o.zonales[0]?.zonal.id ?? null,
           },
-          parametros.duracionTramoPmoMin,
+          parametros.duracionTramo,
         ).map((t) => {
           const zonal = o.zonales[0]?.zonal ?? null;
           const lugar = zonal
@@ -904,26 +1356,105 @@ export class PlanificacionTransporteService {
     return { evaluado: { tramos, personas: personas.size }, idsTramos: ids };
   }
 
+  /**
+   * Si un conductor (con su vehículo) puede tomar un bloque: la política de tramos con RN-44/RN-25
+   * y, aparte, RN-DAF-01 (la misma placa con OTRO conductor en una franja que se cruza). La usan
+   * `asignarBloque` y la herencia del adicional, para que las dos apliquen las mismas reglas.
+   */
+  private viabilidad(
+    conductor: DatosDelDia['conductores'][number],
+    vehiculoId: number | null,
+    bloque: {
+      tramos: TramoEvaluado[];
+      personas: number;
+      conduccion: BloqueDeConduccion;
+    },
+    excluir: Set<number>,
+    fecha: Date,
+    dia: DatosDelDia,
+  ): { evaluacion: EvaluacionConductor; choque: TramoCompleto | undefined } {
+    const evaluacion = this.evaluarConductor(
+      conductor,
+      vehiculoId,
+      bloque,
+      excluir,
+      fecha,
+      dia,
+    );
+    const choque =
+      vehiculoId === null
+        ? undefined
+        : dia.tramosHoy.find(
+            (t) =>
+              !excluir.has(t.id) &&
+              t.vehiculoId === vehiculoId &&
+              t.conductorId !== conductor.id &&
+              bloque.tramos.some((b) =>
+                seSolapan(
+                  b.franja,
+                  franjaDe(
+                    t.horaInicio,
+                    t.horaFin,
+                    dia.parametros.inicioJornada,
+                  ),
+                ),
+              ),
+          );
+    return { evaluacion, choque };
+  }
+
+  /**
+   * La placa que se PROPONE a un conductor en la lista de candidatos: la que ya usa ese día (su
+   * primer tramo con vehículo, sin contar `excluir`) o, si no, su habitual. Solo una placa ACTIVA
+   * del día; si no hay ninguna, `null` (se le propone sin vehículo).
+   *
+   * Es una sugerencia, no una regla (PV-33): `evaluarConductor` ya no la deduce por su cuenta.
+   */
+  vehiculoPropuesto(
+    conductor: DatosDelDia['conductores'][number],
+    excluir: Set<number>,
+    dia: DatosDelDia,
+  ): number | null {
+    const activo = (id: number | null | undefined): id is number =>
+      id !== null && id !== undefined && dia.vehiculos.some((v) => v.id === id);
+    const deHoy = dia.tramosHoy.find(
+      (t) =>
+        t.conductorId === conductor.id &&
+        !excluir.has(t.id) &&
+        t.vehiculoId !== null,
+    )?.vehiculoId;
+    if (activo(deHoy)) return deHoy;
+    return activo(conductor.vehiculoHabitualId)
+      ? conductor.vehiculoHabitualId
+      : null;
+  }
+
+  /**
+   * Evalúa a un conductor con EXACTAMENTE ese vehículo (2026-10-15). `null` es «sin vehículo»: no
+   * se aplican taller, asientos ni arranque lejos, porque el tramo se guardará sin placa. Antes,
+   * con `null`, se evaluaba contra la placa del día o la habitual —que no se guardaba— y daba
+   * bloqueos y avisos falsos. Quien quiera proponer una placa la pide a `vehiculoPropuesto`.
+   */
   evaluarConductor(
     conductor: DatosDelDia['conductores'][number],
-    vehiculoElegido: number | null,
+    vehiculoId: number | null,
     bloque: {
       tramos: TramoEvaluado[];
       personas: number;
       esTareaTaller?: boolean;
+      /** Qué operativos lleva el bloque (RN-44/RN-25). Ausente = una TAREA: sin restricción. */
+      conduccion?: BloqueDeConduccion;
     },
     excluir: Set<number>,
     fecha: Date,
     dia: DatosDelDia,
   ): EvaluacionConductor {
+    const restricciones = bloque.conduccion
+      ? this.restriccionesDe(dia, conductor.id, bloque.conduccion)
+      : [];
     const suyosHoy = dia.tramosHoy.filter(
       (t) => t.conductorId === conductor.id && !excluir.has(t.id),
     );
-    const vehiculoId =
-      vehiculoElegido ??
-      suyosHoy.find((t) => t.vehiculoId !== null)?.vehiculoId ??
-      conductor.vehiculoHabitualId ??
-      null;
     const vehiculoFila =
       vehiculoId !== null
         ? dia.vehiculos.find((v) => v.id === vehiculoId)
@@ -955,7 +1486,12 @@ export class PlanificacionTransporteService {
     const resultado = evaluar(
       evaluado,
       vehiculo,
-      bloque,
+      {
+        tramos: bloque.tramos,
+        personas: bloque.personas,
+        esTareaTaller: bloque.esTareaTaller,
+        restricciones,
+      },
       suyosHoy.map((t) => this.tramoEvaluado(t, dia.parametros.inicioJornada)),
       {
         esFinDeSemana: [0, 6].includes(fecha.getUTCDay()),
@@ -964,15 +1500,21 @@ export class PlanificacionTransporteService {
       },
       dia.asignacion,
     );
+    // G2 (2026-10-15): sin placa se asigna igual, pero se dice. Una TAREA siempre lleva la suya.
+    const sinVehiculo = vehiculoId === null && !bloque.esTareaTaller;
+    const avisos = sinVehiculo
+      ? [...resultado.avisos, AVISO_SIN_VEHICULO]
+      : resultado.avisos;
     return {
       conductorId: conductor.id,
       nombre: conductor.nombreCompleto,
-      estado: resultado.estado,
+      estado:
+        resultado.estado === 'OK' && sinVehiculo ? 'AVISO' : resultado.estado,
       motivos: [
         ...resultado.duros.map((m) => ({ ...m, tipo: 'DURO' as const })),
-        ...resultado.avisos.map((m) => ({ ...m, tipo: 'AVISO' as const })),
+        ...avisos.map((m) => ({ ...m, tipo: 'AVISO' as const })),
       ],
-      costo: resultado.costo,
+      costo: resultado.costo + (sinVehiculo ? dia.asignacion.costoAviso : 0),
       vehiculoId,
     };
   }
@@ -1059,6 +1601,11 @@ export class PlanificacionTransporteService {
       this.repositorio.destinosDe(ayer),
     ]);
 
+    const restriccion = await this.elegibilidad.evaluadorDeConduccion(
+      conductores.map((c) => c.id),
+      fecha,
+    );
+
     const tabla = new Map<string, number>();
     for (const t of traslados)
       tabla.set(claveTraslado(t.zonalOrigenId, t.zonalDestinoId), t.minutos);
@@ -1107,6 +1654,7 @@ export class PlanificacionTransporteService {
       enTaller,
       amaneceEn,
       llevadoPor,
+      restriccion,
     };
   }
 

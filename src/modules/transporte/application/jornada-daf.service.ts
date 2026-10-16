@@ -75,7 +75,14 @@ import {
   type EstadoPasos,
   type Requisito,
 } from './politicas/jornada-daf';
-import { franjaDe, seSolapan } from './politicas/linea-de-tiempo';
+import { huecosLibres, type HuecoLibre } from './politicas/huecos-libres';
+import {
+  aEscalaDeLinea,
+  aHora,
+  franjaDe,
+  seSolapan,
+  type Franja,
+} from './politicas/linea-de-tiempo';
 
 /** Un aviso en el carril de un conductor. */
 export interface AvisoConductor {
@@ -371,6 +378,12 @@ export class JornadaDafService {
               ? 0
               : (personasDe.get(tramo.operativoId) ?? 0),
           esTareaTaller: tramo.tipo === TipoTramo.TAREA,
+          conduccion:
+            tramo.operativoId === null
+              ? undefined
+              : this.planificacion.conduccionDe(
+                  operativos.filter((o) => o.id === tramo.operativoId),
+                ),
         },
         new Set([tramo.id]),
         fecha,
@@ -488,6 +501,180 @@ export class JornadaDafService {
             }
           : null,
       candidatos: ordenarCandidatos(entradas) satisfies Candidato[],
+    };
+  }
+
+  // ─────────────────────────── Horas libres ───────────────────────────
+
+  /**
+   * Las HORAS LIBRES del día (2026-10-14), por conductor y por vehículo. La resta de intervalos, el
+   * tope de jornada, los traslados y las horas extra los decide la política pura
+   * `politicas/huecos-libres.ts`; aquí solo se reúne la ventana de cada uno con los datos que
+   * `datosDelDia` ya carga en lote (una sola lectura para toda la flota). No escribe nada.
+   *
+   * VENTANA DEL CONDUCTOR (límite duro): la jornada 05H00 → 05H00, salvo que esté ausente o de LIBRE
+   * sin activar (ninguna) o sea de NOMBRAMIENTO (su ventana de lunes a viernes; ninguna el fin de
+   * semana). VENTANA DEL TURNO (D9): la de su turno DIA/NOCHE/ECU_NOCHE; un LIBRE activado, un
+   * ADMINISTRATIVO o quien no tiene mes publicado no la tienen (D5): sus huecos son horas extra.
+   *
+   * VENTANA DEL VEHÍCULO: la jornada entera, salvo que esté en taller ese día (ninguna). No tiene
+   * tope de jornada: lo tiene quien lo conduce.
+   *
+   * Filtros: con `conductorId` o `vehiculoId` se devuelve solo lo pedido (404 si no existe o está
+   * dado de baja); sin ninguno, todos. Con `zonalId` (404 si no existe), el aprovechable.
+   */
+  async huecosDelDia(
+    fecha: Date,
+    filtros: { conductorId?: number; vehiculoId?: number; zonalId?: number },
+  ) {
+    const [dia, zonales] = await Promise.all([
+      this.planificacion.datosDelDia(fecha),
+      filtros.zonalId === undefined
+        ? Promise.resolve([])
+        : this.repositorio.zonalesActivas(),
+    ]);
+    const inicio = dia.parametros.inicioJornada;
+    const enLinea = (franja: Franja) => aEscalaDeLinea(franja, inicio);
+
+    const zonal =
+      filtros.zonalId === undefined
+        ? null
+        : (zonales.find((z) => z.id === filtros.zonalId) ?? null);
+    if (filtros.zonalId !== undefined && !zonal) {
+      throw new RecursoNoEncontradoError(
+        'La zonal indicada no existe o está desactivada.',
+        { zonalId: filtros.zonalId },
+      );
+    }
+    const destino = zonal ? { zonalId: zonal.id, sector: zonal.sector } : null;
+
+    const soloUno =
+      filtros.conductorId !== undefined || filtros.vehiculoId !== undefined;
+    const conductores =
+      filtros.conductorId !== undefined
+        ? dia.conductores.filter((c) => c.id === filtros.conductorId)
+        : soloUno
+          ? []
+          : dia.conductores;
+    if (filtros.conductorId !== undefined && conductores.length === 0) {
+      throw new RecursoNoEncontradoError(
+        'El conductor indicado no existe o está dado de baja.',
+        { conductorId: filtros.conductorId },
+      );
+    }
+    const vehiculos =
+      filtros.vehiculoId !== undefined
+        ? dia.vehiculos.filter((v) => v.id === filtros.vehiculoId)
+        : soloUno
+          ? []
+          : dia.vehiculos;
+    if (filtros.vehiculoId !== undefined && vehiculos.length === 0) {
+      throw new RecursoNoEncontradoError(
+        'El vehículo indicado no existe o está dado de baja.',
+        { vehiculoId: filtros.vehiculoId },
+      );
+    }
+
+    const jornada = franjaDe(inicio, inicio, inicio);
+    const esFinDeSemana = [0, 6].includes(fecha.getUTCDay());
+    const comun = {
+      traslado: dia.asignacion.traslado,
+      tablaTraslados: dia.asignacion.tablaTraslados,
+      minimoMin: dia.parametros.huecoMinimoMin,
+      destino,
+    };
+    const dto = (h: HuecoLibre) => ({
+      horaInicio: aHora(h.franja.inicio),
+      horaFin: aHora(h.franja.fin),
+      /** Minutos sobre la línea que empieza en `inicioJornada`, para dibujarlo. */
+      franja: enLinea(h.franja),
+      brutoMin: h.brutoMin,
+      utilMinimoMin: h.utilMinimoMin,
+      aprovechableMin: h.aprovechableMin,
+      desde: h.desde,
+      hacia: h.hacia,
+      horasExtra: h.horasExtra,
+    });
+
+    return {
+      fecha: fecha.toISOString().slice(0, 10),
+      inicioJornada: inicio,
+      minimoMin: dia.parametros.huecoMinimoMin,
+      zonalDestino: zonal
+        ? { id: zonal.id, nombre: zonal.nombre, sector: zonal.sector }
+        : null,
+      conductores: conductores.map((c) => {
+        const turno = dia.turnos.get(c.id) ?? null;
+        const puede =
+          !dia.ausentes.has(c.id) &&
+          !(turno === 'LIBRE' && !dia.activados.has(c.id));
+        const ventana = !puede
+          ? null
+          : c.tipoContrato === 'NOMBRAMIENTO'
+            ? esFinDeSemana
+              ? null
+              : dia.parametros.ventanaNombramiento
+            : jornada;
+        const ventanaTurno =
+          turno === 'DIA' || turno === 'NOCHE' || turno === 'ECU_NOCHE'
+            ? dia.parametros.ventanasTurno[turno]
+            : null;
+        const suyos = dia.tramosHoy.filter((t) => t.conductorId === c.id);
+        const vehiculoDelDia =
+          suyos.find((t) => t.vehiculoId !== null)?.vehiculoId ??
+          c.vehiculoHabitualId;
+        return {
+          conductorId: c.id,
+          nombre: c.nombreCompleto,
+          turno,
+          ventana: ventana ? enLinea(ventana) : null,
+          ventanaTurno: ventanaTurno ? enLinea(ventanaTurno) : null,
+          huecos: huecosLibres({
+            ...comun,
+            ventana,
+            ventanaTurno,
+            ocupados: suyos.map((t) =>
+              this.planificacion.tramoEvaluado(t, inicio),
+            ),
+            amaneceEn:
+              vehiculoDelDia === null
+                ? null
+                : (dia.amaneceEn.get(vehiculoDelDia) ?? null),
+            maxJornadaMin: dia.asignacion.maxJornadaHoras * 60,
+          }).map(dto),
+        };
+      }),
+      vehiculos: vehiculos.map((v) => {
+        const enTaller = dia.enTaller.has(v.id);
+        return {
+          vehiculoId: v.id,
+          placa: v.placa,
+          enTaller,
+          huecos: huecosLibres({
+            ...comun,
+            ventana: enTaller ? null : jornada,
+            // Un vehículo no tiene turno: sus huecos no son «horas extra».
+            ventanaTurno: jornada,
+            ocupados: dia.tramosHoy
+              .filter((t) => t.vehiculoId === v.id && t.conductorId !== null)
+              .map((t) => this.planificacion.tramoEvaluado(t, inicio)),
+            amaneceEn: dia.amaneceEn.get(v.id) ?? null,
+            maxJornadaMin: null,
+          }).map(dto),
+        };
+      }),
+    };
+  }
+
+  /** El atajo por conductor: la misma consulta, con lo de ese conductor solo. */
+  async huecosDelConductor(fecha: Date, conductorId: number, zonalId?: number) {
+    const dia = await this.huecosDelDia(fecha, { conductorId, zonalId });
+    return {
+      fecha: dia.fecha,
+      inicioJornada: dia.inicioJornada,
+      minimoMin: dia.minimoMin,
+      zonalDestino: dia.zonalDestino,
+      ...dia.conductores[0],
     };
   }
 

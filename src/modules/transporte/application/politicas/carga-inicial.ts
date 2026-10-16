@@ -21,9 +21,11 @@
  *   · garajes:     NOMBRE, ZONAL (vacía = garaje sin zonal, como la Matriz; es válido y no avisa)
  *   · turnos:      el HORARIO de la DAF (`importar-horario.ts`), no pasa por aquí.
  * Las fechas admiten fecha de Excel, AAAA-MM-DD o DD/MM/AAAA, y se guardan como AAAA-MM-DD.
+ * La placa se escribe con `normalizarPlaca` (2026-10-15) y el nombre del garaje tal cual.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import { normalizarPlaca } from './datos-flota';
 import { normalizarTexto, type ValorCelda } from './importar-horario';
 
 export type TipoCarga = 'conductores' | 'vehiculos' | 'garajes' | 'turnos';
@@ -233,7 +235,8 @@ export function validarDatos(
   }
 
   if (tipo === 'vehiculos') {
-    const placa = texto(crudos.placa).toUpperCase().replace(/\s+/g, '');
+    // La misma forma que el alta (A1): «pma 3370» y «PMA-3370» son la misma placa.
+    const placa = normalizarPlaca(texto(crudos.placa));
     if (!placa) errores.push('Falta la placa.');
     if (placa.length > LARGO_PLACA)
       errores.push(`La placa no puede superar los ${LARGO_PLACA} caracteres.`);
@@ -276,7 +279,8 @@ export function validarDatos(
   }
 
   // garajes
-  const nombre = texto(crudos.nombre).toUpperCase().replace(/\s+/g, ' ');
+  // Tal cual se escribió (A3); la unicidad compara sin tildes ni mayúsculas.
+  const nombre = texto(crudos.nombre).replace(/\s+/g, ' ');
   if (!nombre) errores.push('Falta el nombre del garaje.');
   if (nombre.length > 120)
     errores.push('El nombre no supera los 120 caracteres.');

@@ -3,9 +3,13 @@
  * Módulo: Cuadro de Colores
  * Feature: Formularios y catálogos
  * Archivo: catalogos.service.spec.ts
- * Responsabilidad: Verificar RN-16, RN-17, RN-18, RF-058 y la traza de administración.
+ * Responsabilidad: Verificar RN-16, RN-17, RN-18, RF-058, el aislamiento entre formularios y la traza.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
+ *
+ * CADA FORMULARIO CON SU CONFIGURACIÓN PROPIA (2026-10-13). El repositorio simulado guarda las
+ * filas de DOS formularios en memoria —INSP (8) y PMO (2)— y responde como la base: así se puede
+ * comprobar que lo que se crea, edita o desactiva en uno no aparece ni cambia en el otro.
  */
 
 import { AccionAuditoria, type Zonal } from '@prisma/client';
@@ -19,11 +23,24 @@ import {
 import type { CatalogosRepository } from '../infrastructure/catalogos.repository';
 import { CatalogosService } from './catalogos.service';
 import type { FormulariosService } from './formularios.service';
+import {
+  MOTIVO_CON_PUNTOS,
+  MOTIVO_USADO,
+} from './politicas/eliminacion-catalogo';
 
 const CLIENTE = { marca: 'transaccion' };
 
-const ZONALES = [
-  { id: 1, codigo: 'DMQ', nombre: 'DMQ', esDmq: true, orden: 1, activo: true },
+/** Zonas de la ciudad (`t_zonal`). */
+const ZONAS: Zonal[] = [
+  {
+    id: 1,
+    codigo: 'DMQ',
+    nombre: 'DMQ',
+    esDmq: true,
+    orden: 1,
+    activo: true,
+    sector: null,
+  },
   {
     id: 2,
     codigo: 'EUGENIO_ESPEJO',
@@ -31,179 +48,335 @@ const ZONALES = [
     esDmq: false,
     orden: 2,
     activo: true,
+    sector: null,
   },
-] as Zonal[];
+  {
+    id: 3,
+    codigo: 'LA_DELICIA',
+    nombre: 'Zonal La Delicia',
+    esDmq: false,
+    orden: 3,
+    activo: true,
+    sector: null,
+  },
+  {
+    id: 4,
+    codigo: 'RETIRADA',
+    nombre: 'Zona Retirada',
+    esDmq: false,
+    orden: 4,
+    activo: false,
+    sector: null,
+  },
+];
 
-const FORMULARIO = {
+const INSP = {
   id: 8,
   codigo: 'INSP',
+  numero: 8,
   nombre: 'INSPECCIONES',
   capturaLibrePunto: false,
   capturaLibreTipo: true,
+  tipoTransporteDefecto: 'SOLO_INICIO',
 };
+const PMO = { ...INSP, id: 2, codigo: 'PMO', numero: 2, nombre: 'PMO' };
+
+interface FilaZonal {
+  id: number;
+  formularioId: number;
+  zonaId: number;
+  nombre: string;
+  activo: boolean;
+  orden: number;
+}
+interface FilaPunto {
+  id: number;
+  formularioId: number;
+  zonalId: number;
+  nombre: string;
+  activo: boolean;
+}
+interface FilaTipo {
+  id: number;
+  formularioId: number;
+  nombre: string;
+  activo: boolean;
+}
+interface FilaInstitucion {
+  id: number;
+  formularioId: number;
+  sigla: string;
+  nombre: string;
+  activo: boolean;
+}
 
 interface Opciones {
-  puntos?: { id: number; nombre: string }[];
-  tipos?: { id: number; nombre: string }[];
-  instituciones?: { id: number; sigla: string }[];
-  usos?: number;
-  activo?: boolean;
-  /** Puntos vigentes de la zonal, para la baja en cascada. */
-  puntosDeZonal?: { id: number; nombre: string }[];
-  /** Si el formulario permite agregar un punto al catálogo desde el registro (1-4). */
+  /** Operativos que usan cada valor, por id (o por `zona:<formulario>:<zona>` en zonales). */
+  usos?: Record<string, number>;
   puntoManual?: boolean;
+  zonalesInactivas?: number[];
 }
 
 const armar = (opciones: Opciones = {}) => {
-  const {
-    puntos = [],
-    tipos = [],
-    instituciones = [],
-    usos = 0,
-    activo = true,
-    puntosDeZonal = [],
-    puntoManual = false,
-  } = opciones;
+  const { usos = {}, puntoManual = false, zonalesInactivas = [] } = opciones;
 
-  const crearPunto = jest
-    .fn()
-    .mockImplementation((datos: { nombre: string; zonalId: number }) =>
-      Promise.resolve({ id: 100, activo: true, ...datos }),
-    );
-  const actualizarPunto = jest
-    .fn()
-    .mockImplementation((id: number, datos: Record<string, unknown>) =>
-      Promise.resolve({ id, nombre: 'Punto', zonalId: 2, activo, ...datos }),
-    );
-  const crearTipoControl = jest
-    .fn()
-    .mockImplementation((nombre: string, formularioId: number) =>
-      Promise.resolve({ id: 200, nombre, formularioId, activo: true }),
-    );
-  const actualizarTipoControl = jest
-    .fn()
-    .mockImplementation((id: number, datos: Record<string, unknown>) =>
-      Promise.resolve({ id, nombre: 'Tipo', activo, ...datos }),
-    );
-  const crearInstitucion = jest
-    .fn()
-    .mockImplementation((datos: { sigla: string; nombre: string }) =>
-      Promise.resolve({ id: 300, activo: true, ...datos }),
-    );
-  const actualizarInstitucion = jest
-    .fn()
-    .mockImplementation((id: number, datos: Record<string, unknown>) =>
-      Promise.resolve({
-        id,
-        sigla: 'AMC',
-        nombre: 'Agencia',
-        activo,
-        ...datos,
-      }),
-    );
-
-  // Las funciones simuladas que se pasan a expect() se conservan aparte del objeto:
-  // tomarlas como `repositorio.metodo` las desligaría de su objeto.
-  const puntosDeFormularioYZonal = jest.fn().mockResolvedValue([]);
-  const registrar = jest.fn().mockResolvedValue(undefined);
-
-  // Cada punto e institución pertenece a UN formulario (2026-09-29): la unicidad se
-  // comprueba contra los del mismo formulario, no contra un catálogo global.
-  const nombresDePuntosDeFormularioYZonal = jest.fn().mockResolvedValue(puntos);
-  const siglasDeInstitucionesDeFormulario = jest
-    .fn()
-    .mockResolvedValue(instituciones);
-
-  // Aparte del objeto para pasarla a expect() sin desligarla (regla unbound-method).
-  const catalogosDeFormularioConInactivos = jest.fn().mockResolvedValue({
-    puntos: [],
-    tiposControl: [
-      { id: 1, nombre: 'Vigente', activo: true, formularios: [] },
-      { id: 2, nombre: 'Retirado', activo: false, formularios: [] },
-    ],
-    instituciones: [],
-  });
-
-  const listarZonales = jest.fn().mockResolvedValue(ZONALES);
-  // El formulario de la prueba solo llega a la zonal DMQ: es donde tiene puntos.
-  const zonalesDeFormulario = jest.fn().mockResolvedValue([ZONALES[0]]);
-
-  const crearZonal = jest
-    .fn()
-    .mockImplementation(
-      (datos: { codigo: string; nombre: string; orden: number }) =>
-        Promise.resolve({ id: 99, esDmq: false, activo: true, ...datos }),
-    );
-  const actualizarZonal = jest
-    .fn()
-    .mockImplementation((id: number, datos: Record<string, unknown>) =>
-      Promise.resolve({
-        id,
-        codigo: 'EUGENIO_ESPEJO',
+  const bd = {
+    zonales: [
+      { id: 11, formularioId: 8, zonaId: 1, nombre: 'DMQ', orden: 1 },
+      {
+        id: 12,
+        formularioId: 8,
+        zonaId: 2,
         nombre: 'Zonal Eugenio Espejo',
-        esDmq: false,
         orden: 2,
+      },
+      {
+        id: 21,
+        formularioId: 2,
+        zonaId: 2,
+        nombre: 'Zonal Eugenio Espejo',
+        orden: 2,
+      },
+    ].map((z) => ({
+      ...z,
+      activo: !zonalesInactivas.includes(z.id),
+    })) as FilaZonal[],
+    puntos: [
+      { id: 101, formularioId: 8, zonalId: 2, nombre: 'HCAM', activo: true },
+      { id: 102, formularioId: 8, zonalId: 2, nombre: 'Tejar', activo: false },
+      { id: 201, formularioId: 2, zonalId: 2, nombre: 'HCAM', activo: true },
+    ] as FilaPunto[],
+    tipos: [
+      { id: 301, formularioId: 8, nombre: 'CONTROL DE OBRAS', activo: true },
+      { id: 302, formularioId: 2, nombre: 'CONTROL PMO', activo: true },
+    ] as FilaTipo[],
+    instituciones: [
+      {
+        id: 401,
+        formularioId: 8,
+        sigla: 'AMC',
+        nombre: 'Agencia Metropolitana de Control',
         activo: true,
-        ...datos,
-      }),
+      },
+    ] as FilaInstitucion[],
+  };
+
+  const conZona = (fila: FilaZonal) => ({
+    ...fila,
+    zona: ZONAS.find((z) => z.id === fila.zonaId) as Zonal,
+  });
+  const usosDe = (clave: string) => usos[clave] ?? 0;
+
+  // Las funciones que se pasan a expect() se conservan aparte del objeto (regla unbound-method).
+  const registrar = jest.fn().mockResolvedValue(undefined);
+  const crearZonalDeFormulario = jest.fn(
+    (datos: Omit<FilaZonal, 'id' | 'activo'>) => {
+      const fila = { id: 90, activo: true, ...datos };
+      bd.zonales.push(fila);
+      return Promise.resolve(fila);
+    },
+  );
+  const actualizarZonalDeFormulario = jest.fn(
+    (id: number, datos: Partial<FilaZonal>) => {
+      const fila = bd.zonales.find((z) => z.id === id) as FilaZonal;
+      Object.assign(
+        fila,
+        Object.fromEntries(
+          Object.entries(datos).filter(([, v]) => v !== undefined),
+        ),
+      );
+      return Promise.resolve({ ...fila });
+    },
+  );
+  const eliminarZonalDeFormulario = jest.fn((id: number) => {
+    bd.zonales = bd.zonales.filter((z) => z.id !== id);
+    return Promise.resolve();
+  });
+  const crearPunto = jest.fn((datos: Omit<FilaPunto, 'id' | 'activo'>) => {
+    const fila = { id: 150, activo: true, ...datos };
+    bd.puntos.push(fila);
+    return Promise.resolve(fila);
+  });
+  const actualizarPunto = jest.fn((id: number, datos: Partial<FilaPunto>) => {
+    const fila = bd.puntos.find((p) => p.id === id) as FilaPunto;
+    Object.assign(
+      fila,
+      Object.fromEntries(
+        Object.entries(datos).filter(([, v]) => v !== undefined),
+      ),
     );
+    return Promise.resolve({ ...fila });
+  });
+  const crearTipoControl = jest.fn((nombre: string, formularioId: number) => {
+    const fila = { id: 350, nombre, formularioId, activo: true };
+    bd.tipos.push(fila);
+    return Promise.resolve(fila);
+  });
+  const actualizarTipoControl = jest.fn(
+    (id: number, datos: Partial<FilaTipo>) => {
+      const fila = bd.tipos.find((t) => t.id === id) as FilaTipo;
+      Object.assign(
+        fila,
+        Object.fromEntries(
+          Object.entries(datos).filter(([, v]) => v !== undefined),
+        ),
+      );
+      return Promise.resolve({ ...fila });
+    },
+  );
+  const crearInstitucion = jest.fn(
+    (datos: Omit<FilaInstitucion, 'id' | 'activo'>) => {
+      const fila = { id: 450, activo: true, ...datos };
+      bd.instituciones.push(fila);
+      return Promise.resolve(fila);
+    },
+  );
+  const eliminarTipoControl = jest.fn().mockResolvedValue(undefined);
+  const puntosActivosDeZonalDeFormulario = jest.fn(
+    (formularioId: number, zonaId: number) =>
+      Promise.resolve(
+        bd.puntos.filter(
+          (p) =>
+            p.formularioId === formularioId && p.zonalId === zonaId && p.activo,
+        ),
+      ),
+  );
+  const contarOperativosDeFormularioConZona = jest.fn(
+    (formularioId: number, zonaId: number) =>
+      Promise.resolve(usosDe(`zona:${formularioId}:${zonaId}`)),
+  );
+  const zonalesDeFormulario = jest.fn((formularioId: number) =>
+    Promise.resolve(
+      bd.zonales
+        .filter((z) => z.formularioId === formularioId && z.activo)
+        .map((z) => ({ ...conZona(z).zona, nombre: z.nombre })),
+    ),
+  );
 
   const repositorio = {
-    listarZonales,
-    zonalesDeFormulario,
-    buscarZonal: jest
-      .fn()
-      .mockImplementation((id: number) =>
-        Promise.resolve(ZONALES.find((z) => z.id === id) ?? null),
+    listarZonales: jest.fn().mockResolvedValue(ZONAS),
+    zonalesDelFormulario: jest.fn((formularioId: number) =>
+      Promise.resolve(
+        bd.zonales.filter((z) => z.formularioId === formularioId).map(conZona),
       ),
-    catalogosDeFormulario: jest
-      .fn()
-      .mockResolvedValue({ puntos: [], tiposControl: [], instituciones: [] }),
-    catalogosDeFormularioConInactivos,
-    puntosDeFormularioYZonal,
-    nombresDePuntosDeFormularioYZonal,
-    nombresDeTiposControlDeFormulario: jest.fn().mockResolvedValue(tipos),
-    siglasDeInstitucionesDeFormulario,
-    buscarPunto: jest.fn().mockResolvedValue({
-      id: 10,
-      nombre: 'Punto',
-      zonalId: 2,
-      formularioId: 8,
-      activo,
+    ),
+    buscarZonalDeFormulario: jest.fn((formularioId: number, zonaId: number) => {
+      const fila = bd.zonales.find(
+        (z) => z.formularioId === formularioId && z.zonaId === zonaId,
+      );
+      return Promise.resolve(fila ? conZona({ ...fila }) : null);
     }),
-    buscarTipoControl: jest
-      .fn()
-      .mockResolvedValue({ id: 20, nombre: 'Tipo', formularioId: 6, activo }),
-    buscarInstitucion: jest.fn().mockResolvedValue({
-      id: 30,
-      sigla: 'AMC',
-      nombre: 'Agencia',
-      formularioId: 8,
-      activo,
+    buscarZona: jest.fn((id: number) =>
+      Promise.resolve(ZONAS.find((z) => z.id === id) ?? null),
+    ),
+    zonasDisponibles: jest.fn((formularioId: number) =>
+      Promise.resolve(
+        ZONAS.filter(
+          (z) =>
+            z.activo &&
+            !bd.zonales.some(
+              (f) => f.formularioId === formularioId && f.zonaId === z.id,
+            ),
+        ),
+      ),
+    ),
+    nombresDeZonalesDeFormulario: jest.fn((formularioId: number) =>
+      Promise.resolve(
+        bd.zonales.filter((z) => z.formularioId === formularioId),
+      ),
+    ),
+    crearZonalDeFormulario,
+    actualizarZonalDeFormulario,
+    eliminarZonalDeFormulario,
+    contarOperativosDeFormularioConZona,
+    operativosPorZonaDeFormulario: jest.fn((formularioId: number) =>
+      Promise.resolve(
+        new Map(
+          ZONAS.map((z) => [z.id, usosDe(`zona:${formularioId}:${z.id}`)]),
+        ),
+      ),
+    ),
+    puntosPorZonaDeFormulario: jest.fn((formularioId: number) => {
+      const contar = (soloActivos: boolean) =>
+        new Map(
+          ZONAS.map((z) => [
+            z.id,
+            bd.puntos.filter(
+              (p) =>
+                p.formularioId === formularioId &&
+                p.zonalId === z.id &&
+                (!soloActivos || p.activo),
+            ).length,
+          ]),
+        );
+      return Promise.resolve({ todos: contar(false), activos: contar(true) });
     }),
+    puntosActivosDeZonalDeFormulario,
+    zonalesDeFormulario,
+    catalogosDeFormulario: jest.fn().mockResolvedValue({
+      puntos: [],
+      tiposControl: [],
+      instituciones: [],
+    }),
+    catalogosDeFormularioConInactivos: jest.fn((formularioId: number) =>
+      Promise.resolve({
+        puntos: [],
+        tiposControl: bd.tipos
+          .filter((t) => t.formularioId === formularioId)
+          .map((t) => ({
+            ...t,
+            _count: {
+              operativos: 0,
+              operativosMultiples: usosDe(String(t.id)),
+            },
+          })),
+        instituciones: [],
+      }),
+    ),
+    puntosDeFormularioYZonal: jest.fn().mockResolvedValue([]),
+    nombresDePuntosDeFormularioYZonal: jest.fn(
+      (formularioId: number, zonalId: number) =>
+        Promise.resolve(
+          bd.puntos.filter(
+            (p) => p.formularioId === formularioId && p.zonalId === zonalId,
+          ),
+        ),
+    ),
+    nombresDeTiposControlDeFormulario: jest.fn((formularioId: number) =>
+      Promise.resolve(bd.tipos.filter((t) => t.formularioId === formularioId)),
+    ),
+    siglasDeInstitucionesDeFormulario: jest.fn((formularioId: number) =>
+      Promise.resolve(
+        bd.instituciones.filter((i) => i.formularioId === formularioId),
+      ),
+    ),
+    buscarPunto: jest.fn((id: number) =>
+      Promise.resolve(bd.puntos.find((p) => p.id === id) ?? null),
+    ),
+    buscarTipoControl: jest.fn((id: number) =>
+      Promise.resolve(bd.tipos.find((t) => t.id === id) ?? null),
+    ),
+    buscarInstitucion: jest.fn((id: number) =>
+      Promise.resolve(bd.instituciones.find((i) => i.id === id) ?? null),
+    ),
     crearPunto,
     actualizarPunto,
     crearTipoControl,
     actualizarTipoControl,
     crearInstitucion,
-    actualizarInstitucion,
-    contarOperativosConPunto: jest.fn().mockResolvedValue(usos),
-    contarOperativosConTipoControl: jest.fn().mockResolvedValue(usos),
-    contarOperativosConInstitucion: jest.fn().mockResolvedValue(usos),
-    contarOperativosConZonal: jest.fn().mockResolvedValue(usos),
-    contarPuntosDeZonal: jest.fn().mockResolvedValue(puntosDeZonal.length),
-    eliminarZonal: jest.fn().mockResolvedValue(undefined),
+    actualizarInstitucion: jest.fn(),
     eliminarPunto: jest.fn().mockResolvedValue(undefined),
-    eliminarTipoControl: jest.fn().mockResolvedValue(undefined),
+    eliminarTipoControl,
     eliminarInstitucion: jest.fn().mockResolvedValue(undefined),
-    puntosActivosDeZonal: jest.fn().mockResolvedValue(puntosDeZonal),
-    crearZonal,
-    actualizarZonal,
-    nombresDeZonales: jest
-      .fn()
-      .mockResolvedValue(ZONALES.map((z) => ({ id: z.id, nombre: z.nombre }))),
-    codigosDeZonales: jest.fn().mockResolvedValue(ZONALES.map((z) => z.codigo)),
-    maxOrdenZonal: jest.fn().mockResolvedValue(2),
+    contarOperativosConPunto: jest.fn((id: number) =>
+      Promise.resolve(usosDe(String(id))),
+    ),
+    contarOperativosConTipoControl: jest.fn((id: number) =>
+      Promise.resolve(usosDe(String(id))),
+    ),
+    contarOperativosConInstitucion: jest.fn((id: number) =>
+      Promise.resolve(usosDe(String(id))),
+    ),
     ejecutarEnTransaccion: jest
       .fn()
       .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
@@ -212,16 +385,15 @@ const armar = (opciones: Opciones = {}) => {
   } as unknown as CatalogosRepository;
 
   const formularios = {
-    obtenerDefinicion: jest
-      .fn()
-      .mockResolvedValue({ ...FORMULARIO, puntoManual }),
-    verificarExisten: jest.fn().mockResolvedValue([]),
-    describir: jest.fn().mockResolvedValue(
-      new Map([
-        [1, '1 (FIJOS)'],
-        [5, '5 (REACD)'],
-      ]),
-    ),
+    obtenerDefinicion: jest.fn((codigo: string) => {
+      const formulario = [INSP, PMO].find((f) => f.codigo === codigo);
+      if (!formulario) {
+        return Promise.reject(
+          new RecursoNoEncontradoError(`No existe el formulario ${codigo}.`),
+        );
+      }
+      return Promise.resolve({ ...formulario, puntoManual });
+    }),
   } as unknown as FormulariosService;
 
   const auditoria = {
@@ -243,701 +415,527 @@ const armar = (opciones: Opciones = {}) => {
   } as unknown as AuditoriaService;
 
   return {
-    catalogosDeFormularioConInactivos,
+    bd,
     servicio: new CatalogosService(repositorio, formularios, auditoria),
-    repositorio,
-    formularios,
     registrar,
+    crearZonalDeFormulario,
+    actualizarZonalDeFormulario,
+    eliminarZonalDeFormulario,
     crearPunto,
     actualizarPunto,
     crearTipoControl,
+    actualizarTipoControl,
     crearInstitucion,
-    puntosDeFormularioYZonal,
-    nombresDePuntosDeFormularioYZonal,
-    listarZonales,
+    eliminarTipoControl,
+    puntosActivosDeZonalDeFormulario,
+    contarOperativosDeFormularioConZona,
     zonalesDeFormulario,
-    crearZonal,
-    actualizarZonal,
   };
 };
 
+const capturar = async (promesa: Promise<unknown>): Promise<unknown> => {
+  try {
+    await promesa;
+  } catch (error) {
+    return error;
+  }
+  throw new Error('Se esperaba un rechazo.');
+};
+
 describe('CatalogosService · consulta', () => {
-  /** La lista completa sigue existiendo: la administración la necesita entera. */
-  it('el catálogo de zonales de administración devuelve las once', async () => {
-    const { servicio } = armar();
-    expect(await servicio.listarZonales()).toHaveLength(2);
+  it('las zonales de administración son SOLO las del formulario, con sus conteos en él', async () => {
+    const { servicio } = armar({ usos: { 'zona:8:2': 5, 'zona:2:2': 9 } });
+
+    const zonales = await servicio.listarZonalesAdmin('INSP');
+
+    expect(zonales.map((z) => [z.id, z.zonalFormularioId, z.nombre])).toEqual([
+      [1, 11, 'DMQ'],
+      [2, 12, 'Zonal Eugenio Espejo'],
+    ]);
+    const espejo = zonales[1];
+    expect(espejo).toEqual(
+      expect.objectContaining({
+        usos: 5,
+        puntos: 2,
+        puntosActivos: 1,
+        puedeEliminar: false,
+        motivoNoEliminar: MOTIVO_USADO,
+      }),
+    );
+    // El DMQ del formulario no tiene puntos ni usos: se puede borrar (la zona de la ciudad queda).
+    expect(zonales[0].puedeEliminar).toBe(true);
   });
 
-  it('RN-16 · un formulario sin delimitación devuelve catálogos vacíos, no el catálogo completo', async () => {
+  it('las zonas disponibles para el alta son las vigentes que el formulario aún no tiene', async () => {
     const { servicio } = armar();
-    const catalogos = await servicio.obtenerCatalogos('INSP');
 
-    expect(catalogos.puntos).toEqual([]);
-    expect(catalogos.tiposControl).toEqual([]);
-    expect(catalogos.instituciones).toEqual([]);
-  });
-
-  /**
-   * PV-36. El camino operativo filtra lo vigente; el de administración trae también lo
-   * desactivado, para poder reactivarlo. Son dos consultas distintas del repositorio, y
-   * ésta comprueba que la administración usa la que incluye inactivos.
-   */
-  it('la administración incluye los desactivados, con su bandera activo', async () => {
-    const { servicio, catalogosDeFormularioConInactivos } = armar();
-
-    const catalogos = await servicio.obtenerCatalogosAdmin('INSP');
-
-    expect(catalogosDeFormularioConInactivos).toHaveBeenCalled();
-    expect(catalogos.tiposControl).toEqual([
-      expect.objectContaining({ nombre: 'Vigente', activo: true }),
-      expect.objectContaining({ nombre: 'Retirado', activo: false }),
+    expect((await servicio.zonasDisponibles('INSP')).map((z) => z.id)).toEqual([
+      3,
+    ]);
+    expect((await servicio.zonasDisponibles('PMO')).map((z) => z.id)).toEqual([
+      1, 3,
     ]);
   });
 
-  /**
-   * ESTA PRUEBA AFIRMABA LO CONTRARIO HASTA EL 2026-09-02.
-   *
-   * Se llamaba «caso 6 del plan · sin puntos mapeados la zonal sigue apareciendo» y
-   * comprobaba que las dos zonales viajaban aunque el formulario no tuviera ningún
-   * punto. El negocio decidió que cada formulario maneja sus zonales, y el motivo es
-   * que el punto de encuentro es obligatorio y no hay captura libre: una zonal sin
-   * puntos no daba una lista vacía, daba un registro imposible de completar.
-   */
-  it('cada formulario ofrece solo las zonales donde tiene puntos', async () => {
-    const { servicio, listarZonales, zonalesDeFormulario } = armar();
-    const catalogos = await servicio.obtenerCatalogos('INSP');
+  it('la administración trae usos y si se puede eliminar, sin copias en otros formularios', async () => {
+    const { servicio } = armar({ usos: { '301': 2 } });
 
-    expect(catalogos.zonales).toEqual([ZONALES[0]]);
-    expect(zonalesDeFormulario).toHaveBeenCalled();
-    // La lista completa es de administración: no se usa para armar los catálogos.
-    expect(listarZonales).not.toHaveBeenCalled();
+    const catalogos = await servicio.obtenerCatalogosAdmin('INSP');
+
+    expect(catalogos.tiposControl).toEqual([
+      expect.objectContaining({
+        id: 301,
+        usos: 2,
+        puedeEliminar: false,
+        motivoNoEliminar: MOTIVO_USADO,
+      }),
+    ]);
+    expect(catalogos.tiposControl[0]).not.toHaveProperty('tambienEn');
   });
 
-  /** RN-20 es propiedad de cada catálogo: separada en dos banderas el 2026-08-11. */
-  it('RN-20 · informa qué catálogo ofrece la captura libre', async () => {
-    const { servicio } = armar();
-    const catalogos = await servicio.obtenerCatalogos('INSP');
+  it('RN-18 · el registro recibe las zonales del formulario con el id de la zona y su nombre propio', async () => {
+    const { servicio, zonalesDeFormulario } = armar();
 
+    const catalogos = await servicio.obtenerCatalogos('PMO');
+
+    expect(zonalesDeFormulario).toHaveBeenCalledWith(2);
+    expect(catalogos.zonales.map((z) => [z.id, z.nombre])).toEqual([
+      [2, 'Zonal Eugenio Espejo'],
+    ]);
     expect(catalogos.capturaLibreTipo).toBe(true);
-    // El insumo aprobado no ofrece ADICIONALES en el punto de ningún formulario.
-    expect(catalogos.capturaLibrePunto).toBe(false);
+    expect(catalogos.tipoTransportePorDefecto).toBe('SOLO_INICIO');
   });
 
-  it('RN-17 · los puntos se piden por formulario y zonal', async () => {
-    const { servicio, puntosDeFormularioYZonal } = armar();
-    await servicio.obtenerPuntos('INSP', 2);
-
-    expect(puntosDeFormularioYZonal).toHaveBeenCalledWith(8, 2);
-  });
-
-  it('una zonal inexistente produce 404', async () => {
+  it('RN-17 · pedir los puntos de una zonal que el formulario NO tiene es 404', async () => {
     const { servicio } = armar();
-    await expect(servicio.obtenerPuntos('INSP', 99)).rejects.toBeInstanceOf(
+
+    expect(await capturar(servicio.obtenerPuntos('PMO', 1))).toBeInstanceOf(
       RecursoNoEncontradoError,
     );
   });
 });
 
-describe('CatalogosService · alta', () => {
-  it('crea el punto y lo audita dentro de la transacción', async () => {
-    const { servicio, registrar } = armar();
+describe('CatalogosService · cada formulario con su configuración propia (2026-10-13)', () => {
+  it('un tipo creado en el formulario 8 no aparece en el 2', async () => {
+    const { servicio, bd } = armar();
 
-    await servicio.crearPunto(
-      { nombre: '  Plaza Grande  ', zonalId: 2, formularioId: 8 },
-      6,
-    );
+    await servicio.crearTipoControl('INSP', { nombre: 'control nuevo' }, 1);
 
-    expect(registrar).toHaveBeenCalledWith(
-      expect.objectContaining({
-        entidad: 't_punto_encuentro',
-        entidadId: 100,
-        accion: AccionAuditoria.CREAR,
-        usuario: 6,
-      }),
-      CLIENTE,
-    );
+    expect(
+      bd.tipos.filter((t) => t.formularioId === 8).map((t) => t.nombre),
+    ).toContain('CONTROL NUEVO');
+    expect(
+      bd.tipos.filter((t) => t.formularioId === 2).map((t) => t.nombre),
+    ).toEqual(['CONTROL PMO']);
   });
 
-  it('recorta los espacios del nombre y lo escribe con su formulario', async () => {
-    const { servicio, crearPunto } = armar();
-    await servicio.crearPunto(
-      { nombre: '  Plaza Grande  ', zonalId: 2, formularioId: 8 },
-      6,
-    );
-
-    // Cada punto pertenece a UN formulario (2026-09-29): el `formularioId` va en la fila,
-    // sin tabla puente ni vinculación aparte.
-    expect(crearPunto).toHaveBeenCalledWith(
-      { nombre: 'Plaza Grande', zonalId: 2, formularioId: 8 },
-      CLIENTE,
-    );
-  });
-
-  it('rechaza crear en un formulario inexistente', async () => {
-    const { servicio, formularios } = armar();
-    (formularios.verificarExisten as jest.Mock).mockResolvedValue([99]);
-
-    await expect(
-      servicio.crearPunto(
-        { nombre: 'Plaza Grande', zonalId: 2, formularioId: 99 },
-        6,
-      ),
-    ).rejects.toBeInstanceOf(ValidacionError);
-  });
-
-  it('rechaza el punto duplicado aunque cambien mayúsculas y acentos', async () => {
-    const { servicio, crearPunto } = armar({
-      puntos: [{ id: 1, nombre: 'Plaza Grande' }],
-    });
-
-    const fallo: unknown = await servicio
-      .crearPunto({ nombre: 'PLAZA GRANDE', zonalId: 2, formularioId: 8 }, 6)
-      .catch((error: unknown) => error);
-
-    expect(fallo).toBeInstanceOf(ValidacionError);
-    expect((fallo as ValidacionError).message).toContain('Plaza Grande');
-    expect(crearPunto).not.toHaveBeenCalled();
-  });
-
-  it('rechaza el tipo de control duplicado por acentos', async () => {
-    const { servicio } = armar({
-      tipos: [{ id: 1, nombre: 'CONTROL DE EMISIÓN DE RUIDO' }],
-    });
-
-    await expect(
-      servicio.crearTipoControl(
-        { nombre: 'Control de emision de ruido', formularioId: 1 },
-        6,
-      ),
-    ).rejects.toBeInstanceOf(ValidacionError);
-  });
-
-  it('admite un tipo de control que no choca con ninguno', async () => {
-    const { servicio, crearTipoControl } = armar({
-      tipos: [{ id: 1, nombre: 'CONTROL DE RUIDO' }],
-    });
-
-    await servicio.crearTipoControl(
-      { nombre: 'Control de humo', formularioId: 1 },
-      6,
-    );
-    expect(crearTipoControl).toHaveBeenCalledWith(
-      'Control de humo',
-      1,
-      CLIENTE,
-    );
-  });
-
-  it('rechaza la institución con sigla ya registrada en el formulario', async () => {
-    const { servicio } = armar({ instituciones: [{ id: 1, sigla: 'AMC' }] });
-
-    await expect(
-      servicio.crearInstitucion(
-        { sigla: 'amc', nombre: 'Agencia', formularioId: 8 },
-        6,
-      ),
-    ).rejects.toBeInstanceOf(ValidacionError);
-  });
-
-  it('crea la institución con su formulario, sin tabla puente', async () => {
-    const { servicio, crearInstitucion } = armar();
-
-    await servicio.crearInstitucion(
-      { sigla: 'ANT', nombre: 'Agencia Nacional de Tránsito', formularioId: 8 },
-      6,
-    );
-
-    expect(crearInstitucion).toHaveBeenCalledWith(
-      {
-        sigla: 'ANT',
-        nombre: 'Agencia Nacional de Tránsito',
-        formularioId: 8,
-      },
-      CLIENTE,
-    );
-  });
-});
-
-describe('CatalogosService · modificación', () => {
-  it('no escribe ni audita cuando nada cambia', async () => {
-    const { servicio, actualizarPunto, registrar } = armar();
-
-    await servicio.actualizarPunto(10, { nombre: 'Punto' }, 6);
-
-    expect(actualizarPunto).not.toHaveBeenCalled();
-    expect(registrar).not.toHaveBeenCalled();
-  });
-
-  it('audita el cambio de nombre con el valor anterior y el nuevo', async () => {
-    const { servicio, registrar } = armar();
-
-    await servicio.actualizarPunto(10, { nombre: 'Punto renombrado' }, 6);
-
-    expect(registrar).toHaveBeenCalledWith(
-      expect.objectContaining({
-        entidad: 't_punto_encuentro',
-        accion: AccionAuditoria.ACTUALIZAR,
-        // La traza nombra la COLUMNA, no la propiedad del modelo.
-        cambios: [
-          {
-            campo: 'pcto_nombre',
-            valorAnterior: 'Punto',
-            valorNuevo: 'Punto renombrado',
-          },
-        ],
-      }),
-      CLIENTE,
-    );
-  });
-
-  it('un identificador inexistente produce 404', async () => {
-    const { servicio, repositorio } = armar();
-    (repositorio.buscarPunto as jest.Mock).mockResolvedValue(null);
-
-    await expect(
-      servicio.actualizarPunto(999, { nombre: 'Otro' }, 6),
-    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
-  });
-
-  it('comprueba el duplicado también al mover el punto de zonal', async () => {
-    // `uq_punto_nombre_zonal` es compuesto: la misma denominación en la zonal de
-    // destino infringe la restricción igual que un renombrado.
-    const { servicio, actualizarPunto } = armar({
-      puntos: [{ id: 99, nombre: 'Punto' }],
-    });
-
-    await expect(
-      servicio.actualizarPunto(10, { zonalId: 1 }, 6),
-    ).rejects.toBeInstanceOf(ValidacionError);
-    expect(actualizarPunto).not.toHaveBeenCalled();
-  });
-});
-
-/**
- * ═══════════════════════════════════════════════════════════════════════════════
- * CATÁLOGOS POR FORMULARIO (2026-09-29). Se retiró la re-delimitación (L-07) y la tabla
- * puente: cada punto e institución PERTENECE a un formulario (columna `form_id` propia),
- * como los tipos de control desde el 2026-09-07. Ya no hay `formularioIds`, ni
- * `redelimitarPunto`, ni comprobación de retirar un formulario que ya usa el valor: mover
- * un valor de formulario dejó de existir como operación.
- * ═══════════════════════════════════════════════════════════════════════════════
- */
-describe('CatalogosService · catálogos por formulario (2026-09-29)', () => {
-  it('la unicidad del punto se comprueba dentro de su formulario y zonal', async () => {
-    const { servicio, nombresDePuntosDeFormularioYZonal } = armar();
-
-    await servicio.actualizarPunto(10, { nombre: 'Otro nombre' }, 6);
-
-    // buscarPunto devuelve formularioId 8; el renombrado se coteja contra ese formulario.
-    expect(nombresDePuntosDeFormularioYZonal).toHaveBeenCalledWith(8, 2);
-  });
-
-  it('actualizar el punto no arrastra ninguna re-delimitación', async () => {
-    const { servicio, actualizarPunto } = armar();
-
-    await servicio.actualizarPunto(10, { nombre: 'Punto renombrado' }, 6);
-
-    // Solo se escribe la fila del catálogo: nombre, zonal y estado.
-    expect(actualizarPunto).toHaveBeenCalledWith(
-      10,
-      expect.objectContaining({ nombre: 'Punto renombrado' }),
-      CLIENTE,
-    );
-  });
-});
-
-describe('CatalogosService · baja lógica (RF-058)', () => {
-  it('caso 7 del plan · un tipo usado en cuadros históricos se desactiva, no se borra', async () => {
-    const { servicio, registrar } = armar({ usos: 12 });
-
-    const baja = await servicio.desactivarTipoControl(20, 6);
-
-    expect(baja.registro.activo).toBe(false);
-    expect(baja.usosHistoricos).toBe(12);
-    expect(baja.mensaje).toContain('12 operativos anteriores');
-    expect(registrar).toHaveBeenCalledWith(
-      expect.objectContaining({ accion: AccionAuditoria.ELIMINAR }),
-      CLIENTE,
-    );
-  });
-
-  it('un valor sin uso TAMPOCO se borra', async () => {
-    const { servicio } = armar({ usos: 0 });
-
-    const baja = await servicio.desactivarPunto(10, 6);
-
-    expect(baja.registro.activo).toBe(false);
-    expect(baja.mensaje).toContain('no se eliminan');
-  });
-
-  it('concuerda el singular cuando hay un solo uso', async () => {
-    const { servicio } = armar({ usos: 1 });
-    const baja = await servicio.desactivarInstitucion(30, 6);
-
-    expect(baja.mensaje).toContain('1 operativo anterior.');
-  });
-
-  it('repetir la baja no vuelve a escribir ni a auditar', async () => {
-    const { servicio, registrar, actualizarPunto } = armar({ activo: false });
-
-    const baja = await servicio.desactivarPunto(10, 6);
-
-    expect(baja.mensaje).toContain('ya estaba fuera de uso');
-    expect(actualizarPunto).not.toHaveBeenCalled();
-    expect(registrar).not.toHaveBeenCalled();
-  });
-});
-
-describe('CatalogosService · zonales', () => {
-  it('crear autogenera el código del nombre: mayúsculas, sin tildes, con guion bajo', async () => {
-    const { servicio, crearZonal } = armar();
-
-    await servicio.crearZonal({ nombre: 'La Concepción Norte' }, 6);
-
-    expect(crearZonal).toHaveBeenCalledWith(
-      expect.objectContaining({
-        codigo: 'LA_CONCEPCION_NORTE',
-        nombre: 'La Concepción Norte',
-        esDmq: false,
-      }),
-      expect.anything(),
-    );
-  });
-
-  it('crear pone el orden al final: siguiente al mayor existente', async () => {
-    const { servicio, crearZonal } = armar();
-
-    await servicio.crearZonal({ nombre: 'Zona Nueva' }, 6);
-
-    // maxOrdenZonal está mockeado en 2, así que la nueva es la 3.
-    expect(crearZonal).toHaveBeenCalledWith(
-      expect.objectContaining({ orden: 3 }),
-      expect.anything(),
-    );
-  });
-
-  it('crear deja traza de alta', async () => {
-    const { servicio, registrar } = armar();
-
-    await servicio.crearZonal({ nombre: 'Zona Nueva' }, 6);
-
-    expect(registrar).toHaveBeenCalledWith(
-      expect.objectContaining({
-        entidad: 't_zonal',
-        accion: AccionAuditoria.CREAR,
-        usuario: 6,
-      }),
-      expect.anything(),
-    );
-  });
-
-  it('crear rechaza un nombre ya usado, sin distinguir tildes ni mayúsculas', async () => {
-    const { servicio, crearZonal } = armar();
-
-    await expect(
-      servicio.crearZonal({ nombre: 'zonal eugenio espejo' }, 6),
-    ).rejects.toBeInstanceOf(ValidacionError);
-    expect(crearZonal).not.toHaveBeenCalled();
-  });
-
-  it('crear desempata el código cuando el derivado ya existe', async () => {
-    const { servicio, crearZonal, repositorio } = armar();
-    // El código EUGENIO_ESPEJO ya está tomado; un nombre que derive en él debe desempatarse.
-    (repositorio.codigosDeZonales as jest.Mock).mockResolvedValueOnce([
-      'EUGENIO_ESPEJO',
-    ]);
-
-    await servicio.crearZonal({ nombre: 'Eugenio Espejo' }, 6);
-
-    expect(crearZonal).toHaveBeenCalledWith(
-      expect.objectContaining({ codigo: 'EUGENIO_ESPEJO_2' }),
-      expect.anything(),
-    );
-  });
-
-  it('actualizar cambia el nombre y lo audita', async () => {
-    const { servicio, actualizarZonal, registrar } = armar();
-
-    await servicio.actualizarZonal(2, { nombre: 'Zonal Norte' }, 6);
-
-    expect(actualizarZonal).toHaveBeenCalledWith(
-      2,
-      expect.objectContaining({ nombre: 'Zonal Norte' }),
-      expect.anything(),
-    );
-    expect(registrar).toHaveBeenCalledWith(
-      expect.objectContaining({
-        entidad: 't_zonal',
-        accion: AccionAuditoria.ACTUALIZAR,
-      }),
-      expect.anything(),
-    );
-  });
-
-  it('actualizar con activo:true reactiva una zonal desactivada', async () => {
-    const { servicio, actualizarZonal, repositorio } = armar();
-    // Se parte de una zonal desactivada para ver el cambio de estado a vigente.
-    (repositorio.buscarZonal as jest.Mock).mockResolvedValue({
-      id: 2,
-      codigo: 'EUGENIO_ESPEJO',
-      nombre: 'Zonal Eugenio Espejo',
-      esDmq: false,
-      orden: 2,
-      activo: false,
-    });
-
-    await servicio.actualizarZonal(2, { activo: true }, 6);
-
-    expect(actualizarZonal).toHaveBeenCalledWith(
-      2,
-      expect.objectContaining({ activo: true }),
-      expect.anything(),
-    );
-  });
-
-  it('actualizar una zonal inexistente lanza no encontrado', async () => {
+  it('el mismo nombre se permite en otro formulario y se rechaza en el mismo', async () => {
     const { servicio } = armar();
 
     await expect(
-      servicio.actualizarZonal(999, { nombre: 'X' }, 6),
-    ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+      servicio.crearTipoControl('PMO', { nombre: 'Control de obras' }, 1),
+    ).resolves.toEqual(expect.objectContaining({ formularioId: 2 }));
+
+    const fallo = await capturar(
+      servicio.crearTipoControl('INSP', { nombre: 'Contról de Obras' }, 1),
+    );
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).message).toContain(
+      'en este formulario',
+    );
   });
 
-  it('desactivar es baja lógica (RF-058) y explica cuántos operativos la usan', async () => {
-    const { servicio, actualizarZonal } = armar({ usos: 4 });
+  it('un punto repetido en la misma zonal de OTRO formulario se permite; en el mismo, 409', async () => {
+    const { servicio, crearPunto } = armar();
 
-    const baja = await servicio.desactivarZonal(2, 6);
-
-    expect(actualizarZonal).toHaveBeenCalledWith(
-      2,
-      expect.objectContaining({ activo: false }),
-      expect.anything(),
+    await servicio.crearPunto('PMO', { nombre: 'Tejar', zonalId: 2 }, 1);
+    expect(crearPunto).toHaveBeenCalledWith(
+      { nombre: 'Tejar', zonalId: 2, formularioId: 2 },
+      CLIENTE,
     );
-    expect(baja.usosHistoricos).toBe(4);
-    expect(baja.mensaje).toContain('4 operativos');
+
+    expect(
+      await capturar(
+        servicio.crearPunto('INSP', { nombre: 'hcam', zonalId: 2 }, 1),
+      ),
+    ).toBeInstanceOf(ReglaNegocioError);
   });
 
-  it('desactivar una zonal arrastra la baja de sus puntos de encuentro', async () => {
-    const { servicio, actualizarZonal, actualizarPunto } = armar({
-      puntosDeZonal: [
-        { id: 10, nombre: 'AMC Matriz' },
-        { id: 11, nombre: 'HCAM' },
-      ],
-    });
-
-    const baja = await servicio.desactivarZonal(2, 6);
-
-    // La zonal y sus dos puntos quedan inactivos en la misma operación.
-    expect(actualizarZonal).toHaveBeenCalledWith(
-      2,
-      expect.objectContaining({ activo: false }),
-      expect.anything(),
-    );
-    expect(actualizarPunto).toHaveBeenCalledWith(
-      10,
-      { activo: false },
-      expect.anything(),
-    );
-    expect(actualizarPunto).toHaveBeenCalledWith(
-      11,
-      { activo: false },
-      expect.anything(),
-    );
-    expect(baja.mensaje).toContain('2 puntos de encuentro');
-  });
-
-  it('reactivar la zonal NO reactiva sus puntos: cada uno se reactiva aparte', async () => {
-    const { servicio, actualizarPunto, repositorio } = armar();
-    (repositorio.buscarZonal as jest.Mock).mockResolvedValue({
-      id: 2,
-      codigo: 'EUGENIO_ESPEJO',
-      nombre: 'Zonal Eugenio Espejo',
-      esDmq: false,
-      orden: 2,
-      activo: false,
-    });
-
-    await servicio.actualizarZonal(2, { activo: true }, 6);
-
-    expect(actualizarPunto).not.toHaveBeenCalled();
-  });
-
-  it('un punto NO se reactiva mientras su zonal está desactivada', async () => {
-    // El punto (id 10) está inactivo y su zonal (id 2) también.
-    const { servicio, actualizarPunto, repositorio } = armar({ activo: false });
-    (repositorio.buscarZonal as jest.Mock).mockResolvedValue({
-      id: 2,
-      codigo: 'EUGENIO_ESPEJO',
-      nombre: 'Zonal Eugenio Espejo',
-      esDmq: false,
-      orden: 2,
-      activo: false,
-    });
+  it('la sigla se repite en otro formulario pero no en el mismo', async () => {
+    const { servicio } = armar();
 
     await expect(
-      servicio.actualizarPunto(10, { activo: true }, 6),
-    ).rejects.toBeInstanceOf(ValidacionError);
-    expect(actualizarPunto).not.toHaveBeenCalled();
+      servicio.crearInstitucion(
+        'PMO',
+        { sigla: 'AMC', nombre: 'Agencia Metropolitana de Control' },
+        1,
+      ),
+    ).resolves.toEqual(expect.objectContaining({ formularioId: 2 }));
+
+    expect(
+      await capturar(
+        servicio.crearInstitucion(
+          'INSP',
+          { sigla: 'amc', nombre: 'Otra agencia' },
+          1,
+        ),
+      ),
+    ).toBeInstanceOf(ReglaNegocioError);
   });
 
-  it('con la zonal ya vigente, el punto sí se puede reactivar', async () => {
-    // Punto inactivo, pero su zonal (id 2) está activa por omisión en el arnés.
-    const { servicio, actualizarPunto } = armar({ activo: false });
+  it('editar un tipo indicando un formulario que no es el suyo es 404 y no escribe', async () => {
+    const { servicio, actualizarTipoControl } = armar();
 
-    await servicio.actualizarPunto(10, { activo: true }, 6);
-
-    expect(actualizarPunto).toHaveBeenCalledWith(
-      10,
-      expect.objectContaining({ activo: true }),
-      expect.anything(),
+    const fallo = await capturar(
+      servicio.actualizarTipoControl('PMO', 301, { nombre: 'OTRO' }, 1),
     );
+
+    expect(fallo).toBeInstanceOf(RecursoNoEncontradoError);
+    expect(actualizarTipoControl).not.toHaveBeenCalled();
+  });
+
+  it('desactivar o eliminar un punto o una institución de otro formulario es 404', async () => {
+    const { servicio } = armar();
+
+    expect(
+      await capturar(servicio.desactivarPunto('PMO', 101, 1)),
+    ).toBeInstanceOf(RecursoNoEncontradoError);
+    expect(
+      await capturar(servicio.eliminarInstitucion('PMO', 401, 1)),
+    ).toBeInstanceOf(RecursoNoEncontradoError);
+    expect(
+      await capturar(servicio.actualizarZonal('PMO', 1, { nombre: 'X' }, 1)),
+    ).toBeInstanceOf(RecursoNoEncontradoError);
+  });
+
+  it('renombrar la zonal en el formulario 8 cambia SOLO su fila: la del 2 conserva su nombre', async () => {
+    const { servicio, bd, actualizarZonalDeFormulario } = armar();
+
+    const zonal = await servicio.actualizarZonal(
+      'INSP',
+      2,
+      { nombre: 'ZONAL NORTE CENTRO' },
+      1,
+    );
+
+    expect(actualizarZonalDeFormulario).toHaveBeenCalledWith(
+      12,
+      { nombre: 'Zonal Norte Centro', activo: undefined },
+      CLIENTE,
+    );
+    expect(zonal).toEqual(
+      expect.objectContaining({ id: 2, nombre: 'Zonal Norte Centro' }),
+    );
+    expect(bd.zonales.find((z) => z.id === 21)?.nombre).toBe(
+      'Zonal Eugenio Espejo',
+    );
+  });
+
+  it('desactivar la zonal en el 8 arrastra SOLO sus puntos del 8; el 2 queda intacto', async () => {
+    const { servicio, bd, puntosActivosDeZonalDeFormulario } = armar();
+
+    const baja = await servicio.desactivarZonal('INSP', 2, 1);
+
+    expect(puntosActivosDeZonalDeFormulario).toHaveBeenCalledWith(8, 2);
+    expect(baja.registro.activo).toBe(false);
+    expect(baja.mensaje).toContain('1 punto de encuentro');
+    expect(bd.puntos.find((p) => p.id === 101)?.activo).toBe(false);
+    expect(bd.puntos.find((p) => p.id === 201)?.activo).toBe(true);
+    expect(bd.zonales.find((z) => z.id === 21)?.activo).toBe(true);
   });
 
   it('desactivar una zonal ya inactiva no vuelve a escribir', async () => {
-    const { servicio, actualizarZonal, registrar, repositorio } = armar();
-    (repositorio.buscarZonal as jest.Mock).mockResolvedValue({
-      id: 2,
-      codigo: 'EUGENIO_ESPEJO',
-      nombre: 'Zonal Eugenio Espejo',
-      esDmq: false,
-      orden: 2,
-      activo: false,
-    });
+    const { servicio, registrar } = armar({ zonalesInactivas: [12] });
 
-    const baja = await servicio.desactivarZonal(2, 6);
+    const baja = await servicio.desactivarZonal('INSP', 2, 1);
 
     expect(baja.mensaje).toContain('ya estaba fuera de uso');
-    expect(actualizarZonal).not.toHaveBeenCalled();
     expect(registrar).not.toHaveBeenCalled();
   });
 });
 
-describe('ELIMINAR (baja física), y solo lo que nunca se usó', () => {
-  // El borrado deja traza (`registrar`) dentro de la transacción; un bloqueo lanza ANTES de
-  // escribir, así que `registrar` es la señal de que la fila se borró de verdad.
-  it('un tipo de control SIN uso se borra de verdad, con su traza', async () => {
-    const { servicio, registrar } = armar({ usos: 0 });
+describe('CatalogosService · alta de zonal del formulario', () => {
+  it('exige una zona de la ciudad que el formulario no tenga, y guarda el nombre en formato título', async () => {
+    const { servicio, crearZonalDeFormulario, registrar } = armar();
 
-    const resultado = await servicio.eliminarTipoControl(20, 7);
-
-    expect(registrar).toHaveBeenCalled();
-    expect(resultado.mensaje).toContain('se eliminó definitivamente');
-  });
-
-  it('un tipo de control USADO no se borra: 409 y no toca la base', async () => {
-    const { servicio, registrar } = armar({ usos: 3 });
-
-    await expect(servicio.eliminarTipoControl(20, 7)).rejects.toBeInstanceOf(
-      ReglaNegocioError,
+    const creada = await servicio.crearZonal(
+      'INSP',
+      { zonaId: 3, nombre: 'ZONAL LA DELICIA' },
+      7,
     );
-    expect(registrar).not.toHaveBeenCalled();
+
+    expect(crearZonalDeFormulario).toHaveBeenCalledWith(
+      { formularioId: 8, zonaId: 3, nombre: 'Zonal La Delicia', orden: 3 },
+      CLIENTE,
+    );
+    expect(creada).toEqual(
+      expect.objectContaining({
+        id: 3,
+        zonalFormularioId: 90,
+        puntos: 0,
+        puedeEliminar: true,
+      }),
+    );
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_zonal_formulario',
+        accion: AccionAuditoria.CREAR,
+        usuario: 7,
+      }),
+      CLIENTE,
+    );
   });
 
-  it('una zonal CON puntos no se borra: primero hay que quitarlos (409)', async () => {
-    const { servicio, registrar } = armar({
-      usos: 0,
-      puntosDeZonal: [{ id: 1, nombre: 'AMC Norte' }],
+  it('una zona que el formulario ya tiene es 409, aunque cambie el nombre', async () => {
+    const { servicio, crearZonalDeFormulario } = armar();
+
+    const fallo = await capturar(
+      servicio.crearZonal('INSP', { zonaId: 2, nombre: 'Zonal Norte' }, 1),
+    );
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect(crearZonalDeFormulario).not.toHaveBeenCalled();
+  });
+
+  it('el nombre no se repite en el formulario, pero sí en otro', async () => {
+    const { servicio } = armar();
+
+    expect(
+      await capturar(
+        servicio.crearZonal('INSP', { zonaId: 3, nombre: 'dmq' }, 1),
+      ),
+    ).toBeInstanceOf(ReglaNegocioError);
+
+    await expect(
+      servicio.crearZonal('PMO', { zonaId: 3, nombre: 'DMQ' }, 1),
+    ).resolves.toEqual(expect.objectContaining({ id: 3 }));
+  });
+
+  it('una zona inexistente es 404 y una fuera de uso es 400', async () => {
+    const { servicio } = armar();
+
+    expect(
+      await capturar(
+        servicio.crearZonal('INSP', { zonaId: 99, nombre: 'Zonal X' }, 1),
+      ),
+    ).toBeInstanceOf(RecursoNoEncontradoError);
+    expect(
+      await capturar(
+        servicio.crearZonal('INSP', { zonaId: 4, nombre: 'Zonal X' }, 1),
+      ),
+    ).toBeInstanceOf(ValidacionError);
+  });
+});
+
+describe('CatalogosService · eliminar (baja física), contado en SU formulario', () => {
+  it('la zonal se juzga con los operativos de ESE formulario', async () => {
+    // La zona 1 tiene usos en el formulario 2, no en el 8: en el 8 se puede borrar.
+    const {
+      servicio,
+      eliminarZonalDeFormulario,
+      contarOperativosDeFormularioConZona,
+    } = armar({ usos: { 'zona:2:1': 4 } });
+
+    const respuesta = await servicio.eliminarZonal('INSP', 1, 1);
+
+    expect(contarOperativosDeFormularioConZona).toHaveBeenCalledWith(8, 1);
+    expect(eliminarZonalDeFormulario).toHaveBeenCalledWith(11, CLIENTE);
+    expect(respuesta.id).toBe(1);
+  });
+
+  it('una zonal con puntos en el formulario no se borra (409)', async () => {
+    const { servicio, eliminarZonalDeFormulario } = armar();
+
+    const fallo = await capturar(servicio.eliminarZonal('INSP', 2, 1));
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).message).toContain(MOTIVO_CON_PUNTOS);
+    expect(eliminarZonalDeFormulario).not.toHaveBeenCalled();
+  });
+
+  it('un tipo usado no se borra; uno sin uso sí, con su traza', async () => {
+    const { servicio, eliminarTipoControl, registrar } = armar({
+      usos: { '302': 1 },
     });
 
-    await expect(servicio.eliminarZonal(2, 7)).rejects.toBeInstanceOf(
-      ReglaNegocioError,
+    expect(
+      await capturar(servicio.eliminarTipoControl('PMO', 302, 1)),
+    ).toBeInstanceOf(ReglaNegocioError);
+
+    await servicio.eliminarTipoControl('INSP', 301, 1);
+    expect(eliminarTipoControl).toHaveBeenCalledWith(301, CLIENTE);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_tipo_control',
+        accion: AccionAuditoria.ELIMINAR,
+      }),
+      CLIENTE,
     );
+  });
+});
+
+describe('CatalogosService · puntos y zonal vigente', () => {
+  it('no se crea un punto en una zonal desactivada del formulario', async () => {
+    const { servicio, crearPunto } = armar({ zonalesInactivas: [12] });
+
+    expect(
+      await capturar(
+        servicio.crearPunto('INSP', { nombre: 'Nuevo', zonalId: 2 }, 1),
+      ),
+    ).toBeInstanceOf(ValidacionError);
+    expect(crearPunto).not.toHaveBeenCalled();
+  });
+
+  it('no se mueve un punto a una zonal que su formulario no tiene', async () => {
+    const { servicio } = armar();
+
+    expect(
+      await capturar(servicio.actualizarPunto('INSP', 101, { zonalId: 3 }, 1)),
+    ).toBeInstanceOf(RecursoNoEncontradoError);
+  });
+
+  it('un punto NO se reactiva mientras su zonal está desactivada', async () => {
+    const { servicio, actualizarPunto } = armar({ zonalesInactivas: [12] });
+
+    expect(
+      await capturar(
+        servicio.actualizarPunto('INSP', 102, { activo: true }, 1),
+      ),
+    ).toBeInstanceOf(ValidacionError);
+    expect(actualizarPunto).not.toHaveBeenCalled();
+  });
+
+  it('comprueba el duplicado también al mover el punto de zonal', async () => {
+    const { servicio, bd } = armar();
+    bd.zonales.push({
+      id: 13,
+      formularioId: 8,
+      zonaId: 3,
+      nombre: 'Zonal La Delicia',
+      activo: true,
+      orden: 3,
+    });
+    bd.puntos.push({
+      id: 103,
+      formularioId: 8,
+      zonalId: 3,
+      nombre: 'HCAM',
+      activo: true,
+    });
+
+    expect(
+      await capturar(servicio.actualizarPunto('INSP', 101, { zonalId: 3 }, 1)),
+    ).toBeInstanceOf(ReglaNegocioError);
+  });
+});
+
+describe('CatalogosService · tipos de control y bajas lógicas', () => {
+  it('crear y renombrar un tipo lo guarda en MAYÚSCULAS (2026-10-13)', async () => {
+    const { servicio, crearTipoControl, actualizarTipoControl } = armar();
+
+    await servicio.crearTipoControl('INSP', { nombre: 'reinspección' }, 1);
+    expect(crearTipoControl).toHaveBeenCalledWith('REINSPECCIÓN', 8, CLIENTE);
+
+    await servicio.actualizarTipoControl(
+      'INSP',
+      301,
+      { nombre: 'control de ruido' },
+      1,
+    );
+    expect(actualizarTipoControl).toHaveBeenCalledWith(
+      301,
+      { nombre: 'CONTROL DE RUIDO', activo: undefined },
+      CLIENTE,
+    );
+  });
+
+  it('no escribe ni audita cuando nada cambia', async () => {
+    const { servicio, actualizarTipoControl, registrar } = armar();
+
+    await servicio.actualizarTipoControl(
+      'INSP',
+      301,
+      { nombre: 'control de obras' },
+      1,
+    );
+
+    expect(actualizarTipoControl).not.toHaveBeenCalled();
     expect(registrar).not.toHaveBeenCalled();
   });
 
-  it('una zonal sin puntos ni uso se borra, con su traza', async () => {
-    const { servicio, registrar } = armar({ usos: 0, puntosDeZonal: [] });
+  it('RF-058 · un tipo usado se desactiva, no se borra, y lo explica', async () => {
+    const { servicio } = armar({ usos: { '301': 1 } });
 
-    const resultado = await servicio.eliminarZonal(2, 7);
+    const baja = await servicio.desactivarTipoControl('INSP', 301, 1);
 
-    expect(registrar).toHaveBeenCalled();
-    expect(resultado.mensaje).toContain('se eliminó definitivamente');
+    expect(baja.registro.activo).toBe(false);
+    expect(baja.mensaje).toContain('1 operativo anterior');
+  });
+
+  it('repetir la baja no vuelve a escribir ni a auditar', async () => {
+    const { servicio, registrar } = armar();
+
+    const baja = await servicio.desactivarPunto('INSP', 102, 1);
+
+    expect(baja.mensaje).toContain('ya estaba fuera de uso');
+    expect(registrar).not.toHaveBeenCalled();
   });
 });
 
 describe('AGREGAR punto al catálogo desde el registro (Unidad de Operativos)', () => {
-  it('validarPuntoDeRegistro: con el formulario que lo permite devuelve el nombre recortado, sin escribir', async () => {
-    const { servicio, crearPunto } = armar({
-      puntoManual: true,
-    });
-
-    const nombre = await servicio.validarPuntoDeRegistro('FIJOS', {
-      nombre: '  Plaza Nueva  ',
-      zonalId: 2,
-    });
-
-    expect(nombre).toBe('Plaza Nueva');
-    // Solo valida: la escritura la hace `crearPuntoEnTransaccion`, dentro de la transacción del registro.
-    expect(crearPunto).not.toHaveBeenCalled();
-  });
-
-  it('validarPuntoDeRegistro: si el formulario NO lo permite, rechaza', async () => {
-    const { servicio } = armar({ puntoManual: false });
+  it('validarPuntoDeRegistro devuelve el nombre recortado, sin escribir', async () => {
+    const { servicio, crearPunto } = armar({ puntoManual: true });
 
     await expect(
       servicio.validarPuntoDeRegistro('INSP', {
-        nombre: 'Plaza Nueva',
+        nombre: '  Parque Central  ',
         zonalId: 2,
       }),
-    ).rejects.toBeInstanceOf(ValidacionError);
+    ).resolves.toBe('Parque Central');
+    expect(crearPunto).not.toHaveBeenCalled();
   });
 
-  it('validarPuntoDeRegistro: si el nombre ya existe en la zonal, rechaza', async () => {
-    const { servicio } = armar({
-      puntoManual: true,
-      puntos: [{ id: 5, nombre: 'Plaza Nueva' }],
-    });
+  it('validarPuntoDeRegistro rechaza si el formulario no lo permite', async () => {
+    const { servicio } = armar();
 
-    await expect(
-      servicio.validarPuntoDeRegistro('FIJOS', {
-        nombre: 'plaza nueva',
-        zonalId: 2,
-      }),
-    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(
+      await capturar(
+        servicio.validarPuntoDeRegistro('INSP', { nombre: 'Uno', zonalId: 2 }),
+      ),
+    ).toBeInstanceOf(ValidacionError);
   });
 
-  it('crearPuntoEnTransaccion: crea el punto en su formulario y deja traza, con el cliente recibido', async () => {
-    const { servicio, crearPunto, registrar } = armar({
-      puntoManual: true,
-    });
-    const cliente = { marca: 'tx-del-registro' } as never;
+  it('validarPuntoDeRegistro rechaza una zonal que el formulario no tiene', async () => {
+    const { servicio } = armar({ puntoManual: true });
 
-    const punto = await servicio.crearPuntoEnTransaccion(
-      cliente,
-      { nombre: 'Plaza Nueva', zonalId: 2, formularioId: 8 },
-      6,
+    expect(
+      await capturar(
+        servicio.validarPuntoDeRegistro('PMO', { nombre: 'Uno', zonalId: 1 }),
+      ),
+    ).toBeInstanceOf(RecursoNoEncontradoError);
+  });
+
+  it('crearPuntoEnTransaccion crea el punto en su formulario y deja traza con el cliente recibido', async () => {
+    const { servicio, crearPunto, registrar } = armar();
+    const otroCliente = { marca: 'registro' };
+
+    await servicio.crearPuntoEnTransaccion(
+      otroCliente as never,
+      { nombre: ' Nuevo ', zonalId: 2, formularioId: 8 },
+      5,
     );
 
-    expect(punto.id).toBe(100);
-    // El `formularioId` viaja en la propia fila: sin tabla puente ni vinculación aparte.
     expect(crearPunto).toHaveBeenCalledWith(
-      expect.objectContaining({
-        nombre: 'Plaza Nueva',
-        zonalId: 2,
-        formularioId: 8,
-      }),
-      cliente,
+      { nombre: 'Nuevo', zonalId: 2, formularioId: 8 },
+      otroCliente,
     );
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
         entidad: 't_punto_encuentro',
-        entidadId: 100,
         accion: AccionAuditoria.CREAR,
-        usuario: 6,
+        usuario: 5,
       }),
-      cliente,
+      otroCliente,
     );
-  });
-});
-
-describe('CatalogosService · tipo de transporte por defecto (2026-10-07)', () => {
-  it('la definición del registro informa el tipo de transporte del formulario', async () => {
-    const { servicio, formularios } = armar();
-    (formularios.obtenerDefinicion as jest.Mock).mockResolvedValueOnce({
-      ...FORMULARIO,
-      tipoTransporteDefecto: 'INICIO_Y_FIN',
-    });
-    const catalogos = await servicio.obtenerCatalogos('PMO');
-    expect(catalogos.tipoTransportePorDefecto).toBe('INICIO_Y_FIN');
   });
 });

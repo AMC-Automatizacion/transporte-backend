@@ -126,6 +126,16 @@ export const CODIGOS_ERROR = {
    */
   CATALOGO_EN_USO: 'CATALOGO_EN_USO',
   /**
+   * 409 · Ya existe ese valor de catálogo —zonal, punto en su zonal, tipo, sigla o denominación—
+   * (2026-10-12; antes era un 400). La comparación ignora tildes, mayúsculas y espacios.
+   */
+  CATALOGO_DUPLICADO: 'CATALOGO_DUPLICADO',
+  /**
+   * 409 · Ya existe un formulario con ese número o código, o su prefijo ya lo usa otro
+   * formulario (2026-10-13; antes número y código eran un 400). Ver `politicas/formulario-admin.ts`.
+   */
+  FORMULARIO_DUPLICADO: 'FORMULARIO_DUPLICADO',
+  /**
    * Transporte por tramos (2026-10-06): el conductor no puede tomar el bloque —se pisa, no llega
    * por el traslado, nombramiento fuera de horario, jornada máxima, libre sin activar, asientos o
    * vehículo en taller—. Ver `asignacion-conductor.policy.ts`.
@@ -156,6 +166,13 @@ export const CODIGOS_ERROR = {
    */
   CAMBIO_TIPO_CON_TRANSPORTE: 'CAMBIO_TIPO_CON_TRANSPORTE',
   /**
+   * Ocupación por tramos (2026-10-14) · se cambió el HORARIO o la ZONAL de un operativo que ya
+   * tiene tramos asignados: los tramos ya no corresponden y la asignación se libera. Mismo flujo
+   * que el anterior (`confirmarLiberacion`). `CAMBIO_TIPO_CON_TRANSPORTE` se conserva cuando
+   * solo cambia el tipo, para que la pantalla que ya lo conoce no se rompa.
+   */
+  CAMBIO_CON_TRANSPORTE: 'CAMBIO_CON_TRANSPORTE',
+  /**
    * Macrooperativo (2026-10-07) · se intentó compartir el vehículo con un operativo que pide
    * vehículo exclusivo. Motivo: «Operativo con vehículo exclusivo».
    */
@@ -175,6 +192,12 @@ export const CODIGOS_ERROR = {
    * institucional lo pone Auth y no el navegador, así que sin ella no se puede completar.
    */
   PERSONA_NO_ENCONTRADA_EN_AUTH: 'PERSONA_NO_ENCONTRADA_EN_AUTH',
+  /**
+   * 409 · Flota y garajes (2026-10-14) · se intentó dar de baja un vehículo o un conductor que
+   * tiene transporte asignado desde hoy en adelante (tramos de operativos vigentes). Primero hay
+   * que liberar esa asignación en «Planificar el día».
+   */
+  RECURSO_CON_ASIGNACION: 'RECURSO_CON_ASIGNACION',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

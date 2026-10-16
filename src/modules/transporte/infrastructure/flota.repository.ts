@@ -34,6 +34,7 @@ import {
   type Vehiculo,
 } from '@prisma/client';
 
+import { duracionEnHoras } from '../../operativos/domain/rango-horario';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
@@ -164,13 +165,6 @@ export interface ConduccionDeLaJornada {
   creadoPorRol?: string | null;
 }
 
-/** Operativo que ya ocupa un vehículo en una fecha. RN-DAF-01. */
-export interface AsignacionDeVehiculo {
-  identificador: string;
-  horaInicio: string;
-  horaFin: string;
-}
-
 export interface CambiosVehiculo extends DatosFichaVehiculo {
   placa?: string;
   descripcion?: string | null;
@@ -189,7 +183,7 @@ export class FlotaRepository extends RepositorioPrisma {
     return this.prisma.conductor.findMany({
       where: soloActivos ? { activo: true } : {},
       include: { vehiculoHabitual: true },
-      orderBy: { nombreCompleto: 'asc' },
+      orderBy: [{ activo: 'desc' }, { nombreCompleto: 'asc' }],
     });
   }
 
@@ -232,7 +226,7 @@ export class FlotaRepository extends RepositorioPrisma {
   async listarVehiculos(soloActivos = true): Promise<Vehiculo[]> {
     return this.prisma.vehiculo.findMany({
       where: soloActivos ? { activo: true } : {},
-      orderBy: { placa: 'asc' },
+      orderBy: [{ activo: 'desc' }, { placa: 'asc' }],
     });
   }
 
@@ -353,45 +347,17 @@ export class FlotaRepository extends RepositorioPrisma {
     });
   }
 
-  /**
-   * RN-DAF-01. Operativos a los que el vehículo ya está asignado esa fecha.
-   *
-   * Espejo de `conduccionesDelDia` del conductor, y cada detalle lo es por el mismo
-   * motivo que allí:
-   *
-   *   · `activo: true` — un operativo retirado salió del cuadro y no ocupa la placa.
-   *   · `excluirOperativoId` — al reasignar, un operativo no se cruza consigo mismo.
-   *     Sin excluirlo, cambiar de conductor conservando el vehículo se rechazaría solo,
-   *     y ese es justamente el camino que la DAF necesita para corregir un error.
-   *
-   * NO SE DEVUELVE LA DURACIÓN, y es la única diferencia con la consulta del conductor:
-   * un vehículo no acumula jornada ni tiene tope de horas. Lo único que se le pregunta es
-   * si ya está ocupado.
-   */
-  async asignacionesDelVehiculoEn(
-    vehiculoId: number,
-    fecha: Date,
-    excluirOperativoId?: number,
-  ): Promise<AsignacionDeVehiculo[]> {
-    return this.prisma.operativo.findMany({
-      where: {
-        vehiculoId,
-        activo: true,
-        cuadro: { fecha },
-        id: excluirOperativoId ? { not: excluirOperativoId } : undefined,
-      },
-      select: { identificador: true, horaInicio: true, horaFin: true },
-      orderBy: { horaInicio: 'asc' },
-    });
-  }
-
   // ─────────────── Ubicaciones y destino del vehículo · RN-DAF-03 ───────────────
 
   async listarUbicaciones(soloActivas = true): Promise<UbicacionConZonal[]> {
     return this.prisma.ubicacionFlota.findMany({
       where: soloActivas ? { activo: true } : {},
       include: CON_ZONAL,
-      orderBy: { nombre: 'asc' },
+      orderBy: [
+        { activo: 'desc' },
+        { garajeAutorizado: 'desc' },
+        { nombre: 'asc' },
+      ],
     });
   }
 
@@ -562,47 +528,62 @@ export class FlotaRepository extends RepositorioPrisma {
   }
 
   /**
-   * P-14. Los operativos que cada conductor ya tiene ese día, en orden.
+   * P-14. Lo que cada conductor ya conduce ese día, en orden: sus TRAMOS (2026-10-14).
    *
    * ═══════════════════════════════════════════════════════════════════════════════
    * UNA SOLA CONSULTA PARA TODA LA JORNADA, no una por conductor.
    *
-   * El tablero pinta treinta y cuatro conductores; pedir sus operativos de uno en uno
-   * serían treinta y cuatro viajes cada vez que la DAF cambia de fecha. Se traen todos los
-   * operativos del día que tienen conductor y el servicio los agrupa en memoria.
+   * El tablero pinta treinta y cuatro conductores; pedir sus tramos de uno en uno serían
+   * treinta y cuatro viajes cada vez que la DAF cambia de fecha. Se traen todos los tramos
+   * del día que tienen conductor y el servicio los agrupa en memoria.
    * ═══════════════════════════════════════════════════════════════════════════════
    *
-   * `activo: true` por lo mismo que en el resto: un operativo retirado salió del cuadro y
-   * no ocupa la jornada de nadie.
+   * DESDE EL 2026-10-14 SE LEEN LOS TRAMOS, no `t_operativo.cond_id`: un «dejar y retirar» son
+   * dos tramos cortos y el hueco intermedio es del conductor. Un tramo de un operativo retirado
+   * no cuenta; una TAREA de taller sí (es conducir), con su descripción como identificador.
    */
   async conduccionesDeLaJornada(fecha: Date): Promise<ConduccionDeLaJornada[]> {
-    const filas = await this.prisma.operativo.findMany({
-      where: { activo: true, cuadro: { fecha }, conductorId: { not: null } },
+    const filas = await this.prisma.tramoTransporte.findMany({
+      where: {
+        fecha,
+        conductorId: { not: null },
+        OR: [{ operativoId: null }, { operativo: { activo: true } }],
+      },
       select: {
         conductorId: true,
-        identificador: true,
+        tipo: true,
         horaInicio: true,
         horaFin: true,
-        duracionHoras: true,
-        esNocturno: true,
-        vehiculo: { select: { id: true, placa: true } },
-        puntoEncuentro: { select: { nombre: true } },
-        puntoLibre: true,
-        creadoPorRol: true,
+        descripcion: true,
+        vehiculo: { select: { placa: true } },
+        operativo: {
+          select: {
+            identificador: true,
+            esNocturno: true,
+            puntoEncuentro: { select: { nombre: true } },
+            puntoLibre: true,
+            creadoPorRol: true,
+          },
+        },
       },
-      orderBy: { horaInicio: 'asc' },
+      orderBy: [{ horaInicio: 'asc' }, { id: 'asc' }],
     });
 
     return filas.map((fila) => ({
       conductorId: fila.conductorId ?? 0,
-      identificador: fila.identificador,
+      identificador: fila.operativo
+        ? `${fila.operativo.identificador} (${fila.tipo.toLowerCase()})`
+        : (fila.descripcion ?? 'Tarea de taller'),
       horaInicio: fila.horaInicio,
       horaFin: fila.horaFin,
-      horas: Number(fila.duracionHoras),
-      esNocturno: fila.esNocturno,
+      horas: duracionEnHoras(fila.horaInicio, fila.horaFin),
+      esNocturno: fila.operativo?.esNocturno ?? false,
       placa: fila.vehiculo?.placa ?? null,
-      punto: fila.puntoEncuentro?.nombre ?? fila.puntoLibre ?? '',
-      creadoPorRol: fila.creadoPorRol,
+      punto:
+        fila.operativo?.puntoEncuentro?.nombre ??
+        fila.operativo?.puntoLibre ??
+        '',
+      creadoPorRol: fila.operativo?.creadoPorRol ?? null,
     }));
   }
 
@@ -613,6 +594,183 @@ export class FlotaRepository extends RepositorioPrisma {
 
   async contarOperativosDeVehiculo(vehiculoId: number): Promise<number> {
     return this.prisma.operativo.count({ where: { vehiculoId } });
+  }
+
+  // ─────────────────────── Flota y garajes (2026-10-14) ───────────────────────
+
+  /**
+   * Lo que necesitan los indicadores de la pantalla, en TRES consultas sin importar el tamaño de
+   * la flota: los vehículos con sus vencimientos, los conductores con el estado de su vehículo
+   * habitual y los garajes con sus dos marcas. La cuenta la hace `resumenDeFlota` (pura).
+   */
+  async datosDelResumen() {
+    return Promise.all([
+      this.prisma.vehiculo.findMany({
+        select: {
+          id: true,
+          activo: true,
+          matriculaVencimiento: true,
+          soatVencimiento: true,
+        },
+      }),
+      this.prisma.conductor.findMany({
+        select: {
+          activo: true,
+          vehiculoHabitualId: true,
+          vehiculoHabitual: { select: { activo: true } },
+          tipoContrato: true,
+          patronRotacion: true,
+        },
+      }),
+      this.prisma.ubicacionFlota.findMany({
+        select: { activo: true, garajeAutorizado: true },
+      }),
+    ]);
+  }
+
+  /**
+   * «Vehículos que lo usan»: la ÚLTIMA fecha en que cada vehículo quedó en cada garaje, según
+   * `t_destino_vehiculo`. Dos consultas (la agrupación y las placas), no una por garaje.
+   */
+  async usosDeUbicaciones(
+    ubicacionIds?: readonly number[],
+  ): Promise<
+    Map<number, { vehiculoId: number; placa: string; ultimaFecha: Date }[]>
+  > {
+    const grupos = await this.prisma.destinoVehiculo.groupBy({
+      by: ['ubicacionId', 'vehiculoId'],
+      where: {
+        ubicacionId: ubicacionIds ? { in: [...ubicacionIds] } : { not: null },
+      },
+      _max: { fecha: true },
+    });
+
+    const placas = new Map(
+      (
+        await this.prisma.vehiculo.findMany({
+          where: { id: { in: [...new Set(grupos.map((g) => g.vehiculoId))] } },
+          select: { id: true, placa: true },
+        })
+      ).map((v) => [v.id, v.placa]),
+    );
+
+    const porUbicacion = new Map<
+      number,
+      { vehiculoId: number; placa: string; ultimaFecha: Date }[]
+    >();
+    for (const grupo of grupos) {
+      if (grupo.ubicacionId === null || !grupo._max.fecha) continue;
+      const lista = porUbicacion.get(grupo.ubicacionId) ?? [];
+      lista.push({
+        vehiculoId: grupo.vehiculoId,
+        placa: placas.get(grupo.vehiculoId) ?? '',
+        ultimaFecha: grupo._max.fecha,
+      });
+      porUbicacion.set(grupo.ubicacionId, lista);
+    }
+    for (const lista of porUbicacion.values()) {
+      lista.sort(
+        (a, b) =>
+          b.ultimaFecha.getTime() - a.ultimaFecha.getTime() ||
+          a.placa.localeCompare(b.placa),
+      );
+    }
+    return porUbicacion;
+  }
+
+  /**
+   * Los operativos ACTIVOS que el conductor o el vehículo tiene desde `desde` (inclusive), para
+   * impedir su baja. Lee los TRAMOS (la ocupación real desde el 2026-10-14) y, por seguridad, el
+   * reflejo `t_operativo.cond_id/vehi_id` de los operativos clásicos que todavía no tienen tramos.
+   * Las TAREAS de taller no cuentan: no son un operativo que quedaría sin transporte.
+   * Dos consultas; se devuelven ordenados por fecha y hora, sin repetir el operativo.
+   */
+  async asignacionesVigentes(
+    filtro: { conductorId: number } | { vehiculoId: number },
+    desde: Date,
+  ): Promise<{ fecha: Date; horaInicio: string; identificador: string }[]> {
+    const [tramos, reflejos] = await Promise.all([
+      this.prisma.tramoTransporte.findMany({
+        where: {
+          ...filtro,
+          fecha: { gte: desde },
+          operativoId: { not: null },
+          operativo: { activo: true },
+        },
+        select: {
+          operativoId: true,
+          fecha: true,
+          horaInicio: true,
+          operativo: { select: { identificador: true } },
+        },
+      }),
+      this.prisma.operativo.findMany({
+        where: { ...filtro, activo: true, cuadro: { fecha: { gte: desde } } },
+        select: {
+          id: true,
+          identificador: true,
+          horaInicio: true,
+          cuadro: { select: { fecha: true } },
+        },
+      }),
+    ]);
+
+    const porOperativo = new Map<
+      number,
+      { fecha: Date; horaInicio: string; identificador: string }
+    >();
+    const anotar = (
+      id: number,
+      fila: { fecha: Date; horaInicio: string; identificador: string },
+    ) => {
+      const previa = porOperativo.get(id);
+      if (!previa || clave(fila) < clave(previa)) porOperativo.set(id, fila);
+    };
+    for (const t of tramos) {
+      if (t.operativoId === null || !t.operativo) continue;
+      anotar(t.operativoId, {
+        fecha: t.fecha,
+        horaInicio: t.horaInicio,
+        identificador: t.operativo.identificador,
+      });
+    }
+    for (const o of reflejos) {
+      anotar(o.id, {
+        fecha: o.cuadro.fecha,
+        horaInicio: o.horaInicio,
+        identificador: o.identificador,
+      });
+    }
+    return [...porOperativo.values()].sort((a, b) =>
+      clave(a).localeCompare(clave(b)),
+    );
+  }
+
+  /** Los conductores (activos o no) que tienen el vehículo como habitual. */
+  async conductoresConVehiculoHabitual(
+    vehiculoId: number,
+  ): Promise<{ id: number; nombreCompleto: string; activo: boolean }[]> {
+    return this.prisma.conductor.findMany({
+      where: { vehiculoHabitualId: vehiculoId },
+      select: { id: true, nombreCompleto: true, activo: true },
+      orderBy: { nombreCompleto: 'asc' },
+    });
+  }
+
+  /** Deja sin vehículo habitual a esos conductores (baja del vehículo, decisión D3). */
+  async quitarVehiculoHabitual(
+    conductorIds: readonly number[],
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (conductorIds.length === 0) return;
+    await cliente.conductor.updateMany({
+      where: { id: { in: [...conductorIds] } },
+      data: { vehiculoHabitualId: null },
+    });
+  }
+
+  async existeZonal(id: number): Promise<boolean> {
+    return (await this.prisma.zonal.count({ where: { id } })) > 0;
   }
 
   /**
@@ -648,4 +806,9 @@ export class FlotaRepository extends RepositorioPrisma {
       orderBy: { desde: 'asc' },
     });
   }
+}
+
+/** Fecha y hora como texto ordenable: «2026-10-15 07:30». */
+function clave(fila: { fecha: Date; horaInicio: string }): string {
+  return `${fila.fecha.toISOString().slice(0, 10)} ${fila.horaInicio}`;
 }

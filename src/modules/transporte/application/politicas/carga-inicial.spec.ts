@@ -149,7 +149,7 @@ describe('carga inicial · vehículos', () => {
       valido: true,
       errores: [],
       datos: {
-        placa: 'PMA1234',
+        placa: 'PMA-1234',
         tipo: 'CAMIONETA',
         asientos: 4,
         kilometraje: 120500,
@@ -166,6 +166,26 @@ describe('carga inicial · vehículos', () => {
         'KILOMETRAJE debe ser un entero entre 0 y 9999999.',
       ]),
     );
+  });
+});
+
+describe('carga inicial · placa normalizada (A1, 2026-10-15)', () => {
+  it('«PMA1234» y «pma-1234» son la misma placa: la segunda es repetida', () => {
+    const r = previsualizarCarga(
+      'vehiculos',
+      [['PLACA'], ['PMA1234'], ['pma - 1234'], ['gye233']],
+      CONTEXTO,
+    );
+    expect(r.filas.map((f) => f.datos.placa)).toEqual([
+      'PMA-1234',
+      'PMA-1234',
+      'GYE-233',
+    ]);
+    expect(r.filas[1].valido).toBe(false);
+    expect(r.filas[1].errores).toContain(
+      'Repetido en el archivo: ya aparece en la fila 2.',
+    );
+    expect(r.filas[2].valido).toBe(true);
   });
 });
 

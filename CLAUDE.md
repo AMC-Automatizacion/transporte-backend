@@ -69,7 +69,89 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 52 tablas, 21 enums, 42 restricciones, 13 índices parciales
+npm run prisma:verificar        # 53 tablas, 21 enums, 42 restricciones, 13 índices parciales
+```
+
+### Zonales por formulario (2026-10-13)
+
+**Cada formulario tiene su configuración propia e independiente.** Áreas, puntos, tipos de control e instituciones ya eran de un formulario. Desde el 2026-10-13 también lo son las **zonales**: `t_zonal_formulario`, con nombre y estado propios.
+
+**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se elige al dar de alta una zonal. Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
+
+**Las rutas de administración cuelgan del formulario**: `/administracion/catalogos/:codigo/…`. Un valor de otro formulario responde **404**. Las copias entre formularios se retiraron.
+
+Contrato en `docs/CONTRATO-zonal-por-formulario.md`.
+
+**Migración `20261013120000_zonal_por_formulario`** (aditiva e idempotente, se aplica con `migrate deploy`):
+- crea la tabla;
+- borra las cuatro «zonales» que eran puntos, solo si nunca se usaron;
+- crea una zonal de formulario por cada par (formulario, zona) en uso;
+- agrega la FK compuesta punto → zonal de su formulario.
+
+**Pendiente:** Mis operativos, la matriz, la jornada y la orden de servicio todavía muestran el nombre de la zona de la ciudad. Hoy es idéntico al del formulario.
+
+### Limpieza de datos de los catálogos (2026-10-13)
+
+`src/scripts/limpieza-catalogos.ts` corrige datos heredados de los catálogos del cuadro:
+- zonales que en realidad son puntos de encuentro;
+- tipos de control que no están en MAYÚSCULAS;
+- instituciones, con el mapa aprobado por negocio: la denominación completa donde todavía repite la sigla (`DENOMINACIONES`) y la sigla corta `SS`, `CBQ` o `FF.AA.` donde la sigla es el nombre entero (`SIGLAS_CORTAS`);
+- zonales **de cada formulario** (`t_zonal_formulario`) que no están en formato título. Antes de la migración esta parte se reporta como pendiente.
+
+Se compila con `src/`, así que en producción corre sin `ts-node`. **Sin `--aplicar`, solo reporta y no escribe nada.**
+
+```bash
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js                     # reporte
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js --incluir-zonales   # reporte, con las zonales
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js --aplicar --usuario=<usua_id>
+docker exec transporte-app node dist/scripts/limpieza-catalogos.js --aplicar --incluir-zonales --usuario=<usua_id>
+```
+
+- **Una sola transacción.** Cada cambio deja su traza en `t_auditoria` con el rol `ADMINISTRADOR` y la correlación `limpieza-catalogos-2026-10-13`. `--usuario` es quien firma la traza y es obligatorio para aplicar.
+- **Las zonales se aplican solo con `--incluir-zonales`.** La parte a) borra o fusiona **zonas de la ciudad**, junto con sus zonales de formulario. Con ese flag:
+  - la zonal que nunca se usó se elimina con sus puntos;
+  - la que tiene uso y destino en `DESTINOS_DE_FUSION` se fusiona con el punto equivalente de Zonal Eugenio Espejo, en el mismo formulario;
+  - la que tiene uso y no tiene destino se reporta como «requiere decisión» y no se toca.
+- **Idempotente.** La segunda corrida reporta 0 cambios. Un cambio que chocaría con un índice único se reporta y se salta.
+- **Antes de aplicarlo en producción**, hacer `pg_dump` y revisar el reporte con negocio.
+
+### Ocupación por tramos y horas libres (Transporte DAF, 2026-10-14)
+
+**La ocupación de un conductor o un vehículo sale SOLO de `t_tramo_transporte`.** Un operativo «dejar y retirar» ocupa al conductor en sus dos tramos y deja libre el intervalo medio. `t_operativo.cond_id/vehi_id` queda como **reflejo de solo lectura** del primer tramo asignado, para la orden de servicio, la matriz y `ck_operativo_transporte`: nadie lo lee para decidir si alguien está ocupado.
+
+- **`PATCH /transporte/operativos/:id` delega en la asignación por tramos** (`asignarBloque`): mismas reglas que «Planificar el día». `ActualizarTransporteDto` sigue con dos campos (regla 3). `/desasignar` vacía los tramos del operativo.
+- **RN-44 (patrulla consecutiva) y RN-25 (tope de salidas pesadas) siguen en `talento-operativo`** y llegan a la política de tramos como veredictos (`ElegibilidadService.evaluadorDeConduccion`, por lote). El solapamiento, el nombramiento, la ausencia y la jornada (lapso del primer al último tramo, D8) los mide la política de tramos (`transporte/application/politicas/asignacion-conductor.policy.ts`), con traslados.
+- **El adicional hereda conductor y vehículo del original POR TRAMOS**: después de confirmar el alta, `transporte` crea sus tramos ya asignados (el conductor del tramo del original del mismo tipo, o su reflejo), validados con las mismas reglas que `asignarBloque` y sin mirar la ventana (regla 9). Si no es viable, nace PENDIENTE con el motivo en la traza. `operativos` lo pide por el puerto `RegistroHerenciaTransporte`, en el que `transporte` se inscribe al iniciar, sin dependencia circular.
+- **Cambiar el horario o la zonal** de un operativo con transporte asignado exige `confirmarLiberacion` (409 `CAMBIO_CON_TRANSPORTE`; si solo cambia el tipo, sigue `CAMBIO_TIPO_CON_TRANSPORTE`). Sus tramos se borran y transporte los regenera.
+- **Horas libres**: `GET /transporte/huecos/:fecha` y `GET /transporte/conductores/:id/huecos-libres` (`politicas/huecos-libres.ts`, no se guardan). Parámetro `DAF_HUECO_MINIMO_MIN`.
+- **Duración del tramo por tipo**: `DAF_DURACION_DEJAR_MIN` y `DAF_DURACION_RETIRAR_MIN` (si faltan, `DAF_DURACION_TRAMO_MIN`). **No** se calcula con la matriz de traslados.
+- **La confirmación del optimizador** deja una fila de `t_auditoria` por tramo asignado, compartido o libre activado, más un resumen con la estrategia y las omitidas, con una correlación propia que devuelve.
+
+Contratos en `docs/CONTRATO-ocupacion-por-tramos.md` y `docs/CONTRATO-huecos-libres.md`. Migración `20261014090000_daf_huecos_y_duracion_por_tipo` (solo parámetros).
+
+### Alineación con `SIGOC_Logica_de_Negocio_Transporte_DAF.md` (2026-10-15)
+
+- **Sin vehículo vale, y se dice.** `vehiculoId: null` se evalúa sin vehículo (sin taller, asientos ni arranque lejos) y lleva el aviso `SIN_VEHICULO` «Asignado sin vehículo: falta la placa.». El operativo sigue PENDIENTE hasta tener placa: el reflejo necesita los dos.
+- **Sustitución de flota.** `POST /transporte/evaluar/vehiculos` evalúa cada placa activa del día para un conductor y un bloque (`PLACA_OCUPADA` = RN-DAF-01). El conductor no está amarrado a su habitual. El optimizador le cambia la placa a mitad de jornada **solo** si la de hoy está en el taller (G6). Contrato: `docs/CONTRATO-sustitucion-flota.md`.
+- **Duración del tramo (D7): parámetro por tipo, no la matriz.** El tramo empieza y termina en la zonal del operativo; la matriz daría siempre «misma zona» (15 min) y contaría dos veces el traslado, que ya cobran `NO_LLEGA` y los huecos ENTRE tramos. Tomar la matriz exige saber dónde aborda el personal (§7, sin definir).
+- **Jornada máxima (D8): el lapso** del primer inicio al último fin, no la suma de horas al volante. Las horas de conducción se muestran solo como dato.
+- **Cobertura de la matriz**: `GET /administracion/traslados` devuelve `cobertura: { posibles, sinTiempo }` (sin el DMQ): los pares que aún usan la regla general.
+
+| Código del documento | Código del sistema |
+|---|---|
+| `LIBRE_SIN_ACTIVAR` | `LIBRE_NO_ACTIVADO` |
+| `VEHICULO_TALLER` | `VEHICULO_EN_TALLER` |
+| `CAPACIDAD_ASIENTOS` | `ASIENTOS` |
+| `SOLAPAMIENTO` (vehículo) | `PLACA_OCUPADA` / 409 `VEHICULO_OCUPADO` |
+| `SOLAPAMIENTO`, `NO_LLEGA`, `JORNADA_MAXIMA` | iguales |
+
+No se renombran: el frontend depende de ellos.
+
+**Script `src/scripts/tramos-desde-asignacion-clasica.ts`**: a cada operativo asignado por la ruta clásica que no tiene tramos le crea los suyos con ese conductor y vehículo. Sin él, para la agenda ese conductor estaría libre a esa hora. Mismo patrón que la limpieza de catálogos: sin `--aplicar` solo reporta, una transacción, traza con la correlación `tramos-clasicos-AAAA-MM-DD`, idempotente.
+
+```bash
+docker exec transporte-app node dist/scripts/tramos-desde-asignacion-clasica.js                          # reporte
+docker exec transporte-app node dist/scripts/tramos-desde-asignacion-clasica.js --aplicar --usuario=<usua_id>
 ```
 
 Las pruebas de integración viven en `test/` con su propia configuración, a propósito: si
@@ -120,6 +202,7 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 | Origen | Destino | Servicio |
 |---|---|---|
 | `operativos` | `talento-operativo` | `ElegibilidadService.verificar()` → veredicto y motivo, **no datos del funcionario** |
+| `transporte` | `talento-operativo` | `ElegibilidadService.evaluadorDeConduccion()` → veredictos RN-44 y RN-25 del conductor, por lote (2026-10-14) |
 | `operativos` | `configuracion` | `FormulariosService.obtenerDefinicion()` |
 | `transporte` | `operativos` | `OperativosService.asignarTransporte()` |
 | `documentos` | `operativos`, `transporte` | Servicios de consulta |
@@ -362,8 +445,21 @@ se cerró así; lo que sigue es el estado, no historia.
 
 ## 6. Reglas invariables
 
-1. **Las reglas de descanso viven solo en `talento-operativo`.** Si aparecen en otro submódulo,
-   es un defecto. Ver skill `reglas-descanso`.
+1. **Las reglas de descanso viven en DOS lugares, y solo en ellos.** Fuera de estos dos, una
+   regla de descanso es un defecto. Ver skill `reglas-descanso`.
+
+   | Dónde | Qué reglas |
+   |---|---|
+   | `talento-operativo` | Todas las del **personal**, y **RN-44** (patrulla consecutiva) y **RN-25** (tope de salidas pesadas) del **conductor**. Transporte consume las dos del conductor por `ElegibilidadService.evaluadorDeConduccion`, como veredictos por lote. |
+   | La política de tramos de `transporte` (`transporte/application/politicas/asignacion-conductor.policy.ts`), **desde el 2026-10-14** | Cuatro del **conductor**: la ausencia, el nombramiento (RN-26/33), el solapamiento (VAL-21) y la jornada (VAL-22). |
+
+   - **La jornada del conductor (VAL-22) se mide como el lapso del primer al último tramo** (D8),
+     con `DAF_MAX_JORNADA_HORAS`.
+   - **Esas cuatro reglas se movieron porque solo se miden bien por tramo y con traslados**: un
+     «dejar y retirar» ocupa al conductor en sus dos tramos y no entre medio.
+   - **El tope anterior de horas al volante ya no se aplica al conductor.** Era el VAL-22 clásico,
+     con `JORNADA_MAXIMA_HORAS`; ahora rige `DAF_MAX_JORNADA_HORAS` sobre el lapso.
+     `JORNADA_MAXIMA_HORAS` sigue rigiendo al **personal**.
 
    > **Desde el 2026-09-08 se evalúan sobre la ventana EFECTIVA de cada persona, no la del
    > operativo (RN-66).** `t_asignacion_personal` lleva un **turno propio**
@@ -461,6 +557,14 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | Contratos de API | `docs/FASE4-arquitectura-tecnica.md` §8 |
 | **«Planificar el día» (DAF, 4 pasos): resumen, candidatos, simulación, vehículos que salen, acta y hojas de ruta** | **`docs/CONTRATO-planificar-dia.md`** |
 | **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas** | **`docs/CONTRATO-personal-rediseno.md`** |
+| **Rediseño de «Catálogos del cuadro» (P-08): `puedeEliminar` en la lista, zonales de administración, copias en otros formularios, duplicados 409** | **`docs/CONTRATO-catalogos-rediseno.md`** |
+| **Ajustes de «Catálogos del cuadro» (2026-10-13): tipos en MAYÚSCULAS, zonales en formato título, DMQ editable, orden de motivos, script de limpieza** | **`docs/CONTRATO-catalogos-ajustes.md`** |
+| **Cada formulario con su configuración propia (2026-10-13): `t_zonal_formulario`, rutas `/administracion/catalogos/:codigo/…`, 404 con formulario ajeno, copias retiradas** | **`docs/CONTRATO-zonal-por-formulario.md`** |
+| **Rediseño de «Formularios del cuadro» (P-09, 2026-10-13): sin áreas al crear/editar (solo en Catálogos), número/código/áreas → 400, duplicados 409 `FORMULARIO_DUPLICADO`, prefijo general único entre formularios, nombre en MAYÚSCULAS, `GET numero-libre`** | **`docs/CONTRATO-formularios-rediseno.md`** |
+| **«Mis operativos» por rango (P-02, 2026-10-13): `desde`/`hasta` (y `fecha` por compatibilidad), máximo `MIS_OPERATIVOS_RANGO_MAX_DIAS`, `GET /operativos/rango`, `cuadroEstado` y `admiteEdicion` por fila, orden fecha desc + identificador** | **`docs/CONTRATO-mis-operativos-rango.md`** |
+| **Ocupación por tramos (Transporte DAF, 2026-10-14): una sola fuente, el PATCH clásico delega, RN-44/RN-25 en la política de tramos, el adicional hereda por tramos, 409 `CAMBIO_CON_TRANSPORTE`, traza por asignación del optimizador** | **`docs/CONTRATO-ocupacion-por-tramos.md`** |
+| **Horas libres (Transporte DAF, 2026-10-14): `GET /transporte/huecos/:fecha` y `/conductores/:id/huecos-libres`, bruto / útil mínimo / aprovechable, horas extra** | **`docs/CONTRATO-huecos-libres.md`** |
+| **Conteo por formulario (2026-10-16): `GET /operativos/conteo?fecha=` → `[{ formularioId, total }]`, el «N hoy» del selector del registro; todos los permitidos (0 si no hay), misma visibilidad que el listado, fecha sin cuadro → 0** | **`docs/CONTRATO-conteo-formularios.md`** |
 | Diccionario de datos, restricciones, índices | `docs/FASE4-diseno-base-datos.md` |
 
 ---

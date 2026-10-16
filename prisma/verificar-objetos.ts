@@ -155,7 +155,9 @@ const INDICES_PARCIALES_ESPERADOS = [
 // para un inspector asignado-.
 // 52 desde el 2026-10-08: t_vehiculo_jornada -qué vehículos salen el día- y t_hoja_ruta_emision
 // -cuándo y con qué huella de tramos se emitió la hoja de ruta de cada conductor-.
-const TABLAS_ESPERADAS = 52;
+// 53 desde el 2026-10-13: t_zonal_formulario -cada formulario con sus propias zonales; t_zonal
+// queda como la zona de la ciudad-.
+const TABLAS_ESPERADAS = 53;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.

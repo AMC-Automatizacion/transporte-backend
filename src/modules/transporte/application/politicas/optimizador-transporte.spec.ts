@@ -366,3 +366,199 @@ describe('optimizador · macrooperativo prioritario (2026-10-07)', () => {
     expect(p.cubiertos).toBe(2);
   });
 });
+
+/**
+ * Prioridades entre candidatos viables (2026-10-14): continuidad territorial, aprovechar un hueco,
+ * mismo vehículo y asientos ajustados, en ese orden estricto.
+ */
+describe('optimizador · prioridades entre candidatos (2026-10-14)', () => {
+  const SUR: Lugar = { zonalId: 2, sector: 'SUR' };
+  const fijo = (
+    tramoId: number,
+    conductorId: number,
+    vehiculoId: number,
+    inicio: string,
+    fin: string,
+    lugar: Lugar = NORTE,
+  ): TramoFijo => ({
+    tramoId,
+    conductorId,
+    vehiculoId,
+    tramo: tramo(inicio, fin, lugar),
+    tipo: 'DEJAR',
+    personas: 1,
+    esMacrooperativo: false,
+  });
+
+  it('1 · continuidad territorial: gana quien termina su tramo anterior en la misma zonal', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '11:00')],
+        conductores: [conductor(1), conductor(2)],
+        // El 1 viene del SUR (60 min) y el 2 de la misma zonal NORTE (15 min).
+        fijos: [
+          fijo(901, 1, 10, '07:00', '07:30', SUR),
+          fijo(902, 2, 11, '07:00', '07:30', NORTE),
+        ],
+      }),
+    );
+
+    expect(p.asignaciones[0].conductorId).toBe(2);
+  });
+
+  it('1 · un conductor sin origen conocido no gana por estar «a 0 minutos»', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '11:00')],
+        // El 1 no tiene tramos ni vehículo que amanezca en algún sitio; el 2 viene de otro sector.
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo(902, 2, 11, '07:00', '07:30', SUR)],
+      }),
+    );
+
+    expect(p.asignaciones[0].conductorId).toBe(2);
+  });
+
+  it('2 · aprovechar un hueco: gana quien ya tiene un dejar y un retirar alrededor', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '12:00')],
+        conductores: [conductor(1), conductor(2)],
+        // Los dos vienen de la misma zonal; el 1 además vuelve a las 15H30 (el bloque cae en su
+        // hueco y no alarga su jornada), el 2 terminó y se le alargaría.
+        fijos: [
+          fijo(901, 1, 10, '08:00', '08:30'),
+          fijo(903, 1, 10, '15:30', '16:00'),
+          fijo(902, 2, 11, '08:00', '08:30'),
+        ],
+      }),
+    );
+
+    expect(p.asignaciones[0].conductorId).toBe(1);
+  });
+
+  it('3 · mismo vehículo: a igual continuidad y hueco, gana quien conserva el que se llevó a casa', () => {
+    const amanece = { amaneceEn: NORTE };
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '11:00')],
+        vehiculos: [vehiculo(10, amanece), vehiculo(11, amanece)],
+        conductores: [
+          conductor(1, {}, { vehiculoHabitualId: 10 }),
+          conductor(2, {}, { vehiculoLlevadoId: 11 }),
+        ],
+      }),
+    );
+
+    expect(p.asignaciones[0]).toMatchObject({ conductorId: 2, vehiculoId: 11 });
+  });
+
+  it('4 · asientos: a igualdad de lo demás, el vehículo más ajustado a las personas', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '11:00', { personas: 3 })],
+        vehiculos: [
+          vehiculo(10, { asientos: 12, amaneceEn: NORTE }),
+          vehiculo(11, { asientos: 4, amaneceEn: NORTE }),
+        ],
+        conductores: [
+          conductor(1, {}, { vehiculoHabitualId: 10 }),
+          conductor(2, {}, { vehiculoHabitualId: 11 }),
+        ],
+      }),
+    );
+
+    expect(p.asignaciones[0]).toMatchObject({ conductorId: 2, vehiculoId: 11 });
+  });
+
+  it('RN-44/RN-25 · la restricción que llega en el bloque descarta al conductor', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [
+          bloque('x', 1, '10:00', '11:00', {
+            restricciones: new Map([
+              [
+                1,
+                [
+                  {
+                    codigo: 'PATRULLA_DIA_ANTERIOR' as const,
+                    mensaje: 'CONDUCTOR 1 condujo en patrulla el día anterior.',
+                  },
+                ],
+              ],
+            ]),
+          }),
+        ],
+        conductores: [conductor(1)],
+      }),
+    );
+
+    expect(p.asignaciones).toHaveLength(0);
+    expect(p.sinRecurso[0].motivo).toContain('condujo en patrulla');
+  });
+});
+
+describe('optimizador · cambio de placa si la de hoy está en el taller (G6, 2026-10-15)', () => {
+  const fijoCon = (vehiculoId: number): TramoFijo => ({
+    tramoId: 1,
+    conductorId: 1,
+    vehiculoId,
+    tramo: tramo('06:00', '07:00'),
+    tipo: 'COMPLETO',
+    personas: 1,
+    esMacrooperativo: false,
+  });
+
+  it('si el vehículo que ya usa hoy está en el taller, se le da otro', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('a', 1, '09:00', '11:00')],
+        conductores: [conductor(1)],
+        vehiculos: [vehiculo(10, { enTaller: true }), vehiculo(11)],
+        fijos: [fijoCon(10)],
+        operativosYaCubiertos: 1,
+      }),
+    );
+
+    expect(p.asignaciones).toHaveLength(1);
+    expect(p.asignaciones[0]).toMatchObject({ conductorId: 1, vehiculoId: 11 });
+  });
+
+  it('el nuevo vehículo pasa a ser el «de hoy»: los bloques siguientes lo repiten', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [
+          bloque('a', 1, '09:00', '10:00'),
+          bloque('b', 2, '11:00', '12:00'),
+        ],
+        conductores: [conductor(1)],
+        vehiculos: [
+          vehiculo(10, { enTaller: true }),
+          vehiculo(11),
+          vehiculo(12),
+        ],
+        fijos: [fijoCon(10)],
+        operativosYaCubiertos: 1,
+      }),
+    );
+
+    expect(p.asignaciones.map((a) => a.vehiculoId)).toEqual([11, 11]);
+  });
+
+  it('por otra razón (no caben las personas) no se le cambia la placa a mitad de jornada', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('a', 1, '09:00', '11:00', { personas: 6 })],
+        conductores: [conductor(1)],
+        vehiculos: [
+          vehiculo(10, { asientos: 4 }),
+          vehiculo(12, { asientos: 8 }),
+        ],
+        fijos: [fijoCon(10)],
+        operativosYaCubiertos: 1,
+      }),
+    );
+
+    expect(p.asignaciones).toHaveLength(0);
+  });
+});

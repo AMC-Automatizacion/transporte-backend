@@ -132,27 +132,6 @@ export interface DatosOperativo {
   /** Transporte pedido y macrooperativo (2026-10-06). Sin valor, los del esquema. */
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
-  /**
-   * ═══════════════════════════════════════════════════════════════════════════════
-   * TRANSPORTE HEREDADO DE OTRO OPERATIVO. Solo para adicionales. 2026-08-21.
-   *
-   * **NO CONTRADICE RN-40.** La regla dice que la DAF es quien escribe conductor y
-   * vehículo, y sigue siendo cierta: estos valores **no llegan del cliente** —
-   * `CrearAdicionalDto` no los admite y el servidor los rechazaría— sino que el servicio
-   * los **copia del operativo del que nace el adicional**, donde ya los puso la DAF.
-   *
-   * Se hereda una decisión suya, no se toma una nueva. Y queda en la traza, porque un
-   * operativo que nace `ASIGNADO` sin que la DAF lo haya tocado es algo que quien audite
-   * tiene que poder explicar.
-   *
-   * LOS DOS VIAJAN JUNTOS O NINGUNO: `ck_operativo_transporte` exige que `ASIGNADO`
-   * lleve conductor **y** vehículo, y que los otros dos estados no lleven ninguno.
-   * ═══════════════════════════════════════════════════════════════════════════════
-   */
-  transporte: {
-    conductorId: number;
-    vehiculoId: number;
-  } | null;
   rol: RolDepartamental;
   usuarioId: number;
 }
@@ -174,7 +153,12 @@ export interface CambiosOperativo {
 
 /** Criterios de la consulta. El filtro por rol NO es opcional: lo impone PER-02. */
 export interface FiltroOperativos {
-  fecha?: Date;
+  /**
+   * Rango de fechas del cuadro, ambos extremos inclusive (2026-10-13). Un solo día es
+   * desde = hasta. Sin ninguno de los dos, no se filtra por fecha.
+   */
+  desde?: Date;
+  hasta?: Date;
   formularioCodigo?: string;
   /**
    * Roles bajo los que se ve. `null` = ve la jornada completa (Dirección/DAF). Es una
@@ -243,11 +227,9 @@ export class OperativosRepository extends RepositorioPrisma {
       this.prisma.operativo.findMany({
         where,
         include: RELACIONES,
-        orderBy: [
-          { cuadroId: 'desc' },
-          { formularioId: 'asc' },
-          { secuencial: 'asc' },
-        ],
+        // Fecha del cuadro descendente y luego identificador (2026-10-13): con un rango, lo más
+        // reciente primero; dentro del día, el orden del identificador que ve la pantalla.
+        orderBy: [{ cuadro: { fecha: 'desc' } }, { identificador: 'asc' }],
         skip: (filtro.pagina - 1) * filtro.tamanio,
         take: filtro.tamanio,
       }),
@@ -255,6 +237,26 @@ export class OperativosRepository extends RepositorioPrisma {
     ]);
 
     return { datos, total };
+  }
+
+  /**
+   * Cuántos operativos VIGENTES tiene cada formulario con el mismo filtro del listado
+   * (2026-10-16), sin paginar. Alimenta el «N hoy» del selector de formularios del registro.
+   * Mismo `condiciones` que `listar`: los activos, del rango y visibles para los roles. Una
+   * sola consulta agrupada; el formulario sin operativos no aparece en el mapa.
+   */
+  async contarPorFormulario(
+    filtro: Omit<FiltroOperativos, 'pagina' | 'tamanio'>,
+  ): Promise<Map<number, number>> {
+    const grupos = await this.prisma.operativo.groupBy({
+      by: ['formularioId'],
+      where: condiciones(filtro),
+      _count: { _all: true },
+    });
+
+    return new Map(
+      grupos.map((grupo) => [grupo.formularioId, grupo._count._all]),
+    );
   }
 
   /**
@@ -350,17 +352,13 @@ export class OperativosRepository extends RepositorioPrisma {
         grupoRegistro: datos.grupoRegistro,
         tipoTransporte: datos.tipoTransporte,
         esMacrooperativo: datos.esMacrooperativo,
-        // Sin transporte heredado, los tres campos quedan como nacen siempre (RN-40):
-        // conductor y vehículo nulos, estado PENDIENTE. Es el valor por defecto del
-        // esquema, y se escribe explícito para que la alternativa se lea de un vistazo.
-        conductorId: datos.transporte?.conductorId ?? null,
-        vehiculoId: datos.transporte?.vehiculoId ?? null,
-        estadoTransporte: datos.transporte
-          ? EstadoTransporte.ASIGNADO
-          : EstadoTransporte.PENDIENTE,
-        // El momento del servidor, no un dato del cliente. Mismo criterio que
-        // `actualizarTransporte`, donde lo pone la DAF.
-        asignadoEn: datos.transporte ? new Date() : null,
+        // RN-40: conductor y vehículo nacen nulos y el estado PENDIENTE, también en el adicional
+        // (desde el 2026-10-14 ya no hereda: la DAF lo asigna por tramos). Es el valor por
+        // defecto del esquema, y se escribe explícito para que se lea de un vistazo.
+        conductorId: null,
+        vehiculoId: null,
+        estadoTransporte: EstadoTransporte.PENDIENTE,
+        asignadoEn: null,
         creadoPorRol: datos.rol,
         creadoPor: datos.usuarioId,
         modificadoPorRol: datos.rol,
@@ -537,6 +535,75 @@ export class OperativosRepository extends RepositorioPrisma {
   }
 
   /**
+   * Conductor y placa de cada operativo del listado (2026-10-13), para la celda «Conductor» de
+   * «Mis operativos». Es solo LECTURA de lo que escribió la DAF (RN-40 intacta). Dos consultas
+   * para toda la página —la asignación clásica y los tramos—, nunca una por fila. Cada operativo
+   * recibe los pares distintos en el orden en que aparecen: primero la asignación clásica, luego
+   * los tramos por hora de inicio.
+   */
+  async transporteDeOperativos(
+    ids: readonly number[],
+  ): Promise<Map<number, { conductor: string; placa: string | null }[]>> {
+    const resultado = new Map<
+      number,
+      { conductor: string; placa: string | null }[]
+    >();
+    if (ids.length === 0) return resultado;
+
+    const [clasicos, tramos] = await Promise.all([
+      this.prisma.operativo.findMany({
+        where: { id: { in: [...ids] }, conductorId: { not: null } },
+        select: {
+          id: true,
+          conductor: { select: { nombreCompleto: true } },
+          vehiculo: { select: { placa: true } },
+        },
+      }),
+      this.prisma.tramoTransporte.findMany({
+        where: { operativoId: { in: [...ids] }, conductorId: { not: null } },
+        select: {
+          operativoId: true,
+          conductor: { select: { nombreCompleto: true } },
+          vehiculo: { select: { placa: true } },
+        },
+        orderBy: [{ horaInicio: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+
+    const sumar = (
+      id: number,
+      conductor: string | undefined,
+      placa: string | null,
+    ): void => {
+      if (!conductor) return;
+      const lista = resultado.get(id) ?? [];
+      if (
+        !lista.some((par) => par.conductor === conductor && par.placa === placa)
+      ) {
+        lista.push({ conductor, placa });
+      }
+      resultado.set(id, lista);
+    };
+
+    for (const fila of clasicos) {
+      sumar(
+        fila.id,
+        fila.conductor?.nombreCompleto,
+        fila.vehiculo?.placa ?? null,
+      );
+    }
+    for (const tramo of tramos) {
+      if (tramo.operativoId === null) continue;
+      sumar(
+        tramo.operativoId,
+        tramo.conductor?.nombreCompleto,
+        tramo.vehiculo?.placa ?? null,
+      );
+    }
+    return resultado;
+  }
+
+  /**
    * Transporte requerido (2026-10-07). El registro cambió el tipo de transporte: los tramos ya no
    * corresponden y se BORRAN (la DAF los regenera con el tipo nuevo). Si había transporte
    * asignado, además se libera el conductor y el vehículo del operativo, vuelve a PENDIENTE y,
@@ -546,7 +613,7 @@ export class OperativosRepository extends RepositorioPrisma {
    * Es la ÚNICA escritura de transporte que no hace la DAF, y no la decide el cliente: solo
    * libera (pone a nulo), nunca asigna. RN-40 sigue intacta.
    */
-  async liberarPorCambioDeTipo(
+  async liberarPorCambio(
     id: number,
     opciones: { conTransporte: boolean; marcarLiberado: boolean },
     cliente: Prisma.TransactionClient,
@@ -781,11 +848,18 @@ export class OperativosRepository extends RepositorioPrisma {
  * listado y la consulta directa no pueden discrepar, o la pantalla mostraría una fila
  * que al abrirse responde 403.
  */
-function condiciones(filtro: FiltroOperativos): Prisma.OperativoWhereInput {
+function condiciones(
+  filtro: Omit<FiltroOperativos, 'pagina' | 'tamanio'>,
+): Prisma.OperativoWhereInput {
   const where: Prisma.OperativoWhereInput = { activo: true };
 
-  if (filtro.fecha) {
-    where.cuadro = { fecha: filtro.fecha };
+  if (filtro.desde || filtro.hasta) {
+    where.cuadro = {
+      fecha: {
+        ...(filtro.desde ? { gte: filtro.desde } : {}),
+        ...(filtro.hasta ? { lte: filtro.hasta } : {}),
+      },
+    };
   }
 
   if (filtro.formularioCodigo) {

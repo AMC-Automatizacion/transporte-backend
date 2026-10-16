@@ -20,6 +20,7 @@ import { ValidacionError } from '../../../common/errors/errores-dominio';
 import type { Autor } from '../../operativos/application/operativos.service';
 import { PlanificacionTransporteRepository } from '../infrastructure/planificacion-transporte.repository';
 import { ParametrosTransporteService } from './parametros-transporte.service';
+import { paresSinTiempo } from './politicas/traslados';
 
 export interface ParTraslado {
   zonalOrigenId: number;
@@ -34,22 +35,25 @@ export interface ParTraslado {
  */
 /**
  * ¿Esta zonal representa TODO el distrito (2026-10-06)? La zonal sin sector cuyo nombre normalizado
- * es «DMQ». La matriz de traslados la EXCLUYE: un operativo distrital no tiene un punto de partida
+ * es «DMQ», o la que tiene la marca `esDmq` (2026-10-13: el DMQ ya se puede RENOMBRAR desde
+ * Catálogos del cuadro, así que el nombre solo no basta). La matriz de traslados la EXCLUYE: un operativo distrital no tiene un punto de partida
  * propio, así que sus traslados siempre se calculan con la regla general de otro sector.
  */
 export function esTodoElDistrito(
   nombre: string,
   sector: string | null,
+  esDmq = false,
 ): boolean {
-  return sector === null && nombre.trim().toUpperCase() === 'DMQ';
+  return sector === null && (esDmq || nombre.trim().toUpperCase() === 'DMQ');
 }
 
 export function describirZonal(
   nombre: string,
   sector: string | null,
+  esDmq = false,
 ): string | null {
   if (sector !== null) return null;
-  if (nombre.trim().toUpperCase() === 'DMQ') {
+  if (esTodoElDistrito(nombre, sector, esDmq)) {
     return 'Todo el distrito de Quito (sin sector: los traslados usan la regla de otro sector)';
   }
   return 'Sin sector asignado';
@@ -63,7 +67,10 @@ export class TrasladosService {
     private readonly auditoria: AuditoriaService,
   ) {}
 
-  /** Zonales (con sector), los pares explícitos y la regla general vigente. */
+  /**
+   * Zonales (con sector), los pares explícitos, la regla general vigente y `cobertura`
+   * (`{ posibles, sinTiempo }`): cuántos pares usan todavía la regla general.
+   */
   async matriz() {
     const [zonales, pares, parametros] = await Promise.all([
       this.repositorio.zonalesActivas(),
@@ -75,8 +82,8 @@ export class TrasladosService {
         id: z.id,
         nombre: z.nombre,
         sector: z.sector,
-        descripcion: describirZonal(z.nombre, z.sector),
-        esTodoElDistrito: esTodoElDistrito(z.nombre, z.sector),
+        descripcion: describirZonal(z.nombre, z.sector, z.esDmq),
+        esTodoElDistrito: esTodoElDistrito(z.nombre, z.sector, z.esDmq),
       })),
       pares,
       reglaGeneral: parametros.asignacion.traslado,
@@ -84,9 +91,17 @@ export class TrasladosService {
       // DMQ (todo el distrito) NO cuenta: no es un dato pendiente sino su naturaleza.
       zonalesSinSector: zonales
         .filter(
-          (z) => z.sector === null && !esTodoElDistrito(z.nombre, z.sector),
+          (z) =>
+            z.sector === null && !esTodoElDistrito(z.nombre, z.sector, z.esDmq),
         )
         .map((z) => ({ id: z.id, nombre: z.nombre })),
+      // G7 (2026-10-15): cuántos pares (sin el DMQ) siguen con la regla general, para el aviso.
+      cobertura: paresSinTiempo(
+        zonales
+          .filter((z) => !esTodoElDistrito(z.nombre, z.sector, z.esDmq))
+          .map((z) => z.id),
+        pares,
+      ),
     };
   }
 

@@ -66,12 +66,17 @@ import {
   AsignacionPersonalDto,
   CrearOperativoDto,
   EditarPatrullaDto,
+  FiltroConteoDto,
   FijarTramitePersonalDto,
   FiltroOperativosDto,
   ReemplazarPersonalDto,
   RetirarOperativoDto,
+  type ConteoFormularioDto,
+  type OperativoListadoDto,
   type OperativoResponseDto,
+  type RangoConsultaDto,
 } from './dto/operativo.dto';
+import { resolverRango } from '../application/politicas/rango-consulta';
 
 @Controller('operativos')
 @UseGuards(IdentidadGuard, PermisosGuard, FormularioRolGuard, VentanaCargaGuard)
@@ -84,13 +89,21 @@ export class OperativosController {
   async consultar(
     @Query() filtro: FiltroOperativosDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<RespuestaPaginada<OperativoResponseDto>> {
+  ): Promise<RespuestaPaginada<OperativoListadoDto>> {
     const pagina = filtro.pagina ?? 1;
     const tamanio = filtro.tamanio ?? 25;
 
+    // Rango Desde–Hasta (2026-10-13). `fecha` sola sigue valiendo: es desde = hasta.
+    const { rangoMaxDias } = await this.operativos.parametrosDeRango();
+    const rango = resolverRango(
+      { fecha: filtro.fecha, desde: filtro.desde, hasta: filtro.hasta },
+      rangoMaxDias,
+    );
+
     const { datos, total } = await this.operativos.consultar(
       {
-        fecha: filtro.fecha ? exigirFecha(filtro.fecha) : undefined,
+        desde: rango ? exigirFecha(rango.desde) : undefined,
+        hasta: rango ? exigirFecha(rango.hasta) : undefined,
         formularioCodigo: filtro.formulario,
         pagina,
         tamanio,
@@ -100,11 +113,48 @@ export class OperativosController {
       usuario.roles,
     );
 
+    const [admision, transporte] = await Promise.all([
+      this.operativos.admisionDeEdicion(datos, usuario.roles),
+      this.operativos.transporteDelListado(datos),
+    ]);
+
     return componerPaginada(
-      datos.map(aOperativoResponse),
+      datos.map((operativo, i) => ({
+        ...aOperativoResponse(operativo),
+        admiteEdicion: admision[i],
+        transporteAsignado: transporte[i],
+      })),
       total,
       pagina,
       tamanio,
+    );
+  }
+
+  /**
+   * Fecha del cuadro vigente y rango máximo del listado (2026-10-13). Liviano a propósito: la
+   * pantalla lo pide una vez al abrir para validar el rango sin consultar. Va ANTES de `:id`,
+   * o `ParseIntPipe` lo tomaría por un identificador.
+   */
+  @Get('rango')
+  @RequierePermiso('operativos:leer')
+  async rango(): Promise<RangoConsultaDto> {
+    return this.operativos.parametrosDeRango();
+  }
+
+  /**
+   * Operativos vigentes de cada formulario permitido en la jornada `fecha` (2026-10-16): el
+   * «N hoy» del selector del registro. Misma visibilidad que el listado (PER-02). Una fecha sin
+   * cuadro devuelve todo en 0, no 404. Va ANTES de `:id`, como `rango`.
+   */
+  @Get('conteo')
+  @RequierePermiso('operativos:leer')
+  async conteo(
+    @Query() filtro: FiltroConteoDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ConteoFormularioDto[]> {
+    return this.operativos.contarPorFormulario(
+      exigirFecha(filtro.fecha),
+      usuario.roles,
     );
   }
 

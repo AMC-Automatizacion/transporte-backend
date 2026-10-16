@@ -10,7 +10,7 @@
 
 import { describirZonal, esTodoElDistrito } from '../traslados.service';
 import { garajeMasCercano, type Garaje } from './guarda-final';
-import { minutosTraslado, type Lugar } from './traslados';
+import { minutosTraslado, paresSinTiempo, type Lugar } from './traslados';
 
 const REGLA = { mismaZona: 15, mismoSector: 30, otroSector: 60 };
 const NORTE: Lugar = { zonalId: 1, sector: 'NORTE' };
@@ -75,5 +75,34 @@ describe('esTodoElDistrito (2026-10-06)', () => {
     expect(esTodoElDistrito(' dmq ', null)).toBe(true);
     expect(esTodoElDistrito('DMQ', 'NORTE')).toBe(false);
     expect(esTodoElDistrito('CAJA DEL SEGURO', null)).toBe(false);
+  });
+
+  it('la marca esDmq basta aunque se haya renombrado (2026-10-13)', () => {
+    expect(esTodoElDistrito('Distrito Metropolitano', null, true)).toBe(true);
+    expect(describirZonal('Distrito Metropolitano', null, true)).toBe(
+      'Todo el distrito de Quito (sin sector: los traslados usan la regla de otro sector)',
+    );
+  });
+});
+
+describe('paresSinTiempo (G7, 2026-10-15)', () => {
+  it('cuenta los pares dirigidos sin fila; ignora el mismo par, repetidos y zonales ajenas', () => {
+    expect(
+      paresSinTiempo(
+        [1, 2, 3],
+        [
+          { zonalOrigenId: 1, zonalDestinoId: 2 },
+          { zonalOrigenId: 1, zonalDestinoId: 2 },
+          { zonalOrigenId: 2, zonalDestinoId: 1 },
+          { zonalOrigenId: 1, zonalDestinoId: 1 },
+          { zonalOrigenId: 1, zonalDestinoId: 9 },
+        ],
+      ),
+    ).toEqual({ posibles: 6, sinTiempo: 4 });
+  });
+
+  it('con una sola zonal, o ninguna, no hay pares', () => {
+    expect(paresSinTiempo([1], [])).toEqual({ posibles: 0, sinTiempo: 0 });
+    expect(paresSinTiempo([], [])).toEqual({ posibles: 0, sinTiempo: 0 });
   });
 });

@@ -76,3 +76,27 @@ export function minutosTraslado(
 
   return parametros.otroSector;
 }
+
+/**
+ * Cuántos pares dirigidos (origen ≠ destino) de las zonales dadas NO tienen tiempo en la matriz
+ * (G7, 2026-10-15): esos usan la regla general. Es un dato pendiente de la DAF, no un error. Los pares
+ * que miran a zonales fuera de la lista (inactivas, o el DMQ que se excluye) no cuentan.
+ */
+export function paresSinTiempo(
+  zonalIds: readonly number[],
+  pares: readonly { zonalOrigenId: number; zonalDestinoId: number }[],
+): { posibles: number; sinTiempo: number } {
+  const ids = new Set(zonalIds);
+  const posibles = ids.size > 1 ? ids.size * (ids.size - 1) : 0;
+  const conTiempo = new Set(
+    pares
+      .filter(
+        (p) =>
+          p.zonalOrigenId !== p.zonalDestinoId &&
+          ids.has(p.zonalOrigenId) &&
+          ids.has(p.zonalDestinoId),
+      )
+      .map((p) => claveTraslado(p.zonalOrigenId, p.zonalDestinoId)),
+  );
+  return { posibles, sinTiempo: posibles - conTiempo.size };
+}

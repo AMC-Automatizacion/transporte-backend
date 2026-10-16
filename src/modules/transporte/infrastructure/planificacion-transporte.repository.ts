@@ -66,6 +66,11 @@ const INCLUIR_TRAMO = {
   zonalDestino: { select: { id: true, nombre: true, sector: true } },
 } satisfies Prisma.TramoTransporteInclude;
 
+/** Un tramo cuenta si es una TAREA (sin operativo) o si su operativo sigue en el cuadro. */
+const DE_OPERATIVO_VIGENTE = {
+  OR: [{ operativoId: null }, { operativo: { activo: true } }],
+} satisfies Prisma.TramoTransporteWhereInput;
+
 /** Un operativo de la jornada con lo que la planificación necesita. */
 export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
   select: {
@@ -81,7 +86,8 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     conductorId: true;
     vehiculoId: true;
     creadoPorRol: true;
-    formulario: { select: { numero: true; nombre: true } };
+    esNocturno: true;
+    formulario: { select: { numero: true; nombre: true; esPatrulla: true } };
     zonales: {
       select: {
         orden: true;
@@ -112,7 +118,9 @@ const SELECCION_OPERATIVO = {
   conductorId: true,
   vehiculoId: true,
   creadoPorRol: true,
-  formulario: { select: { numero: true, nombre: true } },
+  // RN-44 y RN-25 del conductor (2026-10-14): patrulla y nocturnidad del bloque.
+  esNocturno: true,
+  formulario: { select: { numero: true, nombre: true, esPatrulla: true } },
   zonales: {
     select: {
       orden: true,
@@ -139,6 +147,9 @@ export interface NuevoTramo {
   zonalDestinoId: number | null;
   descripcion?: string | null;
   creadoPor: number;
+  /** Solo al nacer ya asignado: la herencia del adicional (2026-10-14). Sin ellos, libre. */
+  conductorId?: number | null;
+  vehiculoId?: number | null;
 }
 
 export interface FilaTurnoConductor {
@@ -175,9 +186,13 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Los tramos de una jornada. Los de un operativo RETIRADO (`oper_activo` en falso) no cuentan
+   * (2026-10-14): salió del cuadro y no ocupa a nadie. Las TAREAS (sin operativo) sí.
+   */
   async tramosDeFecha(fecha: Date): Promise<TramoCompleto[]> {
     return this.prisma.tramoTransporte.findMany({
-      where: { fecha },
+      where: { fecha, ...DE_OPERATIVO_VIGENTE },
       include: INCLUIR_TRAMO,
       orderBy: [{ horaInicio: 'asc' }, { id: 'asc' }],
     });
@@ -188,7 +203,11 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     fechas: readonly Date[],
   ): Promise<TramoCompleto[]> {
     return this.prisma.tramoTransporte.findMany({
-      where: { fecha: { in: [...fechas] }, conductorId: { not: null } },
+      where: {
+        fecha: { in: [...fechas] },
+        conductorId: { not: null },
+        ...DE_OPERATIVO_VIGENTE,
+      },
       include: INCLUIR_TRAMO,
     });
   }
@@ -217,6 +236,28 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   ): Promise<void> {
     if (tramos.length === 0) return;
     await cliente.tramoTransporte.createMany({ data: [...tramos] });
+  }
+
+  /**
+   * Crea tramos y devuelve su id, tipo y asignación (2026-10-14). Lo usa la herencia del
+   * adicional, que necesita los ids para dejar una traza por tramo asignado.
+   */
+  async crearTramosDevolviendo(
+    tramos: readonly NuevoTramo[],
+    cliente: Prisma.TransactionClient,
+  ): Promise<
+    {
+      id: number;
+      tipo: TipoTramo;
+      conductorId: number | null;
+      vehiculoId: number | null;
+    }[]
+  > {
+    if (tramos.length === 0) return [];
+    return cliente.tramoTransporte.createManyAndReturn({
+      data: [...tramos],
+      select: { id: true, tipo: true, conductorId: true, vehiculoId: true },
+    });
   }
 
   /** Borra los tramos SIN conductor de un operativo (se regeneran). Los asignados no se tocan. */
@@ -350,11 +391,18 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       placa: string;
       asientos: number | null;
       tipo: string | null;
+      descripcion: string | null;
     }[]
   > {
     return this.prisma.vehiculo.findMany({
       where: { activo: true },
-      select: { id: true, placa: true, asientos: true, tipo: true },
+      select: {
+        id: true,
+        placa: true,
+        asientos: true,
+        tipo: true,
+        descripcion: true,
+      },
       orderBy: { placa: 'asc' },
     });
   }

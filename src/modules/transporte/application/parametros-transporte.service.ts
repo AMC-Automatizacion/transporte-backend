@@ -18,6 +18,7 @@ import { Injectable } from '@nestjs/common';
 import { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
 import type { ParametrosAsignacion } from './politicas/asignacion-conductor.policy';
 import { franjaDe, type Franja } from './politicas/linea-de-tiempo';
+import type { DuracionesTramo } from './politicas/plan-tramos';
 import {
   interpretarMinimos,
   type ReglasRotacion,
@@ -25,7 +26,10 @@ import {
 
 export interface ParametrosPlanificacion {
   inicioJornada: string;
-  duracionTramoPmoMin: number;
+  /** DAF_DURACION_DEJAR_MIN y DAF_DURACION_RETIRAR_MIN (D7); si faltan, DAF_DURACION_TRAMO_MIN. */
+  duracionTramo: DuracionesTramo;
+  /** DAF_HUECO_MINIMO_MIN (2026-10-14): desde cuántos minutos útiles un hueco es aprovechable. */
+  huecoMinimoMin: number;
   ventanaNombramiento: Franja;
   ventanasTurno: { DIA: Franja; NOCHE: Franja; ECU_NOCHE: Franja };
   asignacion: Omit<ParametrosAsignacion, 'tablaTraslados'>;
@@ -71,6 +75,11 @@ export class ParametrosTransporteService {
     return this.parametros.obtenerEntero('DAF_DIAS_AVISO_VENCIMIENTO');
   }
 
+  /** DAF_KM_MAXIMO (2026-10-15): tope del kilometraje de un vehículo. */
+  async leerKmMaximo(): Promise<number> {
+    return this.parametros.obtenerEntero('DAF_KM_MAXIMO');
+  }
+
   async leerOptimizacion(): Promise<ParametrosOptimizacion> {
     const [compartirVentanaMin, guardaHoraTarde, duracionTareaTallerMin] =
       await Promise.all([
@@ -103,6 +112,9 @@ export class ParametrosTransporteService {
       nocheFin,
       ecuInicio,
       ecuFin,
+      duracionDejar,
+      duracionRetirar,
+      huecoMinimoMin,
     ] = await Promise.all([
       p.obtenerTexto('INICIO_JORNADA_TRANSPORTE'),
       p.obtenerTexto('HORA_NOMBRAMIENTO_INICIO'),
@@ -123,11 +135,25 @@ export class ParametrosTransporteService {
       p.obtenerTexto('HORA_TURNO_CONDUCTOR_NOCHE_FIN'),
       p.obtenerTexto('HORA_TURNO_CONDUCTOR_ECU_NOCHE_INICIO'),
       p.obtenerTexto('HORA_TURNO_CONDUCTOR_ECU_NOCHE_FIN'),
+      p.obtenerTextoOpcional('DAF_DURACION_DEJAR_MIN'),
+      p.obtenerTextoOpcional('DAF_DURACION_RETIRAR_MIN'),
+      p.obtenerEntero('DAF_HUECO_MINIMO_MIN'),
     ]);
+    // D7 (2026-10-14): una duración por tipo de tramo. Sin configurar (o no entera), la general.
+    const minutosO = (texto: string): number => {
+      const valor = Number(texto);
+      return texto.trim() !== '' && Number.isInteger(valor) && valor > 0
+        ? valor
+        : duracionTramo;
+    };
 
     return {
       inicioJornada,
-      duracionTramoPmoMin: duracionTramo,
+      duracionTramo: {
+        dejar: minutosO(duracionDejar),
+        retirar: minutosO(duracionRetirar),
+      },
+      huecoMinimoMin,
       ventanaNombramiento: franjaDe(
         nombramientoInicio,
         nombramientoFin,
