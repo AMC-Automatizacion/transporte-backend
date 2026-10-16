@@ -420,7 +420,8 @@ se cerró así; lo que sigue es el estado, no historia.
   'self'`, `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`), `nosniff`,
   anti-clickjacking y `crossOriginResourcePolicy: 'cross-origin'` (el frontend descarga la
   matriz/órdenes desde otro origen). **HSTS solo en producción.**
-- **`TRUST_PROXY` (2026-10-16).** Número de proxies de confianza delante del backend (`saltosProxy` en `app.config.ts`, `app.set('trust proxy', n)` en `main.ts`). Detrás del Gateway de `*.quito.gob.ec` y del nginx del frontend es **2**; sin ella, `req.ip` es la IP del último proxy y `ThrottlerGuard` contaría a todos los usuarios como uno. Vacía = no se toca (servidor sin Gateway). Solo un entero: `validar-entorno.ts` detiene el arranque con `true`, una IP o un negativo. Instalación detrás del Gateway: `INSTALACION-NUEVO-SERVIDOR.md` y `docker-compose.gateway.yml`.
+- **`TRUST_PROXY` (2026-10-16).** Número de proxies de confianza delante del backend (`saltosProxy` en `app.config.ts`, `app.set('trust proxy', n)` en `main.ts`). Detrás del Gateway de `*.quito.gob.ec` y del nginx del frontend es **2**; sin ella, `req.ip` es la IP del último proxy y `ThrottlerGuard` contaría a todos los usuarios como uno. Vacía = no se toca (desarrollo); en preproducción es **1** (nginx → app). Solo un entero: `validar-entorno.ts` detiene el arranque con `true`, una IP o un negativo. Instalación detrás del Gateway: `INSTALACION-PRODUCCION.md` y `docker-compose.gateway.yml`.
+- **Tres ambientes (2026-10-16): LOCAL-DESARROLLO, PREPRODUCCIÓN (el servidor actual, `http://<IP_PREPRODUCCION>:5180`, sin Gateway) y PRODUCCIÓN (servidor nuevo detrás del Gateway, `https://gestion-sigoc.quito.gob.ec`).** La tabla, el recorrido de una versión y el empaquetado están en `DESPLIEGUE.md`, «Los tres ambientes». Los paquetes los arma `scripts/empaquetar.sh <preproduccion|produccion> <portal>`: misma imagen de backend en los dos servidores, frontend compilado con el portal de cada uno. Plantillas: `.env.preproduccion.example` y `.env.produccion.example`; guías: `COMANDOS-PREPRODUCCION.md` e `INSTALACION-PRODUCCION.md`.
 - **CORS sin reflejo abierto.** Se retiró el respaldo `origin: true` (devolvía el origen de quien
   preguntara con `credentials:true`). En producción `CORS_ORIGINS` es **obligatorio**; en
   desarrollo el respaldo es una lista local explícita, nunca «cualquiera».
@@ -580,5 +581,5 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 6. Antes de dar por terminada una tarea: `npm run build` y `npm run lint` con código de salida 0.
 7. No subir `.claude/`, `.env`, `dist/`, `node_modules/` ni archivos temporales.
 8. **No escribir IP de servidores en nada versionado** (código, comentarios, pruebas, `.env.example`,
-   compose, documentación): se usan marcadores (`<IP_SERVIDOR_AUTH>`, `<IP_SERVIDOR_PRODUCCION>`) o el nombre
+   compose, documentación): se usan marcadores (`<IP_SERVIDOR_AUTH>`, `<IP_PREPRODUCCION>`) o el nombre
    de host público. Las IP concretas van solo en los paquetes de despliegue, que no se versionan.
