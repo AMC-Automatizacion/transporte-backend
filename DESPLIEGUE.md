@@ -192,7 +192,7 @@ se genera **dentro** de la imagen del backend; nunca se copia de la máquina de 
 | Variable | Por omisión | Cuándo se pasa |
 |---|---|---|
 | `VITE_API_BASE_URL` | vacía | **Nunca.** Vacía significa «al propio origen», y el nginx de la imagen hace de proxy |
-| `VITE_AUTH_PORTAL_URL` | vacía → respaldo del fuente | Cuando Auth central deje de estar en `172.20.136.127` |
+| `VITE_AUTH_PORTAL_URL` | **obligatoria**: vacía, el build falla (2026-10-16) | Siempre: la dirección del portal de Auth del ambiente. El código ya no trae una por omisión |
 | `VITE_AUTH_LOGOUT_URL` | vacía → hereda del portal | Cuando Auth publique una pantalla de despedida |
 | `VITE_AUTH_MODULE_CODE` | vacía → `TRANSPORTE` | Nunca, salvo que cambie el código del módulo |
 
@@ -423,13 +423,13 @@ docker exec transporte-app sh -c 'date'                  # debe decir -05
 
 ---
 
-## 7. Producción · el servidor 172.20.136.127
+## 7. Producción · el servidor actual (`<IP_SERVIDOR_PRODUCCION>`)
 
 > **Servidor nuevo detrás del Gateway de `*.quito.gob.ec` (2026-10-16).** La instalación en el
-> data center nuevo (pruebas `172.22.9.118`, `https://usit-gestion.quito.gob.ec`; producción
+> data center nuevo (pruebas `<IP_SERVIDOR_PRUEBAS>`, `https://usit-gestion.quito.gob.ec`; producción
 > `https://gestion-sigoc.quito.gob.ec`) tiene su propia guía: **`INSTALACION-NUEVO-SERVIDOR.md`**,
 > con el overlay `docker-compose.gateway.yml` (red `amc`, sin puertos publicados) y
-> `TRUST_PROXY=2`. Esta sección sigue valiendo para `172.20.136.127`.
+> `TRUST_PROXY=2`. Esta sección sigue valiendo para el servidor actual.
 
 Las secciones 1 a 6 describen el despliegue **construyendo en la máquina**. En el servidor
 no se construye: se llevan las imágenes ya hechas, como hace el módulo de Instrucción.
@@ -438,8 +438,9 @@ no se construye: se llevan las imágenes ya hechas, como hace el módulo de Inst
 para `npm ci`. Es más superficie, más cosas que pueden fallar el día de la entrega, y una
 imagen que nadie probó. Con el `.tar` se despliega **exactamente el binario que se verificó**.
 
-> **`172.20.136.127` es también donde vive Auth central**: la API en el `10004` y el portal
-> en el `10006`. Por eso el respaldo del frontend acierta sin pasar ningún argumento.
+> **El servidor actual es también donde vive Auth central**: la API en el `10004` y el portal
+> en el `10006`. Desde el 2026-10-16 el frontend no trae un portal por omisión: la imagen se
+> construye siempre con `VITE_AUTH_PORTAL_URL` (sin ella, el build falla).
 
 ### 7.1. Empaquetar, en la máquina de desarrollo
 
@@ -561,7 +562,7 @@ Y el primer administrador por SQL, como explica la sección 0.
 > publica el `5434` con el comentario «evita chocar con Instrucción en 5433». Eso vale en una
 > máquina de desarrollo y **es falso en el servidor**: el procedimiento de Instrucción dice
 > que allí movieron su base al `5434`, justamente porque el `5433` ya estaba ocupado. En
-> `172.20.136.127` el `5434` es suyo, y `docker compose up` fallaría al enlazarlo.
+> el servidor actual el `5434` es suyo, y `docker compose up` fallaría al enlazarlo.
 >
 > El motivo de fondo es mejor que la colisión: **la base no tiene por qué estar publicada**.
 > La aplicación la alcanza por la red interna. Para `psql` puntual, `docker exec`.

@@ -579,3 +579,6 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 5. Commits cortos, en español, estilo convencional, una línea. **Nunca atribuyas a Claude ni a IA.**
 6. Antes de dar por terminada una tarea: `npm run build` y `npm run lint` con código de salida 0.
 7. No subir `.claude/`, `.env`, `dist/`, `node_modules/` ni archivos temporales.
+8. **No escribir IP de servidores en nada versionado** (código, comentarios, pruebas, `.env.example`,
+   compose, documentación): se usan marcadores (`<IP_SERVIDOR_AUTH>`, `<IP_SERVIDOR_PRODUCCION>`) o el nombre
+   de host público. Las IP concretas van solo en los paquetes de despliegue, que no se versionan.

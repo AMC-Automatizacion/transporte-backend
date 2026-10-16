@@ -6,7 +6,7 @@ La instalación la hace una persona, a mano, en el servidor: este documento y la
 
 | Ambiente | Servidor | Acceso | Dirección de la aplicación |
 |---|---|---|---|
-| Pruebas | `172.22.9.118` | `ssh -p 29547 automatizacion@172.22.9.118` | `https://usit-gestion.quito.gob.ec` |
+| Pruebas | `<IP_SERVIDOR_PRUEBAS>` | `ssh -p <PUERTO_SSH> <usuario>@<IP_SERVIDOR_PRUEBAS>` | `https://usit-gestion.quito.gob.ec` |
 | Producción | (por confirmar) | (por confirmar) | `https://gestion-sigoc.quito.gob.ec` |
 
 ```
@@ -119,7 +119,7 @@ Sin estos puntos la instalación arranca, pero **nadie puede entrar**. Pedirlos 
 Desde una máquina que llegue al servidor (o por el medio que se use para pasar archivos):
 
 ```bash
-scp -P 29547 -r nuevo_servidor_gestion automatizacion@172.22.9.118:~/
+scp -P <PUERTO_SSH> -r nuevo_servidor_gestion <usuario>@<IP_SERVIDOR_PRUEBAS>:~/
 ```
 
 En el servidor:
@@ -232,7 +232,7 @@ docker exec -i transportedb psql -U postgres -d transportedb -v ON_ERROR_STOP=1 
 - La correspondencia rol de Auth ↔ rol del módulo se configura en «Roles de Auth central»:
   los ids de rol del Auth de pruebas pueden no ser los del anterior.
 
-### E.2 · Con los datos del servidor actual (172.20.136.127)
+### E.2 · Con los datos del servidor actual (`<IP_SERVIDOR_PRODUCCION>`)
 
 **En el servidor ACTUAL** (avisar antes: durante el corte no se debe registrar nada):
 
