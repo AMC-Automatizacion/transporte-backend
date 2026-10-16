@@ -425,6 +425,12 @@ docker exec transporte-app sh -c 'date'                  # debe decir -05
 
 ## 7. Producción · el servidor 172.20.136.127
 
+> **Servidor nuevo detrás del Gateway de `*.quito.gob.ec` (2026-10-16).** La instalación en el
+> data center nuevo (pruebas `172.22.9.118`, `https://usit-gestion.quito.gob.ec`; producción
+> `https://gestion-sigoc.quito.gob.ec`) tiene su propia guía: **`INSTALACION-NUEVO-SERVIDOR.md`**,
+> con el overlay `docker-compose.gateway.yml` (red `amc`, sin puertos publicados) y
+> `TRUST_PROXY=2`. Esta sección sigue valiendo para `172.20.136.127`.
+
 Las secciones 1 a 6 describen el despliegue **construyendo en la máquina**. En el servidor
 no se construye: se llevan las imágenes ya hechas, como hace el módulo de Instrucción.
 
