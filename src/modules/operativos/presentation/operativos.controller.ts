@@ -66,11 +66,13 @@ import {
   AsignacionPersonalDto,
   CrearOperativoDto,
   EditarPatrullaDto,
+  FiltroCoincidenciasDto,
   FiltroConteoDto,
   FijarTramitePersonalDto,
   FiltroOperativosDto,
   ReemplazarPersonalDto,
   RetirarOperativoDto,
+  type CoincidenciaTransporteDto,
   type ConteoFormularioDto,
   type OperativoListadoDto,
   type OperativoResponseDto,
@@ -158,6 +160,32 @@ export class OperativosController {
     );
   }
 
+  /**
+   * Coincidencias para COMPARTIR UNIDAD (2026-10-19): operativos del ámbito del usuario en el mismo
+   * día, punto, zonal y horario que el que se está registrando, con si pueden ir juntos. Misma
+   * visibilidad que el listado (RN-48). Va ANTES de `:id`, como `rango` y `conteo`.
+   */
+  @Get('coincidencias-transporte')
+  @RequierePermiso('operativos:leer')
+  async coincidenciasTransporte(
+    @Query() filtro: FiltroCoincidenciasDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<CoincidenciaTransporteDto[]> {
+    return this.operativos.coincidenciasTransporte(
+      {
+        fecha: exigirFecha(filtro.fecha),
+        puntoEncuentroId: filtro.puntoEncuentroId,
+        zonalId: filtro.zonalId,
+        horaInicio: filtro.horaInicio,
+        horaFin: filtro.horaFin,
+        tipoTransporte: filtro.tipoTransporte,
+        esMacrooperativo: filtro.esMacrooperativo,
+        excluirOperativoId: filtro.excluirOperativoId,
+      },
+      usuario.roles,
+    );
+  }
+
   @Get(':id')
   @RequierePermiso('operativos:leer')
   async obtener(
@@ -198,9 +226,16 @@ export class OperativosController {
     @Body() dto: ActualizarOperativoDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
-      await this.operativos.editar(id, dto, comoAutor(usuario), usuario.roles),
+    const editado = await this.operativos.editar(
+      id,
+      dto,
+      comoAutor(usuario),
+      usuario.roles,
     );
+    // Avisos de la edición (2026-10-19, COMPARTIR_RETIRADO): solo si los hay.
+    return editado.avisos
+      ? { ...aOperativoResponse(editado), avisos: editado.avisos }
+      : aOperativoResponse(editado);
   }
 
   /**

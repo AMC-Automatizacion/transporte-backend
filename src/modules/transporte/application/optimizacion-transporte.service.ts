@@ -64,6 +64,10 @@ import {
   type DatosDelDia,
 } from './planificacion-transporte.service';
 import { actaVigente } from './politicas/acta-parqueadero';
+import {
+  puedeCompartirTramo,
+  type ResultadoCompartir,
+} from './politicas/compartir-tramo';
 import type {
   ConductorEvaluado,
   Motivo,
@@ -310,9 +314,10 @@ export class OptimizacionTransporteService {
     propuesta: PropuestaAConfirmar,
     autor: Autor,
   ): Promise<ResultadoConfirmacion> {
-    const [dia, operativos] = await Promise.all([
+    const [dia, operativos, extra] = await Promise.all([
       this.planificacion.datosDelDia(fecha),
       this.repositorio.operativosDeFecha(fecha),
+      this.parametros.leerOptimizacion(),
     ]);
     const personasDe = new Map(
       operativos.map((o) => [o.id, o.personal.map((p) => p.funcionarioId)]),
@@ -427,6 +432,8 @@ export class OptimizacionTransporteService {
     const compartidos: { tramoId: number; anfitrion: TramoCompleto }[] = [];
     const compartidosOmitidos: ResultadoConfirmacion['compartidosOmitidos'] =
       [];
+    /** Anfitrión → operativos que se suman a su unidad en esta confirmación. */
+    const ocupacionConfirmada = new Map<number, number[]>();
     for (const c of propuesta.compartidos) {
       const tramo = porId.get(c.tramoId);
       const anfitrion = porId.get(c.compartidoConTramoId);
@@ -456,9 +463,37 @@ export class OptimizacionTransporteService {
         });
         continue;
       }
-      tramo.conductorId = anfitrion.conductorId;
-      tramo.vehiculoId = anfitrion.vehiculoId;
-      compartidos.push({ tramoId: c.tramoId, anfitrion });
+      // Compartir unidad (2026-10-19): el servidor tampoco confía en que el par sea compatible.
+      // La MISMA regla pura que el optimizador y la DAF a mano, con los asientos de la placa y lo
+      // que ya viaja en ella (también lo compartido en esta misma confirmación).
+      const raiz =
+        (anfitrion.compartidoConTramoId
+          ? porId.get(anfitrion.compartidoConTramoId)
+          : undefined) ?? anfitrion;
+      const veredicto = this.compatibleAlConfirmar(
+        tramo,
+        raiz,
+        dia,
+        personasDe,
+        operativoPorId,
+        ocupacionConfirmada,
+        extra.compartirVentanaMin,
+      );
+      if (!veredicto.compatible) {
+        compartidosOmitidos.push({
+          tramoId: c.tramoId,
+          motivo: veredicto.motivo,
+        });
+        continue;
+      }
+      if (tramo.operativoId !== null)
+        ocupacionConfirmada.set(raiz.id, [
+          ...(ocupacionConfirmada.get(raiz.id) ?? []),
+          tramo.operativoId,
+        ]);
+      tramo.conductorId = raiz.conductorId;
+      tramo.vehiculoId = raiz.vehiculoId;
+      compartidos.push({ tramoId: c.tramoId, anfitrion: raiz });
     }
 
     // Se escribe también si TODO se omitió: el resumen con los motivos es justamente lo que queda.
@@ -965,6 +1000,11 @@ export class OptimizacionTransporteService {
           esTareaTaller: false,
           vehiculoFijoId: null,
           restricciones,
+          // Compartir unidad (2026-10-19): el pedido de quien registró, si alguno lo hizo.
+          compartirConOperativoId:
+            operativoIds
+              .map((id) => porOperativo.get(id)?.compartirConId ?? null)
+              .find((id) => id !== null) ?? null,
         });
       });
     for (const t of pendientes.filter((p) => p.operativoId === null)) {
@@ -983,6 +1023,7 @@ export class OptimizacionTransporteService {
 
     const fijos: TramoFijo[] = fijosFilas.map((t) => ({
       tramoId: t.id,
+      operativoId: t.operativoId,
       conductorId: t.conductorId as number,
       vehiculoId: t.vehiculoId,
       tramo: this.planificacion.tramoEvaluado(t, inicio),
@@ -1053,6 +1094,72 @@ export class OptimizacionTransporteService {
       opciones,
       operativosYaCubiertos: yaCubiertos,
     };
+  }
+
+  /**
+   * ¿Puede el tramo viajar en la unidad del anfitrión? `puedeCompartirTramo` con los asientos de su
+   * placa y las personas que ya viajan en ella: las del anfitrión, las de quienes ya comparten con
+   * él y las de los que se suman en esta confirmación.
+   */
+  private compatibleAlConfirmar(
+    tramo: TramoCompleto,
+    anfitrion: TramoCompleto,
+    dia: DatosDelDia,
+    personasDe: Map<number, number[]>,
+    operativoPorId: Map<number, OperativoDePlanificacion>,
+    ocupacionConfirmada: Map<number, number[]>,
+    ventanaMin: number,
+  ): ResultadoCompartir {
+    const inicio = dia.parametros.inicioJornada;
+    const lugar = (t: TramoCompleto) =>
+      t.zonalOrigen
+        ? { zonalId: t.zonalOrigen.id, sector: t.zonalOrigen.sector }
+        : null;
+    const macro = (t: TramoCompleto) =>
+      t.operativoId === null
+        ? false
+        : (operativoPorId.get(t.operativoId)?.esMacrooperativo ??
+          t.operativo?.esMacrooperativo ??
+          false);
+    const enUnidad = new Set<number>();
+    if (anfitrion.operativoId !== null) enUnidad.add(anfitrion.operativoId);
+    for (const t of dia.tramosHoy)
+      if (t.compartidoConTramoId === anfitrion.id && t.operativoId !== null)
+        enUnidad.add(t.operativoId);
+    for (const id of ocupacionConfirmada.get(anfitrion.id) ?? [])
+      enUnidad.add(id);
+    const cuenta = (ids: Iterable<number>) => {
+      const personas = new Set<number>();
+      for (const id of ids)
+        (personasDe.get(id) ?? []).forEach((p) => personas.add(p));
+      return personas.size;
+    };
+    const vehiculo = dia.vehiculos.find((v) => v.id === anfitrion.vehiculoId);
+    return puedeCompartirTramo(
+      {
+        tipo: anfitrion.tipo,
+        inicio: franjaDe(anfitrion.horaInicio, anfitrion.horaFin, inicio)
+          .inicio,
+        origen: lugar(anfitrion),
+        esMacrooperativo: macro(anfitrion),
+      },
+      {
+        tipo: tramo.tipo,
+        inicio: franjaDe(tramo.horaInicio, tramo.horaFin, inicio).inicio,
+        origen: lugar(tramo),
+        esMacrooperativo: macro(tramo),
+      },
+      {
+        ventanaMin,
+        capacidad: {
+          asientos: vehiculo?.asientos ?? null,
+          ocupados: cuenta(enUnidad),
+          personasInvitado: cuenta(
+            tramo.operativoId === null ? [] : [tramo.operativoId],
+          ),
+        },
+      },
+    );
   }
 
   /** La misma placa con OTRO conductor en una franja que se cruza (RN-DAF-01). */

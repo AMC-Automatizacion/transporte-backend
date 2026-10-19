@@ -31,6 +31,7 @@ import {
   AccionAuditoria,
   EstadoTransporte,
   TipoTramo,
+  type Prisma,
   type TurnoConductor,
 } from '@prisma/client';
 
@@ -72,6 +73,15 @@ import {
   type VehiculoEvaluado,
 } from './politicas/asignacion-conductor.policy';
 import { actaVigente } from './politicas/acta-parqueadero';
+import {
+  agendaPorUnidad,
+  claveDeUnidad,
+  conSuUnidad,
+  mismoLugar,
+  palabraDeTramo,
+  puedeCompartirTramo,
+  type ResultadoCompartir,
+} from './politicas/compartir-tramo';
 import { agruparCadenas, type BloqueTransporte } from './politicas/cadenas';
 import {
   aEscalaDeLinea,
@@ -137,6 +147,110 @@ export interface DatosAsignacionBloque {
   tramoIds?: number[];
   conductorId: number;
   vehiculoId: number | null;
+}
+
+/**
+ * Un operativo que viajaba en una unidad compartida y quedó sin conductor porque su anfitrión se
+ * quitó o se reasignó (2026-10-19). La respuesta lo devuelve para avisar a la DAF.
+ */
+export interface OperativoLiberado {
+  operativoId: number;
+  identificador: string;
+}
+
+/** Un anfitrión con el que un operativo puede compartir unidad (diálogo de candidatos, 2026-10-19). */
+export interface AnfitrionCompartible {
+  operativoId: number;
+  identificador: string;
+  formulario: string;
+  horaInicio: string;
+  horaFin: string;
+  conductor: { id: number; nombre: string };
+  vehiculo: { id: number; placa: string; asientos: number | null };
+  /** Asientos que quedan después de los que ya viajan; `null` si la placa no los tiene registrados. */
+  asientosLibres: number | null;
+  /** Lo pidió quien registró el operativo (`compartirConId`). Va primero. */
+  solicitado: boolean;
+  compatible: boolean;
+  /** Por qué no, en palabras del funcionario; `null` si es compatible. */
+  motivo: string | null;
+  /** Traslados que harían juntos («dejar»), 2026-10-19 «la misma unidad». */
+  comparte: string[];
+  /** Traslados del invitado sin pareja («retirar»): la misma unidad los haría aparte. */
+  propios: string[];
+  /** ¿Puede esa misma unidad hacer los propios? `null` si no hay propios. */
+  propiosViables: boolean | null;
+  /** Por qué no puede (la política con esa placa); `null` si puede o no hay propios. */
+  motivoPropios: string | null;
+}
+
+/** El aviso de la DAF cuando quitar o reasignar un anfitrión deja sin conductor a sus invitados. */
+export function avisoLiberados(
+  liberados: readonly OperativoLiberado[],
+): string | null {
+  if (liberados.length === 0) return null;
+  const ids = liberados.map((l) => l.identificador).join(', ');
+  return liberados.length === 1
+    ? `1 operativo que compartía esta unidad quedó sin conductor: ${ids}.`
+    : `${liberados.length} operativos que compartían esta unidad quedaron sin conductor: ${ids}.`;
+}
+
+/**
+ * Hasta cuántos minutos de diferencia de inicio se MUESTRA un anfitrión incompatible en
+ * «Compartir unidad» (apagado, con su motivo). No decide nada: compatible o no lo dice la regla
+ * pura con COMPARTIR_VENTANA_MIN (regla 2); esto solo acota la lista para no mostrar el día entero.
+ */
+const MINUTOS_CERCANIA_COMPARTIR = 120;
+
+/** Cuántos anfitriones devuelve `compartibles` como mucho. */
+const MAXIMO_COMPARTIBLES = 10;
+
+/** Un tramo del invitado visto para compartir: el existente o el que planificaría. */
+interface TramoParaCompartir {
+  id: number;
+  tipo: string;
+  franja: Franja;
+  origen: Lugar | null;
+  esMacrooperativo: boolean;
+}
+
+/**
+ * Un traslado del invitado SIN pareja en la unidad del anfitrión (2026-10-19, «la misma unidad»):
+ * si la misma unidad lo hace (`asignado`) o queda pendiente, con el motivo.
+ */
+export interface TramoPropio {
+  tramoId: number;
+  tipo: string;
+  asignado: boolean;
+  motivo?: string;
+}
+
+/** Un tramo que viajaba con un anfitrión y quedó suelto (lo que tenía, para la traza). */
+type InvitadoLiberado = Awaited<
+  ReturnType<PlanificacionTransporteRepository['liberarInvitados']>
+>[number];
+
+/** Lo que `contextoCompartir` deja a mano para evaluar «compartir» sobre un día cargado. */
+interface ContextoCompartir {
+  franjaDe(t: TramoCompleto): Franja;
+  lugarDe(zonalId: number | null): Lugar | null;
+  lugarDeTramo(t: TramoCompleto): Lugar | null;
+  comoCompartible(
+    t: TramoCompleto,
+    operativo: Pick<OperativoDePlanificacion, 'esMacrooperativo'>,
+  ): TramoParaCompartir;
+  anfitrionesDe(operativoId: number): TramoCompleto[];
+  /**
+   * LA UNIDAD DEL GRUPO de un operativo ya asignado (2026-10-19): los tramos con su conductor y su
+   * placa del anfitrión y de quienes ya van con él (piden viajar con él o comparten un tramo del
+   * grupo), cada uno por su tramo raíz y sin los del operativo que se evalúa. Un «solo retirar» C puede así viajar
+   * con el retiro de B, que esa misma unidad hace después del dejar de A.
+   */
+  unidadDe(operativoId: number, excluirOperativoId: number): TramoCompleto[];
+  ocupadosEn(anfitrion: TramoCompleto): number;
+  personasDe(operativoId: number | null): number;
+  esMacroDe(t: TramoCompleto): boolean;
+  asientosDe(vehiculoId: number | null): number | null;
 }
 
 /** Todo lo que se lee de una vez para evaluar un día (lo comparten la asignación y el optimizador). */
@@ -542,7 +656,13 @@ export class PlanificacionTransporteService {
   async asignarBloque(
     datos: DatosAsignacionBloque,
     autor: Autor,
-  ): Promise<{ evaluacion: EvaluacionConductor; tramosAsignados: number }> {
+  ): Promise<{
+    evaluacion: EvaluacionConductor;
+    tramosAsignados: number;
+    /** Invitados de una unidad compartida que quedaron sin conductor al reasignar (2026-10-19). */
+    liberados: OperativoLiberado[];
+    aviso: string | null;
+  }> {
     if (datos.operativoIds.length === 0) {
       throw new ValidacionError('Indique al menos un operativo.', {});
     }
@@ -610,37 +730,54 @@ export class PlanificacionTransporteService {
       );
     }
 
-    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      await this.repositorio.asignarTramos(
-        bloque.idsTramos,
-        datos.conductorId,
-        datos.vehiculoId,
-        cliente,
-      );
-      await this.auditoria.registrar(
-        {
-          entidad: 't_tramo_transporte',
-          entidadId: bloque.idsTramos[0],
-          accion: AccionAuditoria.ACTUALIZAR,
-          operativoId: datos.operativoIds[0],
-          cambios: [
-            { campo: 'cond_id', valorNuevo: String(datos.conductorId) },
-            {
-              campo: 'vehi_id',
-              valorNuevo:
-                datos.vehiculoId === null ? '' : String(datos.vehiculoId),
-            },
-            { campo: 'trtr_ids', valorNuevo: bloque.idsTramos.join(',') },
-          ],
-          usuario: autor.usuarioId,
-          rol: autor.rol,
-        },
-        cliente,
-      );
-    });
+    const soltados = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        // Compartir unidad (2026-10-19): si alguno de estos tramos era ANFITRIÓN, quienes viajaban
+        // con él quedan sin conductor (su unidad cambia), con su traza.
+        const invitados = await this.repositorio.liberarInvitados(
+          bloque.idsTramos,
+          bloque.idsTramos,
+          cliente,
+        );
+        await this.trazarLiberados(invitados, autor, cliente);
+        await this.repositorio.asignarTramos(
+          bloque.idsTramos,
+          datos.conductorId,
+          datos.vehiculoId,
+          cliente,
+        );
+        await this.auditoria.registrar(
+          {
+            entidad: 't_tramo_transporte',
+            entidadId: bloque.idsTramos[0],
+            accion: AccionAuditoria.ACTUALIZAR,
+            operativoId: datos.operativoIds[0],
+            cambios: [
+              { campo: 'cond_id', valorNuevo: String(datos.conductorId) },
+              {
+                campo: 'vehi_id',
+                valorNuevo:
+                  datos.vehiculoId === null ? '' : String(datos.vehiculoId),
+              },
+              { campo: 'trtr_ids', valorNuevo: bloque.idsTramos.join(',') },
+            ],
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          },
+          cliente,
+        );
+        return invitados;
+      },
+    );
 
+    const liberados = await this.despuesDeLiberar(soltados, autor);
     await this.sincronizarOperativos(datos.operativoIds, autor);
-    return { evaluacion, tramosAsignados: bloque.idsTramos.length };
+    return {
+      evaluacion,
+      tramosAsignados: bloque.idsTramos.length,
+      liberados,
+      aviso: avisoLiberados(liberados),
+    };
   }
 
   /**
@@ -932,39 +1069,66 @@ export class PlanificacionTransporteService {
     return { evaluacion };
   }
 
-  /** Quita el conductor y el vehículo de un tramo (vuelve a «por cubrir»). */
-  async quitarTramo(tramoId: number, autor: Autor): Promise<void> {
+  /**
+   * Quita el conductor y el vehículo de un tramo (vuelve a «por cubrir»). Si el tramo era el
+   * ANFITRIÓN de una unidad compartida, quienes viajaban con él quedan también sin conductor
+   * (2026-10-19) y se devuelven para avisar. Si era un INVITADO, solo él deja de compartir.
+   */
+  async quitarTramo(
+    tramoId: number,
+    autor: Autor,
+  ): Promise<{ liberados: OperativoLiberado[]; aviso: string | null }> {
     const tramo = await this.exigirTramo(tramoId);
-    if (tramo.conductorId === null) return;
-    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-      // Una TAREA (taller) conserva su vehículo: es el objeto de la tarea, no una elección.
-      await this.repositorio.asignarTramos(
-        [tramoId],
-        null,
-        tramo.tipo === TipoTramo.TAREA ? tramo.vehiculoId : null,
-        cliente,
-      );
-      await this.auditoria.registrar(
-        {
-          entidad: 't_tramo_transporte',
-          entidadId: tramoId,
-          accion: AccionAuditoria.ACTUALIZAR,
-          operativoId: tramo.operativoId ?? undefined,
-          cambios: [
-            {
-              campo: 'cond_id',
-              valorAnterior: String(tramo.conductorId),
-              valorNuevo: '',
-            },
-          ],
-          usuario: autor.usuarioId,
-          rol: autor.rol,
-        },
-        cliente,
-      );
-    });
+    if (tramo.conductorId === null) return { liberados: [], aviso: null };
+    const soltados = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        const invitados = await this.repositorio.liberarInvitados(
+          [tramoId],
+          [tramoId],
+          cliente,
+        );
+        await this.trazarLiberados(invitados, autor, cliente);
+        // Una TAREA (taller) conserva su vehículo: es el objeto de la tarea, no una elección.
+        await this.repositorio.asignarTramos(
+          [tramoId],
+          null,
+          tramo.tipo === TipoTramo.TAREA ? tramo.vehiculoId : null,
+          cliente,
+        );
+        await this.auditoria.registrar(
+          {
+            entidad: 't_tramo_transporte',
+            entidadId: tramoId,
+            accion: AccionAuditoria.ACTUALIZAR,
+            operativoId: tramo.operativoId ?? undefined,
+            cambios: [
+              {
+                campo: 'cond_id',
+                valorAnterior: String(tramo.conductorId),
+                valorNuevo: '',
+              },
+              ...(tramo.compartidoConTramoId
+                ? [
+                    {
+                      campo: 'trtr_compartido_con_id',
+                      valorAnterior: String(tramo.compartidoConTramoId),
+                      valorNuevo: '',
+                    },
+                  ]
+                : []),
+            ],
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          },
+          cliente,
+        );
+        return invitados;
+      },
+    );
+    const liberados = await this.despuesDeLiberar(soltados, autor);
     if (tramo.operativoId !== null)
       await this.sincronizarOperativos([tramo.operativoId], autor);
+    return { liberados, aviso: avisoLiberados(liberados) };
   }
 
   /**
@@ -977,14 +1141,14 @@ export class PlanificacionTransporteService {
     const asignados = (
       await this.repositorio.tramosDeOperativos([operativoId])
     ).filter((t) => t.conductorId !== null);
+    let soltados: InvitadoLiberado[] = [];
     if (asignados.length > 0) {
       await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
-        await this.repositorio.asignarTramos(
-          asignados.map((t) => t.id),
-          null,
-          null,
-          cliente,
-        );
+        const ids = asignados.map((t) => t.id);
+        // Compartir unidad (2026-10-19): sus invitados se quedan sin la unidad que los llevaba.
+        soltados = await this.repositorio.liberarInvitados(ids, ids, cliente);
+        await this.trazarLiberados(soltados, autor, cliente);
+        await this.repositorio.asignarTramos(ids, null, null, cliente);
         for (const tramo of asignados) {
           await this.auditoria.registrar(
             {
@@ -1013,6 +1177,7 @@ export class PlanificacionTransporteService {
         }
       });
     }
+    await this.despuesDeLiberar(soltados, autor);
     await this.sincronizarOperativos([operativoId], autor);
     return asignados.length;
   }
@@ -1203,6 +1368,797 @@ export class PlanificacionTransporteService {
     }
   }
 
+  // ─────────────────────────── Compartir unidad (2026-10-19) ───────────────────────────
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * COMPARTIR UNIDAD A MANO (plan «compartir unidad», 2026-10-19). Varios operativos independientes
+   * con mismo día, punto y horario no podían recibir el mismo conductor: la política los ve como
+   * SOLAPAMIENTO. Aquí la DAF los junta en la unidad de un ANFITRIÓN que ya tiene conductor y placa:
+   * los tramos del invitado copian ese conductor y esa placa y quedan marcados con
+   * `compartidoConTramoId` (el mismo dato que ya escribía el optimizador).
+   *
+   * MISMA REGLA QUE EL OPTIMIZADOR Y EL REGISTRO: `puedeCompartirTramo`, aquí CON asientos (la placa
+   * del anfitrión ya existe). Cada tramo del invitado necesita un tramo del anfitrión compatible.
+   * RN-44 y RN-25 del conductor se aplican igual que al asignar: el invitado entra en su día.
+   *
+   * RN-40 y regla 3 intactas: solo se escriben conductor y vehículo de los tramos; el reflejo del
+   * operativo se sincroniza después, como en toda asignación. Una transacción con la traza por tramo.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async compartirUnidad(
+    datos: { operativoId: number; anfitrionOperativoId: number },
+    autor: Autor,
+  ): Promise<{
+    evaluacion: EvaluacionConductor;
+    tramosAsignados: number;
+    compartidoCon: OperativoLiberado;
+    /** Los traslados sin pareja: si la misma unidad los hace (`asignado`) o quedan pendientes. */
+    tramosPropios: TramoPropio[];
+    aviso: string | null;
+  }> {
+    if (datos.operativoId === datos.anfitrionOperativoId) {
+      throw new ValidacionError(
+        'Un operativo no comparte unidad consigo mismo.',
+        { operativoId: datos.operativoId },
+      );
+    }
+    const [invitado, anfitrion] = await this.exigirParaCompartir(
+      datos.operativoId,
+      datos.anfitrionOperativoId,
+    );
+    const fecha = invitado.cuadro.fecha;
+    await this.asegurarTramos(fecha, [invitado.id], autor);
+
+    const [dia, tramosInvitado, operativosDia, parametros] = await Promise.all([
+      this.datosDelDia(fecha),
+      this.repositorio.tramosDeOperativos([invitado.id]),
+      this.repositorio.operativosDeFecha(fecha),
+      this.parametros.leerOptimizacion(),
+    ]);
+    if (tramosInvitado.length === 0) {
+      throw new ValidacionError(
+        `${invitado.identificador} no pide transporte de la DAF (propios medios).`,
+        { operativoId: invitado.id },
+      );
+    }
+    // Solo lo que falta: un traslado que ya tiene conductor no se toca.
+    const pendientes = tramosInvitado.filter((t) => t.conductorId === null);
+    if (pendientes.length === 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+        `${invitado.identificador} ya tiene conductor: quítelo antes de compartir unidad.`,
+        { operativoId: invitado.id },
+      );
+    }
+
+    const contexto = this.contextoCompartir(dia, operativosDia);
+    const deAnfitrion = contexto.anfitrionesDe(anfitrion.id);
+    if (deAnfitrion.length === 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+        `${anfitrion.identificador} todavía no tiene conductor y placa: asígnelo antes de compartir su unidad.`,
+        { anfitrionOperativoId: anfitrion.id },
+      );
+    }
+    const resultado = this.emparejar(
+      pendientes.map((t) => contexto.comoCompartible(t, invitado)),
+      invitado,
+      contexto.unidadDe(anfitrion.id, invitado.id),
+      contexto,
+      parametros.compartirVentanaMin,
+      anfitrion.esMacrooperativo,
+    );
+    if (!resultado.compatible) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+        `No se puede compartir la unidad de ${anfitrion.identificador}: ${resultado.motivo}`,
+        { anfitrionOperativoId: anfitrion.id, codigo: resultado.codigo },
+      );
+    }
+
+    // RN-44 y RN-25 del conductor del anfitrión con el invitado en su día (talento-operativo).
+    const conductorId = deAnfitrion[0].conductorId as number;
+    const vehiculoId = deAnfitrion[0].vehiculoId;
+    const conductor = dia.conductores.find((c) => c.id === conductorId);
+    if (!conductor) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.ASIGNACION_NO_VIABLE,
+        'El conductor de esa unidad ya no está activo.',
+        { conductorId },
+      );
+    }
+    const restricciones = this.restriccionesDe(
+      dia,
+      conductorId,
+      this.conduccionDe([invitado]),
+    );
+    if (restricciones.length > 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.ASIGNACION_NO_VIABLE,
+        `No se puede compartir con ${conductor.nombreCompleto}: ${restricciones.map((m) => m.mensaje).join(' ')}`,
+        { motivos: restricciones },
+      );
+    }
+
+    /*
+     * LA MISMA UNIDAD HACE TAMBIÉN LO PROPIO (2026-10-19). Lo que se comparte es el conductor con su
+     * vehículo: al dejar, la unidad lleva a los dos; después queda libre y puede hacer el retiro del
+     * invitado. Cada traslado sin pareja se evalúa con la POLÍTICA COMPLETA de esa unidad (la misma
+     * `viabilidad` de `asignarBloque`: solapamiento, traslados, jornada, asientos con sus personas,
+     * taller, ausencia, la placa con otro conductor). Si pasa, se asigna normal (sin marca); si no,
+     * queda pendiente con su motivo y la DAF lo asigna aparte.
+     */
+    const propios = this.propiosConLaUnidad(
+      resultado.sinPareja,
+      new Map(
+        pendientes.map((t) => [
+          t.id,
+          this.tramoEvaluado(t, dia.parametros.inicioJornada),
+        ]),
+      ),
+      new Set(tramosInvitado.map((t) => t.id)),
+      invitado,
+      conductor,
+      vehiculoId,
+      fecha,
+      dia,
+    );
+    const asignables = propios.filter((p) => p.asignado).map((p) => p.tramoId);
+    // Sin nada que viaje junto y sin nada que la misma unidad pueda hacer después, no hay «éxito»:
+    // se dice por qué no (el motivo de la política).
+    if (resultado.pares.length === 0 && asignables.length === 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+        `La unidad de ${anfitrion.identificador} no puede hacer los traslados de ${invitado.identificador}: ${propios.find((p) => !p.asignado)?.motivo ?? 'su agenda no lo permite.'}`,
+        { anfitrionOperativoId: anfitrion.id },
+      );
+    }
+
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      for (const par of resultado.pares) {
+        await this.repositorio.compartirTramo(
+          par.tramoId,
+          {
+            id: par.anfitrion.id,
+            conductorId: par.anfitrion.conductorId as number,
+            vehiculoId: par.anfitrion.vehiculoId,
+          },
+          cliente,
+        );
+      }
+      if (asignables.length > 0)
+        await this.repositorio.asignarTramos(
+          asignables,
+          conductorId,
+          vehiculoId,
+          cliente,
+        );
+      await this.auditoria.registrarVarios(
+        [
+          ...resultado.pares.map((par) => ({
+            entidad: 't_tramo_transporte',
+            entidadId: par.tramoId,
+            accion: AccionAuditoria.ACTUALIZAR,
+            operativoId: invitado.id,
+            cambios: [
+              {
+                campo: 'trtr_compartido_con_id',
+                valorNuevo: String(par.anfitrion.id),
+              },
+              {
+                campo: 'cond_id',
+                valorNuevo: String(par.anfitrion.conductorId),
+              },
+              {
+                campo: 'vehi_id',
+                valorNuevo: String(par.anfitrion.vehiculoId ?? ''),
+              },
+              {
+                campo: 'compartir_unidad',
+                valorNuevo: `con ${anfitrion.identificador}`,
+              },
+            ],
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          })),
+          ...asignables.map((tramoId) => ({
+            entidad: 't_tramo_transporte',
+            entidadId: tramoId,
+            accion: AccionAuditoria.ACTUALIZAR,
+            operativoId: invitado.id,
+            cambios: [
+              { campo: 'cond_id', valorNuevo: String(conductorId) },
+              { campo: 'vehi_id', valorNuevo: String(vehiculoId ?? '') },
+              {
+                campo: 'misma_unidad',
+                valorNuevo: `la de ${anfitrion.identificador}`,
+              },
+            ],
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          })),
+        ],
+        cliente,
+      );
+    });
+
+    await this.sincronizarOperativos([invitado.id], autor);
+    return {
+      evaluacion: {
+        conductorId,
+        nombre: conductor.nombreCompleto,
+        estado: 'OK',
+        motivos: [],
+        costo: 0,
+        vehiculoId,
+      },
+      tramosAsignados: resultado.pares.length + asignables.length,
+      compartidoCon: {
+        operativoId: anfitrion.id,
+        identificador: anfitrion.identificador,
+      },
+      tramosPropios: propios,
+      aviso: avisoPropiosPendientes(propios.filter((p) => !p.asignado)),
+    };
+  }
+
+  /**
+   * ¿Hace la misma unidad (conductor + vehículo) los traslados del invitado que no tienen pareja?
+   * Pasan JUNTOS por `viabilidad` —la política completa con esa placa— con las personas del
+   * invitado. Puro sobre el día cargado: no escribe.
+   */
+  private propiosConLaUnidad(
+    sinPareja: readonly { tramoId: number; tipo: string }[],
+    evaluados: ReadonlyMap<number, TramoEvaluado>,
+    excluir: ReadonlySet<number>,
+    invitado: OperativoDePlanificacion,
+    conductor: DatosDelDia['conductores'][number],
+    vehiculoId: number | null,
+    fecha: Date,
+    dia: DatosDelDia,
+  ): TramoPropio[] {
+    if (sinPareja.length === 0) return [];
+    const tramos = sinPareja
+      .map((p) => evaluados.get(p.tramoId))
+      .filter((t): t is TramoEvaluado => t !== undefined);
+    const { evaluacion, choque } = this.viabilidad(
+      conductor,
+      vehiculoId,
+      {
+        tramos,
+        personas: new Set(invitado.personal.map((p) => p.funcionarioId)).size,
+        conduccion: this.conduccionDe([invitado]),
+      },
+      new Set(excluir),
+      fecha,
+      dia,
+    );
+    const motivo = choque
+      ? mensajePlacaOcupada(choque)
+      : evaluacion.estado === 'DURO'
+        ? evaluacion.motivos
+            .filter((m) => m.tipo === 'DURO')
+            .map((m) => m.mensaje)
+            .join(' ')
+        : null;
+    return sinPareja.map((p) =>
+      motivo === null
+        ? { tramoId: p.tramoId, tipo: p.tipo, asignado: true }
+        : { tramoId: p.tramoId, tipo: p.tipo, asignado: false, motivo },
+    );
+  }
+
+  /**
+   * Con QUIÉN puede compartir unidad un operativo (2026-10-19): los operativos del día que ya
+   * tienen conductor y placa, evaluados con la misma regla que `compartirUnidad` (con asientos).
+   * Lo que pidió quien registró (`compartirConId`) va primero. Los incompatibles CERCANOS (misma
+   * zonal o sector y a menos de dos horas) y el pedido vienen con su motivo, para mostrarlos
+   * apagados. No escribe. Todo sale de `datosDelDia` y de los operativos de la fecha.
+   */
+  async compartibles(operativoId: number): Promise<{
+    operativoId: number;
+    identificador: string;
+    solicitado: OperativoLiberado | null;
+    anfitriones: AnfitrionCompartible[];
+  }> {
+    const [invitado] = await this.repositorio.operativosPorId([operativoId]);
+    if (!invitado) {
+      throw new RecursoNoEncontradoError(
+        'El operativo indicado no existe o fue retirado.',
+        { operativoId },
+      );
+    }
+    const fecha = invitado.cuadro.fecha;
+    const [dia, propios, operativosDia, parametros] = await Promise.all([
+      this.datosDelDia(fecha),
+      this.repositorio.tramosDeOperativos([invitado.id]),
+      this.repositorio.operativosDeFecha(fecha),
+      this.parametros.leerOptimizacion(),
+    ]);
+    const contexto = this.contextoCompartir(dia, operativosDia);
+    // Sin tramos todavía: se evalúa con el PLAN que generaría (el mismo de «generar»), con ids
+    // negativos para no confundirlos con tramos reales. Con tramos, solo los que faltan (como
+    // `compartirUnidad`); si ya están todos, todos.
+    const sinConductor = propios.filter((t) => t.conductorId === null);
+    const reales = sinConductor.length > 0 ? sinConductor : propios;
+    const evaluados = new Map<number, TramoEvaluado>();
+    const tramosInvitado: TramoParaCompartir[] =
+      reales.length > 0
+        ? reales.map((t) => {
+            evaluados.set(
+              t.id,
+              this.tramoEvaluado(t, dia.parametros.inicioJornada),
+            );
+            return contexto.comoCompartible(t, invitado);
+          })
+        : this.planDeOperativo(invitado, fecha, dia.parametros, {
+            usuarioId: 0,
+            rol: invitado.creadoPorRol,
+          }).map((t, i) => {
+            const franja = franjaDe(
+              t.horaInicio,
+              t.horaFin,
+              dia.parametros.inicioJornada,
+            );
+            const origen = contexto.lugarDe(t.zonalOrigenId);
+            evaluados.set(-(i + 1), {
+              franja,
+              origen,
+              destino: contexto.lugarDe(t.zonalDestinoId) ?? origen,
+              etiqueta: `${invitado.identificador} (${NOMBRE_TIPO[t.tipo]})`,
+            });
+            return {
+              id: -(i + 1),
+              tipo: t.tipo,
+              franja,
+              origen,
+              esMacrooperativo: invitado.esMacrooperativo,
+            };
+          });
+    const excluir = new Set(propios.map((t) => t.id));
+    const lugarInvitado = tramosInvitado[0]?.origen ?? null;
+    const inicioInvitado = tramosInvitado[0]?.franja.inicio ?? 0;
+
+    const anfitriones: (AnfitrionCompartible & { distancia: number })[] = [];
+    for (const otro of operativosDia) {
+      if (otro.id === invitado.id) continue;
+      const deOtro = contexto.anfitrionesDe(otro.id);
+      if (deOtro.length === 0) continue;
+      const primero = deOtro[0];
+      const vehiculo = dia.vehiculos.find((v) => v.id === primero.vehiculoId);
+      const conductor = dia.conductores.find(
+        (c) => c.id === primero.conductorId,
+      );
+      if (!vehiculo || !conductor) continue;
+
+      const solicitado = invitado.compartirConId === otro.id;
+      const resultado =
+        tramosInvitado.length === 0
+          ? ({
+              compatible: false,
+              codigo: 'SIN_TRAMOS',
+              motivo: `${invitado.identificador} no pide transporte de la DAF.`,
+            } as const)
+          : this.emparejar(
+              tramosInvitado,
+              invitado,
+              contexto.unidadDe(otro.id, invitado.id),
+              contexto,
+              parametros.compartirVentanaMin,
+              otro.esMacrooperativo,
+            );
+      const distancia = Math.abs(
+        contexto.franjaDe(primero).inicio - inicioInvitado,
+      );
+      const cercano =
+        distancia <= MINUTOS_CERCANIA_COMPARTIR &&
+        lugarInvitado !== null &&
+        mismoLugar(contexto.lugarDeTramo(primero), lugarInvitado);
+      if (!resultado.compatible && !solicitado && !cercano) continue;
+
+      // «La misma unidad»: lo que harían juntos, lo que queda propio y si esa unidad puede hacerlo.
+      const propiosDeUnidad = resultado.compatible
+        ? this.propiosConLaUnidad(
+            resultado.sinPareja,
+            evaluados,
+            excluir,
+            invitado,
+            conductor,
+            vehiculo.id,
+            fecha,
+            dia,
+          )
+        : [];
+      const noViable = propiosDeUnidad.find((p) => !p.asignado);
+
+      anfitriones.push({
+        operativoId: otro.id,
+        identificador: otro.identificador,
+        formulario: `${otro.formulario.numero}. ${otro.formulario.nombre}`,
+        horaInicio: otro.horaInicio,
+        horaFin: otro.horaFin,
+        conductor: { id: conductor.id, nombre: conductor.nombreCompleto },
+        vehiculo: {
+          id: vehiculo.id,
+          placa: vehiculo.placa,
+          asientos: vehiculo.asientos,
+        },
+        asientosLibres:
+          vehiculo.asientos === null
+            ? null
+            : Math.max(0, vehiculo.asientos - contexto.ocupadosEn(primero)),
+        solicitado,
+        compatible: resultado.compatible,
+        motivo: resultado.compatible ? null : resultado.motivo,
+        comparte: resultado.compatible
+          ? palabrasDeTramos(resultado.pares.map((par) => par.anfitrion.tipo))
+          : [],
+        propios: resultado.compatible
+          ? palabrasDeTramos(resultado.sinPareja.map((sp) => sp.tipo))
+          : [],
+        propiosViables:
+          propiosDeUnidad.length === 0 ? null : noViable === undefined,
+        motivoPropios: noViable?.motivo ?? null,
+        distancia,
+      });
+    }
+    anfitriones.sort(
+      (a, b) =>
+        Number(b.solicitado) - Number(a.solicitado) ||
+        Number(b.compatible) - Number(a.compatible) ||
+        a.distancia - b.distancia ||
+        a.identificador.localeCompare(b.identificador),
+    );
+    return {
+      operativoId: invitado.id,
+      identificador: invitado.identificador,
+      solicitado: invitado.compartirCon
+        ? {
+            operativoId: invitado.compartirCon.id,
+            identificador: invitado.compartirCon.identificador,
+          }
+        : null,
+      // Una fila por UNIDAD (conductor + placa): A y B en la misma unidad son la misma opción; queda
+      // la primera tras ordenar (el pedido de quien registró, si es de esa unidad).
+      anfitriones: anfitriones
+        .filter(
+          (a, i, todos) =>
+            todos.findIndex(
+              (b) =>
+                b.conductor.id === a.conductor.id &&
+                b.vehiculo.id === a.vehiculo.id,
+            ) === i,
+        )
+        .slice(0, MAXIMO_COMPARTIBLES)
+        .map((a) => sinDistancia(a)),
+    };
+  }
+
+  /** Los dos operativos de un «compartir», activos y de la misma jornada; si no, 404. */
+  private async exigirParaCompartir(
+    invitadoId: number,
+    anfitrionId: number,
+  ): Promise<
+    [
+      OperativoDePlanificacion & { cuadro: { fecha: Date } },
+      OperativoDePlanificacion & { cuadro: { fecha: Date } },
+    ]
+  > {
+    const operativos = await this.repositorio.operativosPorId([
+      invitadoId,
+      anfitrionId,
+    ]);
+    const invitado = operativos.find((o) => o.id === invitadoId);
+    const anfitrion = operativos.find((o) => o.id === anfitrionId);
+    if (
+      !invitado ||
+      !anfitrion ||
+      invitado.cuadro.fecha.getTime() !== anfitrion.cuadro.fecha.getTime()
+    ) {
+      throw new RecursoNoEncontradoError(
+        'Alguno de los dos operativos no existe, fue retirado o no es de la misma jornada.',
+        { operativoId: invitadoId, anfitrionOperativoId: anfitrionId },
+      );
+    }
+    return [invitado, anfitrion];
+  }
+
+  /**
+   * Lo que hace falta para evaluar «compartir» sobre un día ya cargado: el lugar y la franja de
+   * cada tramo, sus personas y las de quienes ya viajan con él, los asientos de cada placa y los
+   * tramos ANFITRIONES de cada operativo (los suyos con conductor y placa; si alguno ya viaja con
+   * otro, su anfitrión raíz).
+   */
+  contextoCompartir(
+    dia: DatosDelDia,
+    operativos: readonly OperativoDePlanificacion[],
+  ): ContextoCompartir {
+    const inicio = dia.parametros.inicioJornada;
+    const porOperativo = new Map(operativos.map((o) => [o.id, o]));
+    const porTramo = new Map(dia.tramosHoy.map((t) => [t.id, t]));
+    const asientos = new Map(dia.vehiculos.map((v) => [v.id, v.asientos]));
+    const sectores = new Map<number, string | null>();
+    for (const o of operativos)
+      for (const z of o.zonales) sectores.set(z.zonal.id, z.zonal.sector);
+    const personasDe = (operativoId: number | null): number =>
+      operativoId === null
+        ? 0
+        : new Set(
+            (porOperativo.get(operativoId)?.personal ?? []).map(
+              (p) => p.funcionarioId,
+            ),
+          ).size;
+    const raiz = (t: TramoCompleto): TramoCompleto =>
+      (t.compartidoConTramoId
+        ? porTramo.get(t.compartidoConTramoId)
+        : undefined) ?? t;
+    const lugarDeTramo = (t: TramoCompleto): Lugar | null =>
+      t.zonalOrigen
+        ? { zonalId: t.zonalOrigen.id, sector: t.zonalOrigen.sector }
+        : null;
+    const esMacroDe = (t: TramoCompleto): boolean =>
+      t.operativoId === null
+        ? false
+        : (porOperativo.get(t.operativoId)?.esMacrooperativo ??
+          t.operativo?.esMacrooperativo ??
+          false);
+
+    return {
+      franjaDe: (t) => franjaDe(t.horaInicio, t.horaFin, inicio),
+      lugarDe: (zonalId) =>
+        zonalId === null
+          ? null
+          : { zonalId, sector: sectores.get(zonalId) ?? null },
+      lugarDeTramo,
+      comoCompartible: (t, operativo) => ({
+        id: t.id,
+        tipo: t.tipo,
+        franja: franjaDe(t.horaInicio, t.horaFin, inicio),
+        origen: lugarDeTramo(t),
+        esMacrooperativo: operativo.esMacrooperativo,
+      }),
+      anfitrionesDe: (operativoId) => {
+        const vistos = new Map<number, TramoCompleto>();
+        for (const t of dia.tramosHoy) {
+          if (t.operativoId !== operativoId) continue;
+          if (t.conductorId === null || t.vehiculoId === null) continue;
+          const anfitrion = raiz(t);
+          if (anfitrion.conductorId === null || anfitrion.vehiculoId === null)
+            continue;
+          vistos.set(anfitrion.id, anfitrion);
+        }
+        return [...vistos.values()];
+      },
+      unidadDe: (operativoId, excluirOperativoId) => {
+        let conductorId: number | null = null;
+        let vehiculoId: number | null = null;
+        for (const t of dia.tramosHoy) {
+          if (t.operativoId !== operativoId) continue;
+          const anfitrion = raiz(t);
+          if (anfitrion.conductorId === null || anfitrion.vehiculoId === null)
+            continue;
+          conductorId = anfitrion.conductorId;
+          vehiculoId = anfitrion.vehiculoId;
+          break;
+        }
+        if (conductorId === null) return [];
+        const deLaUnidad = (t: TramoCompleto): boolean =>
+          t.conductorId === conductorId && t.vehiculoId === vehiculoId;
+        // EL GRUPO: el anfitrión, quienes piden viajar con él y quienes ya comparten un tramo con
+        // alguien del grupo (hasta que no se sume nadie). Otro operativo que ese conductor haga ese
+        // día NO es del grupo: si choca, lo dice la política completa (`propiosConLaUnidad`).
+        const grupo = new Set<number>([operativoId]);
+        for (let cambio = true; cambio; ) {
+          cambio = false;
+          for (const o of operativos) {
+            if (grupo.has(o.id) || o.id === excluirOperativoId) continue;
+            if (o.compartirConId !== null && grupo.has(o.compartirConId)) {
+              grupo.add(o.id);
+              cambio = true;
+            }
+          }
+          for (const t of dia.tramosHoy) {
+            if (t.operativoId === null || grupo.has(t.operativoId)) continue;
+            if (t.operativoId === excluirOperativoId || !deLaUnidad(t))
+              continue;
+            const anfitrion = raiz(t);
+            if (
+              anfitrion.id !== t.id &&
+              anfitrion.operativoId !== null &&
+              grupo.has(anfitrion.operativoId)
+            ) {
+              grupo.add(t.operativoId);
+              cambio = true;
+            }
+          }
+        }
+        const vistos = new Map<number, TramoCompleto>();
+        for (const t of dia.tramosHoy) {
+          if (t.operativoId === null || !grupo.has(t.operativoId)) continue;
+          if (!deLaUnidad(t)) continue;
+          const anfitrion = raiz(t);
+          if (anfitrion.operativoId === excluirOperativoId) continue;
+          vistos.set(anfitrion.id, anfitrion);
+        }
+        return [...vistos.values()];
+      },
+      ocupadosEn: (anfitrion) => {
+        const enUnidad = new Set<number>();
+        if (anfitrion.operativoId !== null) enUnidad.add(anfitrion.operativoId);
+        for (const t of dia.tramosHoy)
+          if (t.compartidoConTramoId === anfitrion.id && t.operativoId !== null)
+            enUnidad.add(t.operativoId);
+        return [...enUnidad].reduce((suma, id) => suma + personasDe(id), 0);
+      },
+      personasDe,
+      esMacroDe,
+      asientosDe: (vehiculoId) =>
+        vehiculoId === null ? null : (asientos.get(vehiculoId) ?? null),
+    };
+  }
+
+  /**
+   * La regla pura aplicada tramo a tramo (2026-10-19, «la misma unidad»). Cada tramo del invitado,
+   * frente a la unidad del anfitrión, es:
+   *   · COMPARTIDO (`pares`): tiene un tramo del anfitrión compatible y con sitio para sus personas;
+   *   · SECUENCIAL (`sinPareja`): no se cruza con ningún tramo de esa unidad, así que la misma unidad
+   *     puede hacerlo después (lo decide `propiosConLaUnidad` con la política completa);
+   *   · CONFLICTO: se cruza con un tramo de la unidad y no puede ir con él → incompatible, con su motivo
+   *     (el del tramo del MISMO tipo, si lo hay: dice qué falla de verdad).
+   * El exclusivo (macrooperativo) no comparte unidad aunque no se crucen.
+   */
+  emparejar(
+    tramos: readonly TramoParaCompartir[],
+    invitado: Pick<OperativoDePlanificacion, 'id'>,
+    anfitriones: readonly TramoCompleto[],
+    contexto: ContextoCompartir,
+    ventanaMin: number,
+    anfitrionEsMacro: boolean,
+  ):
+    | {
+        compatible: true;
+        pares: { tramoId: number; anfitrion: TramoCompleto }[];
+        sinPareja: { tramoId: number; tipo: string; motivo: string }[];
+      }
+    | { compatible: false; codigo: string; motivo: string } {
+    // El exclusivo es del OPERATIVO: el invitado o el anfitrión pedido. Otro tramo exclusivo de la
+    // unidad solo impide lo que se cruza con él (lo dice el emparejamiento).
+    if (tramos.some((t) => t.esMacrooperativo) || anfitrionEsMacro)
+      return {
+        compatible: false,
+        codigo: 'EXCLUSIVO',
+        motivo:
+          'Uno de los dos operativos pide vehículo exclusivo (macrooperativo): no comparte unidad.',
+      };
+    if (tramos.length === 0 || anfitriones.length === 0)
+      return {
+        compatible: false,
+        codigo: 'SIN_TRAMOS',
+        motivo:
+          'Ese operativo no tiene un traslado asignado con el que compartir.',
+      };
+    const personas = contexto.personasDe(invitado.id);
+    const pares: { tramoId: number; anfitrion: TramoCompleto }[] = [];
+    const sinPareja: { tramoId: number; tipo: string; motivo: string }[] = [];
+    let conflicto: Extract<ResultadoCompartir, { compatible: false }> | null =
+      null;
+    for (const tramo of tramos) {
+      let fallo: Extract<ResultadoCompartir, { compatible: false }> | null =
+        null;
+      let elegido: TramoCompleto | null = null;
+      for (const anfitrion of anfitriones) {
+        const franjaAnfitrion = contexto.franjaDe(anfitrion);
+        const resultado = puedeCompartirTramo(
+          {
+            tipo: anfitrion.tipo,
+            inicio: franjaAnfitrion.inicio,
+            origen: contexto.lugarDeTramo(anfitrion),
+            esMacrooperativo: contexto.esMacroDe(anfitrion),
+          },
+          {
+            tipo: tramo.tipo,
+            inicio: tramo.franja.inicio,
+            origen: tramo.origen,
+            esMacrooperativo: tramo.esMacrooperativo,
+          },
+          {
+            ventanaMin,
+            capacidad: {
+              asientos: contexto.asientosDe(anfitrion.vehiculoId),
+              ocupados: contexto.ocupadosEn(anfitrion),
+              personasInvitado: personas,
+            },
+          },
+        );
+        if (resultado.compatible) {
+          elegido = anfitrion;
+          break;
+        }
+        // Solo choca lo que se CRUZA: lo que no, la misma unidad lo hace después.
+        if (!seSolapan(franjaAnfitrion, tramo.franja)) continue;
+        if (!fallo || anfitrion.tipo === tramo.tipo) fallo = resultado;
+      }
+      if (elegido) {
+        pares.push({ tramoId: tramo.id, anfitrion: elegido });
+        continue;
+      }
+      if (fallo) {
+        if (!conflicto || conflicto.codigo === 'TIPO_DISTINTO')
+          conflicto = fallo;
+        continue;
+      }
+      sinPareja.push({
+        tramoId: tramo.id,
+        tipo: tramo.tipo,
+        motivo: 'Lo hace la misma unidad después, si su agenda lo permite.',
+      });
+    }
+    if (conflicto) return conflicto;
+    return { compatible: true, pares, sinPareja };
+  }
+
+  /** La traza de los invitados que quedaron sin conductor al cambiar su anfitrión. */
+  private async trazarLiberados(
+    invitados: InvitadoLiberado[],
+    autor: Autor,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (invitados.length === 0) return;
+    await this.auditoria.registrarVarios(
+      invitados.map((t) => ({
+        entidad: 't_tramo_transporte',
+        entidadId: t.id,
+        accion: AccionAuditoria.ACTUALIZAR,
+        operativoId: t.operativoId ?? undefined,
+        cambios: [
+          {
+            campo: 'trtr_compartido_con_id',
+            valorAnterior: String(t.compartidoConTramoId ?? ''),
+            valorNuevo: '',
+          },
+          {
+            campo: 'cond_id',
+            valorAnterior: String(t.conductorId ?? ''),
+            valorNuevo: '',
+          },
+          {
+            campo: 'vehi_id',
+            valorAnterior: String(t.vehiculoId ?? ''),
+            valorNuevo: '',
+          },
+          {
+            campo: 'compartir_unidad',
+            valorNuevo: 'su anfitrión cambió de conductor o se quitó',
+          },
+        ],
+        usuario: autor.usuarioId,
+        rol: autor.rol,
+      })),
+      cliente,
+    );
+  }
+
+  /** Tras soltar invitados: su reflejo vuelve a PENDIENTE y se devuelven para el aviso. */
+  private async despuesDeLiberar(
+    invitados: InvitadoLiberado[],
+    autor: Autor,
+  ): Promise<OperativoLiberado[]> {
+    const ids = [
+      ...new Set(
+        invitados
+          .map((t) => t.operativoId)
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+    if (ids.length === 0) return [];
+    await this.sincronizarOperativos(ids, autor);
+    const operativos = await this.repositorio.operativosPorId(ids);
+    return operativos
+      .map((o) => ({ operativoId: o.id, identificador: o.identificador }))
+      .sort((a, b) => a.identificador.localeCompare(b.identificador));
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
 
   private async asegurarTramos(
@@ -1324,7 +2280,7 @@ export class PlanificacionTransporteService {
     if (existentes.length > 0) {
       const elegidos = tramoIds
         ? existentes.filter((t) => tramoIds.includes(t.id))
-        : existentes;
+        : porAsignar(existentes);
       ids = elegidos.map((t) => t.id);
       tramos = elegidos.map((t) =>
         this.tramoEvaluado(t, parametros.inicioJornada),
@@ -1452,8 +2408,11 @@ export class PlanificacionTransporteService {
     const restricciones = bloque.conduccion
       ? this.restriccionesDe(dia, conductor.id, bloque.conduccion)
       : [];
+    // Compartir unidad (2026-10-19): lo que viaja en la MISMA unidad que un tramo excluido es el
+    // mismo viaje (no «otro tramo del día»), y cada unidad compartida cuenta como UN intervalo.
+    const excluidos = conSuUnidad(excluir, dia.tramosHoy);
     const suyosHoy = dia.tramosHoy.filter(
-      (t) => t.conductorId === conductor.id && !excluir.has(t.id),
+      (t) => t.conductorId === conductor.id && !excluidos.has(t.id),
     );
     const vehiculoFila =
       vehiculoId !== null
@@ -1492,7 +2451,7 @@ export class PlanificacionTransporteService {
         esTareaTaller: bloque.esTareaTaller,
         restricciones,
       },
-      suyosHoy.map((t) => this.tramoEvaluado(t, dia.parametros.inicioJornada)),
+      this.agendaDe(suyosHoy, dia.parametros.inicioJornada),
       {
         esFinDeSemana: [0, 6].includes(fecha.getUTCDay()),
         ventanaNombramiento: dia.parametros.ventanaNombramiento,
@@ -1531,6 +2490,22 @@ export class PlanificacionTransporteService {
     return finDeAyerEnHoy(fin);
   }
 
+  /**
+   * La agenda de un conductor para la política: sus tramos con cada unidad compartida fundida en UN
+   * intervalo (`agendaPorUnidad`). La usan la asignación, las horas libres y los avisos.
+   */
+  agendaDe(
+    tramos: readonly TramoCompleto[],
+    inicioJornada: string,
+  ): TramoEvaluado[] {
+    return agendaPorUnidad(
+      tramos.map((t) => ({
+        clave: claveDeUnidad(t),
+        tramo: this.tramoEvaluado(t, inicioJornada),
+      })),
+    );
+  }
+
   tramoEvaluado(t: TramoCompleto, inicioJornada: string): TramoEvaluado {
     const origen = t.zonalOrigen
       ? { zonalId: t.zonalOrigen.id, sector: t.zonalOrigen.sector }
@@ -1566,6 +2541,8 @@ export class PlanificacionTransporteService {
       zonalOrigen: t.zonalOrigen,
       zonalDestino: t.zonalDestino,
       compartidoConTramoId: t.compartidoConTramoId,
+      /** Compartir unidad (2026-10-19): el operativo del anfitrión con el que viaja, o null. */
+      compartidoCon: t.compartidoCon?.operativo?.identificador ?? null,
       descripcion: t.descripcion,
       /** La cita de taller que originó esta TAREA (Fase 5), o null. */
       mantenimientoId: t.mantenimientoId,
@@ -1685,6 +2662,65 @@ export class PlanificacionTransporteService {
     }
     return tramo;
   }
+}
+
+/**
+ * Los tramos que se asignan cuando la DAF no elige cuáles (2026-10-19, «la misma unidad»). Si el
+ * operativo ya viaja COMPARTIDO en un traslado y le queda otro sin conductor (p. ej. dejó al
+ * personal en la unidad de otro operativo y falta el retiro), «Asignar conductor» completa SOLO lo
+ * que falta: reasignar todo soltaría la unidad compartida sin que nadie lo pidiera. En cualquier
+ * otro caso —nada compartido, o todo cubierto («Cambiar conductor»)— son todos sus tramos, como
+ * siempre.
+ */
+export function porAsignar<
+  T extends {
+    conductorId: number | null;
+    compartidoConTramoId?: number | null;
+  },
+>(existentes: readonly T[]): T[] {
+  const hayCompartido = existentes.some(
+    (t) => (t.compartidoConTramoId ?? null) !== null,
+  );
+  const pendientes = existentes.filter((t) => t.conductorId === null);
+  return hayCompartido && pendientes.length > 0 ? pendientes : [...existentes];
+}
+
+/** El traslado como sujeto de una frase: «El retiro», «El traslado de dejar». */
+const SUJETO_TRAMO: Record<string, string> = {
+  DEJAR: 'El traslado de dejar',
+  RETIRAR: 'El retiro',
+  COMPLETO: 'El acompañamiento',
+};
+
+/** El aviso de los traslados propios que no pudo hacer la misma unidad (quedan pendientes). */
+export function avisoPropiosPendientes(
+  pendientes: readonly { tipo: string; motivo?: string }[],
+): string | null {
+  if (pendientes.length === 0) return null;
+  return pendientes
+    .map(
+      (p) =>
+        `${SUJETO_TRAMO[p.tipo] ?? 'Un traslado'} quedó pendiente: ${conPunto(p.motivo ?? 'la misma unidad no puede hacerlo')} Asígnelo con «Asignar conductor».`,
+    )
+    .join(' ');
+}
+
+function conPunto(texto: string): string {
+  return /[.!?]$/.test(texto.trim()) ? texto.trim() : `${texto.trim()}.`;
+}
+
+/** Los traslados en una palabra, sin repetir: «dejar», «retirar», «todo el operativo». */
+function palabrasDeTramos(tipos: readonly string[]): string[] {
+  return [...new Set(tipos.map((t) => palabraDeTramo(t)))];
+}
+
+/** El anfitrión sin la distancia con que se ordenó (no viaja en la respuesta). */
+function sinDistancia(
+  anfitrion: AnfitrionCompartible & { distancia: number },
+): AnfitrionCompartible {
+  const copia: Partial<typeof anfitrion> = { ...anfitrion };
+  delete copia.distancia;
+  return copia as AnfitrionCompartible;
 }
 
 const ORDEN_ESTADO: Record<Evaluacion['estado'], number> = {

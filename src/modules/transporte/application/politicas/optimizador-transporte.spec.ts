@@ -562,3 +562,75 @@ describe('optimizador · cambio de placa si la de hoy está en el taller (G6, 20
     expect(p.asignaciones).toHaveLength(0);
   });
 });
+
+describe('optimizador · pedido de compartir unidad (2026-10-19, prioridad suave)', () => {
+  // El anfitrión (operativo 1) ya está asignado al conductor 1 con la placa 10. Hay un conductor
+  // libre (2) que podría llevar al operativo 2 por su cuenta.
+  const fijo: TramoFijo = {
+    tramoId: 900,
+    operativoId: 1,
+    conductorId: 1,
+    vehiculoId: 10,
+    tramo: tramo('09:00', '09:30'),
+    tipo: 'DEJAR',
+    personas: 1,
+    esMacrooperativo: false,
+  };
+  const pedido = (cambios: Partial<BloqueOptimizable> = {}) =>
+    bloque('b', 2, '09:00', '09:30', { tipos: ['DEJAR'], ...cambios });
+
+  it('sin pedido, el otro conductor lo lleva por su cuenta (no cambia nada)', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido()],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: true },
+      }),
+    );
+    expect(p.compartidos).toHaveLength(0);
+    expect(p.asignaciones.map((a) => a.conductorId)).toEqual([2]);
+  });
+
+  it('con pedido, primero intenta viajar en la unidad que pidió', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido({ compartirConOperativoId: 1 })],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: true },
+      }),
+    );
+    expect(p.compartidos).toEqual([
+      { tramoId: expect.any(Number) as number, compartidoConTramoId: 900 },
+    ]);
+    expect(p.asignaciones).toHaveLength(0);
+    expect(p.cubiertos).toBe(1);
+  });
+
+  it('si la regla no lo deja (no cabe), se asigna como siempre', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido({ compartirConOperativoId: 1, personas: 4 })],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: true },
+      }),
+    );
+    expect(p.compartidos).toHaveLength(0);
+    expect(p.asignaciones.map((a) => a.conductorId)).toEqual([2]);
+  });
+
+  it('sin «compartir carro» el pedido no se aplica', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido({ compartirConOperativoId: 1 })],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: false },
+      }),
+    );
+    expect(p.compartidos).toHaveLength(0);
+    expect(p.asignaciones.map((a) => a.conductorId)).toEqual([2]);
+  });
+});

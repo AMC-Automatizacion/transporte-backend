@@ -15,6 +15,7 @@
 import { EstadoTransporte } from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   RecursoNoEncontradoError,
   ReglaNegocioError,
@@ -242,11 +243,58 @@ const armar = (
         ) => {
           for (const t of tramos) {
             if (ids.includes(t.id))
-              Object.assign(t, { conductorId, vehiculoId });
+              Object.assign(t, {
+                conductorId,
+                vehiculoId,
+                compartidoConTramoId: null,
+              });
           }
           return Promise.resolve();
         },
       ),
+    // Compartir unidad (2026-10-19): suelta a los invitados de unos anfitriones.
+    liberarInvitados: jest
+      .fn()
+      .mockImplementation((anfitriones: number[], excluir: number[]) => {
+        const sueltos = tramos
+          .filter(
+            (t) =>
+              t.compartidoConTramoId !== null &&
+              anfitriones.includes(t.compartidoConTramoId) &&
+              !excluir.includes(t.id),
+          )
+          .map((t) => ({
+            id: t.id,
+            operativoId: t.operativoId,
+            conductorId: t.conductorId,
+            vehiculoId: t.vehiculoId,
+            compartidoConTramoId: t.compartidoConTramoId,
+          }));
+        for (const s of sueltos)
+          Object.assign(tramos.find((t) => t.id === s.id) as TramoFalso, {
+            conductorId: null,
+            vehiculoId: null,
+            compartidoConTramoId: null,
+          });
+        return Promise.resolve(sueltos);
+      }),
+    compartirTramo: jest.fn().mockImplementation(
+      (
+        tramoId: number,
+        anfitrion: {
+          id: number;
+          conductorId: number;
+          vehiculoId: number | null;
+        },
+      ) => {
+        Object.assign(tramos.find((t) => t.id === tramoId) as TramoFalso, {
+          compartidoConTramoId: anfitrion.id,
+          conductorId: anfitrion.conductorId,
+          vehiculoId: anfitrion.vehiculoId,
+        });
+        return Promise.resolve();
+      },
+    ),
     traslados: jest.fn().mockResolvedValue([]),
     conductoresActivos: jest.fn().mockResolvedValue([
       CONDUCTOR,
@@ -289,6 +337,11 @@ const armar = (
     repositorio as unknown as PlanificacionTransporteRepository,
     {
       leer: jest.fn().mockResolvedValue(PARAMETROS),
+      leerOptimizacion: jest.fn().mockResolvedValue({
+        compartirVentanaMin: 30,
+        guardaHoraTarde: '20:00',
+        duracionTareaTallerMin: 60,
+      }),
     } as unknown as ParametrosTransporteService,
     operativosServicio as unknown as OperativosService,
     { registrar, registrarVarios } as unknown as AuditoriaService,
@@ -1186,5 +1239,620 @@ describe('Sustitución de flota: evaluarVehiculos (2026-10-15)', () => {
       82,
       expect.anything(),
     );
+  });
+});
+
+describe('Compartir unidad a mano (2026-10-19)', () => {
+  /**
+   * El caso de la DAF: OPE-001 y OPE-002 en el mismo punto y a la misma hora, los dos «solo dejar».
+   * OPE-001 ya tiene conductor (7) y placa (80, 10 asientos); OPE-002 está pendiente.
+   */
+  const escenario = (
+    cambios: {
+      tipoInvitado?: string;
+      asientos?: number | null;
+      anfitrionSinConductor?: boolean;
+      invitado?: Record<string, unknown>;
+      extraOperativos?: ReturnType<typeof operativo>[];
+      extraTramos?: TramoFalso[];
+    } = {},
+  ) => {
+    const armado = armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', { tipoTransporte: 'SOLO_INICIO' }),
+        operativo(2, '08:00', '16:00', {
+          tipoTransporte: cambios.tipoInvitado ?? 'SOLO_INICIO',
+          ...(cambios.invitado ?? {}),
+        }),
+        ...(cambios.extraOperativos ?? []),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', {
+          tipo: 'DEJAR',
+          ...(cambios.anfitrionSinConductor
+            ? {}
+            : { conductorId: 7, vehiculoId: 80 }),
+        }),
+        tramo(20, 2, '08:00', cambios.tipoInvitado ? '16:00' : '08:30', {
+          tipo: cambios.tipoInvitado ? 'COMPLETO' : 'DEJAR',
+        }),
+        ...(cambios.extraTramos ?? []),
+      ],
+    });
+    if (cambios.asientos !== undefined)
+      armado.repositorio.vehiculosActivos.mockResolvedValue([
+        { id: 80, placa: 'PMA7056', asientos: cambios.asientos },
+        { id: 81, placa: 'PMA7057', asientos: 10 },
+      ]);
+    return armado;
+  };
+  const compartir = (servicio: PlanificacionTransporteService) =>
+    servicio.compartirUnidad(
+      { operativoId: 2, anfitrionOperativoId: 1 },
+      AUTOR,
+    );
+
+  it('el invitado viaja con el conductor y la placa del anfitrión, con su traza', async () => {
+    const { servicio, tramos, registrarVarios, operativosServicio } =
+      escenario();
+
+    const r = await compartir(servicio);
+
+    expect(r.tramosAsignados).toBe(1);
+    expect(r.compartidoCon).toEqual({
+      operativoId: 1,
+      identificador: 'OPE-001',
+    });
+    expect(tramos.find((t) => t.id === 20)).toMatchObject({
+      conductorId: 7,
+      vehiculoId: 80,
+      compartidoConTramoId: 10,
+    });
+    const llamadas = registrarVarios.mock.calls as unknown as [
+      { cambios: { campo: string; valorNuevo: string }[] }[],
+    ][];
+    const trazas = llamadas[0][0];
+    expect(trazas[0].cambios).toEqual(
+      expect.arrayContaining([
+        { campo: 'trtr_compartido_con_id', valorNuevo: '10' },
+        { campo: 'compartir_unidad', valorNuevo: 'con OPE-001' },
+      ]),
+    );
+    expect(operativosServicio.asignarTransporte).toHaveBeenCalledWith(
+      2,
+      { conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+  });
+
+  it('distinto traslado (dejar frente a completo) → 409 COMPARTIR_NO_COMPATIBLE sin escribir', async () => {
+    const { servicio, repositorio } = escenario({ tipoInvitado: 'COMPLETO' });
+
+    const error = await capturar(compartir(servicio));
+
+    expect(error).toBeInstanceOf(ReglaNegocioError);
+    expect((error as ReglaNegocioError).code).toBe('COMPARTIR_NO_COMPATIBLE');
+    expect(repositorio.compartirTramo).not.toHaveBeenCalled();
+  });
+
+  it('si no caben → 409 con el motivo de los asientos', async () => {
+    const { servicio } = escenario({ asientos: 1 });
+
+    const error = await capturar(compartir(servicio));
+
+    expect((error as ReglaNegocioError).code).toBe('COMPARTIR_NO_COMPATIBLE');
+    expect((error as Error).message).toContain('No caben');
+  });
+
+  it('placa sin asientos registrados → 409: no se comparte a ciegas', async () => {
+    const { servicio } = escenario({ asientos: null });
+
+    const error = await capturar(compartir(servicio));
+
+    expect((error as Error).message).toContain('no tiene asientos registrados');
+  });
+
+  it('el anfitrión todavía sin conductor → 409', async () => {
+    const { servicio } = escenario({ anfitrionSinConductor: true });
+
+    const error = await capturar(compartir(servicio));
+
+    expect((error as ReglaNegocioError).code).toBe('COMPARTIR_NO_COMPATIBLE');
+    expect((error as Error).message).toContain('todavía no tiene conductor');
+  });
+
+  it('consigo mismo → 400', async () => {
+    const { servicio } = escenario();
+    await expect(
+      servicio.compartirUnidad(
+        { operativoId: 1, anfitrionOperativoId: 1 },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  it('la unidad compartida es UN viaje: un tercer bloque a otra hora no da SOLAPAMIENTO', async () => {
+    const { servicio } = escenario({
+      extraOperativos: [operativo(3, '10:00', '12:00')],
+      extraTramos: [tramo(30, 3, '10:00', '12:00')],
+    });
+    await compartir(servicio);
+
+    const evaluaciones = await servicio.evaluarBloque(FECHA, [3]);
+    const juan = evaluaciones.find((e) => e.conductorId === 7);
+    expect(juan?.motivos.map((m) => m.codigo)).not.toContain('SOLAPAMIENTO');
+  });
+
+  it('y SÍ da SOLAPAMIENTO (una vez, no por duplicado) si el tercero se cruza de verdad', async () => {
+    const { servicio } = escenario({
+      extraOperativos: [operativo(3, '08:15', '09:00')],
+      extraTramos: [tramo(30, 3, '08:15', '09:00')],
+    });
+    await compartir(servicio);
+
+    const evaluaciones = await servicio.evaluarBloque(FECHA, [3]);
+    const juan = evaluaciones.find((e) => e.conductorId === 7);
+    expect(
+      juan?.motivos.filter((m) => m.codigo === 'SOLAPAMIENTO'),
+    ).toHaveLength(1);
+  });
+
+  it('asignar un tercero al mismo conductor con la misma placa no es VEHICULO_OCUPADO: la placa es suya', async () => {
+    const { servicio } = escenario({
+      extraOperativos: [operativo(3, '10:00', '12:00')],
+      extraTramos: [tramo(30, 3, '10:00', '12:00')],
+    });
+    await compartir(servicio);
+
+    const r = await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [3], conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+    expect(r.evaluacion.estado).not.toBe('DURO');
+  });
+
+  it('el anfitrión y su invitado no se ven entre sí como un choque (carril de avisos)', async () => {
+    const { servicio } = escenario();
+    await compartir(servicio);
+
+    const dia = await servicio.datosDelDia(FECHA);
+    const conductor = dia.conductores.find((c) => c.id === 7);
+    const invitado = dia.tramosHoy.find((t) => t.id === 20);
+    const evaluacion = servicio.evaluarConductor(
+      conductor as (typeof dia.conductores)[number],
+      80,
+      {
+        tramos: [
+          servicio.tramoEvaluado(
+            invitado as (typeof dia.tramosHoy)[number],
+            '05:00',
+          ),
+        ],
+        personas: 1,
+      },
+      new Set([20]),
+      FECHA,
+      dia,
+    );
+    expect(evaluacion.motivos.map((m) => m.codigo)).not.toContain(
+      'SOLAPAMIENTO',
+    );
+  });
+
+  it('quitar al ANFITRIÓN deja sin conductor a su invitado y lo avisa', async () => {
+    const { servicio, tramos } = escenario();
+    await compartir(servicio);
+    expect(tramos.find((t) => t.id === 20)?.conductorId).toBe(7);
+
+    const r = await servicio.quitarTramo(10, AUTOR);
+
+    expect(r.liberados).toEqual([{ operativoId: 2, identificador: 'OPE-002' }]);
+    expect(r.aviso).toContain('quedó sin conductor: OPE-002');
+    expect(tramos.find((t) => t.id === 20)).toMatchObject({
+      conductorId: null,
+      vehiculoId: null,
+      compartidoConTramoId: null,
+    });
+  });
+
+  it('reasignar el anfitrión a otro conductor también suelta al invitado', async () => {
+    const { servicio, tramos } = escenario();
+    await compartir(servicio);
+
+    const r = await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [1], conductorId: 8, vehiculoId: 81 },
+      AUTOR,
+    );
+
+    expect(r.liberados.map((l) => l.identificador)).toEqual(['OPE-002']);
+    expect(r.aviso).toContain('OPE-002');
+    expect(tramos.find((t) => t.id === 20)?.conductorId).toBeNull();
+    expect(tramos.find((t) => t.id === 10)?.conductorId).toBe(8);
+  });
+
+  it('quitar al INVITADO solo lo saca a él', async () => {
+    const { servicio, tramos } = escenario();
+    await compartir(servicio);
+
+    const r = await servicio.quitarTramo(20, AUTOR);
+
+    expect(r.liberados).toEqual([]);
+    expect(tramos.find((t) => t.id === 10)?.conductorId).toBe(7);
+    expect(tramos.find((t) => t.id === 20)).toMatchObject({
+      conductorId: null,
+      compartidoConTramoId: null,
+    });
+  });
+
+  it('compartibles: el anfitrión compatible con conductor, placa y asientos libres', async () => {
+    const { servicio } = escenario();
+
+    const r = await servicio.compartibles(2);
+
+    expect(r.anfitriones).toHaveLength(1);
+    expect(r.anfitriones[0]).toMatchObject({
+      operativoId: 1,
+      identificador: 'OPE-001',
+      conductor: { id: 7, nombre: 'PÉREZ JUAN' },
+      vehiculo: { id: 80, placa: 'PMA7056', asientos: 10 },
+      asientosLibres: 9,
+      compatible: true,
+      motivo: null,
+      solicitado: false,
+    });
+  });
+
+  it('compartibles: el pedido de quien registró va primero, aunque no sea compatible, con su motivo', async () => {
+    const { servicio } = escenario({
+      invitado: {
+        compartirConId: 3,
+        compartirCon: { id: 3, identificador: 'OPE-003' },
+      },
+      extraOperativos: [
+        operativo(3, '08:00', '16:00', { tipoTransporte: 'COMPLETO' }),
+      ],
+      extraTramos: [
+        tramo(30, 3, '08:00', '16:00', { conductorId: 8, vehiculoId: 81 }),
+      ],
+    });
+
+    const r = await servicio.compartibles(2);
+
+    expect(r.solicitado).toEqual({ operativoId: 3, identificador: 'OPE-003' });
+    expect(
+      r.anfitriones.map((a) => [a.identificador, a.solicitado, a.compatible]),
+    ).toEqual([
+      ['OPE-003', true, false],
+      ['OPE-001', false, true],
+    ]);
+    expect(r.anfitriones[0].motivo).toContain('No piden el mismo traslado');
+  });
+});
+
+describe('«La misma unidad»: compartir el dejar y hacer el retiro (2026-10-19)', () => {
+  /**
+   * El caso del negocio: A (OPE-001, «solo dejar») ya tiene conductor 7 y placa 80; B (OPE-002,
+   * «dejar y retirar») está pendiente, mismo punto y hora. La unidad deja a los dos juntos y
+   * después queda libre para retirar a B.
+   */
+  const escenario = (extra: { otroTramo?: TramoFalso } = {}) =>
+    armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', { tipoTransporte: 'SOLO_INICIO' }),
+        operativo(2, '08:00', '16:00', { tipoTransporte: 'INICIO_Y_FIN' }),
+        ...(extra.otroTramo
+          ? [operativo(3, '15:00', '16:30', { tipoTransporte: 'COMPLETO' })]
+          : []),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', {
+          tipo: 'DEJAR',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        tramo(20, 2, '08:00', '08:30', { tipo: 'DEJAR' }),
+        tramo(21, 2, '15:30', '16:00', { tipo: 'RETIRAR' }),
+        ...(extra.otroTramo ? [extra.otroTramo] : []),
+      ],
+    });
+  const compartir = (servicio: PlanificacionTransporteService) =>
+    servicio.compartirUnidad(
+      { operativoId: 2, anfitrionOperativoId: 1 },
+      AUTOR,
+    );
+
+  it('el dejar viaja compartido y el retiro lo hace la MISMA unidad (sin marca)', async () => {
+    const { servicio, tramos } = escenario();
+
+    const r = await compartir(servicio);
+
+    expect(r.tramosAsignados).toBe(2);
+    expect(r.tramosPropios).toEqual([
+      { tramoId: 21, tipo: 'RETIRAR', asignado: true },
+    ]);
+    expect(r.aviso).toBeNull();
+    expect(tramos.find((t) => t.id === 20)).toMatchObject({
+      conductorId: 7,
+      vehiculoId: 80,
+      compartidoConTramoId: 10,
+    });
+    expect(tramos.find((t) => t.id === 21)).toMatchObject({
+      conductorId: 7,
+      vehiculoId: 80,
+      compartidoConTramoId: null,
+    });
+  });
+
+  it('si la unidad no puede hacer el retiro, se comparte el dejar y el retiro queda PENDIENTE con su motivo', async () => {
+    const { servicio, tramos } = escenario({
+      otroTramo: tramo(30, 3, '15:00', '16:30', {
+        conductorId: 7,
+        vehiculoId: 80,
+      }),
+    });
+
+    const r = await compartir(servicio);
+
+    expect(r.tramosAsignados).toBe(1);
+    expect(r.tramosPropios).toEqual([
+      expect.objectContaining({
+        tramoId: 21,
+        tipo: 'RETIRAR',
+        asignado: false,
+      }),
+    ]);
+    expect(r.tramosPropios[0].motivo).toBeTruthy();
+    expect(r.aviso).toContain('El retiro quedó pendiente');
+    expect(r.aviso).toContain('Asignar conductor');
+    expect(tramos.find((t) => t.id === 20)?.compartidoConTramoId).toBe(10);
+    expect(tramos.find((t) => t.id === 21)?.conductorId).toBeNull();
+  });
+
+  it('«Asignar conductor» después completa SOLO el retiro: el dejar compartido no se toca', async () => {
+    const { servicio, tramos } = escenario({
+      otroTramo: tramo(30, 3, '15:00', '16:30', {
+        conductorId: 7,
+        vehiculoId: 80,
+      }),
+    });
+    await compartir(servicio);
+
+    const r = await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [2], conductorId: 8, vehiculoId: 81 },
+      AUTOR,
+    );
+
+    expect(r.tramosAsignados).toBe(1);
+    expect(tramos.find((t) => t.id === 21)).toMatchObject({
+      conductorId: 8,
+      vehiculoId: 81,
+    });
+    expect(tramos.find((t) => t.id === 20)).toMatchObject({
+      conductorId: 7,
+      compartidoConTramoId: 10,
+    });
+  });
+
+  it('quitar al anfitrión suelta el dejar compartido; el retiro de la misma unidad sigue siendo suyo', async () => {
+    const { servicio, tramos } = escenario();
+    await compartir(servicio);
+
+    const r = await servicio.quitarTramo(10, AUTOR);
+
+    expect(r.liberados.map((l) => l.identificador)).toEqual(['OPE-002']);
+    expect(tramos.find((t) => t.id === 20)?.conductorId).toBeNull();
+    expect(tramos.find((t) => t.id === 21)).toMatchObject({
+      conductorId: 7,
+      vehiculoId: 80,
+    });
+  });
+
+  it('compartibles dice qué comparten, qué queda propio y si la misma unidad puede hacerlo', async () => {
+    const { servicio } = escenario();
+
+    const r = await servicio.compartibles(2);
+
+    expect(r.anfitriones[0]).toMatchObject({
+      identificador: 'OPE-001',
+      compatible: true,
+      comparte: ['dejar'],
+      propios: ['retirar'],
+      propiosViables: true,
+      motivoPropios: null,
+    });
+  });
+
+  /**
+   * «Retirar es otro estado» (2026-10-19): B pide SOLO el retiro. No viaja con A, pero no se cruza
+   * con su dejar de las 08:00: la misma unidad lo retira después.
+   */
+  const soloRetiro = (extra: { otroTramo?: TramoFalso } = {}) =>
+    armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', { tipoTransporte: 'SOLO_INICIO' }),
+        operativo(2, '08:00', '16:00', { tipoTransporte: 'SOLO_FIN' }),
+        ...(extra.otroTramo
+          ? [operativo(3, '15:00', '16:30', { tipoTransporte: 'COMPLETO' })]
+          : []),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', {
+          tipo: 'DEJAR',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        tramo(21, 2, '15:30', '16:00', { tipo: 'RETIRAR' }),
+        ...(extra.otroTramo ? [extra.otroTramo] : []),
+      ],
+    });
+
+  it('un «solo retirar» que no se cruza: la misma unidad lo hace después, sin marca de compartido', async () => {
+    const { servicio, tramos } = soloRetiro();
+
+    const r = await compartir(servicio);
+
+    expect(r.tramosAsignados).toBe(1);
+    expect(r.tramosPropios).toEqual([
+      { tramoId: 21, tipo: 'RETIRAR', asignado: true },
+    ]);
+    expect(tramos.find((t) => t.id === 21)).toMatchObject({
+      conductorId: 7,
+      vehiculoId: 80,
+      compartidoConTramoId: null,
+    });
+  });
+
+  it('si la misma unidad no puede hacer ese retiro, no es un éxito vacío: 409 con el motivo', async () => {
+    const { servicio, tramos } = soloRetiro({
+      otroTramo: tramo(30, 3, '15:00', '16:30', {
+        conductorId: 7,
+        vehiculoId: 80,
+      }),
+    });
+
+    await expect(compartir(servicio)).rejects.toMatchObject({
+      code: CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+    });
+    expect(tramos.find((t) => t.id === 21)?.conductorId).toBeNull();
+  });
+
+  it('un «completo» que se cruza con el dejar de la unidad es un conflicto: 409', async () => {
+    const { servicio } = armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', { tipoTransporte: 'SOLO_INICIO' }),
+        operativo(2, '08:00', '16:00', { tipoTransporte: 'COMPLETO' }),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', {
+          tipo: 'DEJAR',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        tramo(22, 2, '08:00', '16:00', { tipo: 'COMPLETO' }),
+      ],
+    });
+
+    await expect(compartir(servicio)).rejects.toMatchObject({
+      code: CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+    });
+  });
+
+  /**
+   * El grupo A/B/C (2026-10-19): A «solo dejar» (asignado), B «dejar y retirar» y C «solo retirar»,
+   * mismo punto y hora. La MISMA unidad deja a A+B juntos y retira a B+C juntos.
+   */
+  const grupoABC = (personasC = 1) =>
+    armar({
+      operativos: [
+        operativo(1, '08:00', '16:00', { tipoTransporte: 'SOLO_INICIO' }),
+        operativo(2, '08:00', '16:00', {
+          tipoTransporte: 'INICIO_Y_FIN',
+          compartirConId: 1,
+        }),
+        operativo(4, '08:00', '16:00', {
+          tipoTransporte: 'SOLO_FIN',
+          compartirConId: 1,
+          personal: Array.from({ length: personasC }, (_, i) => ({
+            funcionarioId: 400 + i,
+            funcionario: { apellidos: 'C', nombres: String(i) },
+          })),
+        }),
+      ],
+      tramos: [
+        tramo(10, 1, '08:00', '08:30', {
+          tipo: 'DEJAR',
+          conductorId: 7,
+          vehiculoId: 80,
+        }),
+        tramo(20, 2, '08:00', '08:30', { tipo: 'DEJAR' }),
+        tramo(21, 2, '15:30', '16:00', { tipo: 'RETIRAR' }),
+        tramo(40, 4, '15:30', '16:00', { tipo: 'RETIRAR' }),
+      ],
+    });
+
+  it('A/B/C: B comparte el dejar con A y hace su retiro; C viaja con el retiro de B (compartido con ese tramo)', async () => {
+    const { servicio, tramos } = grupoABC();
+
+    await servicio.compartirUnidad(
+      { operativoId: 2, anfitrionOperativoId: 1 },
+      AUTOR,
+    );
+    const r = await servicio.compartirUnidad(
+      { operativoId: 4, anfitrionOperativoId: 1 },
+      AUTOR,
+    );
+
+    expect(r.tramosAsignados).toBe(1);
+    expect(r.tramosPropios).toEqual([]);
+    expect(tramos.find((t) => t.id === 20)).toMatchObject({
+      conductorId: 7,
+      compartidoConTramoId: 10,
+    });
+    expect(tramos.find((t) => t.id === 21)).toMatchObject({
+      conductorId: 7,
+      vehiculoId: 80,
+      compartidoConTramoId: null,
+    });
+    expect(tramos.find((t) => t.id === 40)).toMatchObject({
+      conductorId: 7,
+      vehiculoId: 80,
+      compartidoConTramoId: 21,
+    });
+  });
+
+  it('A/B/C: los asientos se cuentan POR TRAMO; si en el retiro B+C no caben, C no puede ir (409)', async () => {
+    const { servicio, tramos } = grupoABC(10);
+    await servicio.compartirUnidad(
+      { operativoId: 2, anfitrionOperativoId: 1 },
+      AUTOR,
+    );
+
+    await expect(
+      servicio.compartirUnidad(
+        { operativoId: 4, anfitrionOperativoId: 1 },
+        AUTOR,
+      ),
+    ).rejects.toMatchObject({ code: CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE });
+    expect(tramos.find((t) => t.id === 40)?.conductorId).toBeNull();
+  });
+
+  it('A/B/C: quitar el retiro de B libera a C; quitar el dejar de A suelta el dejar de B y deja a C con la unidad', async () => {
+    const { servicio, tramos } = grupoABC();
+    await servicio.compartirUnidad(
+      { operativoId: 2, anfitrionOperativoId: 1 },
+      AUTOR,
+    );
+    await servicio.compartirUnidad(
+      { operativoId: 4, anfitrionOperativoId: 1 },
+      AUTOR,
+    );
+
+    const deA = await servicio.quitarTramo(10, AUTOR);
+    expect(deA.liberados.map((l) => l.identificador)).toEqual(['OPE-002']);
+    expect(tramos.find((t) => t.id === 40)?.conductorId).toBe(7);
+
+    const deB = await servicio.quitarTramo(21, AUTOR);
+    expect(deB.liberados.map((l) => l.identificador)).toEqual(['OPE-004']);
+    expect(tramos.find((t) => t.id === 40)).toMatchObject({
+      conductorId: null,
+      compartidoConTramoId: null,
+    });
+  });
+
+  it('compartibles avisa cuando la misma unidad NO puede hacer el retiro', async () => {
+    const { servicio } = escenario({
+      otroTramo: tramo(30, 3, '15:00', '16:30', {
+        conductorId: 7,
+        vehiculoId: 80,
+      }),
+    });
+
+    const r = await servicio.compartibles(2);
+
+    expect(r.anfitriones[0]).toMatchObject({
+      compatible: true,
+      propiosViables: false,
+    });
+    expect(r.anfitriones[0].motivoPropios).toBeTruthy();
   });
 });

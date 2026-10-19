@@ -517,6 +517,33 @@ describe('OptimizacionTransporteService · compartir carro al confirmar', () => 
     );
     expect(sincronizarOperativos).toHaveBeenCalledWith([1], AUTOR);
   });
+
+  it('un par incompatible que manda el cliente (otro traslado) se omite con su motivo (2026-10-19)', async () => {
+    const { servicio, compartirTramo } = armar(
+      dia({
+        tramosHoy: [
+          tramo(1, { tipo: TipoTramo.DEJAR, horaFin: '09:30' }),
+          tramo(2, { conductorId: 5, vehiculoId: 12 }),
+        ],
+      }),
+    );
+
+    const r = await servicio.confirmar(
+      FECHA,
+      {
+        asignaciones: [],
+        activaciones: [],
+        compartidos: [{ tramoId: 1, compartidoConTramoId: 2 }],
+      },
+      AUTOR,
+    );
+
+    expect(r.compartidos).toBe(0);
+    expect(compartirTramo).not.toHaveBeenCalled();
+    expect(r.compartidosOmitidos[0].motivo).toContain(
+      'No piden el mismo traslado',
+    );
+  });
 });
 
 describe('OptimizacionTransporteService · fin del día', () => {

@@ -303,7 +303,7 @@ export class TurnosConductoresService {
           conductorId: celda.conductorId,
           fecha: celda.fecha,
           motivo:
-            'Ese día el conductor tiene una ausencia registrada (vacaciones, reposo…). Se gestiona en «Disponibilidad», no en la matriz de turnos.',
+            'Ese día el conductor tiene una ausencia registrada (vacaciones, reposo…). Se registra en Flota y garajes › Conductores › Ausencias, no en la matriz de turnos.',
         });
       } else {
         validas.push(celda);

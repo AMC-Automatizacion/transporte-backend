@@ -122,7 +122,12 @@ describe('Jerarquía de errores', () => {
     // horario o la zonal de un operativo con transporte asignado y hay que confirmar (409).
     // El cuarenta y uno, `RECURSO_CON_ASIGNACION`, es del 2026-10-14 (Flota y garajes): baja de
     // un vehículo o un conductor con transporte asignado desde hoy (409).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(41);
+    // El cuarenta y dos, `COMPARTIR_NO_COMPATIBLE`, es del 2026-10-19 (compartir unidad): el
+    // operativo con el que se pide viajar no coincide en día, punto, horario o traslado (409).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(42);
+    expect(CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE).toBe(
+      'COMPARTIR_NO_COMPATIBLE',
+    );
     expect(CODIGOS_ERROR.RECURSO_CON_ASIGNACION).toBe('RECURSO_CON_ASIGNACION');
     expect(CODIGOS_ERROR.CAMBIO_CON_TRANSPORTE).toBe('CAMBIO_CON_TRANSPORTE');
     expect(CODIGOS_ERROR.FORMULARIO_DUPLICADO).toBe('FORMULARIO_DUPLICADO');

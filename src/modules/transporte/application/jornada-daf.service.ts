@@ -75,6 +75,7 @@ import {
   type EstadoPasos,
   type Requisito,
 } from './politicas/jornada-daf';
+import { conSuUnidad } from './politicas/compartir-tramo';
 import { huecosLibres, type HuecoLibre } from './politicas/huecos-libres';
 import {
   aEscalaDeLinea,
@@ -164,6 +165,17 @@ export class JornadaDafService {
         zonalId: o.zonales[0]?.zonal.id ?? null,
         tipoTransporte: o.tipoTransporte,
         esMacrooperativo: o.esMacrooperativo,
+        /**
+         * Compartir unidad (2026-10-19): lo que pidió quien registró —viajar con otro operativo, o
+         * vehículo exclusivo con su justificación—. La DAF lo ejecuta (RN-40).
+         */
+        compartirCon: o.compartirCon
+          ? {
+              id: o.compartirCon.id,
+              identificador: o.compartirCon.identificador,
+            }
+          : null,
+        justificacionExclusivo: o.justificacionExclusivo ?? null,
         transporteLiberado: Boolean(o.transporteLiberadoEn),
         personas: o.personal.length,
         cubierto,
@@ -177,6 +189,8 @@ export class JornadaDafService {
           conductor: t.conductor?.nombreCompleto ?? null,
           vehiculoId: t.vehiculoId,
           placa: t.vehiculo?.placa ?? null,
+          /** Viaja en la unidad de otro operativo (compartir unidad): su identificador, o null. */
+          compartidoCon: t.compartidoCon?.operativo?.identificador ?? null,
         })),
         conductores: unicos(
           asignados.map((t) => ({
@@ -414,7 +428,8 @@ export class JornadaDafService {
     const { dia, existentes, bloque } = contexto;
     const operativo = contexto.operativos[0];
     const inicio = dia.parametros.inicioJornada;
-    const ids = new Set(bloque.idsTramos);
+    // Compartir unidad (2026-10-19): lo que viaja en su misma unidad no es un choque.
+    const ids = conSuUnidad(new Set(bloque.idsTramos), dia.tramosHoy);
     const zonalId = operativo.zonales[0]?.zonal.id ?? null;
     const actuales = new Set(
       existentes
@@ -490,6 +505,13 @@ export class JornadaDafService {
         zonal: operativo.zonales[0]?.zonal.nombre ?? null,
         tipoTransporte: operativo.tipoTransporte,
         esMacrooperativo: operativo.esMacrooperativo,
+        compartirCon: operativo.compartirCon
+          ? {
+              id: operativo.compartirCon.id,
+              identificador: operativo.compartirCon.identificador,
+            }
+          : null,
+        justificacionExclusivo: operativo.justificacionExclusivo ?? null,
       },
       actual:
         actual !== undefined

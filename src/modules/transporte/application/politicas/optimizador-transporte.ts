@@ -61,7 +61,7 @@ import {
   type VehiculoEvaluado,
 } from './asignacion-conductor.policy';
 import { seSolapan, type Franja } from './linea-de-tiempo';
-import type { Lugar } from './traslados';
+import { puedeCompartirTramo } from './compartir-tramo';
 
 /**
  * Macrooperativo (2026-10-07). Motivo, en palabras del funcionario, por el que no se comparte el
@@ -85,6 +85,11 @@ export interface BloqueOptimizable {
   vehiculoFijoId: number | null;
   /** RN-44 y RN-25 por conductor (id → motivos), ya decididas. Ausente o sin clave = ninguna. */
   restricciones?: ReadonlyMap<number, readonly Motivo[]>;
+  /**
+   * Compartir unidad (2026-10-19): quien registró pidió viajar con ESTE operativo. Si se comparte
+   * carro, se intenta primero con él (prioridad suave). Ausente o `null` = sin pedido.
+   */
+  compartirConOperativoId?: number | null;
 }
 
 export interface ConductorOptimizable {
@@ -105,6 +110,8 @@ export interface TramoFijo {
   tipo: string;
   personas: number;
   esMacrooperativo: boolean;
+  /** El operativo del tramo (para el pedido de compartir unidad). `null` = una TAREA. */
+  operativoId?: number | null;
 }
 
 export interface OpcionesOptimizador {
@@ -317,18 +324,50 @@ function ejecutar(
     );
   }
 
+  // Compartir unidad (2026-10-19, prioridad SUAVE): lo que quien registró pidió compartir con otro
+  // operativo se reparte DESPUÉS del resto, para que su anfitrión ya tenga conductor; entonces se
+  // intenta primero viajar con él y, si la regla pura no lo deja, se asigna como siempre. Sin
+  // pedidos (o sin «compartir carro»), la lista está vacía y el resultado no cambia.
+  const preferidos = entrada.opciones.compartirCarro
+    ? orden.filter(
+        (b) =>
+          b.compartirConOperativoId !== null &&
+          b.compartirConOperativoId !== undefined &&
+          !b.esMacrooperativo &&
+          !b.esTareaTaller,
+      )
+    : [];
   const pendientes: BloqueOptimizable[] = [];
   for (const bloque of orden) {
+    if (preferidos.includes(bloque)) continue;
+    const elegido = elegir(bloque, entrada, estado, estrategia.libres);
+    if (elegido) aplicar(bloque, elegido, estado);
+    else pendientes.push(bloque);
+  }
+
+  const compartidos: { tramoId: number; compartidoConTramoId: number }[] = [];
+  const compartidosBloques = new Set<string>();
+  const ocupacion = new Map<number, number>();
+  for (const bloque of preferidos) {
+    const pares = compartir(
+      bloque,
+      entrada,
+      estado,
+      ocupacion,
+      bloque.compartirConOperativoId ?? undefined,
+    );
+    if (pares) {
+      compartidos.push(...pares);
+      compartidosBloques.add(bloque.clave);
+      continue;
+    }
     const elegido = elegir(bloque, entrada, estado, estrategia.libres);
     if (elegido) aplicar(bloque, elegido, estado);
     else pendientes.push(bloque);
   }
 
   // Compartir carro con lo ya asignado, si se pidió.
-  const compartidos: { tramoId: number; compartidoConTramoId: number }[] = [];
-  const compartidosBloques = new Set<string>();
   if (entrada.opciones.compartirCarro) {
-    const ocupacion = new Map<number, number>();
     for (const bloque of pendientes) {
       const pares = compartir(bloque, entrada, estado, ocupacion);
       if (pares) {
@@ -350,7 +389,7 @@ function ejecutar(
   const operativosNuevos = new Set<number>();
   for (const a of estado.asignaciones)
     a.operativoIds.forEach((id) => operativosNuevos.add(id));
-  for (const b of pendientes)
+  for (const b of [...pendientes, ...preferidos])
     if (compartidosBloques.has(b.clave))
       b.operativoIds.forEach((id) => operativosNuevos.add(id));
   // Un operativo con algún bloque aún sin recurso no está cubierto del todo.
@@ -556,6 +595,8 @@ function aplicar(
 /** Un tramo «anfitrión» ya cubierto con el que se puede compartir carro. */
 interface Anfitrion {
   tramoId: number;
+  /** De qué operativos es (para el pedido de compartir unidad). */
+  operativoIds: number[];
   tramo: TramoEvaluado;
   tipo: string;
   vehiculoId: number | null;
@@ -566,6 +607,10 @@ interface Anfitrion {
 function anfitriones(entrada: EntradaOptimizador, estado: Estado): Anfitrion[] {
   const lista: Anfitrion[] = entrada.fijos.map((f) => ({
     tramoId: f.tramoId,
+    operativoIds:
+      f.operativoId === null || f.operativoId === undefined
+        ? []
+        : [f.operativoId],
     tramo: f.tramo,
     tipo: f.tipo,
     vehiculoId: f.vehiculoId,
@@ -578,6 +623,7 @@ function anfitriones(entrada: EntradaOptimizador, estado: Estado): Anfitrion[] {
     bloque.tramoIds.forEach((tramoId, i) =>
       lista.push({
         tramoId,
+        operativoIds: bloque.operativoIds,
         tramo: bloque.tramos[i],
         tipo: bloque.tipos[i],
         vehiculoId: a.vehiculoId,
@@ -589,41 +635,57 @@ function anfitriones(entrada: EntradaOptimizador, estado: Estado): Anfitrion[] {
   return lista;
 }
 
-function mismoLugar(a: Lugar | null, b: Lugar | null): boolean {
-  if (!a || !b) return false;
-  if (a.zonalId !== null && a.zonalId === b.zonalId) return true;
-  return a.sector !== null && a.sector === b.sector;
-}
-
-/** Empareja cada tramo del bloque con un anfitrión compatible, o `null` si alguno no tiene. */
+/**
+ * Empareja cada tramo del bloque con un anfitrión compatible, o `null` si alguno no tiene. Con
+ * `soloConOperativo` (el pedido de compartir unidad), solo se mira a ese operativo.
+ */
 function compartir(
   bloque: BloqueOptimizable,
   entrada: EntradaOptimizador,
   estado: Estado,
   ocupacion: Map<number, number>,
+  soloConOperativo?: number,
 ): { tramoId: number; compartidoConTramoId: number }[] | null {
   if (bloque.esMacrooperativo || bloque.esTareaTaller) return null;
-  const candidatos = anfitriones(entrada, estado);
+  const candidatos = anfitriones(entrada, estado).filter(
+    (h) =>
+      soloConOperativo === undefined ||
+      h.operativoIds.includes(soloConOperativo),
+  );
   const pares: { tramoId: number; compartidoConTramoId: number }[] = [];
   const reservado = new Map<number, number>();
 
   for (let i = 0; i < bloque.tramos.length; i += 1) {
     const tramo = bloque.tramos[i];
+    // La compatibilidad es la regla pura compartida (2026-10-19): la misma que usan el registro y
+    // la DAF al compartir a mano. Aquí, con asientos: el anfitrión ya tiene placa.
     const anfitrion = candidatos.find((h) => {
-      if (h.esMacrooperativo || h.tipo !== bloque.tipos[i]) return false;
-      if (
-        Math.abs(h.tramo.franja.inicio - tramo.franja.inicio) >
-        entrada.parametros.compartirVentanaMin
-      )
-        return false;
-      if (!mismoLugar(h.tramo.origen, tramo.origen)) return false;
       const v = entrada.vehiculos.find((x) => x.id === h.vehiculoId);
-      if (!v || v.asientos === null) return false;
-      const usados =
-        h.personas +
-        (ocupacion.get(h.tramoId) ?? 0) +
-        (reservado.get(h.tramoId) ?? 0);
-      return usados + bloque.personas <= v.asientos;
+      return puedeCompartirTramo(
+        {
+          tipo: h.tipo,
+          inicio: h.tramo.franja.inicio,
+          origen: h.tramo.origen,
+          esMacrooperativo: h.esMacrooperativo,
+        },
+        {
+          tipo: bloque.tipos[i],
+          inicio: tramo.franja.inicio,
+          origen: tramo.origen,
+          esMacrooperativo: bloque.esMacrooperativo,
+        },
+        {
+          ventanaMin: entrada.parametros.compartirVentanaMin,
+          capacidad: {
+            asientos: v ? v.asientos : null,
+            ocupados:
+              h.personas +
+              (ocupacion.get(h.tramoId) ?? 0) +
+              (reservado.get(h.tramoId) ?? 0),
+            personasInvitado: bloque.personas,
+          },
+        },
+      ).compatible;
     });
     if (!anfitrion) return null;
     reservado.set(

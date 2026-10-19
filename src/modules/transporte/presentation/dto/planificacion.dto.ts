@@ -71,6 +71,18 @@ export class AsignarBloqueDto extends BloqueOperativosDto {
   vehiculoId!: number | null;
 }
 
+/**
+ * Compartir unidad (2026-10-19): el operativo INVITADO viaja en la unidad (conductor y placa) del
+ * ANFITRIÓN, que ya está asignado. La fecha sale de los operativos, no del cuerpo.
+ */
+export class CompartirUnidadDto {
+  @IsInt({ message: 'Indique el operativo que compartirá la unidad.' })
+  operativoId!: number;
+
+  @IsInt({ message: 'Indique el operativo con cuya unidad compartirá.' })
+  anfitrionOperativoId!: number;
+}
+
 export class FechaDto {
   @Matches(PATRON_FECHA, { message: 'La fecha se escribe como AAAA-MM-DD.' })
   fecha!: string;

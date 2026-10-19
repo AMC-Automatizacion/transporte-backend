@@ -899,17 +899,30 @@ model Operativo {
 
   /// Asignacion logistica. Escritura EXCLUSIVA del rol DAF.
   /// RN-40: conductor y vehiculo nacen nulos.
-  estadoTransporte     EstadoTransporte @default(PENDIENTE) @map("oper_estado_transporte")
+  estadoTransporte       EstadoTransporte @default(PENDIENTE) @map("oper_estado_transporte")
   /// Cómo pide transporte quien registra (2026-10-06). Independiente de estadoTransporte (lo fija la DAF).
-  tipoTransporte       TipoTransporte   @default(COMPLETO) @map("oper_tipo_transporte")
+  tipoTransporte         TipoTransporte   @default(COMPLETO) @map("oper_tipo_transporte")
   /// Macrooperativo: no admite compartir carro (optimizador, Fase 3).
-  esMacrooperativo     Boolean          @default(false) @map("oper_es_macrooperativo")
+  esMacrooperativo       Boolean          @default(false) @map("oper_es_macrooperativo")
+  /// COMPARTIR UNIDAD (2026-10-19): el operativo con el que quien registra pide viajar en la misma
+  /// unidad (mismo día, punto y horario, de su ámbito). Es una INTENCIÓN: la DAF la ejecuta
+  /// (RN-40). SET NULL si el anfitrión desaparece. CHECKs: no consigo mismo
+  /// (ck_operativo_compartir_no_propio) y no a la vez que el macrooperativo
+  /// (ck_operativo_compartir_o_exclusivo). Ver la migración 20261019090000.
+  compartirConId         Int?             @map("oper_compartir_con_id")
+  /// Por qué pide vehículo exclusivo (opción C del registro, 2026-10-19). Nulo si no lo justificó.
+  justificacionExclusivo String?          @map("oper_justificacion_exclusivo") @db.VarChar(300)
+  /// Quién pidió compartir unidad y cuándo (2026-10-19, migración 20261019150000): la tarjeta
+  /// «Comparte con X» de las notas lleva su autor y su hora. Sin FK, como `creadoPor`. Se llenan al
+  /// fijar o cambiar `compartirConId` y se vacían al retirarlo.
+  compartirSolicitadoPor Int?             @map("oper_compartir_solicitado_por")
+  compartirSolicitadoEn  DateTime?        @map("oper_compartir_solicitado_en") @db.Timestamptz(3)
   /// Transporte requerido (2026-10-07): cuándo el registro cambió el tipo de transporte con la
   /// asignación ya hecha y esta se liberó. Alerta ALV-07 para la DAF hasta reasignar.
-  transporteLiberadoEn DateTime?        @map("oper_transporte_liberado_en") @db.Timestamptz(3)
-  conductorId          Int?             @map("cond_id")
-  vehiculoId           Int?             @map("vehi_id")
-  asignadoEn           DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
+  transporteLiberadoEn   DateTime?        @map("oper_transporte_liberado_en") @db.Timestamptz(3)
+  conductorId            Int?             @map("cond_id")
+  vehiculoId             Int?             @map("vehi_id")
+  asignadoEn             DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
 
   /// Derivado: permite filtrar sin abrir el documento JSON.
   alertaActiva Boolean @default(true) @map("oper_alerta_activa")
@@ -940,6 +953,11 @@ model Operativo {
   /// y arrastrar al adicional borraria la unica evidencia de una salida extraordinaria.
   origen      Operativo?  @relation("AdicionalDeOperativo", fields: [origenId], references: [id], onDelete: Restrict, map: "fk_operativo_origen")
   adicionales Operativo[] @relation("AdicionalDeOperativo")
+
+  /// COMPARTIR UNIDAD (2026-10-19): el anfitrión con el que pide viajar, y quienes piden viajar
+  /// con este. SET NULL: borrar el anfitrión deja la intención en nada, no el operativo.
+  compartirCon  Operativo?  @relation("CompartirUnidad", fields: [compartirConId], references: [id], onDelete: SetNull, map: "fk_operativo_compartir_con")
+  compartidoPor Operativo[] @relation("CompartirUnidad")
 
   zonales       OperativoZonal[]
   personal      AsignacionPersonal[]
@@ -977,6 +995,9 @@ model Operativo {
   @@index([cuadroId, estadoTransporte], map: "idx_operativo_transporte")
   @@index([creadoPorRol, cuadroId], map: "idx_operativo_creador")
   @@index([puntoEncuentroId], map: "idx_operativo_punto")
+  /// Coincidencias del registro (2026-10-19): mismo cuadro y mismo punto. idx_operativo_compartir_con
+  /// no se declara: es parcial y Prisma no expresa el predicado.
+  @@index([cuadroId, puntoEncuentroId], map: "idx_operativo_cuadro_punto")
   @@map("t_operativo")
 }
 

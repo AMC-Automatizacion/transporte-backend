@@ -137,7 +137,7 @@ describe('previsualizarHorario', () => {
       { conductorId: 2, fecha: '2026-10-02', turno: 'DIA' },
     ]);
     expect(sinAusencia.filas[0].errores[0]).toMatch(
-      /regístrelas en «Ausencias»/,
+      /regístrelas en Flota y garajes › Conductores › Ausencias/,
     );
 
     const conAusencia = previsualizarHorario({

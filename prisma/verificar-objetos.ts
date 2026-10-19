@@ -84,6 +84,10 @@ const RESTRICCIONES_ESPERADAS = [
   'ck_conductor_patron_rotacion',
   // 2026-10-07. El trámite de Inspección copiado a una asignación siempre lleva su código.
   'ck_tramite_inspeccion_codigo',
+  // 2026-10-19. Compartir unidad: un operativo no comparte consigo mismo, y compartir excluye el
+  // vehículo exclusivo (macrooperativo).
+  'ck_operativo_compartir_no_propio',
+  'ck_operativo_compartir_o_exclusivo',
 ];
 
 /**
@@ -113,6 +117,8 @@ const INDICES_PARCIALES_ESPERADOS = [
   'uq_plantilla_director',
   'uq_plantilla_base',
   'uq_orden_numero_vigente',
+  // 2026-10-19. Quiénes piden viajar con un operativo (compartir unidad).
+  'idx_operativo_compartir_con',
 ];
 
 // 33 desde el 2026-09-01, cuando entro t_rol_direccion -que direcciones administra cada
