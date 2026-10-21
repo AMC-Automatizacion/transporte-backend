@@ -46,6 +46,12 @@ export type TramoCompleto = Prisma.TramoTransporteGetPayload<{
     vehiculo: { select: { id: true; placa: true } };
     zonalOrigen: { select: { id: true; nombre: true; sector: true } };
     zonalDestino: { select: { id: true; nombre: true; sector: true } };
+    compartidoCon: {
+      select: {
+        id: true;
+        operativo: { select: { id: true; identificador: true } };
+      };
+    };
   };
 }>;
 
@@ -64,6 +70,13 @@ const INCLUIR_TRAMO = {
   vehiculo: { select: { id: true, placa: true } },
   zonalOrigen: { select: { id: true, nombre: true, sector: true } },
   zonalDestino: { select: { id: true, nombre: true, sector: true } },
+  // Compartir unidad (2026-10-19): con qué operativo viaja, para la línea de tiempo y el resumen.
+  compartidoCon: {
+    select: {
+      id: true,
+      operativo: { select: { id: true, identificador: true } },
+    },
+  },
 } satisfies Prisma.TramoTransporteInclude;
 
 /** Un tramo cuenta si es una TAREA (sin operativo) o si su operativo sigue en el cuadro. */
@@ -87,6 +100,10 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     vehiculoId: true;
     creadoPorRol: true;
     esNocturno: true;
+    compartirConId: true;
+    justificacionExclusivo: true;
+    compartirCon: { select: { id: true; identificador: true } };
+    puntoEncuentroId: true;
     formulario: { select: { numero: true; nombre: true; esPatrulla: true } };
     zonales: {
       select: {
@@ -120,6 +137,12 @@ const SELECCION_OPERATIVO = {
   creadoPorRol: true,
   // RN-44 y RN-25 del conductor (2026-10-14): patrulla y nocturnidad del bloque.
   esNocturno: true,
+  // Compartir unidad (2026-10-19): la intención de quien registró y su justificación del exclusivo.
+  compartirConId: true,
+  justificacionExclusivo: true,
+  compartirCon: { select: { id: true, identificador: true } },
+  // «Completo» (2026-10-20): la unidad que lo acompaña no se mueve de su punto.
+  puntoEncuentroId: true,
   formulario: { select: { numero: true, nombre: true, esPatrulla: true } },
   zonales: {
     select: {
@@ -277,10 +300,52 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     vehiculoId: number | null,
     cliente: Prisma.TransactionClient,
   ): Promise<void> {
+    // Una asignación directa no es compartir: si el tramo viajaba con otro, deja de hacerlo.
     await cliente.tramoTransporte.updateMany({
       where: { id: { in: [...ids] } },
-      data: { conductorId, vehiculoId },
+      data: { conductorId, vehiculoId, compartidoConTramoId: null },
     });
+  }
+
+  /**
+   * Los INVITADOS de unos tramos anfitriones (2026-10-19, compartir unidad): quienes viajan en su
+   * unidad. Se dejan sin conductor ni placa y sin la marca, porque su anfitrión cambió o se quitó.
+   * Devuelve a quiénes soltó, con lo que tenían, para la traza y el aviso. `excluir` son tramos
+   * que el llamador ya está escribiendo (no se tocan dos veces).
+   */
+  async liberarInvitados(
+    anfitrionIds: readonly number[],
+    excluir: readonly number[],
+    cliente: Prisma.TransactionClient,
+  ): Promise<
+    {
+      id: number;
+      operativoId: number | null;
+      conductorId: number | null;
+      vehiculoId: number | null;
+      compartidoConTramoId: number | null;
+    }[]
+  > {
+    if (anfitrionIds.length === 0) return [];
+    const invitados = await cliente.tramoTransporte.findMany({
+      where: {
+        compartidoConTramoId: { in: [...anfitrionIds] },
+        id: { notIn: [...excluir] },
+      },
+      select: {
+        id: true,
+        operativoId: true,
+        conductorId: true,
+        vehiculoId: true,
+        compartidoConTramoId: true,
+      },
+    });
+    if (invitados.length === 0) return [];
+    await cliente.tramoTransporte.updateMany({
+      where: { id: { in: invitados.map((t) => t.id) } },
+      data: { conductorId: null, vehiculoId: null, compartidoConTramoId: null },
+    });
+    return invitados;
   }
 
   async borrarTramo(
@@ -300,6 +365,44 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Los tramos ASIGNADOS entre dos fechas (inclusive), para medir el impacto de un cambio en la
+   * matriz (2026-10-20). Una sola consulta, con lo justo: lugar, hora, conductor, placa y, del
+   * operativo, su horario y su gente (para las cadenas).
+   */
+  async tramosAsignadosEnRango(desde: Date, hasta: Date) {
+    return this.prisma.tramoTransporte.findMany({
+      where: {
+        fecha: { gte: desde, lte: hasta },
+        conductorId: { not: null },
+        ...DE_OPERATIVO_VIGENTE,
+      },
+      select: {
+        id: true,
+        fecha: true,
+        tipo: true,
+        horaInicio: true,
+        horaFin: true,
+        descripcion: true,
+        compartidoConTramoId: true,
+        operativoId: true,
+        operativo: {
+          select: {
+            identificador: true,
+            horaInicio: true,
+            horaFin: true,
+            personal: { select: { funcionarioId: true } },
+          },
+        },
+        conductor: { select: { id: true, nombreCompleto: true } },
+        vehiculo: { select: { placa: true } },
+        zonalOrigen: { select: { id: true, sector: true } },
+        zonalDestino: { select: { id: true, sector: true } },
+      },
+      orderBy: [{ fecha: 'asc' }, { horaInicio: 'asc' }, { id: 'asc' }],
+    });
+  }
+
   async zonalesActivas(): Promise<
     { id: number; nombre: string; sector: string | null; esDmq: boolean }[]
   > {
@@ -308,6 +411,18 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       select: { id: true, nombre: true, sector: true, esDmq: true },
       orderBy: { orden: 'asc' },
     });
+  }
+
+  /** Sector de la ciudad de cada zonal pedida (2026-10-19, compartir unidad). Una consulta. */
+  async sectoresDeZonales(
+    ids: readonly number[],
+  ): Promise<Map<number, string | null>> {
+    if (ids.length === 0) return new Map();
+    const filas = await this.prisma.zonal.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, sector: true },
+    });
+    return new Map(filas.map((fila) => [fila.id, fila.sector]));
   }
 
   /** Fija (o borra, con `minutos` nulo) pares de la matriz de traslados. */

@@ -17,6 +17,11 @@
  * FLOTA Y GARAJES (2026-10-14): indicadores (`GET flota/resumen`), aviso previo a la baja
  * (`GET …/:id/impacto-baja`), reactivar (`PATCH …/:id/reactivar`) y baja del garaje
  * (`DELETE ubicaciones-flota/:id`). Contrato: `docs/CONTRATO-flota-y-garajes.md`.
+ *
+ * MANTENIMIENTO EN LA PESTAÑA VEHÍCULOS (2026-10-20): `GET flota/vehiculos/disponibilidad?fecha=`
+ * devuelve la disponibilidad de cada vehículo en la fecha y sus paradas de la semana (D3), con el
+ * permiso de la pantalla (`flota:administrar`) y no con `transporte:vehiculos:ver`, que el
+ * administrador general no tiene. Las bajas guardan fecha y autor y dan el motivo real (D1, D2).
  */
 
 import {
@@ -33,12 +38,15 @@ import {
 } from '@nestjs/common';
 
 import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
+import { ValidacionError } from '../../../common/errors/errores-dominio';
+import { fechaIsoEnZona } from '../../../common/utilidades/marca-tiempo';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { FlotaService, type ImpactoBaja } from '../application/flota.service';
 import type { ResumenFlota } from '../application/politicas/datos-flota';
+import type { DisponibilidadDeVehiculo } from '../application/politicas/semana-mantenimiento';
 import { ParametrosTransporteService } from '../application/parametros-transporte.service';
 import {
   ActualizarConductorDto,
@@ -73,6 +81,15 @@ interface ResumenFlotaResponseDto extends ResumenFlota {
   kmMaximo: number;
 }
 
+/** La disponibilidad de la flota en una fecha y las paradas de su semana (D3, 2026-10-20). */
+interface DisponibilidadFlotaResponseDto {
+  /** La fecha elegida (AAAA-MM-DD). */
+  fecha: string;
+  /** El último día de la semana (fecha + 6). */
+  hasta: string;
+  vehiculos: DisponibilidadDeVehiculo[];
+}
+
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  * LA FLOTA PASA A `ADMINISTRADOR_DAF`, Y SOLO A ÉL. 2026-09-01.
@@ -105,6 +122,14 @@ export class AdministracionFlotaController {
       this.parametros.leerKmMaximo(),
     ]);
     return { ...(await this.flota.resumen(diasAviso)), diasAviso, kmMaximo };
+  }
+
+  /** D3: sin `fecha`, hoy en Quito. Dos consultas para toda la flota. */
+  @Get('flota/vehiculos/disponibilidad')
+  async disponibilidad(
+    @Query('fecha') fecha?: string,
+  ): Promise<DisponibilidadFlotaResponseDto> {
+    return this.flota.disponibilidad(fechaValida(fecha ?? fechaIsoEnZona()));
   }
 
   // ─────────────────────────── Conductores ───────────────────────────
@@ -361,6 +386,23 @@ export class AdministracionFlotaController {
     const usos = await this.flota.usosDeUbicaciones([ubicacion.id]);
     return aUbicacionResponse(ubicacion, usos.get(ubicacion.id));
   }
+}
+
+/** AAAA-MM-DD que exista en el calendario; si no, 400 con la frase para el usuario. */
+function fechaValida(texto: string): string {
+  const partes = /^\d{4}-\d{2}-\d{2}$/.exec(texto);
+  const fecha = partes ? new Date(`${texto}T00:00:00.000Z`) : null;
+  if (
+    !fecha ||
+    Number.isNaN(fecha.getTime()) ||
+    fecha.toISOString().slice(0, 10) !== texto
+  ) {
+    throw new ValidacionError(
+      `«${texto}» no es una fecha válida. Se escribe como AAAA-MM-DD.`,
+      { fecha: texto },
+    );
+  }
+  return texto;
 }
 
 /**

@@ -50,12 +50,16 @@ import { OperacionFlotaRepository } from './infrastructure/operacion-flota.repos
 import { PlanificacionTransporteRepository } from './infrastructure/planificacion-transporte.repository';
 import { PreparacionTransporteService } from './application/preparacion-transporte.service';
 import { HerenciaTransporteService } from './application/herencia-transporte.service';
+import { CompatibilidadCompartirService } from './application/compatibilidad-compartir.service';
 import { JornadaDafService } from './application/jornada-daf.service';
 import { JornadaDafRepository } from './infrastructure/jornada-daf.repository';
 import { JornadaDafController } from './presentation/jornada-daf.controller';
 import { PreparacionTransporteController } from './presentation/preparacion-transporte.controller';
 import { MantenimientoSemanaController } from './presentation/mantenimiento-semana.controller';
 import { AdministracionFlotaController } from './presentation/administracion-flota.controller';
+import { AusenciasConductorController } from './presentation/ausencias-conductor.controller';
+import { AusenciasConductorService } from './application/ausencias-conductor.service';
+import { AusenciasConductorRepository } from './infrastructure/ausencias-conductor.repository';
 import { MantenimientoVehiculoController } from './presentation/mantenimiento-vehiculo.controller';
 import { CapacidadFlotaController } from './presentation/capacidad-flota.controller';
 import { OperacionFlotaController } from './presentation/operacion-flota.controller';
@@ -74,6 +78,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
   controllers: [
     TransporteController,
     CapacidadFlotaController,
+    // Antes que AdministracionFlotaController: `conductores/ausencias` (2026-10-16).
+    AusenciasConductorController,
     AdministracionFlotaController,
     MantenimientoVehiculoController,
     PlanificacionTransporteController,
@@ -90,6 +96,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     FlotaService,
     CapacidadFlotaService,
     MantenimientoVehiculoService,
+    AusenciasConductorService,
+    AusenciasConductorRepository,
     DestinoVehiculoService,
     JornadaConductoresService,
     FlotaRepository,
@@ -108,6 +116,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     JornadaDafRepository,
     // Inscribe en `operativos` la herencia del transporte del adicional (2026-10-14).
     HerenciaTransporteService,
+    // Y la regla de compartir unidad que pregunta el registro (2026-10-19).
+    CompatibilidadCompartirService,
   ],
   /** Lo consumirá M-24 (matriz consolidada) para la cabecera de P-04. */
   exports: [TransporteService, FlotaService, CapacidadFlotaService],

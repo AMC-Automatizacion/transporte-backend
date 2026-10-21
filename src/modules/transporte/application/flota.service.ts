@@ -33,6 +33,16 @@
  *   · El kilometraje no supera DAF_KM_MAXIMO (A2, 2026-10-15).
  *   · El nombre del garaje se guarda tal cual se escribió, sin espacios sobrantes (A3); la
  *     unicidad sigue sin distinguir mayúsculas ni tildes.
+ *
+ * BAJA CON FECHA Y MOTIVOS REALES (2026-10-20, plan «flota-mantenimiento-baja»):
+ *   · La baja y la reactivación escriben SOLO `activo` + `bajaEn`/`bajaPor` (D1), con su traza;
+ *     ya no pasan por la edición completa (un conductor con un acta incoherente heredada no podía
+ *     darse de baja: `exigirActaCoherente` le respondía 400).
+ *   · Lo que impide la baja lo decide `politicas/baja-flota.ts` (D2): traslados que aún no
+ *     terminan, un mantenimiento abierto (vehículo) o vehículos que duermen en el garaje desde hoy.
+ *     El aviso previo (`impacto-baja`) usa la misma regla y devuelve el mismo `motivo`.
+ *   · `disponibilidad(fecha)` (D3): cada vehículo DISPONIBLE / EN_TALLER / DE_BAJA en la fecha y
+ *     sus paradas de la semana, en dos consultas.
  */
 
 import { Injectable } from '@nestjs/common';
@@ -45,7 +55,10 @@ import {
   ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
-import { fechaIsoEnZona } from '../../../common/utilidades/marca-tiempo';
+import {
+  fechaIsoEnZona,
+  horaEnZona,
+} from '../../../common/utilidades/marca-tiempo';
 import { normalizarParaComparar } from '../../../common/utilidades/texto';
 import {
   tieneFormatoCedula,
@@ -62,12 +75,23 @@ import {
 } from '../infrastructure/flota.repository';
 import { ParametrosTransporteService } from './parametros-transporte.service';
 import {
+  bloqueoDeBaja,
+  tramosPendientes,
+  type BloqueoBaja,
+  type TramoParaBaja,
+} from './politicas/baja-flota';
+import {
   esPlacaValida,
   kilometrajeExcedeTope,
   normalizarPlaca as normalizarFormaPlaca,
   resumenDeFlota,
   type ResumenFlota,
 } from './politicas/datos-flota';
+import {
+  disponibilidadDeFlota,
+  diasDeSemana,
+  type DisponibilidadDeVehiculo,
+} from './politicas/semana-mantenimiento';
 
 /** Resultado de una baja, con lo que el administrador necesita saber. */
 export interface ResultadoBajaFlota<T> {
@@ -80,7 +104,7 @@ export interface ResultadoBajaFlota<T> {
 
 /** Lo que pasaría al dar de baja: para avisar ANTES de confirmar. */
 export interface ImpactoBaja {
-  /** Operativos con transporte asignado desde hoy: si hay alguno, la baja se rechaza. */
+  /** Traslados que aún no terminan (y TAREAS, para el conductor): si hay alguno, se rechaza. */
   asignacionesVigentes: number;
   primeraAsignacion: {
     fecha: string;
@@ -89,7 +113,12 @@ export interface ImpactoBaja {
   } | null;
   /** Conductores activos que quedarían sin vehículo habitual (vacío para un conductor). */
   conductoresHabituales: { id: number; nombreCompleto: string }[];
+  /** Lo que impide la baja, redactado igual que el 409; `null` si se puede dar de baja. */
+  motivo: string | null;
 }
+
+/** Un registro de la flota con el NOMBRE de quien lo dio de baja (`null` si está activo). */
+export type ConNombreDeBaja<T> = T & { bajaPorNombre: string | null };
 
 const MENSAJE_PLACA_REPETIDA = 'Ya existe un vehículo con esa placa.';
 
@@ -108,8 +137,10 @@ export class FlotaService {
 
   async listarConductores(
     incluirInactivos = false,
-  ): Promise<ConductorConVehiculo[]> {
-    return this.repositorio.listarConductores(!incluirInactivos);
+  ): Promise<ConNombreDeBaja<ConductorConVehiculo>[]> {
+    return this.conNombresDeBaja(
+      await this.repositorio.listarConductores(!incluirInactivos),
+    );
   }
 
   async crearConductor(
@@ -210,8 +241,9 @@ export class FlotaService {
   }
 
   /**
-   * Baja lógica. El conductor deja de ofrecerse a la DAF y conserva su historial. Con transporte
-   * asignado desde hoy se rechaza (409 `RECURSO_CON_ASIGNACION`).
+   * Baja lógica. El conductor deja de ofrecerse a la DAF y conserva su historial. Con traslados o
+   * TAREAS que aún no terminan se rechaza (409 `RECURSO_CON_ASIGNACION`, D2). Escribe solo
+   * `activo` y la fecha y el autor de la baja (D1).
    */
   async desactivarConductor(
     id: number,
@@ -220,15 +252,12 @@ export class FlotaService {
     const actual = await this.exigirConductor(id);
 
     if (actual.activo) {
-      await this.exigirSinAsignaciones(
-        { conductorId: id },
-        `${actual.nombreCompleto}`,
-      );
+      exigirSinBloqueo(await this.bloqueoConductor(id, actual.nombreCompleto));
     }
 
     const historicos = await this.repositorio.contarOperativosDeConductor(id);
     const registro = actual.activo
-      ? await this.actualizarConductor(id, { activo: false }, usuarioId)
+      ? await this.cambiarActivoConductor(id, false, usuarioId)
       : actual;
 
     return {
@@ -239,23 +268,80 @@ export class FlotaService {
     };
   }
 
-  /** Vuelve a ofrecer a un conductor dado de baja. Idempotente. */
+  /** Vuelve a ofrecer a un conductor dado de baja y le borra la fecha de baja. Idempotente. */
   async reactivarConductor(id: number, usuarioId: number): Promise<Conductor> {
     const actual = await this.exigirConductor(id);
     if (actual.activo) return actual;
-    return this.actualizarConductor(id, { activo: true }, usuarioId);
+    return this.cambiarActivoConductor(id, true, usuarioId);
   }
 
-  /** Qué pasaría al dar de baja al conductor. */
+  /** Qué pasaría al dar de baja al conductor: la misma regla que la baja (D2). */
   async impactoBajaConductor(id: number): Promise<ImpactoBaja> {
-    await this.exigirConductor(id);
-    return this.impactoBaja({ conductorId: id }, []);
+    const actual = await this.exigirConductor(id);
+    const tramos = await this.repositorio.tramosParaBaja(
+      { conductorId: id },
+      this.hoy(),
+    );
+    return impactoDe(
+      tramos,
+      bloqueoDeBaja(actual.nombreCompleto, { tramos }, hoyIso(), horaEnZona()),
+      [],
+    );
+  }
+
+  /** Solo `cond_activo` y la fecha y el autor de la baja, con su traza (D1). */
+  private async cambiarActivoConductor(
+    id: number,
+    activo: boolean,
+    usuarioId: number,
+  ): Promise<Conductor> {
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const guardado = await this.repositorio.actualizarConductor(
+        id,
+        {
+          activo,
+          bajaEn: activo ? null : new Date(),
+          bajaPor: activo ? null : usuarioId,
+        },
+        cliente,
+      );
+      await this.auditoria.registrar(
+        {
+          entidad: 't_conductor',
+          entidadId: id,
+          accion: AccionAuditoria.ACTUALIZAR,
+          cambios: this.auditoria.compararCambios(
+            { cond_activo: !activo },
+            { cond_activo: activo },
+          ),
+          usuario: usuarioId,
+        },
+        cliente,
+      );
+      return guardado;
+    });
+  }
+
+  /** Lo que impide dar de baja al conductor: sus traslados y TAREAS que aún no terminan. */
+  private async bloqueoConductor(
+    id: number,
+    nombre: string,
+  ): Promise<BloqueoBaja | null> {
+    const tramos = await this.repositorio.tramosParaBaja(
+      { conductorId: id },
+      this.hoy(),
+    );
+    return bloqueoDeBaja(nombre, { tramos }, hoyIso(), horaEnZona());
   }
 
   // ─────────────────────────── Vehículos ───────────────────────────
 
-  async listarVehiculos(incluirInactivos = false): Promise<Vehiculo[]> {
-    return this.repositorio.listarVehiculos(!incluirInactivos);
+  async listarVehiculos(
+    incluirInactivos = false,
+  ): Promise<ConNombreDeBaja<Vehiculo>[]> {
+    return this.conNombresDeBaja(
+      await this.repositorio.listarVehiculos(!incluirInactivos),
+    );
   }
 
   async crearVehiculo(
@@ -352,8 +438,9 @@ export class FlotaService {
   }
 
   /**
-   * Baja lógica del vehículo. Con transporte asignado desde hoy se rechaza (409). Sus conductores
-   * habituales quedan sin vehículo en la MISMA transacción, cada uno con su traza (D3).
+   * Baja lógica del vehículo. Con traslados que aún no terminan o un mantenimiento abierto se
+   * rechaza (409, D2 del 2026-10-20). Sus conductores habituales quedan sin vehículo en la MISMA
+   * transacción, cada uno con su traza (D3). Guarda la fecha y el autor de la baja.
    */
   async desactivarVehiculo(
     id: number,
@@ -371,10 +458,7 @@ export class FlotaService {
       };
     }
 
-    await this.exigirSinAsignaciones(
-      { vehiculoId: id },
-      `El vehículo de placa ${actual.placa}`,
-    );
+    exigirSinBloqueo(await this.bloqueoVehiculo(id, actual.placa));
 
     const habituales =
       await this.repositorio.conductoresConVehiculoHabitual(id);
@@ -383,7 +467,7 @@ export class FlotaService {
       async (cliente) => {
         const guardado = await this.repositorio.actualizarVehiculo(
           id,
-          { activo: false },
+          { activo: false, bajaEn: new Date(), bajaPor: usuarioId },
           cliente,
         );
         await this.repositorio.quitarVehiculoHabitual(
@@ -438,24 +522,105 @@ export class FlotaService {
     };
   }
 
-  /** Vuelve a ofrecer un vehículo dado de baja. No le devuelve sus conductores habituales. */
+  /**
+   * Vuelve a ofrecer un vehículo dado de baja y le borra la fecha de baja. No le devuelve sus
+   * conductores habituales. Solo escribe `activo` (D1), con su traza.
+   */
   async reactivarVehiculo(id: number, usuarioId: number): Promise<Vehiculo> {
     const actual = await this.exigirVehiculo(id);
     if (actual.activo) return actual;
-    return this.actualizarVehiculo(id, { activo: true }, usuarioId);
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const guardado = await this.repositorio.actualizarVehiculo(
+        id,
+        { activo: true, bajaEn: null, bajaPor: null },
+        cliente,
+      );
+      await this.auditoria.registrar(
+        {
+          entidad: 't_vehiculo',
+          entidadId: id,
+          accion: AccionAuditoria.ACTUALIZAR,
+          cambios: this.auditoria.compararCambios(
+            { vehi_activo: false },
+            { vehi_activo: true },
+          ),
+          usuario: usuarioId,
+        },
+        cliente,
+      );
+      return guardado;
+    });
   }
 
-  /** Qué pasaría al dar de baja el vehículo: asignaciones y conductores que quedan sin él. */
+  /** Qué pasaría al dar de baja el vehículo: la misma regla que la baja y quién queda sin él. */
   async impactoBajaVehiculo(id: number): Promise<ImpactoBaja> {
-    await this.exigirVehiculo(id);
-    const habituales =
-      await this.repositorio.conductoresConVehiculoHabitual(id);
-    return this.impactoBaja(
-      { vehiculoId: id },
+    const actual = await this.exigirVehiculo(id);
+    const [habituales, tramos, paradas] = await Promise.all([
+      this.repositorio.conductoresConVehiculoHabitual(id),
+      this.tramosDeVehiculo(id),
+      this.repositorio.paradasParaBaja(id, this.hoy()),
+    ]);
+    return impactoDe(
+      tramos,
+      bloqueoDeBaja(
+        `El vehículo de placa ${actual.placa}`,
+        { tramos, paradas },
+        hoyIso(),
+        horaEnZona(),
+      ),
       habituales
         .filter((c) => c.activo)
         .map((c) => ({ id: c.id, nombreCompleto: c.nombreCompleto })),
     );
+  }
+
+  /** Lo que impide dar de baja el vehículo: traslados que no terminan y paradas abiertas. */
+  private async bloqueoVehiculo(
+    id: number,
+    placa: string,
+  ): Promise<BloqueoBaja | null> {
+    const [tramos, paradas] = await Promise.all([
+      this.tramosDeVehiculo(id),
+      this.repositorio.paradasParaBaja(id, this.hoy()),
+    ]);
+    return bloqueoDeBaja(
+      `El vehículo de placa ${placa}`,
+      { tramos, paradas },
+      hoyIso(),
+      horaEnZona(),
+    );
+  }
+
+  /** Los traslados del vehículo SIN sus TAREAS de taller: esas las cubre la parada abierta. */
+  private async tramosDeVehiculo(id: number): Promise<TramoParaBaja[]> {
+    return (
+      await this.repositorio.tramosParaBaja({ vehiculoId: id }, this.hoy())
+    ).filter((t) => !t.esTarea);
+  }
+
+  /**
+   * D3 (2026-10-20): cada vehículo (activo o de baja) con su disponibilidad en `fecha` y sus
+   * paradas de los siete días desde `fecha`. Dos consultas, sin importar el tamaño de la flota.
+   */
+  async disponibilidad(fecha: string): Promise<{
+    fecha: string;
+    hasta: string;
+    vehiculos: DisponibilidadDeVehiculo[];
+  }> {
+    const dia = new Date(`${fecha}T00:00:00.000Z`);
+    const hasta = diasDeSemana(dia)[6];
+    const [vehiculos, citas] = await Promise.all([
+      this.repositorio.listarVehiculos(false),
+      this.repositorio.mantenimientosEnRango(
+        dia,
+        new Date(`${hasta}T00:00:00.000Z`),
+      ),
+    ]);
+    return {
+      fecha,
+      hasta,
+      vehiculos: disponibilidadDeFlota(dia, vehiculos, citas),
+    };
   }
 
   // ─────────────────────────── Indicadores ───────────────────────────
@@ -465,9 +630,16 @@ export class FlotaService {
     diasAviso: number,
     hoy = fechaIsoEnZona(),
   ): Promise<ResumenFlota> {
-    const [vehiculos, conductores, garajes] =
-      await this.repositorio.datosDelResumen();
-    return resumenDeFlota(vehiculos, conductores, garajes, hoy, diasAviso);
+    const [vehiculos, conductores, garajes, enTaller] =
+      await this.repositorio.datosDelResumen(new Date(`${hoy}T00:00:00.000Z`));
+    return resumenDeFlota(
+      vehiculos,
+      conductores,
+      garajes,
+      hoy,
+      diasAviso,
+      enTaller.map((c) => c.vehiculoId),
+    );
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────
@@ -539,63 +711,17 @@ export class FlotaService {
     return new Date(`${fechaIsoEnZona()}T00:00:00.000Z`);
   }
 
-  private async impactoBaja(
-    filtro: { conductorId: number } | { vehiculoId: number },
-    conductoresHabituales: { id: number; nombreCompleto: string }[],
-  ): Promise<ImpactoBaja> {
-    const asignaciones = await this.repositorio.asignacionesVigentes(
-      filtro,
-      this.hoy(),
+  /** El nombre de quien dio de baja cada registro, en UNA consulta. */
+  private async conNombresDeBaja<T extends { bajaPor: number | null }>(
+    filas: T[],
+  ): Promise<ConNombreDeBaja<T>[]> {
+    const nombres = await this.repositorio.nombresDeUsuarios(
+      filas.map((f) => f.bajaPor),
     );
-    const primera = asignaciones[0];
-    return {
-      asignacionesVigentes: asignaciones.length,
-      primeraAsignacion: primera
-        ? {
-            fecha: primera.fecha.toISOString().slice(0, 10),
-            horaInicio: primera.horaInicio,
-            identificador: primera.identificador,
-          }
-        : null,
-      conductoresHabituales,
-    };
-  }
-
-  /**
-   * 409 `RECURSO_CON_ASIGNACION` si tiene operativos con transporte desde hoy. El mensaje nombra
-   * el primero (fecha dd/mm/aaaa, hora y operativo) para que el administrador sepa dónde liberarlo.
-   */
-  private async exigirSinAsignaciones(
-    filtro: { conductorId: number } | { vehiculoId: number },
-    sujeto: string,
-  ): Promise<void> {
-    const asignaciones = await this.repositorio.asignacionesVigentes(
-      filtro,
-      this.hoy(),
-    );
-    if (asignaciones.length === 0) return;
-
-    const primera = asignaciones[0];
-    const [anio, mes, dia] = primera.fecha
-      .toISOString()
-      .slice(0, 10)
-      .split('-');
-    const mas =
-      asignaciones.length > 1
-        ? ` y ${asignaciones.length - 1} operativo${asignaciones.length === 2 ? '' : 's'} más`
-        : '';
-    throw new ReglaNegocioError(
-      CODIGOS_ERROR.RECURSO_CON_ASIGNACION,
-      `${sujeto} tiene transporte asignado el ${dia}/${mes}/${anio} a las ${primera.horaInicio.replace(':', 'H')} (operativo ${primera.identificador})${mas}. Libere esa asignación en «Planificar el día» antes de darlo de baja.`,
-      {
-        asignacionesVigentes: asignaciones.length,
-        primeraAsignacion: {
-          fecha: primera.fecha.toISOString().slice(0, 10),
-          horaInicio: primera.horaInicio,
-          identificador: primera.identificador,
-        },
-      },
-    );
+    return filas.map((f) => ({
+      ...f,
+      bajaPorNombre: f.bajaPor === null ? null : (nombres[f.bajaPor] ?? null),
+    }));
   }
 
   // ─────────── Ubicaciones de reposo de la flota · RN-DAF-03 ───────────
@@ -610,8 +736,10 @@ export class FlotaService {
    */
   async listarUbicaciones(
     incluirInactivas = false,
-  ): Promise<UbicacionConZonal[]> {
-    return this.repositorio.listarUbicaciones(!incluirInactivas);
+  ): Promise<ConNombreDeBaja<UbicacionConZonal>[]> {
+    return this.conNombresDeBaja(
+      await this.repositorio.listarUbicaciones(!incluirInactivas),
+    );
   }
 
   async crearUbicacion(
@@ -679,14 +807,7 @@ export class FlotaService {
     },
     usuarioId: number,
   ): Promise<UbicacionConZonal> {
-    const actual = await this.repositorio.buscarUbicacion(id);
-
-    if (!actual) {
-      throw new RecursoNoEncontradoError(
-        `No existe una zonal con identificador ${id}.`,
-        { id },
-      );
-    }
+    const actual = await this.exigirUbicacion(id);
 
     const nombre =
       cambios.nombre === undefined ? undefined : cambios.nombre.trim();
@@ -722,6 +843,23 @@ export class FlotaService {
 
     if (traza.length === 0) return actual;
 
+    // D1 y D2 (2026-10-20): la baja exige que ningún vehículo duerma ahí desde hoy, y la fecha y
+    // el autor viajan con `activo`, se cambie por la baja o por la edición.
+    const cambiaActivo =
+      cambios.activo !== undefined && cambios.activo !== actual.activo;
+    if (cambiaActivo && cambios.activo === false) {
+      exigirSinBloqueo(
+        bloqueoDeBaja(
+          `El garaje ${actual.nombre}`,
+          {
+            destinos: await this.repositorio.destinosParaBaja(id, this.hoy()),
+          },
+          hoyIso(),
+          horaEnZona(),
+        ),
+      );
+    }
+
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
       const guardada = await this.repositorio.actualizarUbicacion(
         id,
@@ -730,6 +868,12 @@ export class FlotaService {
           activo: cambios.activo,
           garajeAutorizado: cambios.garajeAutorizado,
           zonalId: cambios.zonalId,
+          ...(cambiaActivo
+            ? {
+                bajaEn: cambios.activo ? null : new Date(),
+                bajaPor: cambios.activo ? null : usuarioId,
+              }
+            : {}),
         },
         cliente,
       );
@@ -749,7 +893,10 @@ export class FlotaService {
     });
   }
 
-  /** Baja del garaje (D2): deja de ser vigente — ni activo ni autorizado —. */
+  /**
+   * Baja del garaje (D2): deja de ser vigente — ni activo ni autorizado —. Con vehículos activos que
+   * duermen ahí desde hoy se rechaza (409, 2026-10-20).
+   */
   async darDeBajaUbicacion(
     id: number,
     usuarioId: number,
@@ -773,6 +920,17 @@ export class FlotaService {
     );
   }
 
+  private async exigirUbicacion(id: number): Promise<UbicacionConZonal> {
+    const ubicacion = await this.repositorio.buscarUbicacion(id);
+    if (!ubicacion) {
+      throw new RecursoNoEncontradoError(
+        `No existe una zonal con identificador ${id}.`,
+        { id },
+      );
+    }
+    return ubicacion;
+  }
+
   /** «Vehículos que lo usan»: la última fecha de cada vehículo en cada garaje. */
   async usosDeUbicaciones(ubicacionIds?: readonly number[]) {
     return this.repositorio.usosDeUbicaciones(ubicacionIds);
@@ -788,6 +946,43 @@ export class FlotaService {
       );
     }
   }
+}
+
+/** «Hoy» de Quito como AAAA-MM-DD, para la política de baja. */
+function hoyIso(): string {
+  return fechaIsoEnZona();
+}
+
+/** 409 `RECURSO_CON_ASIGNACION` con el motivo redactado por `politicas/baja-flota.ts` (D2). */
+function exigirSinBloqueo(bloqueo: BloqueoBaja | null): void {
+  if (!bloqueo) return;
+  throw new ReglaNegocioError(
+    CODIGOS_ERROR.RECURSO_CON_ASIGNACION,
+    bloqueo.mensaje,
+    { motivo: bloqueo.tipo, cantidad: bloqueo.cantidad },
+  );
+}
+
+/** El aviso previo a la baja, con el MISMO motivo que daría el 409. */
+function impactoDe(
+  tramos: readonly TramoParaBaja[],
+  bloqueo: BloqueoBaja | null,
+  conductoresHabituales: { id: number; nombreCompleto: string }[],
+): ImpactoBaja {
+  const pendientes = tramosPendientes(tramos, hoyIso(), horaEnZona());
+  const primera = pendientes[0];
+  return {
+    asignacionesVigentes: pendientes.length,
+    primeraAsignacion: primera
+      ? {
+          fecha: primera.fecha,
+          horaInicio: primera.horaInicio,
+          identificador: primera.identificador,
+        }
+      : null,
+    conductoresHabituales,
+    motivo: bloqueo?.mensaje ?? null,
+  };
 }
 
 /**

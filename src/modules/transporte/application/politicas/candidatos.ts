@@ -16,10 +16,13 @@
  *                      trabaja hoy en la misma zonal, «Disponible · ya trabaja en Calderón».
  *   · FUERA_TURNO    — se puede, pero fuera de su turno (horas extra): «Fuera de su turno
  *                      (Noche 18H00–06H00)». Se asigna con «Asignar igual» y el aviso queda en su carril.
+ *   · COMPARTE       — «ocupado» SOLO porque ya hace un traslado con el que este operativo puede
+ *                      viajar en su misma unidad (2026-10-21: el «completo» que deja y retira en su
+ *                      punto): «Comparte unidad con OCPMO-001». Se toma con «Compartir unidad».
  *   · OCUPADO        — algún bloqueo: «Ocupado 08H00–16H30 con OCPMO-001», o el primer motivo duro.
  *   · LIBRE_INACTIVO — de libre y sin activar: «De libre hoy · active "Usar conductores de libre"».
  *
- * ORDEN: disponibles → fuera de turno → ocupados → libres sin activar, y AL FINAL el conductor que
+ * ORDEN: disponibles → comparte unidad → fuera de turno → ocupados → libres sin activar, y AL FINAL el conductor que
  * ya tiene asignado (marcado `actual`). Dentro de cada grupo se respeta el orden de entrada, que ya
  * viene por costo (`evaluarBloque`).
  *
@@ -38,6 +41,7 @@ import { institucional, type Franja } from './linea-de-tiempo';
 
 export type CategoriaCandidato =
   | 'DISPONIBLE'
+  | 'COMPARTE'
   | 'FUERA_TURNO'
   | 'OCUPADO'
   | 'LIBRE_INACTIVO';
@@ -59,6 +63,11 @@ export interface EntradaCandidato {
   choque: { etiqueta: string; franja: Franja } | null;
   /** Zonales donde ya trabaja hoy que coinciden con la del operativo. */
   zonasComunes: string[];
+  /**
+   * Compartir unidad (2026-10-21): el operativo ya asignado a ESTE conductor con el que este puede
+   * viajar en su misma unidad (`compartibles`, compatible), si lo hay.
+   */
+  compartirCon?: { operativoId: number; identificador: string } | null;
 }
 
 export interface Candidato {
@@ -75,6 +84,8 @@ export interface Candidato {
   actual: boolean;
   /** Solo DISPONIBLE y FUERA_TURNO se pueden asignar. */
   asignable: boolean;
+  /** Con COMPARTE: el operativo cuya unidad se comparte (`POST /transporte/tramos/compartir`). */
+  compartirCon: { operativoId: number; identificador: string } | null;
 }
 
 const NOMBRE_TURNO: Record<TurnoDelConductor, string> = {
@@ -87,9 +98,10 @@ const NOMBRE_TURNO: Record<TurnoDelConductor, string> = {
 
 const ORDEN: Record<CategoriaCandidato, number> = {
   DISPONIBLE: 0,
-  FUERA_TURNO: 1,
-  OCUPADO: 2,
-  LIBRE_INACTIVO: 3,
+  COMPARTE: 1,
+  FUERA_TURNO: 2,
+  OCUPADO: 3,
+  LIBRE_INACTIVO: 4,
 };
 
 /** «08H00–16H30». */
@@ -105,7 +117,15 @@ export function clasificarCandidato(entrada: EntradaCandidato): Candidato {
 
   let categoria: CategoriaCandidato;
   let motivo: string;
-  if (duros.some((m) => m.codigo === 'LIBRE_NO_ACTIVADO')) {
+  const compartirCon = entrada.compartirCon ?? null;
+  if (
+    compartirCon &&
+    duros.length > 0 &&
+    duros.every((m) => m.codigo === 'SOLAPAMIENTO')
+  ) {
+    categoria = 'COMPARTE';
+    motivo = `Comparte unidad con ${compartirCon.identificador}`;
+  } else if (duros.some((m) => m.codigo === 'LIBRE_NO_ACTIVADO')) {
     categoria = 'LIBRE_INACTIVO';
     motivo = 'De libre hoy · active «Usar conductores de libre»';
   } else if (duros.length > 0) {
@@ -139,6 +159,7 @@ export function clasificarCandidato(entrada: EntradaCandidato): Candidato {
       .map((m) => m.mensaje),
     actual: entrada.actual,
     asignable: categoria === 'DISPONIBLE' || categoria === 'FUERA_TURNO',
+    compartirCon: categoria === 'COMPARTE' ? compartirCon : null,
   };
 }
 

@@ -98,15 +98,18 @@ export interface ResumenFlota {
     /** Sin matrícula ni SOAT, o sin una de las dos (SIN_FECHAS + INCOMPLETO): un dato faltante (A5, F1). */
     sinFechas: number;
     sinConductorHabitual: number;
+    /** Activos con una cita de taller que los cubre hoy y no está LISTO (2026-10-20). */
+    enTallerHoy: number;
   };
   conductores: { activos: number; deBaja: number; incompletos: number };
   garajes: { vigentes: number; deBaja: number };
 }
 
 /**
- * Los cuatro indicadores de la pantalla y los contadores de sus pestañas. Solo cuentan los
- * vehículos y conductores ACTIVOS: uno dado de baja ya no se asigna y no tiene nada que avisar.
- * «Sin conductor habitual» = ningún conductor ACTIVO lo tiene como habitual.
+ * Los indicadores de la pantalla y los contadores de sus pestañas. Solo cuentan los vehículos y
+ * conductores ACTIVOS: uno dado de baja ya no se asigna y no tiene nada que avisar.
+ * «Sin conductor habitual» = ningún conductor ACTIVO lo tiene como habitual. «En taller hoy»
+ * (2026-10-20) = activos cuyo id viene en `enTaller` (las citas que cubren hoy y no están LISTO).
  */
 export function resumenDeFlota(
   vehiculos: readonly {
@@ -125,6 +128,7 @@ export function resumenDeFlota(
   garajes: readonly { activo: boolean; garajeAutorizado: boolean }[],
   hoy: string,
   diasAviso: number,
+  enTaller: readonly (number | null)[] = [],
 ): ResumenFlota {
   const activos = vehiculos.filter((v) => v.activo);
   const conductoresActivos = conductores.filter((c) => c.activo);
@@ -134,6 +138,7 @@ export function resumenDeFlota(
       .filter((id): id is number => id !== null),
   );
   const vigentes = garajes.filter(esGarajeVigente).length;
+  const taller = new Set(enTaller);
   const estados = activos.map(
     (v) =>
       estadoDocumentos(
@@ -155,6 +160,7 @@ export function resumenDeFlota(
         .length,
       sinConductorHabitual: activos.filter((v) => !conHabitual.has(v.id))
         .length,
+      enTallerHoy: activos.filter((v) => taller.has(v.id)).length,
     },
     conductores: {
       activos: conductoresActivos.length,

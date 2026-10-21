@@ -30,7 +30,7 @@
  * operativo a otro día o a otro formulario es registrar otro y retirar este.
  */
 
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayNotEmpty,
@@ -57,6 +57,7 @@ import {
 } from '@prisma/client';
 
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
+import { notasDeOperativo } from '../../../../common/notas/notas-operativo';
 import type { Alerta } from '../../application/politicas/alertas-operativo';
 import { estadoDeComposicion } from '../../application/politicas/composicion-personal';
 import type { OperativoCompleto } from '../../infrastructure/operativos.repository';
@@ -333,6 +334,39 @@ export class CrearOperativoDto {
   @IsBoolean({ message: 'Indique si es un macrooperativo.' })
   @IsOptional()
   esMacrooperativo?: boolean;
+
+  /**
+   * COMPARTIR UNIDAD (2026-10-19). El operativo con el que quien registra pide viajar en la misma
+   * unidad: mismo día, punto y horario, de su ámbito. Es una INTENCIÓN que la DAF ejecuta (RN-40).
+   * `null` la retira.
+   */
+  @IsInt({
+    message: 'El operativo con el que se comparte se indica con su número.',
+  })
+  @Min(1, {
+    message: 'El operativo con el que se comparte se indica con su número.',
+  })
+  @IsOptional()
+  compartirConOperativoId?: number | null;
+
+  /**
+   * Por qué pide vehículo exclusivo (2026-10-19), cuando el registro detectó otro operativo en el
+   * mismo punto y horario. Solo con `esMacrooperativo`. `null` la retira.
+   */
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString({ message: 'La justificación del vehículo exclusivo es un texto.' })
+  @MinLength(10, {
+    message:
+      'Explique en al menos 10 caracteres por qué necesita vehículo exclusivo.',
+  })
+  @MaxLength(300, {
+    message:
+      'La justificación del vehículo exclusivo admite hasta 300 caracteres.',
+  })
+  @IsOptional()
+  justificacionExclusivo?: string | null;
 }
 
 /**
@@ -584,6 +618,39 @@ export class ActualizarOperativoDto {
   esMacrooperativo?: boolean;
 
   /**
+   * COMPARTIR UNIDAD (2026-10-19). El operativo con el que quien registra pide viajar en la misma
+   * unidad: mismo día, punto y horario, de su ámbito. Es una INTENCIÓN que la DAF ejecuta (RN-40).
+   * `null` la retira.
+   */
+  @IsInt({
+    message: 'El operativo con el que se comparte se indica con su número.',
+  })
+  @Min(1, {
+    message: 'El operativo con el que se comparte se indica con su número.',
+  })
+  @IsOptional()
+  compartirConOperativoId?: number | null;
+
+  /**
+   * Por qué pide vehículo exclusivo (2026-10-19), cuando el registro detectó otro operativo en el
+   * mismo punto y horario. Solo con `esMacrooperativo`. `null` la retira.
+   */
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
+  @IsString({ message: 'La justificación del vehículo exclusivo es un texto.' })
+  @MinLength(10, {
+    message:
+      'Explique en al menos 10 caracteres por qué necesita vehículo exclusivo.',
+  })
+  @MaxLength(300, {
+    message:
+      'La justificación del vehículo exclusivo admite hasta 300 caracteres.',
+  })
+  @IsOptional()
+  justificacionExclusivo?: string | null;
+
+  /**
    * Transporte requerido (2026-10-07). Confirma que, al cambiar el tipo de transporte —o, desde el
    * 2026-10-14, el horario o la zonal— de un operativo que YA tiene transporte asignado, se libera
    * la asignación. Sin ella, 409.
@@ -805,6 +872,105 @@ export class FiltroConteoDto {
   fecha: string;
 }
 
+/**
+ * Coincidencias para compartir unidad (2026-10-19): el operativo EN CAPTURA, visto por lo que
+ * decide si comparte con otro. El horario es la envolvente de su personal, que calcula la pantalla.
+ */
+export class FiltroCoincidenciasDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'La fecha se escribe como AAAA-MM-DD.',
+  })
+  @IsNotEmpty({ message: 'Indique la fecha de la jornada.' })
+  fecha: string;
+
+  @Type(() => Number)
+  @IsInt({ message: 'Indique el punto de encuentro.' })
+  @Min(1, { message: 'Indique el punto de encuentro.' })
+  puntoEncuentroId: number;
+
+  @Type(() => Number)
+  @IsInt({ message: 'Indique la zonal.' })
+  @Min(1, { message: 'Indique la zonal.' })
+  zonalId: number;
+
+  @Matches(/^([01]\d|2[0-3]):(00|30)$/, {
+    message: 'La hora de inicio se escribe HH:MM, en punto o y media.',
+  })
+  horaInicio: string;
+
+  @Matches(/^([01]\d|2[0-3]):(00|30)$/, {
+    message: 'La hora de fin se escribe HH:MM, en punto o y media.',
+  })
+  horaFin: string;
+
+  /** Solo modalidades con transporte de la DAF: con propios medios no hay unidad que compartir. */
+  @IsEnum(
+    [
+      TipoTransporte.COMPLETO,
+      TipoTransporte.SOLO_INICIO,
+      TipoTransporte.SOLO_FIN,
+      TipoTransporte.INICIO_Y_FIN,
+    ],
+    {
+      message:
+        'Las coincidencias se buscan para COMPLETO, SOLO_INICIO, SOLO_FIN o INICIO_Y_FIN.',
+    },
+  )
+  tipoTransporte: TipoTransporte;
+
+  /** Vehículo exclusivo pedido por el borrador: no comparte, pero la coincidencia se informa. */
+  @Transform(
+    ({ value }: { value: unknown }) => value === 'true' || value === true,
+  )
+  @IsBoolean({ message: 'Indique si pide vehículo exclusivo.' })
+  @IsOptional()
+  esMacrooperativo?: boolean;
+
+  /** Al editar: el propio operativo no se cuenta como coincidencia. */
+  @Type(() => Number)
+  @IsInt({ message: 'El operativo a excluir se indica con su número.' })
+  @Min(1, { message: 'El operativo a excluir se indica con su número.' })
+  @IsOptional()
+  excluirOperativoId?: number;
+}
+
+/**
+ * Un operativo que coincide para compartir unidad (2026-10-19). Solo nombra al personal (sin
+ * teléfono ni cédula) y solo del ámbito del rol (RN-48).
+ */
+export interface CoincidenciaTransporteDto {
+  operativoId: number;
+  identificador: string;
+  formularioNumero: number;
+  personal: string[];
+  horaInicio: string;
+  horaFin: string;
+  tipoTransporte: TipoTransporte;
+  esMacrooperativo: boolean;
+  compatible: boolean;
+  /** Por qué no puede compartir, en palabras del funcionario. Ausente si es compatible. */
+  motivo?: string;
+  /**
+   * Traslados que harían juntos en la misma unidad («dejar», «retirar», «todo el operativo»).
+   * Basta uno para ser compatible (2026-10-19, «la misma unidad»).
+   */
+  comparte: string[];
+  /**
+   * Traslados del nuevo que NO viajan con nadie pero no se cruzan con la unidad: los hace la misma
+   * unidad después, si su agenda lo permite (lo confirma la DAF).
+   */
+  propios: string[];
+  /** Con quién viaja cada traslado de `comparte` (la unidad es la del grupo: «retirar» con OCPMO-002). */
+  comparteCon: { tipo: string; con: string }[];
+  /**
+   * «Completo» (2026-10-20): los traslados de la unidad que el «completo» del nuevo abarca («dejar»,
+   * «retirar»): la unidad lo acompaña todo el día y además deja o retira a los otros.
+   */
+  contiene: string[];
+  /** El «completo» de la unidad dentro del que viajan los traslados del nuevo, o `null`. */
+  contenidoEn: string | null;
+}
+
 // ─────────────────────────── Respuesta ───────────────────────────
 
 /**
@@ -928,6 +1094,26 @@ export interface ObservacionDto {
   creadoEn: string;
 }
 
+/**
+ * Una NOTA de la celda «Observaciones» de P-01/P-02 (2026-10-19, plan «acciones-icono-notas»).
+ *
+ *   · `NOTA`       → una fila de la bitácora (`t_operativo_observacion`), con el nombre de quien
+ *                    la escribió (el rol si el usuario ya no existe).
+ *   · `COMPARTIDA` → la solicitud de compartir unidad (`oper_compartir_con_id`). NO es una fila
+ *                    de la bitácora: se arma de la intención, que es la fuente (N1), así que no
+ *                    va en la orden de servicio; desde el 2026-10-19 sí en la Jornada y la Matriz.
+ *
+ * Solo el nombre del autor: nada más de su cuenta.
+ */
+export interface NotaOperativoDto {
+  id: string;
+  tipo: 'NOTA' | 'COMPARTIDA';
+  texto: string;
+  autor: string;
+  fecha: string;
+  operativoRelacionadoId: number | null;
+}
+
 export interface OperativoResponseDto {
   id: number;
   identificador: string;
@@ -971,11 +1157,22 @@ export interface OperativoResponseDto {
   /** Transporte pedido (2026-10-06). */
   tipoTransporte: TipoTransporte;
   esMacrooperativo: boolean;
+  /** Compartir unidad (2026-10-19): el anfitrión con el que pide viajar. Nulo si no lo pidió. */
+  compartirCon: { id: number; identificador: string } | null;
+  /** Por qué pide vehículo exclusivo (2026-10-19). Nulo si no lo justificó. */
+  justificacionExclusivo: string | null;
+  /**
+   * Avisos de la ESCRITURA que la devolvió (2026-10-19): `COMPARTIR_RETIRADO` si una edición dejó
+   * de coincidir con el anfitrión y la intención se retiró. Ausente si no hay ninguno.
+   */
+  avisos?: string[];
   alertaActiva: boolean;
   /** POL-06. Derivadas por el servidor: el frontend no las calcula, las pinta. */
   alertas: Alerta[];
   /** Notas del operativo (bitácora append-only, 2026-09-09), en el orden en que se escribieron. */
   observaciones: ObservacionDto[];
+  /** Las notas de la celda Observaciones (2026-10-19), la más reciente primero. */
+  notas: NotaOperativoDto[];
   creadoPorRol: string;
   creadoPor: number;
   modificadoPorRol: string;
@@ -1013,6 +1210,19 @@ export interface RangoConsultaDto {
   fechaVigente: string;
   /** `MIS_OPERATIVOS_RANGO_MAX_DIAS`. */
   rangoMaxDias: number;
+}
+
+/**
+ * Las notas de la celda «Observaciones» (2026-10-19): las de la bitácora y, si pidió compartir
+ * unidad, la tarjeta COMPARTIDA. La más reciente primero; a igual fecha, la compartida delante.
+ * El autor sale de `autores` (un lote por consulta, sin N+1); si falta, el rol en palabras.
+ */
+export function notasDelOperativo(
+  operativo: OperativoCompleto,
+): NotaOperativoDto[] {
+  // La regla vive en `common/notas` desde el 2026-10-19: la usan también la Jornada, la Matriz
+  // y su PDF (plan «notas-jornada-matriz», J1). Mismo resultado que antes.
+  return notasDeOperativo(operativo, operativo.autores ?? {});
 }
 
 export function aOperativoResponse(
@@ -1112,6 +1322,13 @@ export function aOperativoResponse(
     estadoTransporte: operativo.estadoTransporte,
     tipoTransporte: operativo.tipoTransporte,
     esMacrooperativo: operativo.esMacrooperativo,
+    compartirCon: operativo.compartirCon
+      ? {
+          id: operativo.compartirCon.id,
+          identificador: operativo.compartirCon.identificador,
+        }
+      : null,
+    justificacionExclusivo: operativo.justificacionExclusivo,
     alertaActiva: operativo.alertaActiva,
     alertas: (operativo.alertas as Alerta[] | null) ?? [],
     observaciones: operativo.observaciones.map((nota) => ({
@@ -1119,6 +1336,7 @@ export function aOperativoResponse(
       creadoPorRol: nota.creadoPorRol,
       creadoEn: nota.creadoEn.toISOString(),
     })),
+    notas: notasDelOperativo(operativo),
     creadoPorRol: operativo.creadoPorRol,
     creadoPor: operativo.creadoPor,
     modificadoPorRol: operativo.modificadoPorRol,

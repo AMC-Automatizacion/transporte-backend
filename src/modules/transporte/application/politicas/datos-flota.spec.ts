@@ -194,10 +194,19 @@ describe('resumenDeFlota', () => {
         documentosPorVencer: 2,
         sinFechas: 1,
         sinConductorHabitual: 3,
+        enTallerHoy: 0,
       },
       conductores: { activos: 2, deBaja: 1, incompletos: 1 },
       garajes: { vigentes: 1, deBaja: 2 },
     });
+  });
+
+  it('«en taller hoy» cuenta solo los activos que vienen en el taller (2026-10-20)', () => {
+    // El 4 está de baja: aunque tenga la cita, no se ofrece y no cuenta.
+    expect(
+      resumenDeFlota(vehiculos, conductores, garajes, HOY, 30, [1, 3, 4, null])
+        .vehiculos.enTallerHoy,
+    ).toBe(2);
   });
 
   it('«por vencer» cuenta vencidos y por vencer; «sin fechas» no entra ahí', () => {

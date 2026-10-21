@@ -117,6 +117,51 @@ describe('asignacion-conductor.policy', () => {
     expect(r.duros.map((m) => m.codigo)).toContain('NO_LLEGA');
   });
 
+  it('NO_LLEGA trae los números: hueco, traslado y cuánto falta (2026-10-20)', () => {
+    const r = evaluar(
+      conductor(),
+      null,
+      bloque([tramo('18:20', '20:00', NORTE, 'ID-NORTE')]),
+      [tramo('16:00', '18:00', SUR, 'ID-SUR')],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    const motivo = r.duros.find((m) => m.codigo === 'NO_LLEGA');
+    expect(motivo?.detalles).toEqual({
+      desde: 'ID-SUR',
+      hacia: 'ID-NORTE',
+      huecoMin: 20,
+      necesarioMin: 60,
+      faltanMin: 40,
+    });
+    expect(motivo?.mensaje).toContain('(faltan 40)');
+  });
+
+  it('un hueco IGUAL al traslado sí llega: no se pide colchón', () => {
+    const r = evaluar(
+      conductor(),
+      null,
+      bloque([tramo('19:00', '21:00', NORTE)]),
+      [tramo('16:00', '18:00', SUR)],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    expect(r.duros.map((m) => m.codigo)).not.toContain('NO_LLEGA');
+  });
+
+  it('un par que se pisa no suma traslado al costo (lo rechaza SOLAPAMIENTO)', () => {
+    const pisado = evaluar(
+      conductor(),
+      null,
+      bloque([tramo('17:00', '19:00', NORTE)]),
+      [tramo('16:00', '18:00', SUR)],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    expect(pisado.duros.map((m) => m.codigo)).toContain('SOLAPAMIENTO');
+    expect(pisado.costo).toBe(0);
+  });
+
   it('con hueco suficiente para el traslado, sí llega', () => {
     const r = evaluar(
       conductor(),

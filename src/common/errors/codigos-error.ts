@@ -178,6 +178,11 @@ export const CODIGOS_ERROR = {
    */
   COMPARTIR_CON_EXCLUSIVO: 'COMPARTIR_CON_EXCLUSIVO',
   /**
+   * Compartir unidad (2026-10-19) · el operativo con el que se pide viajar no coincide en día,
+   * punto, horario o traslado. El mensaje dice qué falla («No piden el mismo traslado…»).
+   */
+  COMPARTIR_NO_COMPATIBLE: 'COMPARTIR_NO_COMPATIBLE',
+  /**
    * Rediseño de P-07 (2026-10-08) · La cédula ya tiene ficha en el maestro. 409: la petición
    * es correcta, lo que choca es el estado (la ficha existe, quizá dada de baja y reactivable).
    * Antes era un 400 de validación y el frontend no podía llevar el error al campo cédula.

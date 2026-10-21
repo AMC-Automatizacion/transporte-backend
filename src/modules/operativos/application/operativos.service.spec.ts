@@ -15,6 +15,7 @@ import {
   PoliticaVehiculo,
   Prisma,
   RolDepartamental,
+  TipoTransporte,
 } from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
@@ -47,6 +48,7 @@ import {
   RegistroHerenciaTransporte,
   type ResultadoHerencia,
 } from './herencia-transporte.puerto';
+import { RegistroCompatibilidadCompartir } from './compartir-transporte.puerto';
 import { OperativosService, type DatosRegistro } from './operativos.service';
 
 const CLIENTE = { marca: 'transaccion' };
@@ -254,6 +256,17 @@ const armar = (
      * puerto, o un error. Ausente = `transporte` no está cargado (nadie inscrito).
      */
     herencia?: { resultado?: ResultadoHerencia; error?: Error };
+    /**
+     * Compartir unidad (2026-10-19): los operativos que devuelve el repositorio para las
+     * coincidencias y para resolver el destino, y lo que responde `transporte` por el puerto.
+     * Sin `evaluar`, nadie inscrito: todo compatible.
+     */
+    compartir?: {
+      coincidencias?: unknown[];
+      paraCompartir?: unknown[];
+      miembros?: unknown[];
+      evaluar?: jest.Mock;
+    };
   } = {},
 ) => {
   const {
@@ -460,11 +473,34 @@ const armar = (
         .mockResolvedValue(
           opciones.herencia?.resultado ?? { heredado: false, motivo: null },
         );
+  const compararCambios = jest
+    .fn()
+    .mockReturnValue([{ campo: 'oper_hora_fin', valorNuevo: '13:00' }]);
   const registroHerencia = new RegistroHerenciaTransporte();
+  const registroCompartir = new RegistroCompatibilidadCompartir();
+  if (opciones.compartir?.evaluar)
+    registroCompartir.registrar({ evaluar: opciones.compartir.evaluar });
+  const buscarCoincidencias = jest
+    .fn()
+    .mockResolvedValue(opciones.compartir?.coincidencias ?? []);
+  const paraCompartir = opciones.compartir?.paraCompartir ?? [];
+  const buscarParaCompartir = jest
+    .fn()
+    .mockImplementation((ids: number[]) =>
+      Promise.resolve(
+        paraCompartir.filter((op) => ids.includes((op as { id: number }).id)),
+      ),
+    );
+  const miembrosDeUnidad = jest
+    .fn()
+    .mockResolvedValue(opciones.compartir?.miembros ?? []);
   if (opciones.herencia) registroHerencia.registrar({ heredar });
 
   const servicio = new OperativosService(
     {
+      conAutores: jest.fn((operativos: unknown[]) =>
+        Promise.resolve(operativos),
+      ),
       buscarPorId: jest.fn().mockResolvedValue(existente),
       // Al registrar con personal, el servicio relee el operativo DENTRO de la
       // transacción para derivar las alertas ya con su gente dentro: en ese momento
@@ -499,6 +535,9 @@ const armar = (
       liberarPorCambio,
       limpiarTransporteLiberado,
       actualizarTransporte: jest.fn().mockResolvedValue(undefined),
+      buscarCoincidencias,
+      buscarParaCompartir,
+      miembrosDeUnidad,
     } as unknown as OperativosRepository,
     {
       crear: crearAsignacion,
@@ -545,9 +584,7 @@ const armar = (
     { verificar } as unknown as ElegibilidadService,
     {
       registrar,
-      compararCambios: jest
-        .fn()
-        .mockReturnValue([{ campo: 'oper_hora_fin', valorNuevo: '13:00' }]),
+      compararCambios,
     } as unknown as AuditoriaService,
     {
       buscarPorRol: buscarVentanaPorRol,
@@ -556,6 +593,7 @@ const armar = (
     { log, warn } as unknown as LoggerService,
     { copiasParaGuardar } as unknown as TramitesInspeccionService,
     registroHerencia,
+    registroCompartir,
   );
 
   return {
@@ -602,6 +640,10 @@ const armar = (
     transporteDeOperativos,
     liberarPorCambio,
     limpiarTransporteLiberado,
+    buscarCoincidencias,
+    buscarParaCompartir,
+    miembrosDeUnidad,
+    compararCambios,
   };
 };
 
@@ -3770,6 +3812,80 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
       CLIENTE,
     );
   });
+
+  /*
+    SOLO EN COMPLETO (2026-10-19, a pedido del negocio): el vehículo exclusivo solo tiene sentido
+    cuando la unidad acompaña todo el operativo. En otro tipo la marca se limpia en silencio.
+  */
+  it('al registrar con Solo dejar, el macrooperativo se limpia', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        tipoTransporte: 'SOLO_INICIO',
+        esMacrooperativo: true,
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipoTransporte: 'SOLO_INICIO',
+        esMacrooperativo: false,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('al registrar con Completo, el macrooperativo se guarda', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        tipoTransporte: 'COMPLETO',
+        esMacrooperativo: true,
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipoTransporte: 'COMPLETO',
+        esMacrooperativo: true,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('al editar de Completo a Solo retirar, el macrooperativo se limpia', async () => {
+    const { servicio, actualizar } = armar({
+      existente: operativoGuardado({
+        tipoTransporte: 'COMPLETO',
+        esMacrooperativo: true,
+      } as Partial<OperativoCompleto>),
+    });
+
+    await servicio.editar(
+      500,
+      { version: 1, tipoTransporte: 'SOLO_FIN' },
+      AUTOR,
+    );
+
+    // actualizar(id, version, cambios, autor, cliente, notas): los cambios, en el tercero.
+    expect(actualizar).toHaveBeenCalledWith(
+      500,
+      expect.anything(),
+      expect.objectContaining({
+        tipoTransporte: 'SOLO_FIN',
+        esMacrooperativo: false,
+      }),
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
 });
 
 describe('OperativosService · ALV-07 se apaga al reasignar (2026-10-07)', () => {
@@ -3801,5 +3917,543 @@ describe('OperativosService · ALV-07 se apaga al reasignar (2026-10-07)', () =>
     );
 
     expect(limpiarTransporteLiberado).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * COMPARTIR UNIDAD · 2026-10-19 (plan «compartir unidad»). Varios operativos de una persona en el
+ * mismo punto y hora chocaban por SOLAPAMIENTO en la DAF; el registro sugiere viajar juntos y deja
+ * la INTENCIÓN, que la DAF ejecuta. Aquí se fija lo que decide `operativos`: la visibilidad (RN-48),
+ * la coincidencia y lo que se guarda o se retira.
+ */
+describe('OperativosService · compartir unidad', () => {
+  /** Un operativo que podría ser anfitrión: mismo cuadro (9), punto (10) y zonal (1). */
+  const anfitrion = (parcial: Record<string, unknown> = {}) => ({
+    id: 600,
+    identificador: 'INSP-002-05-AGO-2026',
+    cuadroId: 9,
+    puntoEncuentroId: 10,
+    horaInicio: '08:00',
+    horaFin: '12:00',
+    tipoTransporte: 'SOLO_INICIO',
+    esMacrooperativo: false,
+    compartirConId: null,
+    formulario: { numero: 2 },
+    zonales: [{ zonalId: 1 }],
+    personal: [
+      { funcionario: { apellidos: 'BARRERA TUTASIG', nombres: 'ANGELA' } },
+    ],
+    ...parcial,
+  });
+
+  const FILTRO = {
+    fecha: JORNADA,
+    puntoEncuentroId: 10,
+    zonalId: 1,
+    horaInicio: '08:00',
+    horaFin: '12:00',
+    tipoTransporte: TipoTransporte.SOLO_INICIO,
+  };
+
+  describe('coincidencias en tiempo real', () => {
+    it('busca con la visibilidad del rol y descarta los horarios que no se cruzan', async () => {
+      const { servicio, buscarCoincidencias } = armar({
+        compartir: {
+          coincidencias: [
+            anfitrion(),
+            anfitrion({
+              id: 601,
+              identificador: 'INSP-003-05-AGO-2026',
+              horaInicio: '14:00',
+              horaFin: '16:00',
+            }),
+          ],
+        },
+      });
+
+      const lista = await servicio.coincidenciasTransporte(FILTRO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(buscarCoincidencias).toHaveBeenCalledWith(
+        expect.objectContaining({
+          puntoEncuentroId: 10,
+          zonalId: 1,
+          visiblesPara: [RolDepartamental.DMIP_INSPECCIONES],
+        }),
+      );
+      expect(lista.map((c) => c.identificador)).toEqual([
+        'INSP-002-05-AGO-2026',
+      ]);
+      // Solo el nombre del personal: ni teléfono ni cédula.
+      expect(lista[0]).toEqual({
+        operativoId: 600,
+        identificador: 'INSP-002-05-AGO-2026',
+        formularioNumero: 2,
+        personal: ['BARRERA TUTASIG ANGELA'],
+        horaInicio: '08:00',
+        horaFin: '12:00',
+        tipoTransporte: 'SOLO_INICIO',
+        esMacrooperativo: false,
+        compatible: true,
+        comparte: [],
+        propios: [],
+        comparteCon: [],
+        // «Completo» (2026-10-20): sin «completo» de por medio, vacíos.
+        contiene: [],
+        contenidoEn: null,
+      });
+    });
+
+    it('la unidad es la del GRUPO: con el anfitrión viajan a transporte quienes ya piden ir con él', async () => {
+      const evaluar = jest.fn().mockResolvedValue([
+        {
+          compatible: true,
+          comparte: ['retirar'],
+          propios: [],
+          comparteCon: [{ tipo: 'retirar', con: 'INSP-004-05-AGO-2026' }],
+        },
+      ]);
+      const { servicio } = armar({
+        compartir: {
+          coincidencias: [anfitrion()],
+          miembros: [
+            anfitrion({
+              id: 602,
+              identificador: 'INSP-004-05-AGO-2026',
+              tipoTransporte: 'INICIO_Y_FIN',
+              compartirConId: 600,
+            }),
+          ],
+          evaluar,
+        },
+      });
+
+      const [coincidencia] = await servicio.coincidenciasTransporte(
+        { ...FILTRO, tipoTransporte: TipoTransporte.SOLO_FIN },
+        [RolDepartamental.DMIP_INSPECCIONES],
+      );
+
+      const llamadas = evaluar.mock.calls as unknown[][];
+      const anfitriones = llamadas[0][1] as {
+        identificador: string;
+        miembros: { identificador: string }[];
+      }[];
+      expect(anfitriones[0].identificador).toBe('INSP-002-05-AGO-2026');
+      expect(anfitriones[0].miembros.map((m) => m.identificador)).toEqual([
+        'INSP-004-05-AGO-2026',
+      ]);
+      expect(coincidencia.comparteCon).toEqual([
+        { tipo: 'retirar', con: 'INSP-004-05-AGO-2026' },
+      ]);
+    });
+
+    it('quien ya pide viajar con otro se ofrece como ese anfitrión, sin cadenas ni repetidos', async () => {
+      const { servicio } = armar({
+        compartir: {
+          coincidencias: [
+            anfitrion(),
+            anfitrion({
+              id: 601,
+              identificador: 'INSP-003-05-AGO-2026',
+              compartirConId: 600,
+            }),
+          ],
+        },
+      });
+
+      const lista = await servicio.coincidenciasTransporte(FILTRO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(lista.map((c) => c.operativoId)).toEqual([600]);
+    });
+
+    it('ofrece como mucho cinco, los de hora más cercana primero', async () => {
+      const { servicio } = armar({
+        compartir: {
+          coincidencias: [
+            '10:00',
+            '09:30',
+            '09:00',
+            '08:30',
+            '11:00',
+            '08:00',
+          ].map((hora, i) =>
+            anfitrion({
+              id: 700 + i,
+              identificador: `INSP-01${i}-05-AGO-2026`,
+              horaInicio: hora,
+            }),
+          ),
+        },
+      });
+
+      const lista = await servicio.coincidenciasTransporte(FILTRO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(lista.map((c) => c.horaInicio)).toEqual([
+        '08:00',
+        '08:30',
+        '09:00',
+        '09:30',
+        '10:00',
+      ]);
+    });
+
+    it('el veredicto de transporte llega con su motivo', async () => {
+      const evaluar = jest
+        .fn()
+        .mockResolvedValue([
+          { compatible: false, motivo: 'No piden el mismo traslado.' },
+        ]);
+      const { servicio } = armar({
+        compartir: { coincidencias: [anfitrion()], evaluar },
+      });
+
+      const [coincidencia] = await servicio.coincidenciasTransporte(FILTRO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(coincidencia).toMatchObject({
+        compatible: false,
+        motivo: 'No piden el mismo traslado.',
+      });
+      expect(evaluar).toHaveBeenCalledWith(
+        expect.objectContaining({ zonalId: 1, tipoTransporte: 'SOLO_INICIO' }),
+        [expect.objectContaining({ horaInicio: '08:00', zonalId: 1 })],
+      );
+    });
+  });
+
+  describe('la intención al registrar', () => {
+    const CON_TRANSPORTE: DatosRegistro = {
+      ...REGISTRO_VALIDO,
+      tipoTransporte: TipoTransporte.SOLO_INICIO,
+    };
+
+    it('guarda el anfitrión con el que pide compartir unidad', async () => {
+      const { servicio, crear } = armar({
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      await servicio.registrar(
+        { ...CON_TRANSPORTE, compartirConOperativoId: 600 },
+        AUTOR,
+      );
+
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({
+          compartirConId: 600,
+          justificacionExclusivo: null,
+        }),
+        CLIENTE,
+      );
+    });
+
+    it('un destino fuera de su alcance da 404 sin revelar que existe, y no escribe nada', async () => {
+      const { servicio, crear } = armar({ compartir: { paraCompartir: [] } });
+
+      await expect(
+        servicio.registrar(
+          { ...CON_TRANSPORTE, compartirConOperativoId: 600 },
+          AUTOR,
+        ),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    it('otro punto de encuentro: 409 COMPARTIR_NO_COMPATIBLE', async () => {
+      const { servicio } = armar({
+        compartir: { paraCompartir: [anfitrion({ puntoEncuentroId: 20 })] },
+      });
+
+      await expect(
+        servicio.registrar(
+          { ...CON_TRANSPORTE, compartirConOperativoId: 600 },
+          AUTOR,
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'COMPARTIR_NO_COMPATIBLE',
+      });
+    });
+
+    it('si transporte dice que los tramos no van juntos, 409 con su motivo', async () => {
+      const evaluar = jest
+        .fn()
+        .mockResolvedValue([{ compatible: false, motivo: 'Otro sector.' }]);
+      const { servicio } = armar({
+        compartir: { paraCompartir: [anfitrion()], evaluar },
+      });
+
+      await expect(
+        servicio.registrar(
+          { ...CON_TRANSPORTE, compartirConOperativoId: 600 },
+          AUTOR,
+        ),
+      ).rejects.toThrow(
+        'No se puede compartir unidad con INSP-002-05-AGO-2026: Otro sector.',
+      );
+    });
+
+    it('compartir y vehículo exclusivo se excluyen: 409 COMPARTIR_CON_EXCLUSIVO', async () => {
+      const { servicio } = armar({
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      await expect(
+        servicio.registrar(
+          {
+            ...CON_TRANSPORTE,
+            // El macrooperativo solo existe en COMPLETO (2026-10-19).
+            tipoTransporte: TipoTransporte.COMPLETO,
+            esMacrooperativo: true,
+            compartirConOperativoId: 600,
+          },
+          AUTOR,
+        ),
+      ).rejects.toMatchObject({ code: 'COMPARTIR_CON_EXCLUSIVO' });
+    });
+
+    it('un anfitrión con vehículo exclusivo tampoco comparte', async () => {
+      const { servicio } = armar({
+        compartir: { paraCompartir: [anfitrion({ esMacrooperativo: true })] },
+      });
+
+      await expect(
+        servicio.registrar(
+          { ...CON_TRANSPORTE, compartirConOperativoId: 600 },
+          AUTOR,
+        ),
+      ).rejects.toMatchObject({ code: 'COMPARTIR_CON_EXCLUSIVO' });
+    });
+
+    it('propios medios limpia la intención y no consulta a nadie', async () => {
+      const { servicio, crear, buscarParaCompartir } = armar();
+
+      await servicio.registrar(
+        {
+          ...REGISTRO_VALIDO,
+          tipoTransporte: TipoTransporte.PROPIOS_MEDIOS,
+          compartirConOperativoId: 600,
+          justificacionExclusivo: 'No aplica en propios medios',
+        },
+        AUTOR,
+      );
+
+      expect(buscarParaCompartir).not.toHaveBeenCalled();
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({
+          compartirConId: null,
+          justificacionExclusivo: null,
+        }),
+        CLIENTE,
+      );
+    });
+
+    it('la justificación solo se guarda con vehículo exclusivo', async () => {
+      const { servicio, enviados } = armar();
+
+      await servicio.registrar(
+        {
+          ...CON_TRANSPORTE,
+          tipoTransporte: TipoTransporte.COMPLETO,
+          esMacrooperativo: true,
+          justificacionExclusivo: 'Traslado de equipos pesados',
+        },
+        AUTOR,
+      );
+      await servicio.registrar(
+        {
+          ...CON_TRANSPORTE,
+          justificacionExclusivo: 'Traslado de equipos pesados',
+        },
+        AUTOR,
+      );
+
+      expect(enviados[0]).toMatchObject({
+        esMacrooperativo: true,
+        justificacionExclusivo: 'Traslado de equipos pesados',
+      });
+      expect(enviados[1]).toMatchObject({
+        esMacrooperativo: false,
+        justificacionExclusivo: null,
+      });
+    });
+  });
+
+  describe('la intención al editar', () => {
+    /** Los cambios que llegaron al repositorio en la primera edición. */
+    const cambiosEditados = (actualizar: jest.Mock): unknown =>
+      (actualizar.mock.calls[0] as unknown[])[2];
+
+    const conIntencion = () =>
+      operativoGuardado({
+        tipoTransporte: TipoTransporte.SOLO_INICIO,
+        compartirConId: 600,
+      } as Partial<OperativoCompleto>);
+
+    it('si el cambio de horario deja de coincidir, la retira y avisa COMPARTIR_RETIRADO', async () => {
+      const { servicio, actualizar } = armar({
+        existente: conIntencion(),
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      const editado = await servicio.editar(
+        500,
+        { version: 1, horaInicio: '14:00', horaFin: '18:00' },
+        AUTOR,
+      );
+
+      expect(editado.avisos).toEqual(['COMPARTIR_RETIRADO']);
+      expect(cambiosEditados(actualizar)).toMatchObject({
+        compartirConId: null,
+      });
+    });
+
+    it('si sigue coincidiendo, la conserva y no avisa nada', async () => {
+      const { servicio, actualizar } = armar({
+        existente: conIntencion(),
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      const editado = await servicio.editar(
+        500,
+        { version: 1, horaFin: '11:00' },
+        AUTOR,
+      );
+
+      expect(editado.avisos).toBeUndefined();
+      expect(cambiosEditados(actualizar)).toMatchObject({
+        compartirConId: 600,
+      });
+    });
+
+    it('pedirla ahora con un destino que no coincide es un error, no un aviso', async () => {
+      const { servicio } = armar({
+        existente: operativoGuardado({
+          tipoTransporte: TipoTransporte.SOLO_INICIO,
+        } as Partial<OperativoCompleto>),
+        compartir: {
+          paraCompartir: [anfitrion({ horaInicio: '15:00', horaFin: '18:00' })],
+        },
+      });
+
+      await expect(
+        servicio.editar(
+          500,
+          { version: 1, compartirConOperativoId: 600 },
+          AUTOR,
+        ),
+      ).rejects.toMatchObject({ code: 'COMPARTIR_NO_COMPATIBLE' });
+    });
+
+    it('marcar vehículo exclusivo retira la intención de compartir', async () => {
+      const { servicio, actualizar } = armar({ existente: conIntencion() });
+
+      await servicio.editar(
+        500,
+        {
+          version: 1,
+          tipoTransporte: TipoTransporte.COMPLETO,
+          esMacrooperativo: true,
+        },
+        AUTOR,
+      );
+
+      expect(cambiosEditados(actualizar)).toMatchObject({
+        esMacrooperativo: true,
+        compartirConId: null,
+      });
+    });
+
+    it('la intención entra en la traza de auditoría', async () => {
+      const { servicio, compararCambios } = armar({
+        existente: operativoGuardado({
+          tipoTransporte: TipoTransporte.SOLO_INICIO,
+        } as Partial<OperativoCompleto>),
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      await servicio.editar(
+        500,
+        { version: 1, compartirConOperativoId: 600 },
+        AUTOR,
+      );
+
+      expect(compararCambios).toHaveBeenLastCalledWith(
+        expect.objectContaining({ oper_compartir_con_id: null }),
+        expect.objectContaining({ oper_compartir_con_id: 600 }),
+      );
+    });
+
+    /*
+      QUIÉN LA PIDIÓ Y CUÁNDO (2026-10-19, plan «acciones-icono-notas», N2): la tarjeta
+      «Comparte con X» de las notas lleva su autor y su hora.
+    */
+    it('al pedirla, guarda quién edita y cuándo, y entra en la traza', async () => {
+      const { servicio, actualizar, compararCambios } = armar({
+        existente: operativoGuardado({
+          tipoTransporte: TipoTransporte.SOLO_INICIO,
+        } as Partial<OperativoCompleto>),
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      await servicio.editar(
+        500,
+        { version: 1, compartirConOperativoId: 600 },
+        AUTOR,
+      );
+
+      expect(cambiosEditados(actualizar)).toMatchObject({
+        compartirConId: 600,
+        compartirSolicitadoPor: AUTOR.usuarioId,
+        compartirSolicitadoEn: expect.any(Date) as unknown,
+      });
+      expect(compararCambios).toHaveBeenLastCalledWith(
+        expect.objectContaining({ oper_compartir_solicitado_por: null }),
+        expect.objectContaining({
+          oper_compartir_solicitado_por: AUTOR.usuarioId,
+        }),
+      );
+    });
+
+    it('al retirarla, vacía quién la pidió y cuándo', async () => {
+      const { servicio, actualizar } = armar({
+        existente: operativoGuardado({
+          tipoTransporte: TipoTransporte.SOLO_INICIO,
+          compartirConId: 600,
+          compartirSolicitadoPor: 9,
+          compartirSolicitadoEn: new Date('2026-10-19T14:00:00.000Z'),
+        } as Partial<OperativoCompleto>),
+      });
+
+      await servicio.editar(
+        500,
+        { version: 1, compartirConOperativoId: null },
+        AUTOR,
+      );
+
+      expect(cambiosEditados(actualizar)).toMatchObject({
+        compartirConId: null,
+        compartirSolicitadoPor: null,
+        compartirSolicitadoEn: null,
+      });
+    });
+
+    it('si la conserva, no toca quién la pidió', async () => {
+      const { servicio, actualizar } = armar({
+        existente: conIntencion(),
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      await servicio.editar(500, { version: 1, horaFin: '11:00' }, AUTOR);
+
+      expect(cambiosEditados(actualizar)).not.toHaveProperty(
+        'compartirSolicitadoPor',
+      );
+    });
   });
 });

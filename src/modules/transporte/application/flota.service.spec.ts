@@ -4,7 +4,9 @@
  * Feature: Flota y garajes
  * Archivo: flota.service.spec.ts
  * Responsabilidad: Verificar la baja con asignación vigente, la baja del vehículo que deja sin
- *   vehículo a sus conductores, la reactivación, el formato de placa y los indicadores.
+ *   vehículo a sus conductores, la reactivación, el formato de placa y los indicadores. Desde el
+ *   2026-10-20: la baja guarda fecha y autor sin pasar por la edición, el mantenimiento abierto la
+ *   impide y el aviso previo da el mismo motivo que el 409.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-10-14
  */
@@ -46,10 +48,19 @@ const CONDUCTOR = {
 
 const armar = (
   opciones: {
-    asignaciones?: {
-      fecha: Date;
+    tramos?: {
+      fecha: string;
       horaInicio: string;
+      horaFin: string;
+      cruzaMedianoche: boolean;
       identificador: string;
+      esTarea: boolean;
+    }[];
+    paradas?: {
+      desde: string;
+      hasta: string;
+      motivo: string | null;
+      estado: string | null;
     }[];
     vehiculo?: Partial<typeof VEHICULO>;
     conductor?: Partial<typeof CONDUCTOR>;
@@ -62,9 +73,11 @@ const armar = (
     buscarVehiculo: jest.fn().mockResolvedValue(vehiculo),
     buscarConductor: jest.fn().mockResolvedValue(conductor),
     buscarVehiculoPorPlaca: jest.fn().mockResolvedValue(null),
-    asignacionesVigentes: jest
-      .fn()
-      .mockResolvedValue(opciones.asignaciones ?? []),
+    tramosParaBaja: jest.fn().mockResolvedValue(opciones.tramos ?? []),
+    paradasParaBaja: jest.fn().mockResolvedValue(opciones.paradas ?? []),
+    nombresDeUsuarios: jest.fn().mockResolvedValue({ 1: 'Ana Pérez' }),
+    listarVehiculos: jest.fn().mockResolvedValue([vehiculo]),
+    mantenimientosEnRango: jest.fn().mockResolvedValue([]),
     conductoresConVehiculoHabitual: jest
       .fn()
       .mockResolvedValue(opciones.habituales ?? []),
@@ -114,18 +127,22 @@ const armar = (
   return { servicio, repositorio, auditoria, parametros };
 };
 
-const ASIGNACION = {
-  fecha: dia('2026-10-15'),
+/** Un traslado de un día futuro: aún no termina, a cualquier hora en que corra la prueba. */
+const TRAMO = {
+  fecha: '2099-10-15',
   horaInicio: '07:30',
-  identificador: 'F5-2026-10-15-003',
+  horaFin: '08:00',
+  cruzaMedianoche: false,
+  identificador: 'F5-2099-10-15-003',
+  esTarea: false,
 };
 
-describe('FlotaService · baja con asignación vigente (2026-10-14)', () => {
-  it('rechaza con 409 la baja de un vehículo con transporte desde hoy y nombra el primero', async () => {
+describe('FlotaService · baja con asignación vigente (2026-10-14; D2 2026-10-20)', () => {
+  it('rechaza con 409 la baja de un vehículo con traslados que no terminan y nombra el primero', async () => {
     const { servicio, repositorio } = armar({
-      asignaciones: [
-        ASIGNACION,
-        { ...ASIGNACION, identificador: 'F5-2026-10-16-001' },
+      tramos: [
+        { ...TRAMO, identificador: 'F5-2099-10-16-001', fecha: '2099-10-16' },
+        TRAMO,
       ],
     });
 
@@ -136,20 +153,72 @@ describe('FlotaService · baja con asignación vigente (2026-10-14)', () => {
       statusCode: 409,
       code: CODIGOS_ERROR.RECURSO_CON_ASIGNACION,
       message:
-        'El vehículo de placa PBA-1235 tiene transporte asignado el 15/10/2026 a las 07H30 (operativo F5-2026-10-15-003) y 1 operativo más. Libere esa asignación en «Planificar el día» antes de darlo de baja.',
+        'El vehículo de placa PBA-1235 tiene transporte asignado el 15/10/2099 a las 07H30 (el operativo F5-2099-10-15-003) y 1 traslado más. Libere esa asignación en «Planificar el día» antes de darlo de baja.',
     });
     expect(repositorio.actualizarVehiculo).not.toHaveBeenCalled();
-    expect(repositorio.asignacionesVigentes).toHaveBeenCalledWith(
+    expect(repositorio.tramosParaBaja).toHaveBeenCalledWith(
       { vehiculoId: 7 },
       expect.any(Date),
     );
   });
 
-  it('rechaza con 409 la baja de un conductor con transporte desde hoy', async () => {
-    const { servicio, repositorio } = armar({ asignaciones: [ASIGNACION] });
+  it('la TAREA de taller no impide la baja del vehículo (la cubre su parada)', async () => {
+    const { servicio, repositorio } = armar({
+      tramos: [
+        { ...TRAMO, esTarea: true, identificador: 'Llevar a taller PBA-1235' },
+      ],
+    });
+
+    await servicio.desactivarVehiculo(7, 1);
+
+    expect(repositorio.actualizarVehiculo).toHaveBeenCalled();
+  });
+
+  it('un mantenimiento abierto impide la baja del vehículo; uno LISTO no', async () => {
+    const abierta = armar({
+      paradas: [
+        {
+          desde: '2099-10-20',
+          hasta: '2099-10-23',
+          motivo: 'Cambio de frenos',
+          estado: 'PROGRAMADO',
+        },
+      ],
+    });
+    await expect(
+      abierta.servicio.desactivarVehiculo(7, 1),
+    ).rejects.toMatchObject({
+      code: CODIGOS_ERROR.RECURSO_CON_ASIGNACION,
+      message:
+        'El vehículo de placa PBA-1235 tiene un mantenimiento abierto del 20/10/2099 al 23/10/2099 (Cambio de frenos). Retírelo o márquelo como listo en «Programar mantenimiento» antes de darlo de baja.',
+    });
+
+    const lista = armar({
+      paradas: [
+        {
+          desde: '2099-10-20',
+          hasta: '2099-10-23',
+          motivo: null,
+          estado: 'LISTO',
+        },
+      ],
+    });
+    await lista.servicio.desactivarVehiculo(7, 1);
+    expect(lista.repositorio.actualizarVehiculo).toHaveBeenCalled();
+  });
+
+  it('rechaza con 409 la baja de un conductor con traslados o TAREAS que no terminan', async () => {
+    const { servicio, repositorio } = armar({
+      tramos: [
+        { ...TRAMO, esTarea: true, identificador: 'Llevar a taller PBA-1235' },
+      ],
+    });
 
     await expect(servicio.desactivarConductor(3, 1)).rejects.toMatchObject({
       code: CODIGOS_ERROR.RECURSO_CON_ASIGNACION,
+      message: expect.stringContaining(
+        '(la tarea «Llevar a taller PBA-1235»)',
+      ) as string,
     });
     expect(repositorio.actualizarConductor).not.toHaveBeenCalled();
   });
@@ -159,10 +228,94 @@ describe('FlotaService · baja con asignación vigente (2026-10-14)', () => {
 
     await servicio.impactoBajaConductor(3);
 
-    const [[, desde]] = repositorio.asignacionesVigentes.mock.calls as [
+    const [[, desde]] = repositorio.tramosParaBaja.mock.calls as [
       [unknown, Date],
     ];
     expect(desde.toISOString().endsWith('T00:00:00.000Z')).toBe(true);
+  });
+
+  it('el aviso previo da el MISMO motivo que el 409', async () => {
+    const { servicio } = armar({ tramos: [TRAMO] });
+
+    const impacto = await servicio.impactoBajaConductor(3);
+    const rechazo = await servicio
+      .desactivarConductor(3, 1)
+      .catch((e: Error) => e.message);
+
+    expect(impacto.motivo).toBe(rechazo);
+  });
+});
+
+describe('FlotaService · la baja guarda fecha y autor sin pasar por la edición (D1, 2026-10-20)', () => {
+  it('dar de baja a un conductor con un acta incoherente heredada funciona', async () => {
+    const { servicio, repositorio, auditoria } = armar({
+      conductor: {
+        parqueaderoAutorizado: false,
+        actaParqueaderoNumero: 'ACTA-1',
+      } as Partial<typeof CONDUCTOR>,
+    });
+
+    await servicio.desactivarConductor(3, 5);
+
+    expect(repositorio.actualizarConductor).toHaveBeenCalledWith(
+      3,
+      { activo: false, bajaEn: expect.any(Date) as Date, bajaPor: 5 },
+      expect.anything(),
+    );
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ entidad: 't_conductor', entidadId: 3 }),
+      expect.anything(),
+    );
+  });
+
+  it('reactivar vacía la fecha y el autor', async () => {
+    const { servicio, repositorio } = armar({
+      vehiculo: { activo: false },
+      conductor: { activo: false },
+    });
+
+    await servicio.reactivarVehiculo(7, 5);
+    await servicio.reactivarConductor(3, 5);
+
+    expect(repositorio.actualizarVehiculo).toHaveBeenCalledWith(
+      7,
+      { activo: true, bajaEn: null, bajaPor: null },
+      expect.anything(),
+    );
+    expect(repositorio.actualizarConductor).toHaveBeenCalledWith(
+      3,
+      { activo: true, bajaEn: null, bajaPor: null },
+      expect.anything(),
+    );
+  });
+
+  it('la lista trae el nombre de quien dio de baja, en una consulta', async () => {
+    const { servicio, repositorio } = armar();
+    repositorio.listarVehiculos.mockResolvedValue([
+      { ...VEHICULO, activo: false, bajaEn: dia('2026-10-14'), bajaPor: 1 },
+      { ...VEHICULO, id: 8, bajaEn: null, bajaPor: null },
+    ]);
+
+    const filas = await servicio.listarVehiculos(true);
+
+    expect(filas.map((f) => f.bajaPorNombre)).toEqual(['Ana Pérez', null]);
+    expect(repositorio.nombresDeUsuarios).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('FlotaService · disponibilidad por fecha (D3, 2026-10-20)', () => {
+  it('pide los vehículos y las paradas de la semana una sola vez', async () => {
+    const { servicio, repositorio } = armar();
+
+    const respuesta = await servicio.disponibilidad('2026-10-20');
+
+    expect(respuesta.hasta).toBe('2026-10-26');
+    expect(repositorio.listarVehiculos).toHaveBeenCalledWith(false);
+    expect(repositorio.mantenimientosEnRango).toHaveBeenCalledWith(
+      dia('2026-10-20'),
+      dia('2026-10-26'),
+    );
+    expect(respuesta.vehiculos[0].disponibilidad).toBe('DISPONIBLE');
   });
 });
 
@@ -179,7 +332,7 @@ describe('FlotaService · baja del vehículo deja sin vehículo a sus conductore
 
     expect(repositorio.actualizarVehiculo).toHaveBeenCalledWith(
       7,
-      { activo: false },
+      { activo: false, bajaEn: expect.any(Date) as Date, bajaPor: 1 },
       expect.anything(),
     );
     expect(repositorio.quitarVehiculoHabitual).toHaveBeenCalledWith(
@@ -214,7 +367,7 @@ describe('FlotaService · baja del vehículo deja sin vehículo a sus conductore
 
   it('el impacto avisa de los conductores activos y de las asignaciones', async () => {
     const { servicio } = armar({
-      asignaciones: [ASIGNACION],
+      tramos: [TRAMO],
       habituales: [
         { id: 3, nombreCompleto: 'ESCALERAS KEVIN ANDRES', activo: true },
         { id: 9, nombreCompleto: 'DADO DE BAJA', activo: false },
@@ -224,13 +377,15 @@ describe('FlotaService · baja del vehículo deja sin vehículo a sus conductore
     expect(await servicio.impactoBajaVehiculo(7)).toEqual({
       asignacionesVigentes: 1,
       primeraAsignacion: {
-        fecha: '2026-10-15',
+        fecha: '2099-10-15',
         horaInicio: '07:30',
-        identificador: 'F5-2026-10-15-003',
+        identificador: 'F5-2099-10-15-003',
       },
       conductoresHabituales: [
         { id: 3, nombreCompleto: 'ESCALERAS KEVIN ANDRES' },
       ],
+      motivo:
+        'El vehículo de placa PBA-1235 tiene transporte asignado el 15/10/2099 a las 07H30 (el operativo F5-2099-10-15-003). Libere esa asignación en «Planificar el día» antes de darlo de baja.',
     });
   });
 });
@@ -428,6 +583,7 @@ describe('FlotaService · resumen', () => {
         },
       ],
       [{ activo: true, garajeAutorizado: true }],
+      [{ vehiculoId: 7 }, { vehiculoId: 8 }],
     ]);
 
     expect(await servicio.resumen(30, '2026-10-14')).toEqual({
@@ -437,6 +593,8 @@ describe('FlotaService · resumen', () => {
         documentosPorVencer: 1,
         sinFechas: 0,
         sinConductorHabitual: 0,
+        // El 8 está en el taller pero de baja: no cuenta.
+        enTallerHoy: 1,
       },
       conductores: { activos: 1, deBaja: 0, incompletos: 1 },
       garajes: { vigentes: 1, deBaja: 0 },

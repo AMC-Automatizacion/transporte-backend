@@ -69,7 +69,7 @@ npm run lint                    # debe salir con código 0
 
 npm test                        # unitarias: no necesitan base de datos
 npm run test:integracion        # EXIGE la base levantada (test/jest-integracion.json)
-npm run prisma:verificar        # 53 tablas, 21 enums, 42 restricciones, 13 índices parciales
+npm run prisma:verificar        # 53 tablas, 21 enums, 44 restricciones, 14 índices parciales
 ```
 
 ### Zonales por formulario (2026-10-13)
@@ -120,14 +120,57 @@ docker exec transporte-app node dist/scripts/limpieza-catalogos.js --aplicar --i
 **La ocupación de un conductor o un vehículo sale SOLO de `t_tramo_transporte`.** Un operativo «dejar y retirar» ocupa al conductor en sus dos tramos y deja libre el intervalo medio. `t_operativo.cond_id/vehi_id` queda como **reflejo de solo lectura** del primer tramo asignado, para la orden de servicio, la matriz y `ck_operativo_transporte`: nadie lo lee para decidir si alguien está ocupado.
 
 - **`PATCH /transporte/operativos/:id` delega en la asignación por tramos** (`asignarBloque`): mismas reglas que «Planificar el día». `ActualizarTransporteDto` sigue con dos campos (regla 3). `/desasignar` vacía los tramos del operativo.
+- **El macrooperativo (vehículo exclusivo) solo existe en `COMPLETO` (2026-10-19).** `macroSegunTipo` lo deja en `false` con cualquier otro tipo, en el alta, la edición y la herencia del adicional, sin error (como ya hacía con `PROPIOS_MEDIOS`). No se migraron datos: rige al crear y al editar.
 - **RN-44 (patrulla consecutiva) y RN-25 (tope de salidas pesadas) siguen en `talento-operativo`** y llegan a la política de tramos como veredictos (`ElegibilidadService.evaluadorDeConduccion`, por lote). El solapamiento, el nombramiento, la ausencia y la jornada (lapso del primer al último tramo, D8) los mide la política de tramos (`transporte/application/politicas/asignacion-conductor.policy.ts`), con traslados.
 - **El adicional hereda conductor y vehículo del original POR TRAMOS**: después de confirmar el alta, `transporte` crea sus tramos ya asignados (el conductor del tramo del original del mismo tipo, o su reflejo), validados con las mismas reglas que `asignarBloque` y sin mirar la ventana (regla 9). Si no es viable, nace PENDIENTE con el motivo en la traza. `operativos` lo pide por el puerto `RegistroHerenciaTransporte`, en el que `transporte` se inscribe al iniciar, sin dependencia circular.
 - **Cambiar el horario o la zonal** de un operativo con transporte asignado exige `confirmarLiberacion` (409 `CAMBIO_CON_TRANSPORTE`; si solo cambia el tipo, sigue `CAMBIO_TIPO_CON_TRANSPORTE`). Sus tramos se borran y transporte los regenera.
 - **Horas libres**: `GET /transporte/huecos/:fecha` y `GET /transporte/conductores/:id/huecos-libres` (`politicas/huecos-libres.ts`, no se guardan). Parámetro `DAF_HUECO_MINIMO_MIN`.
 - **Duración del tramo por tipo**: `DAF_DURACION_DEJAR_MIN` y `DAF_DURACION_RETIRAR_MIN` (si faltan, `DAF_DURACION_TRAMO_MIN`). **No** se calcula con la matriz de traslados.
 - **La confirmación del optimizador** deja una fila de `t_auditoria` por tramo asignado, compartido o libre activado, más un resumen con la estrategia y las omitidas, con una correlación propia que devuelve.
+- **Compartir unidad (2026-10-19).** `POST /transporte/tramos/compartir` lleva al invitado en el conductor y la placa de un anfitrión ya asignado (regla única `politicas/compartir-tramo.ts`, con asientos); `GET /transporte/tramos/:operativoId/compartibles` lista con quién, el pedido de quien registró primero. Para la política, anfitrión e invitados son UN intervalo (`agendaPorUnidad` / `conSuUnidad`). Quitar o reasignar un anfitrión suelta a sus invitados y lo avisa (`liberados`, `aviso`; el `DELETE …/asignacion` responde 200 con cuerpo). El optimizador prioriza el pedido y su confirmación revalida cada compartido. **«La misma unidad»**: se comparte el conductor con su vehículo, así que basta UN traslado en común (un «dejar y retirar» comparte el dejar con un «solo dejar»); los traslados sin pareja los hace la misma unidad si la política completa lo permite y, si no, quedan pendientes con su motivo (`tramosPropios`, `aviso`). «Asignar conductor» sobre un operativo con algo compartido y algo pendiente completa solo lo pendiente (`porAsignar`). **Tres clases** (2026-10-19): COMPARTIDO, SECUENCIAL (no se cruza: la misma unidad lo hace después) y CONFLICTO; la unidad es la del GRUPO (A+B dejan juntos, B+C retiran juntos). **«Completo» comparte unidad (2026-10-20)**: cuarta clase CONTENIDO —un traslado DENTRO de un «completo» de la unidad, o un «completo» que ABARCA sus traslados— en el mismo sitio (misma zonal y, si ambos lo tienen, mismo punto); otro punto, solape parcial o exclusivo siguen siendo CONFLICTO. Asientos por momento (ver 2026-10-21); con ABARCA los tramos cubiertos se re-enraízan a la raíz (un grupo, un intervalo); el registro suma `contiene` / `contenidoEn` y `compartibles` suma `completo` y `personasConInvitado`. Lo que el conductor de la unidad hace FUERA del grupo también cuenta: `compartibles` y `compartir` evalúan los traslados compartidos con la política completa de ese conductor (`choqueFueraDelGrupo`), así que un «completo» no va en la unidad de quien a media mañana está en otro punto; `comparte` lista solo lo del mismo tipo y lo que va dentro de un «completo» va en `contiene`. **El «completo» es la raíz y lo hace también el automático (2026-10-21)**: una regla única pura, `encajarEnUnidad`, decide para la DAF a mano (`emparejar`), «Asignar» con varios operativos que se cruzan (`agruparEnElBloque`: los agrupa o 409, nunca dos traslados que se pisan sin marca), el optimizador (`contener`: con «compartir carro», un bloque de dejar/retirar dentro de un «completo» del MISMO punto conocido va primero en esa unidad, con los asientos de cada momento y la política fuera del grupo) y su confirmación (`compatibleAlConfirmar`). Cuando un «completo» abarca la unidad pasa a ser la RAÍZ y se re-enraízan a él los dejar/retirar que contiene, también los que entraron «con la misma unidad» sin marca, así que el orden en que se asignan no importa. La contención es solo de dejar y retirar (otro «completo» no se contiene). En los candidatos, quien está ocupado solo por esa unidad sale como `COMPARTE` («Comparte unidad con X», `compartirCon`). **Los asientos se cuentan POR MOMENTO (2026-10-21, decisión del negocio, definitiva)**: en cada momento en que viaja el que se suma (el inicio de cada traslado de la unidad mientras va a bordo), las personas DISTINTAS a bordo —el «completo» todo su horario (±`COMPARTIR_VENTANA_MIN`), cada dejar y cada retirar solo durante su traslado, y él— no pasan de los asientos de la placa (`personasPorMomento` / `maximoAbordo`, puras). Caso 21-OCT con la PMA-3370 en 3 asientos: a las 08:00 van el «completo» y los dos dejar (3), a las 16:00 el «completo» y los dos retirar (3): caben los cuatro; con 2, 409 «No caben a las 08:00: la unidad llevaría 3 personas y el vehículo tiene 2 asientos.». Lo mismo en `compartibles` (`asientosLibres` del momento más lleno, `personasConInvitado`, `asientosPorMomento: { tipo, hora, ocupados }[]`), «Asignar» con varios, el optimizador (`compartir` y `contener`) y su confirmación. Por unas horas del mismo día rigió «todo el grupo aunque no viaje a la misma hora»; se revirtió. Contrato: `docs/CONTRATO-compartir-unidad.md`.
 
 Contratos en `docs/CONTRATO-ocupacion-por-tramos.md` y `docs/CONTRATO-huecos-libres.md`. Migración `20261014090000_daf_huecos_y_duracion_por_tipo` (solo parámetros).
+
+### Ausencias de conductores (Flota y garajes, 2026-10-16)
+
+La ausencia del conductor ya la leía toda la planificación (`t_disponibilidad.cond_id`); desde hoy se REGISTRA desde Flota: `AusenciasConductorController` / `AusenciasConductorService` / `AusenciasConductorRepository` en `transporte`, permiso `flota:ausencias` (migración de datos `20261016120000`). Mismas reglas puras que el personal, que salieron a `common/ausencias/reglas-ausencia.ts` (`reglas-personal.ts` las reexporta). Sin alcance por dirección ni autoría: la flota tiene un solo dueño, como el mantenimiento. Contrato: `docs/CONTRATO-ausencias-conductor.md`.
+
+### Mantenimiento en Vehículos y baja con fecha (Flota y garajes, 2026-10-20)
+
+**La página «Mantenimiento de vehículos» se retiró del frontend.** La parada se programa desde la pestaña Vehículos de Flota y sigue con el permiso `flota:mantenimiento`.
+
+- **Disponibilidad:** `GET /administracion/flota/vehiculos/disponibilidad?fecha=` devuelve cada vehículo DISPONIBLE / EN_TALLER / DE_BAJA en la fecha, con sus paradas de la semana. Son dos consultas y usa el permiso `flota:administrar`; la pura es `disponibilidadDeFlota`.
+- **Resumen:** `flota/resumen` suma `vehiculos.enTallerHoy`.
+- **Aviso al programar:** `GET /transporte/vehiculos/:id/mantenimiento/impacto` lista los traslados ya asignados en el rango, para avisar antes de guardar. La parada no los retira.
+- **Baja con fecha y autor** (D1, migración `20261020150000_baja_flota_con_fecha`, aditiva e idempotente, con relleno desde `t_auditoria`):
+  - `*_baja_en` y `*_baja_por` en `t_vehiculo`, `t_conductor` y `t_ubicacion_flota`;
+  - «de baja» sigue siendo `activo = false`, y las respuestas suman `estado`, `bajaEn` y `bajaPorNombre`;
+  - la baja y la reactivación escriben solo eso, sin pasar por la edición completa: un conductor con un acta heredada incoherente ya no recibe 400 al darlo de baja.
+- **Qué impide la baja** (D2, `politicas/baja-flota.ts`, la misma regla en `impacto-baja`, que devuelve `motivo`, y en el 409 `RECURSO_CON_ASIGNACION`):
+  - traslados que aún no terminan; ya no cuentan los de hoy que terminaron ni el reflejo sin tramos;
+  - un mantenimiento abierto del vehículo;
+  - las TAREAS del conductor;
+  - vehículos que duermen en el garaje desde hoy;
+  - un cuadro CERRADO futuro **sí** bloquea: no se podría liberar.
+- **Corrección:** una cita LISTO ya no detiene al vehículo en la ruta clásica (`ausenciasDeVehiculos`).
+
+Contrato: `docs/CONTRATO-flota-y-garajes.md` §9.
+
+### Traslados entre zonales (2026-10-20)
+
+**Una sola regla, pura:** `politicas/traslados.ts` (`minutosTraslado`). El orden es el par explícito de `t_traslado_zonal`, luego misma zonal (`TRASLADO_MISMA_ZONA_MIN`), mismo sector (`TRASLADO_MISMO_SECTOR_MIN`) y otro sector (`TRASLADO_OTRO_SECTOR_MIN`). La matriz es **dirigida**, Chocó Andino = 90 es dato y un lugar desconocido vale 0.
+
+- **NO_LLEGA:** `noLlega(hueco, traslado)` y `mensajeNoLlega` viven en `asignacion-conductor.policy.ts`. Con hueco igual al traslado **sí llega**. El motivo trae `detalles { desde, hacia, huecoMin, necesarioMin, faltanMin }` y «(faltan X)».
+- **Costo:** un par que se pisa ya no suma traslado al costo; lo rechaza SOLAPAMIENTO.
+- **La Jornada evalúa los avisos del carril POR BLOQUE** (`agruparCadenas`), como la asignación. Antes, tramo a tramo, marcaba un «no llega» entre el dejar y el retirar de un mismo operativo.
+- **Antes de guardar la matriz:** `POST /administracion/traslados/verificar-impacto` (mismo cuerpo que el PUT, `flota:administrar`, no escribe). Dice qué asignaciones, desde hoy y por 60 días, dejarían de llegar con los pares propuestos.
+  - Pura: `politicas/impacto-traslados.ts`.
+  - Datos: una consulta, `tramosAsignadosEnRango`.
+  - Guardar no retira nada.
+- **Auditoría:** el PUT guarda `valorAnterior` por par.
+- **Matriz validada del DMQ (2026-10-21):** migración de datos `20261021090000_matriz_traslados_dmq`. Carga como valor propio los 90 pares (simétricos, sin diagonal) que entregó la DAF, por `zona_codigo`. Inserta lo que falta y actualiza solo los pares de Chocó Andino que siguen en el 90 de la siembra; lo editado a mano no se toca. Deja una fila resumen en `t_auditoria` (`carga_matriz_dmq`, usuario 0, rol `DAF`). Revisión previa de solo lectura en `COMANDOS-PREPRODUCCION.md`.
+
+Límites conocidos (I6–I9) y consumidores en el contrato: `docs/CONTRATO-traslados.md`.
 
 ### Alineación con `SIGOC_Logica_de_Negocio_Transporte_DAF.md` (2026-10-15)
 
@@ -205,6 +248,7 @@ Solo por **servicios publicados**. Prohibido importar el repositorio de otro sub
 | `transporte` | `talento-operativo` | `ElegibilidadService.evaluadorDeConduccion()` → veredictos RN-44 y RN-25 del conductor, por lote (2026-10-14) |
 | `operativos` | `configuracion` | `FormulariosService.obtenerDefinicion()` |
 | `transporte` | `operativos` | `OperativosService.asignarTransporte()` |
+| `operativos` | `transporte` | Por **puerto** (registro que `transporte` llena al iniciar), sin importar el módulo: `RegistroHerenciaTransporte` (el adicional hereda, 2026-10-14) y `RegistroCompatibilidadCompartir` (¿van juntos en la misma unidad?, 2026-10-19) |
 | `documentos` | `operativos`, `transporte` | Servicios de consulta |
 | Todos | `cuadro-diario` | `CuadroDiarioService.puedeEscribir()` |
 
@@ -420,7 +464,8 @@ se cerró así; lo que sigue es el estado, no historia.
   'self'`, `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`), `nosniff`,
   anti-clickjacking y `crossOriginResourcePolicy: 'cross-origin'` (el frontend descarga la
   matriz/órdenes desde otro origen). **HSTS solo en producción.**
-- **`TRUST_PROXY` (2026-10-16).** Número de proxies de confianza delante del backend (`saltosProxy` en `app.config.ts`, `app.set('trust proxy', n)` en `main.ts`). Detrás del Gateway de `*.quito.gob.ec` y del nginx del frontend es **2**; sin ella, `req.ip` es la IP del último proxy y `ThrottlerGuard` contaría a todos los usuarios como uno. Vacía = no se toca (servidor sin Gateway). Solo un entero: `validar-entorno.ts` detiene el arranque con `true`, una IP o un negativo. Instalación detrás del Gateway: `INSTALACION-NUEVO-SERVIDOR.md` y `docker-compose.gateway.yml`.
+- **`TRUST_PROXY` (2026-10-16).** Número de proxies de confianza delante del backend (`saltosProxy` en `app.config.ts`, `app.set('trust proxy', n)` en `main.ts`). Detrás del Gateway de `*.quito.gob.ec` y del nginx del frontend es **2**; sin ella, `req.ip` es la IP del último proxy y `ThrottlerGuard` contaría a todos los usuarios como uno. Vacía = no se toca (desarrollo); en preproducción es **1** (nginx → app). Solo un entero: `validar-entorno.ts` detiene el arranque con `true`, una IP o un negativo. Instalación detrás del Gateway: `INSTALACION-PRODUCCION.md` y `docker-compose.gateway.yml`.
+- **Tres ambientes (2026-10-16): LOCAL-DESARROLLO, PREPRODUCCIÓN (el servidor actual, `http://<IP_PREPRODUCCION>:5180`, sin Gateway) y PRODUCCIÓN (servidor nuevo detrás del Gateway, `https://gestion-sigoc.quito.gob.ec`).** La tabla, el recorrido de una versión y el empaquetado están en `DESPLIEGUE.md`, «Los tres ambientes». Los paquetes los arma `scripts/empaquetar.sh <preproduccion|produccion> <portal>`: misma imagen de backend en los dos servidores, frontend compilado con el portal de cada uno. Plantillas: `.env.preproduccion.example` y `.env.produccion.example`; guías: `COMANDOS-PREPRODUCCION.md` e `INSTALACION-PRODUCCION.md`.
 - **CORS sin reflejo abierto.** Se retiró el respaldo `origin: true` (devolvía el origen de quien
   preguntara con `credentials:true`). En producción `CORS_ORIGINS` es **obligatorio**; en
   desarrollo el respaldo es una lista local explícita, nunca «cualquiera».
@@ -566,6 +611,10 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | **Ocupación por tramos (Transporte DAF, 2026-10-14): una sola fuente, el PATCH clásico delega, RN-44/RN-25 en la política de tramos, el adicional hereda por tramos, 409 `CAMBIO_CON_TRANSPORTE`, traza por asignación del optimizador** | **`docs/CONTRATO-ocupacion-por-tramos.md`** |
 | **Horas libres (Transporte DAF, 2026-10-14): `GET /transporte/huecos/:fecha` y `/conductores/:id/huecos-libres`, bruto / útil mínimo / aprovechable, horas extra** | **`docs/CONTRATO-huecos-libres.md`** |
 | **Conteo por formulario (2026-10-16): `GET /operativos/conteo?fecha=` → `[{ formularioId, total }]`, el «N hoy» del selector del registro; todos los permitidos (0 si no hay), misma visibilidad que el listado, fecha sin cuadro → 0** | **`docs/CONTRATO-conteo-formularios.md`** |
+| **Compartir unidad (2026-10-19): la DAF comparte con `POST /transporte/tramos/compartir` y `GET /transporte/tramos/:operativoId/compartibles`, un intervalo para la política, liberación del anfitrión; `GET /operativos/coincidencias-transporte` (mismo día, punto, zonal y horario, solo el ámbito del rol, RN-48), `compartirConOperativoId` / `justificacionExclusivo` en alta y edición (404 ajeno, 409 `COMPARTIR_NO_COMPATIBLE` / `COMPARTIR_CON_EXCLUSIVO`, aviso `COMPARTIR_RETIRADO`), regla única `politicas/compartir-tramo.ts`, puerto `RegistroCompatibilidadCompartir`; desde el 2026-10-20 el «completo» comparte unidad (clase CONTENIDO, `contiene` / `contenidoEn`, `completo`); desde el 2026-10-21 los asientos se cuentan por momento (`personasConInvitado`, `asientosPorMomento`)** | **`docs/CONTRATO-compartir-unidad.md`** |
+| **Ausencias de conductores (2026-10-16): `GET/POST/DELETE /administracion/conductores/:id/ausencias` y `GET /administracion/conductores/ausencias?desde=`, permiso `flota:ausencias`, mismas reglas que el personal (409 `AUSENCIA_SOLAPADA` / `AUSENCIA_PASADA`, traza sin motivo), `tramosAfectados` avisa sin retirar** | **`docs/CONTRATO-ausencias-conductor.md`** |
+| **Notas del operativo en las tablas (2026-10-19): `notas` = bitácora (`NOTA`, con el nombre del autor) + la solicitud de compartir (`COMPARTIDA`, armada de `oper_compartir_con_id`, no de la bitácora), la más reciente primero; autores en UNA consulta por lote (`conAutores`); `oper_compartir_solicitado_por/_en` (migración `20261019150000`); `observaciones` no cambia. **Desde el mismo día también en la Jornada, la Matriz y su PDF** (regla única `common/notas/notas-operativo.ts`, autores con `common/notas/autores.ts`; en la Jornada, una COMPARTIDA hacia un formulario que el rol no ve no se nombra, RN-48; el PDF imprime una línea por nota con el rol y la hora). La orden de servicio no la lleva** | **`docs/CONTRATO-notas-operativo.md`** |
+| **Traslados entre zonales (2026-10-20): la regla `minutosTraslado` y sus consumidores (NO_LLEGA con hueco igual = llega, `detalles`, ARRANQUE_LEJOS, optimizador, fin del día, huecos), `POST /administracion/traslados/verificar-impacto` (no escribe), `valorAnterior` en la traza, límites I6–I9** | **`docs/CONTRATO-traslados.md`** |
 | Diccionario de datos, restricciones, índices | `docs/FASE4-diseno-base-datos.md` |
 
 ---
@@ -579,3 +628,6 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 5. Commits cortos, en español, estilo convencional, una línea. **Nunca atribuyas a Claude ni a IA.**
 6. Antes de dar por terminada una tarea: `npm run build` y `npm run lint` con código de salida 0.
 7. No subir `.claude/`, `.env`, `dist/`, `node_modules/` ni archivos temporales.
+8. **No escribir IP de servidores en nada versionado** (código, comentarios, pruebas, `.env.example`,
+   compose, documentación): se usan marcadores (`<IP_SERVIDOR_AUTH>`, `<IP_PREPRODUCCION>`) o el nombre
+   de host público. Las IP concretas van solo en los paquetes de despliegue, que no se versionan.

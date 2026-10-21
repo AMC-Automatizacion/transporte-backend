@@ -83,6 +83,8 @@ export const SEMILLA_ROL_PERMISO: Record<string, R[]> = {
   'transporte:desasignar': [R.DAF],
   'flota:administrar': [R.ADMINISTRADOR_DAF, R.DAF, R.ADMINISTRADOR],
   'flota:mantenimiento': [R.ADMINISTRADOR_DAF, R.DAF, R.ADMINISTRADOR],
+  // 2026-10-16 (migración 20261016120000): ausencias de conductores desde «Flota y garajes».
+  'flota:ausencias': [R.ADMINISTRADOR_DAF, R.DAF, R.ADMINISTRADOR],
   'flota:capacidad:ver': [R.DAF, R.DIRECTOR],
   'flota:capacidad:declarar': [R.DAF, R.ADMINISTRADOR_DMIP, R.ADMINISTRADOR],
   'matriz:ver': [R.DIRECTOR],

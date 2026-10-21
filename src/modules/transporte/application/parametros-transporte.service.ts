@@ -90,6 +90,32 @@ export class ParametrosTransporteService {
     return { compartirVentanaMin, guardaHoraTarde, duracionTareaTallerMin };
   }
 
+  /**
+   * Lo justo para decidir si dos operativos comparten unidad (2026-10-19): las duraciones de los
+   * tramos (para planificarlos) y COMPARTIR_VENTANA_MIN. Lo usa el registro, que no necesita el
+   * resto de la planificación.
+   */
+  async leerCompartir(): Promise<{
+    duracionTramo: DuracionesTramo;
+    ventanaMin: number;
+    /** Desde dónde se miden las franjas: dos traslados se cruzan o no en el mismo reloj del día. */
+    inicioJornada: string;
+  }> {
+    const [general, dejar, retirar, ventanaMin, inicioJornada] =
+      await Promise.all([
+        this.parametros.obtenerEntero('DAF_DURACION_TRAMO_MIN'),
+        this.parametros.obtenerTextoOpcional('DAF_DURACION_DEJAR_MIN'),
+        this.parametros.obtenerTextoOpcional('DAF_DURACION_RETIRAR_MIN'),
+        this.parametros.obtenerEntero('COMPARTIR_VENTANA_MIN'),
+        this.parametros.obtenerTexto('INICIO_JORNADA_TRANSPORTE'),
+      ]);
+    return {
+      duracionTramo: duracionesDe(general, dejar, retirar),
+      ventanaMin,
+      inicioJornada,
+    };
+  }
+
   async leer(): Promise<ParametrosPlanificacion> {
     const p = this.parametros;
     const [
@@ -139,20 +165,13 @@ export class ParametrosTransporteService {
       p.obtenerTextoOpcional('DAF_DURACION_RETIRAR_MIN'),
       p.obtenerEntero('DAF_HUECO_MINIMO_MIN'),
     ]);
-    // D7 (2026-10-14): una duración por tipo de tramo. Sin configurar (o no entera), la general.
-    const minutosO = (texto: string): number => {
-      const valor = Number(texto);
-      return texto.trim() !== '' && Number.isInteger(valor) && valor > 0
-        ? valor
-        : duracionTramo;
-    };
-
     return {
       inicioJornada,
-      duracionTramo: {
-        dejar: minutosO(duracionDejar),
-        retirar: minutosO(duracionRetirar),
-      },
+      duracionTramo: duracionesDe(
+        duracionTramo,
+        duracionDejar,
+        duracionRetirar,
+      ),
       huecoMinimoMin,
       ventanaNombramiento: franjaDe(
         nombramientoInicio,
@@ -175,4 +194,19 @@ export class ParametrosTransporteService {
       },
     };
   }
+}
+
+/** D7 (2026-10-14): una duración por tipo de tramo. Sin configurar (o no entera), la general. */
+function duracionesDe(
+  general: number,
+  dejar: string,
+  retirar: string,
+): DuracionesTramo {
+  const minutosO = (texto: string): number => {
+    const valor = Number(texto);
+    return texto.trim() !== '' && Number.isInteger(valor) && valor > 0
+      ? valor
+      : general;
+  };
+  return { dejar: minutosO(dejar), retirar: minutosO(retirar) };
 }

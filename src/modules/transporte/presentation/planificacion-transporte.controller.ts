@@ -46,6 +46,7 @@ import {
   ActivarConductorDto,
   AsignarBloqueDto,
   BloqueOperativosDto,
+  CompartirUnidadDto,
   EvaluarVehiculosDto,
   FechaDto,
 } from './dto/planificacion.dto';
@@ -121,13 +122,17 @@ export class PlanificacionTransporteController {
     return this.planificacion.regenerarTramos(operativoId, comoAutor(usuario));
   }
 
-  /** Asigna un bloque (o unos tramos) a un conductor y vehículo. 409 ASIGNACION_NO_VIABLE si ✕. */
+  /**
+   * Asigna un bloque (o unos tramos) a un conductor y vehículo. 409 ASIGNACION_NO_VIABLE si ✕. Si
+   * alguno de esos tramos era anfitrión de una unidad compartida, `liberados` y `aviso` dicen
+   * quiénes quedaron sin conductor (2026-10-19).
+   */
   @Post('tramos/asignar')
   @HttpCode(HttpStatus.OK)
   async asignar(
     @Body() dto: AsignarBloqueDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<{ evaluacion: EvaluacionConductor; tramosAsignados: number }> {
+  ) {
     return this.planificacion.asignarBloque(
       {
         fecha: exigirFecha(dto.fecha),
@@ -140,14 +145,44 @@ export class PlanificacionTransporteController {
     );
   }
 
-  /** Quita conductor y vehículo de un tramo (vuelve a «por cubrir»). */
+  /**
+   * Quita conductor y vehículo de un tramo (vuelve a «por cubrir»). Desde el 2026-10-19 responde
+   * 200 con `{ liberados, aviso }`: si el tramo era anfitrión de una unidad compartida, quienes
+   * viajaban con él también quedan sin conductor. Antes era 204 sin cuerpo.
+   */
   @Delete('tramos/:id/asignacion')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.OK)
   async quitar(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<void> {
-    await this.planificacion.quitarTramo(id, comoAutor(usuario));
+  ) {
+    return this.planificacion.quitarTramo(id, comoAutor(usuario));
+  }
+
+  /**
+   * Compartir unidad (2026-10-19): el invitado viaja con el conductor y la placa del anfitrión.
+   * 409 COMPARTIR_NO_COMPATIBLE con el motivo si no van juntos (tipo, hora, lugar, asientos,
+   * exclusivo); 409 ASIGNACION_NO_VIABLE si RN-44/RN-25 lo impiden al conductor.
+   */
+  @Post('tramos/compartir')
+  @HttpCode(HttpStatus.OK)
+  async compartir(
+    @Body() dto: CompartirUnidadDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ) {
+    return this.planificacion.compartirUnidad(
+      {
+        operativoId: dto.operativoId,
+        anfitrionOperativoId: dto.anfitrionOperativoId,
+      },
+      comoAutor(usuario),
+    );
+  }
+
+  /** Con qué operativos ya asignados puede compartir unidad uno (el pedido primero). No escribe. */
+  @Get('tramos/:operativoId/compartibles')
+  async compartibles(@Param('operativoId', ParseIntPipe) operativoId: number) {
+    return this.planificacion.compartibles(operativoId);
   }
 
   /** Activa a un conductor LIBRE ese día (horas extra), con su motivo. */

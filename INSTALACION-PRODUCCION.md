@@ -1,12 +1,12 @@
-# Instalación en el servidor nuevo · Gestión (Módulo Transportes / Cuadro de Colores)
+# Instalación de PRODUCCIÓN · Gestión (Módulo Transportes / Cuadro de Colores)
 
 Primera instalación del módulo en el data center nuevo, **detrás del Gateway** de `*.quito.gob.ec`.
 La instalación la hace una persona, a mano, en el servidor: este documento y la carpeta
-`nuevo_servidor_gestion/` traen todo lo necesario. Nada aquí se conecta solo al servidor.
+el paquete `produccion_<AAAAMMDD>/` (lo arma `scripts/empaquetar.sh produccion <portal>`) traen todo lo necesario. Nada aquí se conecta solo al servidor.
 
 | Ambiente | Servidor | Acceso | Dirección de la aplicación |
 |---|---|---|---|
-| Pruebas | `172.22.9.118` | `ssh -p 29547 automatizacion@172.22.9.118` | `https://usit-gestion.quito.gob.ec` |
+| Pruebas | `<IP_SERVIDOR_PRUEBAS>` | `ssh -p <PUERTO_SSH> <usuario>@<IP_SERVIDOR_PRUEBAS>` | `https://usit-gestion.quito.gob.ec` |
 | Producción | (por confirmar) | (por confirmar) | `https://gestion-sigoc.quito.gob.ec` |
 
 ```
@@ -25,21 +25,21 @@ Ningún contenedor publica puertos en el host: el 80 y el 443 son del Gateway.
 
 ## 0. Qué hay en el paquete
 
-Carpeta `nuevo_servidor_gestion/`:
+Carpeta `produccion_<AAAAMMDD>/` (ver «Los tres ambientes» en `DESPLIEGUE.md`):
 
 | Archivo | Para qué |
 |---|---|
-| `gestion-pruebas.tar` | Las dos imágenes: `transporte-backend:1.1.0` y `transporte-frontend:1.1.0` (frontend **compilado para pruebas**) |
+| `gestion-produccion-<AAAAMMDD>.tar` | Las dos imágenes: `transporte-backend:1.1.0` y `transporte-frontend:1.1.0` (frontend **compilado con el portal de Auth indicado al empaquetar**) |
 | `docker-compose.prod.yml` | Los tres servicios (base, backend, frontend) |
 | `docker-compose.gateway.yml` | Overlay: red `amc`, sin puertos publicados |
-| `.env.prod.pruebas` | Plantilla del `.env.prod` de pruebas, con lo conocido ya puesto |
-| `INSTALACION-NUEVO-SERVIDOR.md` / `.txt` | Esta guía |
+| `.env.produccion.example` | Plantilla del `.env.prod`, con lo conocido ya puesto y `<COMPLETAR …>` en lo demás |
+| `INSTALACION-PRODUCCION.md` | Esta guía |
 
 Valores esperados (los de la tabla `SHA256-ESPERADOS.txt` de la carpeta mandan si difieren):
 
 | Qué | Valor |
 |---|---|
-| sha256 de `gestion-pruebas.tar` | ver `SHA256-ESPERADOS.txt` |
+| sha256 de `gestion-produccion-<AAAAMMDD>.tar` | ver `SHA256-ESPERADOS.txt` |
 | ID de `transporte-backend:1.1.0` | ver `SHA256-ESPERADOS.txt` |
 | ID de `transporte-frontend:1.1.0` | ver `SHA256-ESPERADOS.txt` |
 
@@ -119,17 +119,17 @@ Sin estos puntos la instalación arranca, pero **nadie puede entrar**. Pedirlos 
 Desde una máquina que llegue al servidor (o por el medio que se use para pasar archivos):
 
 ```bash
-scp -P 29547 -r nuevo_servidor_gestion automatizacion@172.22.9.118:~/
+scp -P <PUERTO_SSH> -r produccion_<AAAAMMDD> <usuario>@<IP_SERVIDOR_PRUEBAS>:~/
 ```
 
 En el servidor:
 
 ```bash
 mkdir -p ~/gestion
-mv ~/nuevo_servidor_gestion/* ~/nuevo_servidor_gestion/.env.prod.pruebas ~/gestion/
+mv ~/produccion_<AAAAMMDD>/* ~/produccion_<AAAAMMDD>/.env.produccion.example ~/gestion/
 cd ~/gestion
-sha256sum gestion-pruebas.tar          # igual al de SHA256-ESPERADOS.txt
-docker load -i gestion-pruebas.tar
+sha256sum gestion-produccion-<AAAAMMDD>.tar          # igual al de SHA256-ESPERADOS.txt
+docker load -i gestion-produccion-<AAAAMMDD>.tar
 docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep ':1.1.0 '
 #   los dos ID deben ser EXACTAMENTE los de SHA256-ESPERADOS.txt. Si no: NO seguir.
 ```
@@ -151,7 +151,7 @@ Si la red ya existía (la creó el Gateway), no se toca.
 
 ```bash
 cd ~/gestion
-cp .env.prod.pruebas .env.prod
+cp .env.produccion.example .env.prod
 openssl rand -hex 32        # -> SESSION_JWT_SECRET
 openssl rand -hex 24        # -> DB_PASSWORD
 openssl rand -hex 24        # -> APP_DB_PASSWORD (otra vez, distinta)
@@ -232,7 +232,7 @@ docker exec -i transportedb psql -U postgres -d transportedb -v ON_ERROR_STOP=1 
 - La correspondencia rol de Auth ↔ rol del módulo se configura en «Roles de Auth central»:
   los ids de rol del Auth de pruebas pueden no ser los del anterior.
 
-### E.2 · Con los datos del servidor actual (172.20.136.127)
+### E.2 · Con los datos de preproducción (el servidor actual, `<IP_PREPRODUCCION>`)
 
 **En el servidor ACTUAL** (avisar antes: durante el corte no se debe registrar nada):
 
@@ -251,7 +251,7 @@ docker start transporte-app transporte-front        # el servidor viejo vuelve a
 ```
 
 Llevar `gestion-datos.dump`, `gestion-uploads.tgz` y `gestion-datos.sha256` a `~/gestion/`
-del servidor nuevo. **En el servidor NUEVO:**
+del servidor de producción. **En el servidor de PRODUCCIÓN:**
 
 ```bash
 cd ~/gestion
@@ -352,37 +352,30 @@ Los mismos pasos A–G, con estas diferencias:
 | Auth | `usit-auth…`, portal `usit-automatizacion…/login` | los de producción (confirmar: API `https://auth-sigoc.quito.gob.ec/api`, portal `https://login-sigoc.quito.gob.ec/login`) |
 | `AUTH_JWT_SECRET`, `AUTH_SUBSYSTEM_ID` | de pruebas | de producción |
 
-### H.1 · El frontend se recompila para producción
+### H.1 · El frontend se compila para cada ambiente
 
-La dirección del portal de Auth queda **dentro** del JavaScript al compilar: el `.tar` de pruebas
-**no sirve** para producción. En una máquina con Docker y el código (rama `main`):
+La dirección del portal de Auth queda **dentro** del JavaScript al compilar: un `.tar` armado para
+el portal de pruebas **no sirve** para producción. Lo arma `scripts/empaquetar.sh` en la máquina de
+desarrollo, con `main` al día (ver «Los tres ambientes» en `DESPLIEGUE.md`):
 
 ```bash
-cd transporte-frontend
-git checkout main
-git pull
-docker build -t transporte-frontend:1.1.0 \
-  --build-arg VITE_API_BASE_URL= \
-  --build-arg VITE_AUTH_PORTAL_URL=<URL del portal de produccion, p. ej. https://login-sigoc.quito.gob.ec/login> \
-  --build-arg VITE_AUTH_LOGOUT_URL=<la misma> \
-  --build-arg VITE_AUTH_MODULE_CODE=<id del modulo en Auth de produccion> \
-  .
-cd ../transporte-backend
-git checkout main
-git pull
-docker build -t transporte-backend:1.1.0 .
-docker save -o gestion-produccion.tar transporte-backend:1.1.0 transporte-frontend:1.1.0
-sha256sum gestion-produccion.tar
+cd transporte-backend
+./scripts/empaquetar.sh produccion <URL del portal de produccion, p. ej. https://login-sigoc.quito.gob.ec/login>
+#   con otro id de modulo:  VITE_AUTH_MODULE_CODE=<id> ./scripts/empaquetar.sh produccion <portal>
 ```
+
+Deja la carpeta `produccion_<AAAAMMDD>/` junto a los repositorios, con el `.tar`, los dos compose,
+`.env.produccion.example`, esta guía y `SHA256-ESPERADOS.txt`. El backend es la **misma imagen**
+que se validó en preproducción; solo el frontend cambia de un ambiente a otro.
 
 - `VITE_API_BASE_URL` va **vacía** a propósito: el frontend llama a `/api/v1/...` en su propio
   origen. **Nunca** `/api`: duplicaría el prefijo.
-- Comprobar antes de llevarlo: `docker run --rm --entrypoint sh transporte-frontend:1.1.0 -c 'grep -l "<host del portal>" /usr/share/nginx/html/assets/*.js | wc -l'` → 1.
+- El script ya comprueba que el bundle lleve el portal indicado y no lleve `localhost:3003`.
 
 ### H.2 · Si Auth de pruebas da otro id de módulo
 
-Mismo `docker build` del frontend de H.1 con los valores de pruebas
-(`https://usit-automatizacion.quito.gob.ec/login` y el id nuevo), `docker save` y volver a B.
+Volver a empaquetar con H.1 y el portal de pruebas (`https://usit-automatizacion.quito.gob.ec/login`)
+con `VITE_AUTH_MODULE_CODE=<id>`, y volver a B.
 
 ---
 
@@ -403,6 +396,17 @@ $DC ps
 
 `--force-recreate` es obligatorio: la etiqueta es la misma y sin él el contenedor puede quedarse
 con la imagen anterior.
+
+**Si el paquete trae la migración `20261021090000_matriz_traslados_dmq`** (matriz validada de
+traslados del DMQ) y la base ya tiene asignaciones, correr antes de `migrate deploy` esta revisión
+de solo lectura:
+
+```bash
+$DC run --rm -T transporte-app cat prisma/consultas/revision-matriz-traslados-dmq.sql | docker exec -i transportedb psql -U postgres -d transportedb
+#   esperado: (0 rows). Con filas: migrar igual (no retira nada) y reasignarlas en «Planificar el dia».
+```
+
+En una instalación limpia (E.1) no hace falta: no hay asignaciones.
 
 **Revertir:**
 

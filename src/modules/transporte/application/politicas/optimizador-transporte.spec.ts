@@ -562,3 +562,170 @@ describe('optimizador · cambio de placa si la de hoy está en el taller (G6, 20
     expect(p.asignaciones).toHaveLength(0);
   });
 });
+
+describe('optimizador · pedido de compartir unidad (2026-10-19, prioridad suave)', () => {
+  // El anfitrión (operativo 1) ya está asignado al conductor 1 con la placa 10. Hay un conductor
+  // libre (2) que podría llevar al operativo 2 por su cuenta.
+  const fijo: TramoFijo = {
+    tramoId: 900,
+    operativoId: 1,
+    conductorId: 1,
+    vehiculoId: 10,
+    tramo: tramo('09:00', '09:30'),
+    tipo: 'DEJAR',
+    personas: 1,
+    esMacrooperativo: false,
+  };
+  const pedido = (cambios: Partial<BloqueOptimizable> = {}) =>
+    bloque('b', 2, '09:00', '09:30', { tipos: ['DEJAR'], ...cambios });
+
+  it('sin pedido, el otro conductor lo lleva por su cuenta (no cambia nada)', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido()],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: true },
+      }),
+    );
+    expect(p.compartidos).toHaveLength(0);
+    expect(p.asignaciones.map((a) => a.conductorId)).toEqual([2]);
+  });
+
+  it('con pedido, primero intenta viajar en la unidad que pidió', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido({ compartirConOperativoId: 1 })],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: true },
+      }),
+    );
+    expect(p.compartidos).toEqual([
+      { tramoId: expect.any(Number) as number, compartidoConTramoId: 900 },
+    ]);
+    expect(p.asignaciones).toHaveLength(0);
+    expect(p.cubiertos).toBe(1);
+  });
+
+  it('si la regla no lo deja (no cabe), se asigna como siempre', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido({ compartirConOperativoId: 1, personas: 4 })],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: true },
+      }),
+    );
+    expect(p.compartidos).toHaveLength(0);
+    expect(p.asignaciones.map((a) => a.conductorId)).toEqual([2]);
+  });
+
+  it('sin «compartir carro» el pedido no se aplica', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [pedido({ compartirConOperativoId: 1 })],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [fijo],
+        opciones: { activarLibres: false, compartirCarro: false },
+      }),
+    );
+    expect(p.compartidos).toHaveLength(0);
+    expect(p.asignaciones.map((a) => a.conductorId)).toEqual([2]);
+  });
+});
+
+describe('optimizador · el «completo» deja y retira en su punto (caso 21-OCT, 2026-10-21)', () => {
+  // 66 «completo» 08:00–16:30; 67 «solo dejar»; 68 «solo retirar» (pide ir con 66); 69 «dejar y
+  // retirar» (pide ir con 66). Una persona cada uno, punto 327. Un solo conductor (53) con 4 asientos.
+  const PUNTO = 327;
+  const caso = (
+    cambios: {
+      asientos?: number;
+      compartirCarro?: boolean;
+      punto?: number;
+    } = {},
+  ) =>
+    entrada({
+      bloques: [
+        bloque('c66', 66, '08:00', '16:30', {
+          tramoIds: [46],
+          puntoIds: [PUNTO],
+        }),
+        bloque('c67', 67, '08:00', '08:30', {
+          tramoIds: [47],
+          tipos: ['DEJAR'],
+          puntoIds: [cambios.punto ?? PUNTO],
+        }),
+        bloque('c68', 68, '16:00', '16:30', {
+          tramoIds: [48],
+          tipos: ['RETIRAR'],
+          puntoIds: [PUNTO],
+          compartirConOperativoId: 66,
+        }),
+        bloque('c69', 69, '08:00', '08:30', {
+          tramoIds: [49, 50],
+          tramos: [tramo('08:00', '08:30'), tramo('16:00', '16:30')],
+          tipos: ['DEJAR', 'RETIRAR'],
+          puntoIds: [PUNTO, PUNTO],
+          compartirConOperativoId: 66,
+        }),
+      ],
+      conductores: [conductor(53, {}, { vehiculoHabitualId: 60 })],
+      vehiculos: [vehiculo(60, { asientos: cambios.asientos ?? 4 })],
+      opciones: {
+        activarLibres: false,
+        compartirCarro: cambios.compartirCarro ?? true,
+      },
+    });
+
+  it('con un conductor cubre los 4: el «completo» asignado y los demás en su unidad', () => {
+    const p = optimizar(caso());
+
+    expect(p.cubiertos).toBe(4);
+    expect(p.sinRecurso).toEqual([]);
+    expect(p.asignaciones).toEqual([
+      expect.objectContaining({
+        tramoIds: [46],
+        conductorId: 53,
+        vehiculoId: 60,
+      }),
+    ]);
+    expect([...p.compartidos].sort((a, b) => a.tramoId - b.tramoId)).toEqual([
+      { tramoId: 47, compartidoConTramoId: 46 },
+      { tramoId: 48, compartidoConTramoId: 46 },
+      { tramoId: 49, compartidoConTramoId: 46 },
+      { tramoId: 50, compartidoConTramoId: 46 },
+    ]);
+  });
+
+  it('cuenta los asientos POR MOMENTO: con 3 asientos cubre los 4 (3 a las 08:00, 3 a las 16:00)', () => {
+    const p = optimizar(caso({ asientos: 3 }));
+
+    expect(p.cubiertos).toBe(4);
+    expect(p.sinRecurso).toEqual([]);
+    expect(p.compartidos).toHaveLength(4);
+  });
+
+  it('con 2 asientos, el que no cabe en su momento queda sin recurso', () => {
+    const p = optimizar(caso({ asientos: 2 }));
+
+    // A las 08:00 caben el «completo» y un dejar; a las 16:00, el «completo» y un retiro.
+    expect(p.cubiertos).toBe(3);
+    expect(p.sinRecurso).toHaveLength(1);
+  });
+
+  it('sin «compartir carro» todo sigue como antes: solo el «completo»', () => {
+    const p = optimizar(caso({ compartirCarro: false }));
+
+    expect(p.cubiertos).toBe(1);
+    expect(p.compartidos).toEqual([]);
+  });
+
+  it('un dejar de otro punto no se contiene: queda sin recurso con su motivo', () => {
+    const p = optimizar(caso({ punto: 328 }));
+
+    expect(p.sinRecurso.map((s) => s.clave)).toEqual(['c67']);
+    expect(p.compartidos.map((c) => c.tramoId)).not.toContain(47);
+  });
+});

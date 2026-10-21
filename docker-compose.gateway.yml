@@ -1,7 +1,7 @@
 # Microservicio: transporte · Modulo: Cuadro de Colores
 # Archivo: docker-compose.gateway.yml
 # Responsabilidad: Overlay para servir el modulo DETRAS DEL GATEWAY de *.quito.gob.ec
-#   (servidor de pruebas 172.22.9.118 y el de produccion del nuevo data center). Se usa
+#   (servidor de pruebas y el de produccion del nuevo data center). Se usa
 #   SIEMPRE junto al de produccion:
 #
 #     docker compose -p gestion --env-file .env.prod \

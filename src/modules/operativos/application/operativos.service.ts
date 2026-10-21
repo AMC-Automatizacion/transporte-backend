@@ -52,6 +52,7 @@ import {
 } from '../../../common/auditoria/auditoria.service';
 import { VentanaCargaEvaluador } from '../../../common/auth/application/ventana-carga.evaluador';
 import { VentanaCargaRepository } from '../../../common/auth/infrastructure/ventana-carga.repository';
+import type { ApplicationError } from '../../../common/errors/application.error';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   AutorizacionError,
@@ -80,11 +81,16 @@ import {
   type DatosOperativo,
   type FiltroOperativos,
   type OperativoCompleto,
+  type OperativoParaCoincidencia,
 } from '../infrastructure/operativos.repository';
 import type { TramiteDeInspeccion } from '../infrastructure/inspeccion-tramites.client';
 import { CalculadorAlertasService } from './calculador-alertas.service';
 import { TramitesInspeccionService } from './tramites-inspeccion.service';
 import { GeneradorIdentificadorService } from './generador-identificador.service';
+import {
+  RegistroCompatibilidadCompartir,
+  type OperativoParaCompartir,
+} from './compartir-transporte.puerto';
 import { RegistroHerenciaTransporte } from './herencia-transporte.puerto';
 import {
   verificarComposicion,
@@ -144,6 +150,12 @@ export interface DatosRegistro {
   tipoTransporte?: TipoTransporte;
   /** Macrooperativo: la DAF lo prioriza al asignar. */
   esMacrooperativo?: boolean;
+  /**
+   * COMPARTIR UNIDAD (2026-10-19): con quién pide viajar en la misma unidad (intención que la DAF
+   * ejecuta) y por qué pide vehículo exclusivo. Ver `validarCompartir`.
+   */
+  compartirConOperativoId?: number | null;
+  justificacionExclusivo?: string | null;
 }
 
 /**
@@ -155,7 +167,10 @@ export interface DatosRegistro {
  */
 export type DatosAdicional = Omit<
   DatosRegistro,
-  'cuadroFecha' | 'formularioCodigo'
+  | 'cuadroFecha'
+  | 'formularioCodigo'
+  | 'compartirConOperativoId'
+  | 'justificacionExclusivo'
 >;
 
 /** Datos de edición. Lo que no viene, no cambia. */
@@ -175,6 +190,9 @@ export interface DatosEdicion {
   observacionesNuevas?: string[];
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
+  /** Compartir unidad (2026-10-19). Lo que no viene, no cambia; `null` la retira. */
+  compartirConOperativoId?: number | null;
+  justificacionExclusivo?: string | null;
   /**
    * Transporte requerido (2026-10-07). Cambiar el tipo de un operativo que ya tiene transporte
    * asignado LIBERA la asignación: sin esta confirmación expresa se rechaza con 409
@@ -274,6 +292,93 @@ function visiblesPara(
   return veTodo ? null : departamentales;
 }
 
+/** El operativo en captura, visto para buscar con quién compartir unidad (2026-10-19). */
+export interface FiltroCoincidencias {
+  fecha: Date;
+  puntoEncuentroId: number;
+  zonalId: number;
+  horaInicio: string;
+  horaFin: string;
+  tipoTransporte: TipoTransporte;
+  esMacrooperativo?: boolean;
+  excluirOperativoId?: number;
+}
+
+/** Un operativo con el que se podría compartir unidad (2026-10-19). Solo nombra al personal. */
+export interface CoincidenciaTransporte {
+  operativoId: number;
+  identificador: string;
+  formularioNumero: number;
+  personal: string[];
+  horaInicio: string;
+  horaFin: string;
+  tipoTransporte: TipoTransporte;
+  esMacrooperativo: boolean;
+  compatible: boolean;
+  motivo?: string;
+  /** Traslados que harían juntos en la misma unidad («dejar»). Vacío si no es compatible. */
+  comparte: string[];
+  /** Traslados del invitado sin pareja («retirar»): la misma unidad o la DAF los hacen aparte. */
+  propios: string[];
+  /** Con qué operativo de la unidad viaja cada traslado compartido. */
+  comparteCon: { tipo: string; con: string }[];
+  /** «Completo» (2026-10-20): traslados de la unidad que el «completo» del invitado abarca. */
+  contiene: string[];
+  /** El «completo» de la unidad dentro del que viajan los traslados del invitado, o `null`. */
+  contenidoEn: string | null;
+}
+
+/**
+ * Aviso de una edición (2026-10-19): el operativo dejó de coincidir con el anfitrión con el que
+ * pedía compartir unidad, y la intención se retiró. La pantalla lo dice con un aviso breve.
+ */
+export const AVISO_COMPARTIR_RETIRADO = 'COMPARTIR_RETIRADO';
+
+/** Lo que devuelve `editar`: el operativo y, si los hay, los avisos de la edición. */
+export type OperativoEditado = OperativoCompleto & { avisos?: string[] };
+
+/** Cuántas coincidencias ofrece el registro: las de hora más cercana. */
+const MAX_COINCIDENCIAS = 5;
+
+/** El operativo en los términos del puerto de compartir unidad: lo que decide sus tramos. */
+interface OperativoEnTerminosDeCompartir {
+  horaInicio: string;
+  horaFin: string;
+  tipoTransporte: TipoTransporte;
+  zonalIds: number[];
+  esMacrooperativo: boolean;
+}
+
+function paraCompartir(op: OperativoEnTerminosDeCompartir) {
+  return {
+    horaInicio: op.horaInicio,
+    horaFin: op.horaFin,
+    tipoTransporte: op.tipoTransporte,
+    zonalId: op.zonalIds[0] ?? null,
+    esMacrooperativo: op.esMacrooperativo,
+  };
+}
+
+function paraCompartirDe(
+  op: OperativoParaCoincidencia,
+  miembros: readonly OperativoParaCoincidencia[] = [],
+): OperativoParaCompartir {
+  return {
+    ...paraCompartir({
+      ...op,
+      zonalIds: op.zonales.map((fila) => fila.zonalId),
+    }),
+    identificador: op.identificador,
+    miembros: miembros.map((m) => paraCompartirDe(m)),
+  };
+}
+
+/** «HH:MM» → minutos desde la medianoche. */
+function minutosDe(hora: string): number {
+  const [horas, minutos] = hora.split(':').map(Number);
+  return horas * 60 + minutos;
+}
+
 const INTENTOS_SECUENCIAL = 3;
 
 /** Clave del `Map` de conteo cuando se numera por FORMULARIO (una serie única), no por prefijo. */
@@ -314,6 +419,8 @@ export class OperativosService {
     private readonly tramites: TramitesInspeccionService,
     // El adicional hereda el transporte del original (2026-10-14): lo implementa `transporte`.
     private readonly herencia: RegistroHerenciaTransporte,
+    // Compartir unidad (2026-10-19): la compatibilidad de tramos la responde `transporte`.
+    private readonly compartir: RegistroCompatibilidadCompartir,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -367,6 +474,131 @@ export class OperativosService {
       formularioId: formulario.id,
       total: conteo.get(formulario.id) ?? 0,
     }));
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * COINCIDENCIAS PARA COMPARTIR UNIDAD · 2026-10-19 (plan «compartir unidad»).
+   *
+   * Mientras se registra un operativo con transporte de la DAF, la pantalla pregunta si ya hay otro
+   * en el MISMO día, punto de encuentro, zonal y horario, para sugerir viajar en la misma unidad. Es
+   * la causa del bloqueo por SOLAPAMIENTO que la DAF no puede resolver por su cuenta: varios
+   * operativos de una persona en el mismo punto y hora.
+   *
+   * RN-48 (aislamiento): la misma visibilidad que el listado (`visiblesPara`). Nunca devuelve
+   * operativos de formularios ajenos, y del personal solo el nombre. Si un candidato ya pide viajar
+   * con otro, se ofrece ese ANFITRIÓN (no hay cadenas). Máximo `MAX_COINCIDENCIAS`, los de hora más
+   * cercana primero. `compatible` lo decide `transporte` con la misma regla del optimizador, sin
+   * asientos: todavía no hay vehículo.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async coincidenciasTransporte(
+    filtro: FiltroCoincidencias,
+    roles: readonly RolDepartamental[],
+  ): Promise<CoincidenciaTransporte[]> {
+    const visibles = visiblesPara(roles);
+    const rango = RangoHorario.de(filtro.horaInicio, filtro.horaFin);
+    const candidatos = await this.repositorio.buscarCoincidencias({
+      fecha: filtro.fecha,
+      puntoEncuentroId: filtro.puntoEncuentroId,
+      zonalId: filtro.zonalId,
+      excluirOperativoId: filtro.excluirOperativoId,
+      visiblesPara: visibles,
+    });
+    const cruzan = candidatos.filter((candidato) =>
+      RangoHorario.de(candidato.horaInicio, candidato.horaFin).seSolapaCon(
+        rango,
+      ),
+    );
+
+    // El anfitrión raíz: quien ya pide viajar con otro se ofrece como ese otro.
+    const porId = new Map(cruzan.map((op) => [op.id, op]));
+    const faltan = cruzan
+      .map((op) => op.compartirConId)
+      .filter((id): id is number => id !== null && !porId.has(id));
+    const raices = new Map(
+      (await this.repositorio.buscarParaCompartir(faltan, visibles)).map(
+        (op) => [op.id, op],
+      ),
+    );
+    const anfitriones = new Map<number, OperativoParaCoincidencia>();
+    for (const op of cruzan) {
+      const raiz =
+        op.compartirConId === null
+          ? undefined
+          : (porId.get(op.compartirConId) ?? raices.get(op.compartirConId));
+      const elegido = raiz && raiz.id !== filtro.excluirOperativoId ? raiz : op;
+      anfitriones.set(elegido.id, elegido);
+    }
+
+    const inicio = minutosDe(filtro.horaInicio);
+    const lista = [...anfitriones.values()]
+      .sort(
+        (a, b) =>
+          Math.abs(minutosDe(a.horaInicio) - inicio) -
+            Math.abs(minutosDe(b.horaInicio) - inicio) ||
+          a.identificador.localeCompare(b.identificador),
+      )
+      .slice(0, MAX_COINCIDENCIAS);
+
+    // La unidad es la del GRUPO (2026-10-19): con cada anfitrión van quienes ya piden viajar en ella.
+    const miembros = await this.repositorio.miembrosDeUnidad(
+      lista.map((op) => op.id),
+      visibles,
+      filtro.excluirOperativoId,
+    );
+    const veredictos = await this.compartir.evaluar(
+      {
+        horaInicio: filtro.horaInicio,
+        horaFin: filtro.horaFin,
+        tipoTransporte: filtro.tipoTransporte,
+        zonalId: filtro.zonalId,
+        esMacrooperativo: filtro.esMacrooperativo ?? false,
+      },
+      lista.map((op) =>
+        paraCompartirDe(
+          op,
+          miembros.filter((m) => m.compartirConId === op.id),
+        ),
+      ),
+    );
+
+    return lista.map((op, i) => {
+      const veredicto = veredictos[i] ?? {
+        compatible: true,
+        comparte: [],
+        propios: [],
+      };
+      return {
+        operativoId: op.id,
+        identificador: op.identificador,
+        formularioNumero: op.formulario.numero,
+        personal: op.personal.map(
+          (fila) => `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
+        ),
+        horaInicio: op.horaInicio,
+        horaFin: op.horaFin,
+        tipoTransporte: op.tipoTransporte,
+        esMacrooperativo: op.esMacrooperativo,
+        compatible: veredicto.compatible,
+        ...(veredicto.compatible
+          ? {
+              comparte: veredicto.comparte,
+              propios: veredicto.propios,
+              comparteCon: veredicto.comparteCon ?? [],
+              contiene: veredicto.contiene ?? [],
+              contenidoEn: veredicto.contenidoEn ?? null,
+            }
+          : {
+              motivo: veredicto.motivo,
+              comparte: [],
+              propios: [],
+              comparteCon: [],
+              contiene: [],
+              contenidoEn: null,
+            }),
+      };
+    });
   }
 
   /**
@@ -659,6 +891,37 @@ export class OperativosService {
     // patrulla —numera por formulario y sus códigos se editan/retiran uno por uno—.
     const grupoRegistro = catalogos.variosPorPersona ? randomUUID() : null;
 
+    // COMPARTIR UNIDAD (2026-10-19): la intención se valida ANTES de abrir la transacción, como el
+    // personal: si el destino no coincide, no se escribe nada. Propios medios la limpia, y sin
+    // vehículo exclusivo la justificación sobra. Ver `evaluarDestinoCompartir`.
+    const tipoTransporte =
+      datos.tipoTransporte ?? formulario.tipoTransporteDefecto;
+    const esMacrooperativo = macroSegunTipo(
+      tipoTransporte,
+      datos.esMacrooperativo,
+    );
+    let compartirConId: number | null = null;
+    if (
+      tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
+      datos.compartirConOperativoId
+    ) {
+      const resultado = await this.evaluarDestinoCompartir(
+        datos.compartirConOperativoId,
+        {
+          cuadroId: cuadro.id,
+          puntoEncuentroId: ubicacion.puntoId,
+          zonalIds: [...ubicacion.zonalIds],
+          horaInicio: rango.horaInicio,
+          horaFin: rango.horaFin,
+          tipoTransporte,
+          esMacrooperativo,
+        },
+        [autor.rol],
+      );
+      if ('error' in resultado) throw resultado.error;
+      compartirConId = resultado.anfitrionId;
+    }
+
     const operativo = await this.registrarConSecuencial(
       {
         cuadroId: cuadro.id,
@@ -674,13 +937,13 @@ export class OperativosService {
         personal,
         grupoRegistro,
         numeraPorPrefijo: esPatrulla,
-        // Sin tipo indicado, el del formulario (2026-10-07): el PMO nace INICIO_Y_FIN.
-        tipoTransporte:
-          datos.tipoTransporte ?? formulario.tipoTransporteDefecto,
-        esMacrooperativo: macroSegunTipo(
-          datos.tipoTransporte ?? formulario.tipoTransporteDefecto,
-          datos.esMacrooperativo,
-        ),
+        // Sin tipo indicado, el del formulario (2026-10-07).
+        tipoTransporte,
+        esMacrooperativo,
+        compartirConId,
+        justificacionExclusivo: esMacrooperativo
+          ? (datos.justificacionExclusivo ?? null)
+          : null,
       },
       autor,
       operativos,
@@ -696,7 +959,8 @@ export class OperativosService {
       horario: rango.toString(),
     });
 
-    return operativo;
+    // Con el nombre de quien firmó sus notas (2026-10-19): la respuesta trae `notas` con autor.
+    return (await this.repositorio.conAutores([operativo]))[0];
   }
 
   // ─────────────────────────── Adicional del día ───────────────────────────
@@ -950,6 +1214,138 @@ export class OperativosService {
    * criterio distinto del que bloquea al resto del sistema, y la evidencia dejaría de
    * significar lo que dice.
    */
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * COMPARTIR UNIDAD · ¿puede este operativo pedir viajar en la unidad de `destinoId`? 2026-10-19.
+   *
+   * Es la INTENCIÓN de quien registra; la DAF la ejecuta con la flota a la vista (RN-40), así que
+   * aquí no hay asientos. Se exige:
+   *
+   *   · que el destino exista y esté a su alcance (RN-48): si no, 404 SIN revelar si existe;
+   *   · que ninguno pida vehículo exclusivo (409 COMPARTIR_CON_EXCLUSIVO; lo respalda
+   *     ck_operativo_compartir_o_exclusivo);
+   *   · mismo cuadro, mismo punto de encuentro del catálogo, alguna zonal en común, horarios que se
+   *     cruzan y transporte de la DAF en los dos (409 COMPARTIR_NO_COMPATIBLE);
+   *   · que los tramos puedan ir juntos con la MISMA regla del optimizador: la responde
+   *     `transporte` por el puerto `RegistroCompatibilidadCompartir`.
+   *
+   * Si el destino ya pide viajar con otro, se resuelve a ESE anfitrión: no hay cadenas. Devuelve el
+   * error en vez de lanzarlo para que la edición pueda retirar la intención en silencio cuando un
+   * cambio de horario o punto deja de coincidir (aviso COMPARTIR_RETIRADO).
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  private async evaluarDestinoCompartir(
+    destinoId: number,
+    propio: {
+      id?: number;
+      cuadroId: number;
+      puntoEncuentroId: number | null;
+      zonalIds: number[];
+      horaInicio: string;
+      horaFin: string;
+      tipoTransporte: TipoTransporte;
+      esMacrooperativo: boolean;
+    },
+    roles: readonly RolDepartamental[],
+  ): Promise<{ anfitrionId: number } | { error: ApplicationError }> {
+    if (propio.id === destinoId) {
+      return {
+        error: new ValidacionError(
+          'Un operativo no puede compartir unidad consigo mismo.',
+          { operativoId: destinoId },
+        ),
+      };
+    }
+    if (propio.esMacrooperativo) {
+      return {
+        error: new ReglaNegocioError(
+          CODIGOS_ERROR.COMPARTIR_CON_EXCLUSIVO,
+          'Un operativo con vehículo exclusivo (macrooperativo) no comparte unidad. Elija una de las dos opciones.',
+          { compartirConOperativoId: destinoId },
+        ),
+      };
+    }
+
+    const visibles = visiblesPara(roles);
+    const [destino] = await this.repositorio.buscarParaCompartir(
+      [destinoId],
+      visibles,
+    );
+    if (!destino) {
+      return {
+        error: new RecursoNoEncontradoError(
+          'El operativo con el que pide compartir unidad no existe o no está a su alcance.',
+          { compartirConOperativoId: destinoId },
+        ),
+      };
+    }
+    let anfitrion = destino;
+    if (
+      destino.compartirConId !== null &&
+      destino.compartirConId !== propio.id
+    ) {
+      const [raiz] = await this.repositorio.buscarParaCompartir(
+        [destino.compartirConId],
+        visibles,
+      );
+      if (raiz) anfitrion = raiz;
+    }
+
+    const coincide =
+      anfitrion.cuadroId === propio.cuadroId &&
+      propio.puntoEncuentroId !== null &&
+      anfitrion.puntoEncuentroId === propio.puntoEncuentroId &&
+      anfitrion.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
+      propio.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
+      anfitrion.zonales.some((fila) =>
+        propio.zonalIds.includes(fila.zonalId),
+      ) &&
+      RangoHorario.de(anfitrion.horaInicio, anfitrion.horaFin).seSolapaCon(
+        RangoHorario.de(propio.horaInicio, propio.horaFin),
+      );
+    const detalles = {
+      anfitrionId: anfitrion.id,
+      anfitrion: anfitrion.identificador,
+    };
+    if (!coincide) {
+      return {
+        error: new ReglaNegocioError(
+          CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+          `${anfitrion.identificador} no está en el mismo día, punto de encuentro, zonal y horario: no se puede pedir compartir unidad con él.`,
+          detalles,
+        ),
+      };
+    }
+    if (anfitrion.esMacrooperativo) {
+      return {
+        error: new ReglaNegocioError(
+          CODIGOS_ERROR.COMPARTIR_CON_EXCLUSIVO,
+          `${anfitrion.identificador} pide vehículo exclusivo (macrooperativo): no comparte unidad.`,
+          detalles,
+        ),
+      };
+    }
+
+    const miembros = await this.repositorio.miembrosDeUnidad(
+      [anfitrion.id],
+      visibles,
+      propio.id,
+    );
+    const [veredicto] = await this.compartir.evaluar(paraCompartir(propio), [
+      paraCompartirDe(anfitrion, miembros),
+    ]);
+    if (veredicto && !veredicto.compatible) {
+      return {
+        error: new ReglaNegocioError(
+          CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE,
+          `No se puede compartir unidad con ${anfitrion.identificador}: ${veredicto.motivo}`,
+          detalles,
+        ),
+      };
+    }
+    return { anfitrionId: anfitrion.id };
+  }
+
   private async estadoDeLaVentana(
     rol: RolDepartamental,
   ): Promise<EstadoDeVentana> {
@@ -977,7 +1373,7 @@ export class OperativosService {
     datos: DatosEdicion,
     autor: Autor,
     roles: readonly RolDepartamental[] = [autor.rol],
-  ): Promise<OperativoCompleto> {
+  ): Promise<OperativoEditado> {
     const actual = await this.exigirOperativo(id);
     // Multi-rol (2026-09-09): edita quien lo creó (alguno de sus roles), y la traza queda a
     // nombre de ESE rol, no del que la guarda eligió primero.
@@ -991,6 +1387,12 @@ export class OperativosService {
       actual.formulario.codigo,
     );
     const prep = await this.prepararCambiosGenerales(actual, datos, catalogos);
+    const avisos = await this.revisarCompartirDeEdicion(
+      actual,
+      datos,
+      prep,
+      roles,
+    );
     const liberacion = await this.exigirConfirmacionDeLiberacion(
       [actual],
       [prep],
@@ -1014,7 +1416,64 @@ export class OperativosService {
       campos: prep.traza.map((cambio) => cambio.campo),
     });
 
-    return (await this.repositorio.buscarPorId(id)) ?? editado;
+    const resultado = (await this.repositorio.buscarPorId(id)) ?? editado;
+    // Los avisos viajan SOLO si hay alguno: la respuesta de siempre no cambia.
+    return avisos.length > 0 ? { ...resultado, avisos } : resultado;
+  }
+
+  /**
+   * COMPARTIR UNIDAD en la edición (2026-10-19). Con la intención final ya resuelta por
+   * `prepararCambiosGenerales`, comprueba que el anfitrión siga coincidiendo:
+   *
+   *   · si quien edita la PIDIÓ ahora, un destino que no coincide es un error (404 / 409);
+   *   · si solo la CONSERVA y el cambio —de horario, punto, zonal o traslado— la deja sin
+   *     coincidencia, se RETIRA en silencio y se avisa con `COMPARTIR_RETIRADO`: el horario se
+   *     re-deriva de las personas y no tiene sentido rechazar la edición por eso.
+   *
+   * Si la intención cambia, la traza se recalcula para que la auditoría la recoja.
+   */
+  private async revisarCompartirDeEdicion(
+    actual: OperativoCompleto,
+    datos: DatosEdicion,
+    prep: CambiosGeneralesPreparados,
+    roles: readonly RolDepartamental[],
+  ): Promise<string[]> {
+    const destino = prep.cambios.compartirConId ?? null;
+    if (destino === null) return [];
+
+    const resultado = await this.evaluarDestinoCompartir(
+      destino,
+      {
+        id: actual.id,
+        cuadroId: actual.cuadroId,
+        puntoEncuentroId: prep.cambios.puntoEncuentroId ?? null,
+        zonalIds: prep.zonalIds,
+        horaInicio: prep.cambios.horaInicio ?? actual.horaInicio,
+        horaFin: prep.cambios.horaFin ?? actual.horaFin,
+        tipoTransporte: prep.cambios.tipoTransporte ?? actual.tipoTransporte,
+        esMacrooperativo:
+          prep.cambios.esMacrooperativo ?? actual.esMacrooperativo,
+      },
+      roles,
+    );
+
+    const avisos: string[] = [];
+    if ('error' in resultado) {
+      const pidioAhora =
+        datos.compartirConOperativoId !== undefined &&
+        datos.compartirConOperativoId !== null;
+      if (pidioAhora) throw resultado.error;
+      prep.cambios.compartirConId = null;
+      avisos.push(AVISO_COMPARTIR_RETIRADO);
+    } else {
+      prep.cambios.compartirConId = resultado.anfitrionId;
+    }
+
+    prep.traza = this.auditoria.compararCambios(
+      comoColumnas(actual),
+      comoColumnas({ ...actual, ...prep.cambios }),
+    );
+    return avisos;
   }
 
   /**
@@ -1176,12 +1635,46 @@ export class OperativosService {
       tipoControlId: clasificacion.tipoId,
       tipoLibre: clasificacion.tipoLibre,
       tipoTransporte: datos.tipoTransporte ?? actual.tipoTransporte,
-      // Propios medios no pide vehículo: el macrooperativo se limpia (2026-10-07).
+      // Solo COMPLETO admite el macrooperativo (2026-10-19); en otro tipo se limpia.
       esMacrooperativo: macroSegunTipo(
         datos.tipoTransporte ?? actual.tipoTransporte,
         datos.esMacrooperativo ?? actual.esMacrooperativo,
       ),
     };
+
+    // COMPARTIR UNIDAD (2026-10-19). Lo que no viene, se conserva. Propios medios limpia los dos;
+    // sin vehículo exclusivo la justificación sobra; y compartir y exclusivo se excluyen
+    // (ck_operativo_compartir_o_exclusivo): si se marca exclusivo, la intención de compartir se
+    // retira, salvo que se pidan las dos a la vez, que es un error de quien registra. La
+    // compatibilidad con el anfitrión la revisa `editar`, que conoce los roles.
+    const pidioCompartir =
+      datos.compartirConOperativoId !== undefined &&
+      datos.compartirConOperativoId !== null;
+    let compartirConId: number | null =
+      datos.compartirConOperativoId !== undefined
+        ? datos.compartirConOperativoId
+        : (actual.compartirConId ?? null);
+    let justificacionExclusivo: string | null =
+      datos.justificacionExclusivo !== undefined
+        ? datos.justificacionExclusivo
+        : (actual.justificacionExclusivo ?? null);
+    if (cambios.tipoTransporte === TipoTransporte.PROPIOS_MEDIOS) {
+      compartirConId = null;
+      justificacionExclusivo = null;
+    }
+    if (!cambios.esMacrooperativo) justificacionExclusivo = null;
+    if (cambios.esMacrooperativo && compartirConId !== null) {
+      if (pidioCompartir) {
+        throw new ReglaNegocioError(
+          CODIGOS_ERROR.COMPARTIR_CON_EXCLUSIVO,
+          'Un operativo con vehículo exclusivo (macrooperativo) no comparte unidad. Elija una de las dos opciones.',
+          { operativoId: actual.id },
+        );
+      }
+      compartirConId = null;
+    }
+    cambios.compartirConId = compartirConId;
+    cambios.justificacionExclusivo = justificacionExclusivo;
 
     // Las notas ya escritas no cambian (bitácora append-only); solo se AGREGAN las nuevas.
     const observacionesNuevas = notasLimpias(datos.observacionesNuevas);
@@ -1222,6 +1715,22 @@ export class OperativosService {
     autorEfectivo: Autor,
     liberacion?: { conTransporte: boolean },
   ): Promise<OperativoCompleto> {
+    // Quién pidió compartir unidad y cuándo (2026-10-19): se fija al pedirla o cambiarla y se
+    // vacía al retirarla. Va a la traza con lo demás.
+    const solicitud = solicitudDeCompartir(
+      actual,
+      prep.cambios.compartirConId,
+      autorEfectivo.usuarioId,
+      new Date(),
+    );
+    if (solicitud) {
+      Object.assign(prep.cambios, solicitud);
+      prep.traza = this.auditoria.compararCambios(
+        comoColumnas(actual),
+        comoColumnas({ ...actual, ...prep.cambios }),
+      );
+    }
+
     let guardado = await this.repositorio.actualizar(
       actual.id,
       version,
@@ -3056,6 +3565,8 @@ export class OperativosService {
                 grupoRegistro: contexto.grupoRegistro ?? null,
                 tipoTransporte: contexto.tipoTransporte,
                 esMacrooperativo: contexto.esMacrooperativo,
+                compartirConId: contexto.compartirConId ?? null,
+                justificacionExclusivo: contexto.justificacionExclusivo ?? null,
                 rol: autor.rol,
                 usuarioId: autor.usuarioId,
               },
@@ -3403,6 +3914,9 @@ interface ContextoRegistro {
   /** Tipo de transporte pedido y macrooperativo (2026-10-06). Sin ellos, los del esquema. */
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
+  /** Compartir unidad (2026-10-19), ya validado. Nulos en el adicional. */
+  compartirConId?: number | null;
+  justificacionExclusivo?: string | null;
   /**
    * Presente **solo si el operativo nace como adicional**. Su ausencia es lo que
    * distingue un registro ordinario, y de ella dependen las tres cosas que cambian:
@@ -3464,14 +3978,20 @@ interface AsignacionSolicitada {
  * nota en blanco no es una nota, y guardarla ensuciaría la bitácora.
  */
 /**
- * Transporte requerido (2026-10-07). El macrooperativo pide vehículo EXCLUSIVO: con PROPIOS_MEDIOS no
- * se pide vehículo, así que la marca se limpia siempre.
+ * Transporte requerido (2026-10-07). El macrooperativo pide vehículo EXCLUSIVO.
+ *
+ * SOLO EN COMPLETO DESDE EL 2026-10-19, a pedido del negocio: el vehículo exclusivo tiene sentido
+ * cuando la unidad acompaña TODO el operativo. En «solo dejar», «solo retirar» o «dejar y
+ * retirar» la unidad queda libre entre traslados y se puede compartir; con PROPIOS_MEDIOS no hay
+ * vehículo. En cualquier tipo distinto de COMPLETO la marca se limpia en silencio —alta, edición y
+ * herencia del adicional—, igual que ya se hacía con PROPIOS_MEDIOS, para no romper a un cliente
+ * que la envíe. No se migran datos: la regla rige al crear y al editar.
  */
 function macroSegunTipo(
   tipo: TipoTransporte | undefined,
   macro: boolean | undefined,
 ): boolean {
-  return tipo === TipoTransporte.PROPIOS_MEDIOS ? false : macro === true;
+  return tipo === TipoTransporte.COMPLETO ? macro === true : false;
 }
 
 function notasLimpias(notas?: string[]): string[] {
@@ -3626,10 +4146,21 @@ function comoColumnas(operativo: {
   tipoLibre: string | null;
   tipoTransporte?: string;
   esMacrooperativo?: boolean;
+  compartirConId?: number | null;
+  justificacionExclusivo?: string | null;
+  compartirSolicitadoPor?: number | null;
+  compartirSolicitadoEn?: Date | null;
 }): Record<string, unknown> {
   return {
     oper_tipo_transporte: operativo.tipoTransporte ?? null,
     oper_es_macrooperativo: operativo.esMacrooperativo ?? false,
+    // Compartir unidad (2026-10-19): con quién pide viajar y por qué pide vehículo exclusivo.
+    oper_compartir_con_id: operativo.compartirConId ?? null,
+    oper_justificacion_exclusivo: operativo.justificacionExclusivo ?? null,
+    // Y quién lo pidió y cuándo (2026-10-19, plan «acciones-icono-notas»).
+    oper_compartir_solicitado_por: operativo.compartirSolicitadoPor ?? null,
+    oper_compartir_solicitado_en:
+      operativo.compartirSolicitadoEn?.toISOString() ?? null,
     oper_hora_inicio: operativo.horaInicio,
     oper_hora_fin: operativo.horaFin,
     oper_es_nocturno: operativo.esNocturno,
@@ -3640,6 +4171,33 @@ function comoColumnas(operativo: {
     tico_id: operativo.tipoControlId,
     oper_tipo_libre: operativo.tipoLibre,
   };
+}
+
+/**
+ * Quién pidió compartir unidad y cuándo, tras una edición (2026-10-19, plan «acciones-icono-notas»).
+ *
+ *   · la intención no cambia (o no viaja)   → `null`: no se toca nada;
+ *   · se retira (queda en `null`)           → se vacían los dos;
+ *   · se pide o cambia de anfitrión          → quien edita, y ahora.
+ *
+ * Pura: el reloj y el usuario llegan de fuera.
+ */
+export function solicitudDeCompartir(
+  actual: { compartirConId: number | null },
+  nuevo: number | null | undefined,
+  usuarioId: number,
+  ahora: Date,
+): {
+  compartirSolicitadoPor: number | null;
+  compartirSolicitadoEn: Date | null;
+} | null {
+  if (nuevo === undefined) return null;
+  const anterior = actual.compartirConId ?? null;
+  if (nuevo === anterior) return null;
+  if (nuevo === null) {
+    return { compartirSolicitadoPor: null, compartirSolicitadoEn: null };
+  }
+  return { compartirSolicitadoPor: usuarioId, compartirSolicitadoEn: ahora };
 }
 
 /** Compara dos conjuntos de identificadores sin importar el orden de llegada. */

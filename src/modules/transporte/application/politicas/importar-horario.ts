@@ -20,7 +20,7 @@
  *     «AAAA-MM-DD» / «DD/MM/AAAA» del mes que se importa. Las fechas de otro mes se ignoran.
  *   · Valores: OPERATIVO DIA → DIA · OPERATIVO NOCHE → NOCHE · ECU NOCHE → ECU_NOCHE · LIBRE → LIBRE
  *     · ACTIVIDADES ADMINISTRATIVAS → ADMINISTRATIVO. VACACIONES NO se escribe (es una ausencia: se
- *     gestiona en «Ausencias»). Celda vacía = sin turno.
+ *     gestiona en Flota y garajes › Conductores › Ausencias). Celda vacía = sin turno.
  *
  * EMPAREJAMIENTO: por CÉDULA si la fila la trae (columna «CÉDULA» o un número de 10 dígitos en la
  * fila); si no, por NOMBRE normalizado exacto contra el conductor activo. Ninguno o varios
@@ -252,7 +252,7 @@ export function previsualizarHorario(entrada: {
         }
         if (valor === 'VACACIONES') {
           if (!ausenteEl(conductor.id, fecha)) {
-            const motivo = `Día ${fecha.slice(8)}: VACACIONES no se importa; regístrelas en «Ausencias».`;
+            const motivo = `Día ${fecha.slice(8)}: VACACIONES no se importa; regístrelas en Flota y garajes › Conductores › Ausencias.`;
             errores.push(motivo);
             resultado.omitidas.push({ fila: numeroFila, fecha, motivo });
           }

@@ -382,11 +382,31 @@ export interface UbicacionResponseDto {
   zonal: { id: number; nombre: string } | null;
   /** Activo Y autorizado (D2, 2026-10-14): el único que se ofrece a la DAF. */
   vigente: boolean;
+  /** ACTIVO o DE_BAJA (2026-10-20): se deriva de `activo`, no es otra columna. */
+  estado: EstadoRegistroFlota;
+  /** Cuándo y quién lo dio de baja (ISO y nombre); `null` si está activo o no consta. */
+  bajaEn: string | null;
+  bajaPorNombre: string | null;
+
   /**
    * «Vehículos que lo usan» (2026-10-14): la última fecha (AAAA-MM-DD) en que cada vehículo quedó
    * en este garaje, de la más reciente a la más antigua. Vacío si nunca se usó.
    */
   usos: { vehiculoId: number; placa: string; ultimaFecha: string }[];
+}
+
+/** El estado de un registro de la flota, derivado de `activo` (D1, 2026-10-20). */
+export type EstadoRegistroFlota = 'ACTIVO' | 'DE_BAJA';
+
+/** Quién y cuándo dio de baja, para la insignia «De baja» de la pantalla. */
+type ConBaja = { bajaEn: Date | null; bajaPorNombre?: string | null };
+
+function datosDeBaja(registro: { activo: boolean } & ConBaja) {
+  return {
+    estado: (registro.activo ? 'ACTIVO' : 'DE_BAJA') as EstadoRegistroFlota,
+    bajaEn: registro.activo ? null : (registro.bajaEn?.toISOString() ?? null),
+    bajaPorNombre: registro.activo ? null : (registro.bajaPorNombre ?? null),
+  };
 }
 
 export interface DestinoResponseDto {
@@ -400,7 +420,7 @@ export interface DestinoResponseDto {
 }
 
 export function aUbicacionResponse(
-  ubicacion: UbicacionConZonal,
+  ubicacion: UbicacionConZonal & { bajaPorNombre?: string | null },
   usos: readonly {
     vehiculoId: number;
     placa: string;
@@ -422,6 +442,11 @@ export function aUbicacionResponse(
     zonal: ubicacion.zonal
       ? { id: ubicacion.zonal.id, nombre: ubicacion.zonal.nombre }
       : null,
+    ...datosDeBaja({
+      activo: esGarajeVigente(ubicacion),
+      bajaEn: ubicacion.bajaEn,
+      bajaPorNombre: ubicacion.bajaPorNombre,
+    }),
   };
 }
 
@@ -582,6 +607,11 @@ export interface ConductorResponseDto {
     activo: boolean;
   } | null;
   activo: boolean;
+  /** ACTIVO o DE_BAJA (2026-10-20): se deriva de `activo`, no es otra columna. */
+  estado: EstadoRegistroFlota;
+  /** Cuándo y quién lo dio de baja (ISO y nombre); `null` si está activo o no consta. */
+  bajaEn: string | null;
+  bajaPorNombre: string | null;
   /**
    * Lo que le falta para que la DAF lo planifique bien (2026-10-14): VEHICULO_HABITUAL (ninguno o
    * dado de baja), TIPO_CONTRATO, PATRON_ROTACION. Vacío = completo. Ver `politicas/datos-flota.ts`.
@@ -603,6 +633,11 @@ export interface VehiculoResponseDto {
   placa: string;
   descripcion: string | null;
   activo: boolean;
+  /** ACTIVO o DE_BAJA (2026-10-20): se deriva de `activo`, no es otra columna. */
+  estado: EstadoRegistroFlota;
+  /** Cuándo y quién lo dio de baja (ISO y nombre); `null` si está activo o no consta. */
+  bajaEn: string | null;
+  bajaPorNombre: string | null;
   tipo: string | null;
   asientos: number | null;
   kilometraje: number | null;
@@ -656,7 +691,7 @@ export function aTransporteResponse(
 }
 
 export function aConductorResponse(
-  conductor: ConductorConVehiculo,
+  conductor: ConductorConVehiculo & { bajaPorNombre?: string | null },
 ): ConductorResponseDto {
   return {
     id: conductor.id,
@@ -673,6 +708,7 @@ export function aConductorResponse(
         }
       : null,
     activo: conductor.activo,
+    ...datosDeBaja(conductor),
     faltantes: faltantesDeConductor(conductor),
     sector: conductor.sector,
     parqueaderoAutorizado: conductor.parqueaderoAutorizado,
@@ -685,7 +721,7 @@ export function aConductorResponse(
 }
 
 export function aVehiculoResponse(
-  vehiculo: Vehiculo,
+  vehiculo: Vehiculo & { bajaPorNombre?: string | null },
   diasAvisoVencimiento: number,
   hoy: string = hoyEnGuayaquil(),
 ): VehiculoResponseDto {
@@ -694,6 +730,7 @@ export function aVehiculoResponse(
     placa: vehiculo.placa,
     descripcion: vehiculo.descripcion,
     activo: vehiculo.activo,
+    ...datosDeBaja(vehiculo),
     tipo: vehiculo.tipo,
     asientos: vehiculo.asientos,
     kilometraje: vehiculo.kilometraje,

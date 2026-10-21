@@ -34,6 +34,10 @@
  * más, en la línea de tiempo o con el optimizador. La cita tiene estado PROGRAMADO → EN_TALLER →
  * LISTO; LISTO devuelve el vehículo a circulación. Al retirar la cita, su tarea se va con ella
  * (`fk_tramo_mantenimiento` en cascada).
+ *
+ * AVISO ANTES DE PROGRAMAR (2026-10-20, D4): `impacto` lista los traslados ya asignados a esa placa
+ * en el rango. La parada NO los retira —mismo criterio que la ausencia de un conductor—: la pantalla
+ * avisa y se reasignan en «Planificar el día».
  */
 
 import { Injectable } from '@nestjs/common';
@@ -59,6 +63,15 @@ import {
   componerSemana,
   type SemanaDeVehiculo,
 } from './politicas/semana-mantenimiento';
+
+/** Un traslado ya asignado a la placa dentro del rango de una parada (D4). */
+export interface TramoAfectadoPorParada {
+  operativoId: number;
+  identificador: string;
+  fecha: string;
+  horaInicio: string;
+  horaFin: string;
+}
 
 export interface DatosMantenimiento {
   desde: Date;
@@ -90,6 +103,30 @@ export class MantenimientoVehiculoService {
       this.flota.mantenimientosEnRango(desde, hasta),
     ]);
     return componerSemana(desde, vehiculos, citas);
+  }
+
+  /**
+   * D4: los traslados de operativos activos que la placa ya tiene entre `desde` y `hasta`. Una
+   * consulta. La pantalla los muestra antes de guardar; la parada no los retira.
+   */
+  async impacto(
+    vehiculoId: number,
+    desde: Date,
+    hasta: Date,
+  ): Promise<TramoAfectadoPorParada[]> {
+    await this.exigirVehiculo(vehiculoId);
+    if (hasta < desde) {
+      throw new ValidacionError(
+        'La fecha de fin del mantenimiento no puede ser anterior a la de inicio.',
+        { desde: comoFecha(desde), hasta: comoFecha(hasta) },
+      );
+    }
+    const tramos = await this.flota.tramosDeVehiculoEnRango(
+      vehiculoId,
+      desde,
+      hasta,
+    );
+    return tramos.map((t) => ({ ...t, fecha: comoFecha(t.fecha) }));
   }
 
   /** Las paradas registradas de un vehículo, de la más reciente hacia atrás. */

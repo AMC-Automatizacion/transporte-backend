@@ -1039,6 +1039,40 @@ describe('Asignación de transporte · integración', () => {
       expect((respuesta.body as ErrorRespuesta).codigo).toBe(
         'RECURSO_CON_ASIGNACION',
       );
+      // D2 (2026-10-20): el aviso previo da el MISMO motivo que el 409.
+      const impacto = await request(servidor())
+        .get(`${API}/administracion/vehiculos/${vehiculo}/impacto-baja`)
+        .set(como(ADMINISTRADOR))
+        .expect(200);
+      expect((impacto.body as { motivo: string | null }).motivo).toBe(
+        (respuesta.body as ErrorRespuesta).mensaje,
+      );
+    });
+
+    it('la disponibilidad de la flota en una fecha responde para el administrador general (D3)', async () => {
+      const respuesta = await request(servidor())
+        .get(
+          `${API}/administracion/flota/vehiculos/disponibilidad?fecha=2026-12-02`,
+        )
+        .set(como(ADMINISTRADOR))
+        .expect(200);
+
+      const cuerpo = respuesta.body as {
+        fecha: string;
+        hasta: string;
+        vehiculos: { vehiculoId: number; disponibilidad: string }[];
+      };
+      expect(cuerpo.hasta).toBe('2026-12-08');
+      expect(
+        cuerpo.vehiculos.find((v) => v.vehiculoId === vehiculo)?.disponibilidad,
+      ).toBe('DISPONIBLE');
+
+      await request(servidor())
+        .get(
+          `${API}/administracion/flota/vehiculos/disponibilidad?fecha=2026-02-30`,
+        )
+        .set(como(ADMINISTRADOR))
+        .expect(400);
     });
 
     it('sin asignación, la baja es lógica, deja sin vehículo a su habitual y se reactiva', async () => {
@@ -1049,8 +1083,18 @@ describe('Asignación de transporte · integración', () => {
         .set(como(ADMINISTRADOR))
         .expect(200);
 
-      const baja = respuesta.body as { registro: { activo: boolean } };
+      const baja = respuesta.body as {
+        registro: { activo: boolean; estado: string; bajaEn: string | null };
+      };
       expect(baja.registro.activo).toBe(false);
+      // D1 (2026-10-20): queda con fecha y autor, y el estado se deriva de `activo`.
+      expect(baja.registro.estado).toBe('DE_BAJA');
+      expect(baja.registro.bajaEn).not.toBeNull();
+      const guardado = await prisma.vehiculo.findUniqueOrThrow({
+        where: { id: vehiculo },
+      });
+      expect(guardado.bajaEn).not.toBeNull();
+      expect(guardado.bajaPor).not.toBeNull();
 
       // D3: su conductor habitual queda «sin vehículo».
       const habitual = await prisma.conductor.findUniqueOrThrow({
@@ -1064,6 +1108,11 @@ describe('Asignación de transporte · integración', () => {
         .set(como(ADMINISTRADOR))
         .expect(200);
       expect((reactivado.body as { activo: boolean }).activo).toBe(true);
+      const reactivadoEnBase = await prisma.vehiculo.findUniqueOrThrow({
+        where: { id: vehiculo },
+      });
+      expect(reactivadoEnBase.bajaEn).toBeNull();
+      expect(reactivadoEnBase.bajaPor).toBeNull();
     });
   });
 });

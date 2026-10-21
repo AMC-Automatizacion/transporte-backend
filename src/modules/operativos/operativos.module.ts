@@ -31,6 +31,7 @@ import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
 import { CalculadorAlertasService } from './application/calculador-alertas.service';
+import { RegistroCompatibilidadCompartir } from './application/compartir-transporte.puerto';
 import { GeneradorIdentificadorService } from './application/generador-identificador.service';
 import { RegistroHerenciaTransporte } from './application/herencia-transporte.puerto';
 import { OperativosService } from './application/operativos.service';
@@ -65,6 +66,7 @@ import { TramitesInspeccionController } from './presentation/tramites-inspeccion
     SolicitudApoyoService,
     TramitesInspeccionService,
     RegistroHerenciaTransporte,
+    RegistroCompatibilidadCompartir,
     InspeccionTramitesClient,
     OperativosRepository,
     AsignacionPersonalRepository,
@@ -73,11 +75,13 @@ import { TramitesInspeccionController } from './presentation/tramites-inspeccion
   /**
    * Lo consumirán M-15, M-17 y M-19 para asignar personal, transporte y apoyo.
    * `RegistroHerenciaTransporte`: `transporte` inscribe ahí la herencia del adicional (2026-10-14).
+   * `RegistroCompatibilidadCompartir`: y ahí la regla de compartir unidad (2026-10-19).
    */
   exports: [
     OperativosService,
     SolicitudApoyoService,
     RegistroHerenciaTransporte,
+    RegistroCompatibilidadCompartir,
   ],
 })
 export class OperativosModule {}

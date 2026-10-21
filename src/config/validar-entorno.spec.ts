@@ -114,7 +114,7 @@ describe('validarEntorno · producción endurece', () => {
   });
 
   it('en producción, la cookie sin Secure es un error', () => {
-    process.env.CORS_ORIGINS = 'http://172.20.136.127:5180';
+    process.env.CORS_ORIGINS = 'https://gestion.example';
     const base = configBase({ produccion: true });
 
     const { errores } = validarEntorno({
@@ -129,7 +129,7 @@ describe('validarEntorno · producción endurece', () => {
   });
 
   it('en producción bien configurada, no hay errores', () => {
-    process.env.CORS_ORIGINS = 'http://172.20.136.127:5180';
+    process.env.CORS_ORIGINS = 'https://gestion.example';
     const base = configBase({ produccion: true });
 
     const { errores } = validarEntorno({
@@ -158,7 +158,7 @@ describe('TRUST_PROXY · saltos de proxy de confianza', () => {
   });
 
   it('«true», una lista de IP o un negativo no son saltos: detienen el arranque', () => {
-    for (const malo of ['true', '10.0.0.1', '-1', '2.5', 'dos']) {
+    for (const malo of ['true', '1.2.3.4', '-1', '2.5', 'dos']) {
       const saltosProxy = aSaltosProxy(malo);
       expect(Number.isNaN(saltosProxy)).toBe(true);
 

@@ -158,6 +158,37 @@ export type CodigoMotivo =
 export interface Motivo {
   codigo: CodigoMotivo;
   mensaje: string;
+  /** Los números del motivo, para quien los muestre o los compare (hoy solo NO_LLEGA). */
+  detalles?: DetallesNoLlega;
+}
+
+/** Por qué no llega (2026-10-20): el hueco real frente al traslado que pide la matriz. */
+export interface DetallesNoLlega {
+  desde: string;
+  hacia: string;
+  huecoMin: number;
+  necesarioMin: number;
+  /** Cuántos minutos faltan: `necesarioMin - huecoMin` (siempre > 0). */
+  faltanMin: number;
+}
+
+/**
+ * ¿Llega a tiempo? (2026-10-20) La regla de NO_LLEGA en un solo lugar, para la política y para el
+ * impacto de un cambio en la matriz: con hueco negativo no hay traslado que medir (eso es
+ * SOLAPAMIENTO) y con hueco IGUAL al traslado SÍ llega —no se pide colchón—.
+ */
+export function noLlega(huecoMin: number, necesarioMin: number): boolean {
+  return huecoMin >= 0 && huecoMin < necesarioMin;
+}
+
+/** El mensaje de NO_LLEGA, igual en la asignación y en el aviso de impacto. */
+export function mensajeNoLlega(
+  desde: { etiqueta: string; fin: number },
+  hacia: { etiqueta: string; inicio: number },
+  huecoMin: number,
+  necesarioMin: number,
+): string {
+  return `No llega: termina ${desde.etiqueta} a las ${institucional(desde.fin)} y necesita ${necesarioMin} min de traslado para ${hacia.etiqueta} (${institucional(hacia.inicio)}); el hueco es de ${huecoMin} min (faltan ${necesarioMin - huecoMin}).`;
 }
 
 export interface Evaluacion {
@@ -227,12 +258,25 @@ export function evaluar(
       parametros.tablaTraslados,
       parametros.traslado,
     );
-    costo += necesario;
     const hueco = b.t.franja.inicio - a.t.franja.fin;
-    if (hueco >= 0 && hueco < necesario) {
+    // Un par que se pisa no es un traslado (lo rechaza SOLAPAMIENTO): no suma al costo.
+    if (hueco >= 0) costo += necesario;
+    if (noLlega(hueco, necesario)) {
       duros.push({
         codigo: 'NO_LLEGA',
-        mensaje: `No llega: termina ${a.t.etiqueta} a las ${institucional(a.t.franja.fin)} y necesita ${necesario} min de traslado para ${b.t.etiqueta} (${institucional(b.t.franja.inicio)}); el hueco es de ${hueco} min.`,
+        mensaje: mensajeNoLlega(
+          { etiqueta: a.t.etiqueta, fin: a.t.franja.fin },
+          { etiqueta: b.t.etiqueta, inicio: b.t.franja.inicio },
+          hueco,
+          necesario,
+        ),
+        detalles: {
+          desde: a.t.etiqueta,
+          hacia: b.t.etiqueta,
+          huecoMin: hueco,
+          necesarioMin: necesario,
+          faltanMin: necesario - hueco,
+        },
       });
     }
   }
