@@ -68,6 +68,12 @@ docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep ':1.
 #     transporte-frontend:1.1.0 <ID_FRONTEND>
 #     transporte-backend:1.1.0  <ID_BACKEND>
 
+# B.8 · Traslados: revision previa de la matriz del DMQ (solo si esta entrega trae la
+#   migracion 20261021090000_matriz_traslados_dmq y aun no esta aplicada). Solo lectura.
+$DC run --rm -T transporte-app cat prisma/consultas/revision-matriz-traslados-dmq.sql | docker exec -i transportedb psql -U postgres -d transportedb
+#   esperado: (0 rows). Con filas: anotarlas, migrar igual (no retira nada) y reasignarlas
+#   en «Planificar el dia» despues de levantar.
+
 # B.9 · Migraciones (OBLIGATORIO, antes de levantar). Corre con la imagen nueva.
 $DC run --rm transporte-app npx prisma migrate deploy
 #   Debe terminar con "All migrations have been successfully applied." o con

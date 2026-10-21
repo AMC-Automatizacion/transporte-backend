@@ -397,6 +397,17 @@ $DC ps
 `--force-recreate` es obligatorio: la etiqueta es la misma y sin él el contenedor puede quedarse
 con la imagen anterior.
 
+**Si el paquete trae la migración `20261021090000_matriz_traslados_dmq`** (matriz validada de
+traslados del DMQ) y la base ya tiene asignaciones, correr antes de `migrate deploy` esta revisión
+de solo lectura:
+
+```bash
+$DC run --rm -T transporte-app cat prisma/consultas/revision-matriz-traslados-dmq.sql | docker exec -i transportedb psql -U postgres -d transportedb
+#   esperado: (0 rows). Con filas: migrar igual (no retira nada) y reasignarlas en «Planificar el dia».
+```
+
+En una instalación limpia (E.1) no hace falta: no hay asignaciones.
+
 **Revertir:**
 
 ```bash
