@@ -420,6 +420,7 @@ se cerró así; lo que sigue es el estado, no historia.
   'self'`, `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'`), `nosniff`,
   anti-clickjacking y `crossOriginResourcePolicy: 'cross-origin'` (el frontend descarga la
   matriz/órdenes desde otro origen). **HSTS solo en producción.**
+- **`TRUST_PROXY` (2026-10-16).** Número de proxies de confianza delante del backend (`saltosProxy` en `app.config.ts`, `app.set('trust proxy', n)` en `main.ts`). Detrás del Gateway de `*.quito.gob.ec` y del nginx del frontend es **2**; sin ella, `req.ip` es la IP del último proxy y `ThrottlerGuard` contaría a todos los usuarios como uno. Vacía = no se toca (servidor sin Gateway). Solo un entero: `validar-entorno.ts` detiene el arranque con `true`, una IP o un negativo. Instalación detrás del Gateway: `INSTALACION-NUEVO-SERVIDOR.md` y `docker-compose.gateway.yml`.
 - **CORS sin reflejo abierto.** Se retiró el respaldo `origin: true` (devolvía el origen de quien
   preguntara con `credentials:true`). En producción `CORS_ORIGINS` es **obligatorio**; en
   desarrollo el respaldo es una lista local explícita, nunca «cualquiera».
