@@ -61,6 +61,7 @@ const armar = () => {
       zonalId: 3,
       zonal: { id: 3, nombre: 'Zonal Calderón' },
     }),
+    destinosParaBaja: jest.fn().mockResolvedValue([]),
     ejecutarEnTransaccion: jest
       .fn()
       .mockImplementation((op: (c: unknown) => Promise<unknown>) => op({})),
@@ -77,7 +78,7 @@ const armar = () => {
     auditoria as unknown as AuditoriaService,
     parametros as unknown as ParametrosTransporteService,
   );
-  return { servicio, crearUbicacion, actualizarUbicacion };
+  return { servicio, crearUbicacion, actualizarUbicacion, repositorio };
 };
 
 describe('FlotaService · nombre único de ubicación (2026-10-06)', () => {
@@ -191,6 +192,47 @@ describe('FlotaService · baja y reactivación del garaje (D2, 2026-10-14)', () 
       expect.objectContaining({ activo: true, garajeAutorizado: true }),
       expect.anything(),
     );
+  });
+
+  it('la baja guarda la fecha y el autor; reactivar los vacía (D1, 2026-10-20)', async () => {
+    const { servicio, actualizarUbicacion, repositorio } = armar();
+
+    await servicio.darDeBajaUbicacion(3, 7);
+    expect(actualizarUbicacion).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ bajaEn: expect.any(Date) as Date, bajaPor: 7 }),
+      expect.anything(),
+    );
+
+    repositorio.buscarUbicacion.mockResolvedValue({
+      id: 3,
+      nombre: 'CALDERÓN',
+      activo: false,
+      garajeAutorizado: false,
+      zonalId: 3,
+      zonal: { id: 3, nombre: 'Zonal Calderón' },
+    });
+    await servicio.reactivarUbicacion(3, 7);
+    expect(actualizarUbicacion).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ bajaEn: null, bajaPor: null }),
+      expect.anything(),
+    );
+  });
+
+  it('un garaje donde duerme un vehículo desde hoy no se da de baja (409, D2)', async () => {
+    const { servicio, actualizarUbicacion, repositorio } = armar();
+    repositorio.destinosParaBaja.mockResolvedValue([
+      { fecha: '2099-10-21', placa: 'PMA-7056' },
+      { fecha: '2099-10-22', placa: 'PMA-7056' },
+    ]);
+
+    await expect(servicio.darDeBajaUbicacion(3, 1)).rejects.toMatchObject({
+      code: CODIGOS_ERROR.RECURSO_CON_ASIGNACION,
+      message:
+        'El garaje CALDERÓN tiene vehículos que duermen ahí desde el 21/10/2099: PMA-7056. Cambie su destino en «Planificar el día» antes de darlo de baja.',
+    });
+    expect(actualizarUbicacion).not.toHaveBeenCalled();
   });
 
   it('un PATCH con solo «activo» arrastra la autorización', async () => {

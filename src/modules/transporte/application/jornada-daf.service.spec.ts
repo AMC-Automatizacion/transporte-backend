@@ -356,6 +356,50 @@ describe('JornadaDafService · resumen', () => {
     expect(r.totales.avisos).toBe(1);
   });
 
+  it('el dejar y el retirar de un mismo operativo se evalúan JUNTOS, como al asignar (2026-10-20)', async () => {
+    const evaluarConductor = jest
+      .fn()
+      .mockReturnValue({ estado: 'OK', motivos: [] });
+    const deMarco = {
+      operativoId: 1,
+      conductorId: 2,
+      vehiculoId: 12,
+      conductor: { id: 2, nombreCompleto: 'Marco Toapanta' },
+      vehiculo: { id: 12, placa: 'PMA0012' },
+    };
+    const dejar = tramo(10, {
+      ...deMarco,
+      tipo: TipoTramo.DEJAR,
+      horaInicio: '08:00',
+      horaFin: '08:30',
+    });
+    const retirar = tramo(11, {
+      ...deMarco,
+      tipo: TipoTramo.RETIRAR,
+      horaInicio: '16:00',
+      horaFin: '16:30',
+    });
+    const { servicio } = armar(dia({ tramosHoy: [dejar, retirar] }), {
+      evaluarConductor,
+    });
+
+    await servicio.resumen(FECHA);
+
+    const deMarcoLlamadas = (evaluarConductor.mock.calls as unknown[][]).filter(
+      (llamada) => (llamada[0] as { id: number }).id === 2,
+    );
+    expect(deMarcoLlamadas).toHaveLength(1);
+    const [, , bloque, excluir] = deMarcoLlamadas[0] as [
+      unknown,
+      unknown,
+      { tramos: unknown[]; personas: number },
+      Set<number>,
+    ];
+    expect(bloque.tramos).toHaveLength(2);
+    expect(bloque.personas).toBe(1);
+    expect([...excluir].sort()).toEqual([10, 11]);
+  });
+
   it('un tramo sin vehículo se evalúa sin vehículo, no con la placa habitual (2026-10-15)', async () => {
     const evaluarConductor = jest
       .fn()

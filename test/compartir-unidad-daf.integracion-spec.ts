@@ -191,8 +191,11 @@ describe('Compartir unidad · la DAF · integración', () => {
     });
   };
 
-  /** Un operativo «solo dejar» de 08:00 a 12:00 en el punto, con una persona propia. */
-  const crearOperativo = async (cedula: string): Promise<number> => {
+  /** Un operativo de 08:00 a 12:00 en el punto («solo dejar» por omisión), con una persona propia. */
+  const crearOperativo = async (
+    cedula: string,
+    tipoTransporte: TipoTransporte = TipoTransporte.SOLO_INICIO,
+  ): Promise<number> => {
     secuencial += 1;
     const funcionario = await prisma.funcionario.create({
       data: {
@@ -217,7 +220,7 @@ describe('Compartir unidad · la DAF · integración', () => {
         duracionHoras: 4,
         puntoEncuentroId: puntoId,
         tipoLibre: 'Tipo de prueba',
-        tipoTransporte: TipoTransporte.SOLO_INICIO,
+        tipoTransporte,
         creadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
         creadoPor: 1,
         modificadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
@@ -326,5 +329,164 @@ describe('Compartir unidad · la DAF · integración', () => {
       where: { id: invitadoId },
     });
     expect(operativo.estadoTransporte).toBe('PENDIENTE');
+  });
+
+  /*
+    «COMPLETO» COMPARTE UNIDAD (2026-10-20). Un «completo» de 08:00 a 12:00 en el mismo punto: la unidad
+    que lo acompaña todo el día deja al personal del anfitrión sin moverse. La DAF lo une a la unidad del
+    anfitrión y los dos quedan con el mismo conductor y la misma placa, en un solo grupo.
+  */
+  it('un «completo» en el mismo punto va en la unidad del anfitrión (contención)', async () => {
+    await request(servidor())
+      .post(`${API}/transporte/tramos/asignar`)
+      .set(como(DAF))
+      .send({
+        fecha: DIA,
+        operativoIds: [anfitrionId],
+        conductorId,
+        vehiculoId,
+      })
+      .expect(200);
+    const completoId = await crearOperativo(
+      '8888880813',
+      TipoTransporte.COMPLETO,
+    );
+
+    const compartibles = await request(servidor())
+      .get(`${API}/transporte/tramos/${completoId}/compartibles`)
+      .set(como(DAF))
+      .expect(200);
+    expect(
+      (
+        compartibles.body as {
+          anfitriones: {
+            operativoId: number;
+            compatible: boolean;
+            completo: string;
+          }[];
+        }
+      ).anfitriones,
+    ).toEqual([
+      expect.objectContaining({
+        operativoId: anfitrionId,
+        compatible: true,
+        completo: 'ABARCA',
+      }),
+    ]);
+
+    await request(servidor())
+      .post(`${API}/transporte/tramos/compartir`)
+      .set(como(DAF))
+      .send({ operativoId: completoId, anfitrionOperativoId: anfitrionId })
+      .expect(200);
+
+    // Desde el 2026-10-21 el «completo» es la RAÍZ de la unidad: el dejar del anfitrión pasa a su grupo.
+    const [anfitrion] = await tramosDe(anfitrionId);
+    const [completo] = await tramosDe(completoId);
+    expect(completo).toMatchObject({
+      tipo: 'COMPLETO',
+      conductorId,
+      vehiculoId,
+      compartidoConTramoId: null,
+    });
+    expect(anfitrion).toMatchObject({
+      conductorId,
+      vehiculoId,
+      compartidoConTramoId: completo.id,
+    });
+    completoTramoId = completo.id;
+  });
+
+  let completoTramoId = 0;
+
+  /*
+    LA ASIGNACIÓN AUTOMÁTICA TAMBIÉN (2026-10-21). Un «solo retirar» del mismo punto, al final de la
+    jornada del «completo»: el optimizador lo propone en la unidad del «completo» y la confirmación lo
+    deja en su grupo, con la traza. El invitado que quedó suelto (su «solo dejar» de las 08:00) también
+    cae dentro del «completo»: va con él.
+  */
+  it('el optimizador lleva un «solo retirar» del mismo punto en la unidad del «completo» y lo confirma', async () => {
+    const retiroId = await crearOperativo(
+      '8888880814',
+      TipoTransporte.SOLO_FIN,
+    );
+    const propuesta = await request(servidor())
+      .post(`${API}/transporte/optimizar`)
+      .set(como(DAF))
+      .send({ fecha: DIA })
+      .expect(200);
+    const cuerpo = propuesta.body as {
+      asignaciones: { tramoIds: number[]; conductorId: number }[];
+      compartidos: { tramoId: number; compartidoConTramoId: number }[];
+    };
+    const [retiro] = await tramosDe(retiroId);
+    const [dejar] = await tramosDe(invitadoId);
+    expect(
+      [...cuerpo.compartidos].sort((a, b) => a.tramoId - b.tramoId),
+    ).toEqual([
+      { tramoId: dejar.id, compartidoConTramoId: completoTramoId },
+      { tramoId: retiro.id, compartidoConTramoId: completoTramoId },
+    ]);
+
+    const confirmacion = await request(servidor())
+      .post(`${API}/transporte/optimizar/confirmar`)
+      .set(como(DAF))
+      .send({
+        fecha: DIA,
+        asignaciones: cuerpo.asignaciones,
+        compartidos: cuerpo.compartidos,
+      })
+      .expect(200);
+    expect((confirmacion.body as { compartidos: number }).compartidos).toBe(2);
+    const [despues] = await tramosDe(retiroId);
+    expect(despues).toMatchObject({
+      conductorId,
+      vehiculoId,
+      compartidoConTramoId: completoTramoId,
+    });
+  });
+
+  /*
+    LOS ASIENTOS SE CUENTAN POR MOMENTO (2026-10-21). Con 3 asientos, la unidad lleva al dejar al
+    «completo» y a los dos dejar (3), y al retirar al «completo» y al retiro (2): otro retiro cabe
+    (3 de 3 a su hora) y otro dejar no (serían 4 a las 08:00).
+  */
+  it('con 3 asientos cabe otro retiro y no otro dejar: los asientos se cuentan por momento', async () => {
+    await prisma.vehiculo.update({
+      where: { id: vehiculoId },
+      data: { asientos: 3 },
+    });
+    const otroRetiroId = await crearOperativo(
+      '8888880815',
+      TipoTransporte.SOLO_FIN,
+    );
+    const otroDejarId = await crearOperativo('8888880816');
+    type Lista = {
+      anfitriones: {
+        operativoId: number;
+        compatible: boolean;
+        motivo: string | null;
+        asientosPorMomento: { tipo: string; ocupados: number }[];
+      }[];
+    };
+
+    const retiro = await request(servidor())
+      .get(`${API}/transporte/tramos/${otroRetiroId}/compartibles`)
+      .set(como(DAF))
+      .expect(200);
+    expect((retiro.body as Lista).anfitriones[0]).toMatchObject({
+      compatible: true,
+      asientosPorMomento: [{ tipo: 'RETIRAR', ocupados: 3 }],
+    });
+
+    const dejar = await request(servidor())
+      .get(`${API}/transporte/tramos/${otroDejarId}/compartibles`)
+      .set(como(DAF))
+      .expect(200);
+    expect((dejar.body as Lista).anfitriones[0]).toMatchObject({
+      compatible: false,
+      motivo:
+        'No caben a las 08:00: la unidad llevaría 4 personas y el vehículo tiene 3 asientos.',
+    });
   });
 });

@@ -59,6 +59,13 @@ export type VeredictoCompartir =
       propios: string[];
       /** Detalle de `comparte`: con qué operativo de la unidad viaja cada traslado. */
       comparteCon?: TrasladoCompartido[];
+      /**
+       * «Completo» (2026-10-20): los traslados de la unidad que el «completo» del INVITADO abarca
+       * (la unidad lo acompaña todo el día y además deja/retira a los otros), en una palabra.
+       */
+      contiene?: string[];
+      /** El «completo» de la unidad dentro del que viajan los traslados del invitado, si lo hay. */
+      contenidoEn?: string | null;
     }
   | { compatible: false; motivo: string };
 

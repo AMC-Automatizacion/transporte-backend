@@ -183,3 +183,62 @@ describe('candidatos · orden', () => {
     expect(lista.at(-1)?.actual).toBe(true);
   });
 });
+
+describe('candidatos · comparte unidad (2026-10-21)', () => {
+  const solapa = {
+    estado: 'DURO' as const,
+    motivos: [
+      {
+        codigo: 'SOLAPAMIENTO' as const,
+        mensaje: 'Se pisa con OCPMO-001 (completo)',
+        tipo: 'DURO' as const,
+      },
+    ],
+    choque: {
+      etiqueta: 'OCPMO-001',
+      franja: franjaDe('08:00', '16:30', INICIO),
+    },
+  };
+  const conUnidad = { operativoId: 66, identificador: 'OCPMO-001' };
+
+  it('ocupado SOLO por la unidad que puede compartir: «Comparte unidad con X», no «Ocupado»', () => {
+    const c = clasificarCandidato(
+      entrada(53, { ...solapa, compartirCon: conUnidad }),
+    );
+
+    expect(c.categoria).toBe('COMPARTE');
+    expect(c.motivo).toBe('Comparte unidad con OCPMO-001');
+    expect(c.asignable).toBe(false);
+    expect(c.compartirCon).toEqual(conUnidad);
+  });
+
+  it('con otro motivo duro además del solapamiento, sigue ocupado', () => {
+    const c = clasificarCandidato(
+      entrada(53, {
+        ...solapa,
+        motivos: [
+          ...solapa.motivos,
+          { codigo: 'ASIENTOS', mensaje: 'No caben', tipo: 'DURO' },
+        ],
+        compartirCon: conUnidad,
+      }),
+    );
+
+    expect(c.categoria).toBe('OCUPADO');
+    expect(c.compartirCon).toBeNull();
+  });
+
+  it('va después de los disponibles y antes de los ocupados', () => {
+    const lista = ordenarCandidatos([
+      entrada(1, { ...solapa }),
+      entrada(53, { ...solapa, compartirCon: conUnidad }),
+      entrada(2),
+    ]);
+
+    expect(lista.map((c) => c.categoria)).toEqual([
+      'DISPONIBLE',
+      'COMPARTE',
+      'OCUPADO',
+    ]);
+  });
+});

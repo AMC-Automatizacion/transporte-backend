@@ -3999,6 +3999,9 @@ describe('OperativosService · compartir unidad', () => {
         comparte: [],
         propios: [],
         comparteCon: [],
+        // «Completo» (2026-10-20): sin «completo» de por medio, vacíos.
+        contiene: [],
+        contenidoEn: null,
       });
     });
 

@@ -322,6 +322,10 @@ export interface CoincidenciaTransporte {
   propios: string[];
   /** Con qué operativo de la unidad viaja cada traslado compartido. */
   comparteCon: { tipo: string; con: string }[];
+  /** «Completo» (2026-10-20): traslados de la unidad que el «completo» del invitado abarca. */
+  contiene: string[];
+  /** El «completo» de la unidad dentro del que viajan los traslados del invitado, o `null`. */
+  contenidoEn: string | null;
 }
 
 /**
@@ -582,12 +586,16 @@ export class OperativosService {
               comparte: veredicto.comparte,
               propios: veredicto.propios,
               comparteCon: veredicto.comparteCon ?? [],
+              contiene: veredicto.contiene ?? [],
+              contenidoEn: veredicto.contenidoEn ?? null,
             }
           : {
               motivo: veredicto.motivo,
               comparte: [],
               propios: [],
               comparteCon: [],
+              contiene: [],
+              contenidoEn: null,
             }),
       };
     });

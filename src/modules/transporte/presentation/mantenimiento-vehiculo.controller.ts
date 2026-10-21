@@ -41,6 +41,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 
@@ -50,7 +51,10 @@ import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
-import { MantenimientoVehiculoService } from '../application/mantenimiento-vehiculo.service';
+import {
+  MantenimientoVehiculoService,
+  type TramoAfectadoPorParada,
+} from '../application/mantenimiento-vehiculo.service';
 import {
   aMantenimientoResponse,
   CambiarEstadoMantenimientoDto,
@@ -79,6 +83,25 @@ import {
 @RequierePermiso('flota:mantenimiento')
 export class MantenimientoVehiculoController {
   constructor(private readonly mantenimiento: MantenimientoVehiculoService) {}
+
+  /**
+   * D4 (2026-10-20): los traslados ya asignados a la placa entre `desde` y `hasta`, para avisar
+   * antes de guardar la parada. No cambia nada.
+   */
+  @Get(':id/mantenimiento/impacto')
+  async impacto(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('desde') desde: string,
+    @Query('hasta') hasta: string,
+  ): Promise<{ tramosAfectados: TramoAfectadoPorParada[] }> {
+    return {
+      tramosAfectados: await this.mantenimiento.impacto(
+        id,
+        exigirFecha(desde),
+        exigirFecha(hasta),
+      ),
+    };
+  }
 
   /** RN-DAF-05. Las paradas de un vehículo, de la más reciente hacia atrás. */
   @Get(':id/mantenimiento')

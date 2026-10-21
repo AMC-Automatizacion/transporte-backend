@@ -65,8 +65,8 @@ import {
 } from './planificacion-transporte.service';
 import { actaVigente } from './politicas/acta-parqueadero';
 import {
-  puedeCompartirTramo,
-  type ResultadoCompartir,
+  encajarEnUnidad,
+  type TramoDeLaUnidad,
 } from './politicas/compartir-tramo';
 import type {
   ConductorEvaluado,
@@ -432,8 +432,6 @@ export class OptimizacionTransporteService {
     const compartidos: { tramoId: number; anfitrion: TramoCompleto }[] = [];
     const compartidosOmitidos: ResultadoConfirmacion['compartidosOmitidos'] =
       [];
-    /** Anfitrión → operativos que se suman a su unidad en esta confirmación. */
-    const ocupacionConfirmada = new Map<number, number[]>();
     for (const c of propuesta.compartidos) {
       const tramo = porId.get(c.tramoId);
       const anfitrion = porId.get(c.compartidoConTramoId);
@@ -464,19 +462,15 @@ export class OptimizacionTransporteService {
         continue;
       }
       // Compartir unidad (2026-10-19): el servidor tampoco confía en que el par sea compatible.
-      // La MISMA regla pura que el optimizador y la DAF a mano, con los asientos de la placa y lo
-      // que ya viaja en ella (también lo compartido en esta misma confirmación).
-      const raiz =
-        (anfitrion.compartidoConTramoId
-          ? porId.get(anfitrion.compartidoConTramoId)
-          : undefined) ?? anfitrion;
+      // La MISMA regla pura que el optimizador y la DAF a mano (`encajarEnUnidad`, 2026-10-21), con
+      // los asientos de cada momento y lo que ya viaja en la unidad (también lo compartido en
+      // esta misma confirmación, que se refleja en memoria).
       const veredicto = this.compatibleAlConfirmar(
         tramo,
-        raiz,
+        anfitrion,
         dia,
         personasDe,
         operativoPorId,
-        ocupacionConfirmada,
         extra.compartirVentanaMin,
       );
       if (!veredicto.compatible) {
@@ -486,13 +480,10 @@ export class OptimizacionTransporteService {
         });
         continue;
       }
-      if (tramo.operativoId !== null)
-        ocupacionConfirmada.set(raiz.id, [
-          ...(ocupacionConfirmada.get(raiz.id) ?? []),
-          tramo.operativoId,
-        ]);
+      const raiz = porId.get(veredicto.raizId) ?? anfitrion;
       tramo.conductorId = raiz.conductorId;
       tramo.vehiculoId = raiz.vehiculoId;
+      tramo.compartidoConTramoId = raiz.id;
       compartidos.push({ tramoId: c.tramoId, anfitrion: raiz });
     }
 
@@ -951,6 +942,10 @@ export class OptimizacionTransporteService {
     };
     const esMacro = (ids: number[]): boolean =>
       ids.some((id) => porOperativo.get(id)?.esMacrooperativo);
+    const puntoDe = (operativoId: number | null): number | null =>
+      operativoId === null
+        ? null
+        : (porOperativo.get(operativoId)?.puntoEncuentroId ?? null);
 
     const pendientes = dia.tramosHoy.filter((t) => t.conductorId === null);
     const fijosFilas = dia.tramosHoy.filter((t) => t.conductorId !== null);
@@ -1005,6 +1000,8 @@ export class OptimizacionTransporteService {
             operativoIds
               .map((id) => porOperativo.get(id)?.compartirConId ?? null)
               .find((id) => id !== null) ?? null,
+          // El «completo» deja y retira en su punto (2026-10-21): el punto de cada tramo.
+          puntoIds: tramos.map((t) => puntoDe(t.operativoId)),
         });
       });
     for (const t of pendientes.filter((p) => p.operativoId === null)) {
@@ -1031,6 +1028,8 @@ export class OptimizacionTransporteService {
       personas: t.operativoId === null ? 0 : personasDe([t.operativoId]),
       esMacrooperativo:
         t.operativoId === null ? false : esMacro([t.operativoId]),
+      puntoId: puntoDe(t.operativoId),
+      compartidoConTramoId: t.compartidoConTramoId ?? null,
     }));
 
     const conTramos = new Set(
@@ -1097,9 +1096,11 @@ export class OptimizacionTransporteService {
   }
 
   /**
-   * ¿Puede el tramo viajar en la unidad del anfitrión? `puedeCompartirTramo` con los asientos de su
-   * placa y las personas que ya viajan en ella: las del anfitrión, las de quienes ya comparten con
-   * él y las de los que se suman en esta confirmación.
+   * ¿Puede el tramo viajar en la unidad del anfitrión (su conductor con su placa)? La regla única
+   * `encajarEnUnidad` (2026-10-21) contra TODO lo que esa unidad hace hoy —lo ya asignado y lo
+   * aplicado antes en esta confirmación—, con los asientos de cada momento: un dejar del mismo tipo
+   * que el anfitrión, o un dejar o retirar dentro de su «completo». Devuelve la raíz del grupo al que
+   * entra, o el motivo.
    */
   private compatibleAlConfirmar(
     tramo: TramoCompleto,
@@ -1107,59 +1108,61 @@ export class OptimizacionTransporteService {
     dia: DatosDelDia,
     personasDe: Map<number, number[]>,
     operativoPorId: Map<number, OperativoDePlanificacion>,
-    ocupacionConfirmada: Map<number, number[]>,
     ventanaMin: number,
-  ): ResultadoCompartir {
+  ):
+    | { compatible: true; raizId: number }
+    | { compatible: false; motivo: string } {
     const inicio = dia.parametros.inicioJornada;
-    const lugar = (t: TramoCompleto) =>
-      t.zonalOrigen
-        ? { zonalId: t.zonalOrigen.id, sector: t.zonalOrigen.sector }
-        : null;
-    const macro = (t: TramoCompleto) =>
-      t.operativoId === null
-        ? false
-        : (operativoPorId.get(t.operativoId)?.esMacrooperativo ??
-          t.operativo?.esMacrooperativo ??
-          false);
-    const enUnidad = new Set<number>();
-    if (anfitrion.operativoId !== null) enUnidad.add(anfitrion.operativoId);
-    for (const t of dia.tramosHoy)
-      if (t.compartidoConTramoId === anfitrion.id && t.operativoId !== null)
-        enUnidad.add(t.operativoId);
-    for (const id of ocupacionConfirmada.get(anfitrion.id) ?? [])
-      enUnidad.add(id);
-    const cuenta = (ids: Iterable<number>) => {
-      const personas = new Set<number>();
-      for (const id of ids)
-        (personasDe.get(id) ?? []).forEach((p) => personas.add(p));
-      return personas.size;
+    const comoPura = (t: TramoCompleto): TramoDeLaUnidad => {
+      const franja = franjaDe(t.horaInicio, t.horaFin, inicio);
+      const operativo =
+        t.operativoId === null ? undefined : operativoPorId.get(t.operativoId);
+      return {
+        id: t.id,
+        tipo: t.tipo,
+        inicio: franja.inicio,
+        fin: franja.fin,
+        origen: t.zonalOrigen
+          ? { zonalId: t.zonalOrigen.id, sector: t.zonalOrigen.sector }
+          : null,
+        esMacrooperativo:
+          operativo?.esMacrooperativo ?? t.operativo?.esMacrooperativo ?? false,
+        puntoId: operativo?.puntoEncuentroId ?? null,
+        operativoId: t.operativoId,
+        compartidoConTramoId: t.compartidoConTramoId ?? null,
+      };
     };
+    const unidad = dia.tramosHoy.filter(
+      (t) =>
+        t.id !== tramo.id &&
+        t.conductorId === anfitrion.conductorId &&
+        t.vehiculoId === anfitrion.vehiculoId &&
+        (tramo.operativoId === null || t.operativoId !== tramo.operativoId),
+    );
     const vehiculo = dia.vehiculos.find((v) => v.id === anfitrion.vehiculoId);
-    return puedeCompartirTramo(
+    const resultado = encajarEnUnidad(
       {
-        tipo: anfitrion.tipo,
-        inicio: franjaDe(anfitrion.horaInicio, anfitrion.horaFin, inicio)
-          .inicio,
-        origen: lugar(anfitrion),
-        esMacrooperativo: macro(anfitrion),
+        operativoId: tramo.operativoId ?? -tramo.id,
+        tramos: [comoPura(tramo)],
       },
-      {
-        tipo: tramo.tipo,
-        inicio: franjaDe(tramo.horaInicio, tramo.horaFin, inicio).inicio,
-        origen: lugar(tramo),
-        esMacrooperativo: macro(tramo),
-      },
+      unidad.map(comoPura),
       {
         ventanaMin,
-        capacidad: {
-          asientos: vehiculo?.asientos ?? null,
-          ocupados: cuenta(enUnidad),
-          personasInvitado: cuenta(
-            tramo.operativoId === null ? [] : [tramo.operativoId],
-          ),
-        },
+        asientos: vehiculo?.asientos ?? null,
+        personasDe: (id) => personasDe.get(id)?.length ?? 0,
+        funcionariosDe: (id) => personasDe.get(id) ?? [],
       },
     );
+    if (!resultado.compatible)
+      return { compatible: false, motivo: resultado.motivo };
+    const par = resultado.pares.find((p) => p.tramoId === tramo.id);
+    return par
+      ? { compatible: true, raizId: par.raizId }
+      : {
+          compatible: false,
+          motivo:
+            'El traslado no viaja con esa unidad: no se cruza con ninguno de sus traslados.',
+        };
   }
 
   /** La misma placa con OTRO conductor en una franja que se cruza (RN-DAF-01). */

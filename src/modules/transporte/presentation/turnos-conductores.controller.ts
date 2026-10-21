@@ -39,7 +39,10 @@ import { ValidacionError } from '../../../common/errors/errores-dominio';
 import type { Autor } from '../../operativos/application/operativos.service';
 import type { PreviaImportacion } from '../application/politicas/importar-horario';
 import type { ResultadoPropuestaMes } from '../application/politicas/propuesta-turnos.policy';
-import { TrasladosService } from '../application/traslados.service';
+import {
+  TrasladosService,
+  type RespuestaImpacto,
+} from '../application/traslados.service';
 import {
   TurnosConductoresService,
   type MatrizTurnosConductores,
@@ -195,6 +198,18 @@ export class TurnosConductoresController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<{ guardados: number }> {
     return this.traslados.guardar(dto.pares, comoAutor(usuario));
+  }
+
+  /**
+   * Antes de guardar (2026-10-20): qué asignaciones ya hechas, desde hoy, dejarían de llegar con
+   * estos pares. Mismo cuerpo que el PUT; no escribe nada.
+   */
+  @Post('administracion/traslados/verificar-impacto')
+  @HttpCode(HttpStatus.OK)
+  async verificarImpactoTraslados(
+    @Body() dto: GuardarTrasladosDto,
+  ): Promise<RespuestaImpacto> {
+    return this.traslados.verificarImpacto(dto.pares);
   }
 }
 

@@ -33,6 +33,7 @@ const VEHICULO = {
 };
 
 const dia = (numero: number) => new Date(Date.UTC(2026, 8, numero));
+const diaIso = (texto: string) => new Date(`${texto}T00:00:00.000Z`);
 
 const parada = (desde: number, hasta: number, id = 1) => ({
   id,
@@ -76,6 +77,15 @@ const armar = (
     listarMantenimientos: jest.fn().mockResolvedValue([parada(1, 3)]),
     mantenimientosQueSolapan: jest.fn().mockResolvedValue(cruces),
     buscarMantenimiento: jest.fn().mockResolvedValue(existente),
+    tramosDeVehiculoEnRango: jest.fn().mockResolvedValue([
+      {
+        operativoId: 66,
+        identificador: 'OCPMO-001-21-OCT-2026',
+        fecha: diaIso('2026-10-21'),
+        horaInicio: '08:00',
+        horaFin: '16:30',
+      },
+    ]),
     crearMantenimiento,
     eliminarMantenimiento,
     crearTareaTaller,
@@ -346,5 +356,37 @@ describe('Fase 5 · estado de la cita', () => {
 
     expect(error).toBeInstanceOf(ValidacionError);
     expect(actualizarEstadoMantenimiento).not.toHaveBeenCalled();
+  });
+});
+
+describe('D4 · aviso de traslados asignados antes de programar (2026-10-20)', () => {
+  it('lista los traslados de la placa en el rango, con la fecha como texto', async () => {
+    const { servicio, flota } = armar();
+
+    expect(
+      await servicio.impacto(7, diaIso('2026-10-20'), diaIso('2026-10-23')),
+    ).toEqual([
+      {
+        operativoId: 66,
+        identificador: 'OCPMO-001-21-OCT-2026',
+        fecha: '2026-10-21',
+        horaInicio: '08:00',
+        horaFin: '16:30',
+      },
+    ]);
+    expect(flota.tramosDeVehiculoEnRango).toHaveBeenCalledWith(
+      7,
+      diaIso('2026-10-20'),
+      diaIso('2026-10-23'),
+    );
+  });
+
+  it('un rango al revés es un 400, no una consulta', async () => {
+    const { servicio, flota } = armar();
+
+    await expect(
+      servicio.impacto(7, diaIso('2026-10-23'), diaIso('2026-10-20')),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(flota.tramosDeVehiculoEnRango).not.toHaveBeenCalled();
   });
 });

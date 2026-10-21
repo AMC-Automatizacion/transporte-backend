@@ -75,6 +75,7 @@ import {
   type EstadoPasos,
   type Requisito,
 } from './politicas/jornada-daf';
+import { agruparCadenas } from './politicas/cadenas';
 import { conSuUnidad } from './politicas/compartir-tramo';
 import { huecosLibres, type HuecoLibre } from './politicas/huecos-libres';
 import {
@@ -360,8 +361,13 @@ export class JornadaDafService {
   }
 
   /**
-   * Avisos del carril de un conductor: cada tramo suyo se evalúa contra el resto de su día con la
+   * Avisos del carril de un conductor: cada BLOQUE suyo (los tramos de un operativo o de una cadena
+   * del mismo funcionario, `agruparCadenas`; una TAREA va sola) se evalúa contra el resto de su día con la
    * política de asignación. Se quedan los motivos distintos (por código).
+   *
+   * POR BLOQUE, NO POR TRAMO (2026-10-20): la asignación no exige traslado entre el dejar y el retirar
+   * de un mismo operativo ni dentro de una cadena; evaluar tramo a tramo marcaba aquí un «No llega»
+   * que al asignar nunca existió.
    */
   private avisosDelConductor(
     conductor: DatosDelDia['conductores'][number],
@@ -372,34 +378,52 @@ export class JornadaDafService {
     fecha: Date,
     dia: DatosDelDia,
   ): AvisoConductor[] {
-    const personasDe = new Map(
-      operativos.map((o) => [o.id, o.personal.length]),
+    const inicio = dia.parametros.inicioJornada;
+    const propios = new Set(
+      suyos.flatMap((t) => (t.operativoId === null ? [] : [t.operativoId])),
     );
-    const vistos = new Map<CodigoMotivo, AvisoConductor>();
+    const delConductor = operativos.filter((o) => propios.has(o.id));
+    const grupos: TramoCompleto[][] = [];
+    const cadenas = agruparCadenas(
+      delConductor.map((o) => ({
+        id: o.id,
+        horaInicio: o.horaInicio,
+        horaFin: o.horaFin,
+        funcionarioIds: o.personal.map((p) => p.funcionarioId),
+      })),
+      inicio,
+    );
+    for (const bloque of cadenas) {
+      const ids = new Set(bloque.operativoIds);
+      grupos.push(
+        suyos.filter((t) => t.operativoId !== null && ids.has(t.operativoId)),
+      );
+    }
     for (const tramo of suyos) {
+      if (tramo.operativoId === null) grupos.push([tramo]);
+    }
+
+    const vistos = new Map<CodigoMotivo, AvisoConductor>();
+    for (const grupo of grupos) {
+      if (grupo.length === 0) continue;
+      const deEsteBloque = delConductor.filter((o) =>
+        grupo.some((t) => t.operativoId === o.id),
+      );
       const evaluacion = this.planificacion.evaluarConductor(
         conductor,
-        tramo.vehiculoId,
+        grupo[0].vehiculoId,
         {
-          tramos: [
-            this.planificacion.tramoEvaluado(
-              tramo,
-              dia.parametros.inicioJornada,
-            ),
-          ],
-          personas:
-            tramo.operativoId === null
-              ? 0
-              : (personasDe.get(tramo.operativoId) ?? 0),
-          esTareaTaller: tramo.tipo === TipoTramo.TAREA,
+          tramos: grupo.map((t) => this.planificacion.tramoEvaluado(t, inicio)),
+          personas: new Set(
+            deEsteBloque.flatMap((o) => o.personal.map((p) => p.funcionarioId)),
+          ).size,
+          esTareaTaller: grupo.every((t) => t.tipo === TipoTramo.TAREA),
           conduccion:
-            tramo.operativoId === null
+            deEsteBloque.length === 0
               ? undefined
-              : this.planificacion.conduccionDe(
-                  operativos.filter((o) => o.id === tramo.operativoId),
-                ),
+              : this.planificacion.conduccionDe(deEsteBloque),
         },
-        new Set([tramo.id]),
+        new Set(grupo.map((t) => t.id)),
         fecha,
         dia,
       );
@@ -437,6 +461,21 @@ export class JornadaDafService {
         .map((t) => t.conductorId as number),
     );
     const placaDe = new Map(dia.vehiculos.map((v) => [v.id, v.placa]));
+    // Compartir unidad (2026-10-21): quien está «ocupado» solo porque ya hace un traslado con el que
+    // este operativo puede viajar (la unidad del «completo» de su punto) se ofrece como COMPARTE. La
+    // decisión es la misma de «Compartir unidad» (`compartibles`): una sola regla.
+    const compartiblePorConductor = new Map<
+      number,
+      { operativoId: number; identificador: string }
+    >();
+    if (actuales.size === 0)
+      for (const a of (await this.planificacion.compartibles(operativoId))
+        .anfitriones)
+        if (a.compatible && !compartiblePorConductor.has(a.conductor.id))
+          compartiblePorConductor.set(a.conductor.id, {
+            operativoId: a.operativoId,
+            identificador: a.identificador,
+          });
 
     const entradas: EntradaCandidato[] = contexto.evaluaciones.map((e) => {
       const turno = (dia.turnos.get(e.conductorId) ??
@@ -464,6 +503,7 @@ export class JornadaDafService {
         estado: e.estado,
         motivos: e.motivos,
         actual: actuales.has(e.conductorId),
+        compartirCon: compartiblePorConductor.get(e.conductorId) ?? null,
         choque: choque
           ? {
               etiqueta:

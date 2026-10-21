@@ -145,17 +145,54 @@ describe('CompatibilidadCompartirService', () => {
     });
   });
 
-  it('un «completo» que se cruza con el «dejar» de la unidad no puede ir en ella', async () => {
+  /*
+    CAMBIO DE REGLA (2026-10-20, «completo comparte unidad»): un «completo» en el mismo sitio ABARCA el
+    «dejar» de la unidad (la unidad que lo acompaña todo el día deja al otro personal sin moverse).
+    En otra zonal sigue sin poder ir en ella.
+  */
+  it('un «completo» en el mismo sitio abarca el «dejar» de la unidad; en otra zonal, no', async () => {
     const { servicio } = armar();
 
-    const [veredicto] = await servicio.evaluar(
+    const [mismoSitio] = await servicio.evaluar(
       operativo({ tipoTransporte: TipoTransporte.COMPLETO }),
       [operativo()],
     );
+    expect(mismoSitio).toEqual({
+      compatible: true,
+      comparte: [],
+      propios: [],
+      comparteCon: [],
+      contiene: ['dejar'],
+    });
 
-    expect(veredicto).toEqual({
-      compatible: false,
-      motivo: expect.stringContaining('No piden el mismo traslado') as string,
+    const [otraZonal] = await servicio.evaluar(
+      operativo({ tipoTransporte: TipoTransporte.COMPLETO, zonalId: 2 }),
+      [operativo()],
+    );
+    expect(otraZonal).toMatchObject({ compatible: false });
+  });
+
+  it('un «solo dejar» y un «solo retirar» caen en el «completo» de la unidad: contenidoEn', async () => {
+    const { servicio } = armar();
+
+    const [veredicto] = await servicio.evaluar(
+      operativo({
+        tipoTransporte: TipoTransporte.INICIO_Y_FIN,
+        horaFin: '16:30',
+      }),
+      [
+        operativo({
+          tipoTransporte: TipoTransporte.COMPLETO,
+          horaFin: '16:30',
+          identificador: 'OCPMO-005',
+        }),
+      ],
+    );
+    expect(veredicto).toMatchObject({
+      compatible: true,
+      comparte: [],
+      propios: [],
+      contenidoEn: 'OCPMO-005',
     });
   });
 

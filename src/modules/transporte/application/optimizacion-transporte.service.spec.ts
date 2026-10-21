@@ -518,7 +518,38 @@ describe('OptimizacionTransporteService · compartir carro al confirmar', () => 
     expect(sincronizarOperativos).toHaveBeenCalledWith([1], AUTOR);
   });
 
-  it('un par incompatible que manda el cliente (otro traslado) se omite con su motivo (2026-10-19)', async () => {
+  it('un par incompatible que manda el cliente (un dejar que no cae en el «completo») se omite con su motivo', async () => {
+    const { servicio, compartirTramo } = armar(
+      dia({
+        tramosHoy: [
+          tramo(1, {
+            tipo: TipoTramo.DEJAR,
+            horaInicio: '08:00',
+            horaFin: '09:30',
+          }),
+          tramo(2, { conductorId: 5, vehiculoId: 12 }),
+        ],
+      }),
+    );
+
+    const r = await servicio.confirmar(
+      FECHA,
+      {
+        asignaciones: [],
+        activaciones: [],
+        compartidos: [{ tramoId: 1, compartidoConTramoId: 2 }],
+      },
+      AUTOR,
+    );
+
+    expect(r.compartidos).toBe(0);
+    expect(compartirTramo).not.toHaveBeenCalled();
+    expect(r.compartidosOmitidos[0].motivo).toContain(
+      'no cae dentro del horario del operativo completo',
+    );
+  });
+
+  it('un dejar DENTRO del «completo» de la unidad se confirma con el «completo» como raíz (2026-10-21)', async () => {
     const { servicio, compartirTramo } = armar(
       dia({
         tramosHoy: [
@@ -538,10 +569,11 @@ describe('OptimizacionTransporteService · compartir carro al confirmar', () => 
       AUTOR,
     );
 
-    expect(r.compartidos).toBe(0);
-    expect(compartirTramo).not.toHaveBeenCalled();
-    expect(r.compartidosOmitidos[0].motivo).toContain(
-      'No piden el mismo traslado',
+    expect(r.compartidos).toBe(1);
+    expect(compartirTramo).toHaveBeenCalledWith(
+      1,
+      { id: 2, conductorId: 5, vehiculoId: 12 },
+      expect.anything(),
     );
   });
 });

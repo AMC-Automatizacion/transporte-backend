@@ -103,22 +103,38 @@ export class CompatibilidadCompartirService
       });
       if (!resultado.compatible)
         return { compatible: false, motivo: resultado.motivo };
-      const comparteCon = deInvitado.tramos.flatMap((tramo) => {
-        const clase = clasificarTramo(tramo, tramosDeUnidad, { ventanaMin });
-        return clase.clase === 'COMPARTIDO'
+      const clases = deInvitado.tramos.map((tramo) => ({
+        tramo,
+        clase: clasificarTramo(tramo, tramosDeUnidad, { ventanaMin }),
+      }));
+      const comparteCon = clases.flatMap(({ tramo, clase }) =>
+        clase.clase === 'COMPARTIDO'
           ? [
               {
                 tipo: palabraDeTramo(tramo.tipo),
                 con: deQuien.get(clase.pareja) ?? '',
               },
             ]
-          : [];
-      });
+          : [],
+      );
+      // «Completo» (2026-10-20): lo que el «completo» del invitado abarca, o el «completo» de la
+      // unidad dentro del que viajan sus traslados.
+      const contiene = new Set<string>();
+      let contenidoEn: string | null = null;
+      for (const { clase } of clases) {
+        if (clase.clase !== 'CONTENIDO') continue;
+        if (clase.sentido === 'ABARCA')
+          for (const c of clase.cruzados) contiene.add(palabraDeTramo(c.tipo));
+        else contenidoEn ??= deQuien.get(clase.pareja) ?? null;
+      }
       return {
         compatible: true,
         comparte: palabras(resultado.tramosCompartidos),
         propios: palabras(resultado.tramosPropios),
         comparteCon,
+        // Solo si hay un «completo» de por medio (las respuestas de siempre no cambian).
+        ...(contiene.size > 0 ? { contiene: [...contiene] } : {}),
+        ...(contenidoEn !== null ? { contenidoEn } : {}),
       };
     });
   }

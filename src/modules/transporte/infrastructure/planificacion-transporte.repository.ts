@@ -103,6 +103,7 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     compartirConId: true;
     justificacionExclusivo: true;
     compartirCon: { select: { id: true; identificador: true } };
+    puntoEncuentroId: true;
     formulario: { select: { numero: true; nombre: true; esPatrulla: true } };
     zonales: {
       select: {
@@ -140,6 +141,8 @@ const SELECCION_OPERATIVO = {
   compartirConId: true,
   justificacionExclusivo: true,
   compartirCon: { select: { id: true, identificador: true } },
+  // «Completo» (2026-10-20): la unidad que lo acompaña no se mueve de su punto.
+  puntoEncuentroId: true,
   formulario: { select: { numero: true, nombre: true, esPatrulla: true } },
   zonales: {
     select: {
@@ -359,6 +362,44 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   > {
     return this.prisma.trasladoZonal.findMany({
       select: { zonalOrigenId: true, zonalDestinoId: true, minutos: true },
+    });
+  }
+
+  /**
+   * Los tramos ASIGNADOS entre dos fechas (inclusive), para medir el impacto de un cambio en la
+   * matriz (2026-10-20). Una sola consulta, con lo justo: lugar, hora, conductor, placa y, del
+   * operativo, su horario y su gente (para las cadenas).
+   */
+  async tramosAsignadosEnRango(desde: Date, hasta: Date) {
+    return this.prisma.tramoTransporte.findMany({
+      where: {
+        fecha: { gte: desde, lte: hasta },
+        conductorId: { not: null },
+        ...DE_OPERATIVO_VIGENTE,
+      },
+      select: {
+        id: true,
+        fecha: true,
+        tipo: true,
+        horaInicio: true,
+        horaFin: true,
+        descripcion: true,
+        compartidoConTramoId: true,
+        operativoId: true,
+        operativo: {
+          select: {
+            identificador: true,
+            horaInicio: true,
+            horaFin: true,
+            personal: { select: { funcionarioId: true } },
+          },
+        },
+        conductor: { select: { id: true, nombreCompleto: true } },
+        vehiculo: { select: { placa: true } },
+        zonalOrigen: { select: { id: true, sector: true } },
+        zonalDestino: { select: { id: true, sector: true } },
+      },
+      orderBy: [{ fecha: 'asc' }, { horaInicio: 'asc' }, { id: 'asc' }],
     });
   }
 

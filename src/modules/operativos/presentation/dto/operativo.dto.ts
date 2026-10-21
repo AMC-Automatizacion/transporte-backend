@@ -962,6 +962,13 @@ export interface CoincidenciaTransporteDto {
   propios: string[];
   /** Con quién viaja cada traslado de `comparte` (la unidad es la del grupo: «retirar» con OCPMO-002). */
   comparteCon: { tipo: string; con: string }[];
+  /**
+   * «Completo» (2026-10-20): los traslados de la unidad que el «completo» del nuevo abarca («dejar»,
+   * «retirar»): la unidad lo acompaña todo el día y además deja o retira a los otros.
+   */
+  contiene: string[];
+  /** El «completo» de la unidad dentro del que viajan los traslados del nuevo, o `null`. */
+  contenidoEn: string | null;
 }
 
 // ─────────────────────────── Respuesta ───────────────────────────

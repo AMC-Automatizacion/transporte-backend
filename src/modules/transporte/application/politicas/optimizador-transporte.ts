@@ -47,6 +47,13 @@
  * ±COMPARTIR_VENTANA_MIN, mismo tipo de tramo, NINGUNO macrooperativo y caben las personas. Lo que
  * aún quede es «sin recurso», con el motivo que más se repite entre los conductores.
  *
+ * EL «COMPLETO» DEJA Y RETIRA EN SU PUNTO (2026-10-21, con «compartir carro»). Un bloque de dejar
+ * y retirar cuyos traslados caen TODOS dentro de un «completo» del mismo punto (misma zonal y mismo
+ * punto de encuentro, los dos conocidos) se reparte DESPUÉS del resto y va primero en la unidad de
+ * ese «completo» (la que pidió quien registró, si la pidió): la regla única `encajarEnUnidad`, con
+ * los asientos de cada momento, y la política contra lo que el conductor hace FUERA del grupo. Si
+ * ninguna unidad lo admite, se asigna como siempre. Sin un «completo» del mismo punto, nada cambia.
+ *
  * ES PURA: sin base de datos ni reloj.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
@@ -61,7 +68,15 @@ import {
   type VehiculoEvaluado,
 } from './asignacion-conductor.policy';
 import { seSolapan, type Franja } from './linea-de-tiempo';
-import { puedeCompartirTramo } from './compartir-tramo';
+import {
+  contiene,
+  encajarEnUnidad,
+  personasPorMomento,
+  puedeCompartirTramo,
+  type MomentoDeLaUnidad,
+  type TramoDeLaUnidad,
+  type TramoQueSeSuma,
+} from './compartir-tramo';
 
 /**
  * Macrooperativo (2026-10-07). Motivo, en palabras del funcionario, por el que no se comparte el
@@ -90,6 +105,11 @@ export interface BloqueOptimizable {
    * carro, se intenta primero con él (prioridad suave). Ausente o `null` = sin pedido.
    */
   compartirConOperativoId?: number | null;
+  /**
+   * El punto de encuentro de cada tramo, alineado con `tramoIds` («completo» que deja y retira,
+   * 2026-10-21). Ausente o `null` = no se sabe: el bloque no se contiene en un «completo».
+   */
+  puntoIds?: (number | null)[];
 }
 
 export interface ConductorOptimizable {
@@ -112,6 +132,10 @@ export interface TramoFijo {
   esMacrooperativo: boolean;
   /** El operativo del tramo (para el pedido de compartir unidad). `null` = una TAREA. */
   operativoId?: number | null;
+  /** El punto de encuentro de su operativo (2026-10-21). */
+  puntoId?: number | null;
+  /** El tramo raíz con el que ya viaja, si comparte unidad. */
+  compartidoConTramoId?: number | null;
 }
 
 export interface OpcionesOptimizador {
@@ -179,6 +203,42 @@ interface Estado {
   asignaciones: AsignacionPropuesta[];
   avisos: number;
   costo: number;
+  /** Lo que hace cada unidad (conductor + placa), para contener dejar y retirar en un «completo». */
+  enUnidad: TramoEnUnidad[];
+  /** Personas por la clave numérica de cada operativo o bloque (asientos de cada momento). */
+  personas: Map<number, number>;
+}
+
+/** Un traslado de una unidad en la estrategia: el fijo o el ya repartido. */
+interface TramoEnUnidad {
+  conductorId: number;
+  vehiculoId: number | null;
+  operativoIds: number[];
+  puro: TramoDeLaUnidad;
+  /** El mismo objeto que está en `tramosDe`, o `null` si viaja dentro de otro (no está allí). */
+  evaluado: TramoEvaluado | null;
+}
+
+/** La clave numérica de un bloque para los asientos (negativa: no choca con un operativo). */
+function claveDeBloque(
+  entrada: EntradaOptimizador,
+  bloque: BloqueOptimizable,
+): number {
+  return -(1_000_000 + entrada.bloques.indexOf(bloque));
+}
+
+/** El tramo i del bloque visto por la regla pura de compartir. */
+function puroDeBloque(bloque: BloqueOptimizable, i: number): TramoQueSeSuma {
+  const tramo = bloque.tramos[i];
+  return {
+    id: bloque.tramoIds[i],
+    tipo: bloque.tipos[i],
+    inicio: tramo.franja.inicio,
+    fin: tramo.franja.fin,
+    origen: tramo.origen,
+    esMacrooperativo: bloque.esMacrooperativo,
+    puntoId: bloque.puntoIds?.[i] ?? null,
+  };
 }
 
 interface Candidato {
@@ -267,8 +327,32 @@ function estadoInicial(entrada: EntradaOptimizador): Estado {
     asignaciones: [],
     avisos: 0,
     costo: 0,
+    enUnidad: [],
+    personas: new Map(),
   };
   for (const fijo of entrada.fijos) {
+    const clave = fijo.operativoId ?? -fijo.tramoId;
+    estado.personas.set(clave, fijo.personas);
+    estado.enUnidad.push({
+      conductorId: fijo.conductorId,
+      vehiculoId: fijo.vehiculoId,
+      operativoIds:
+        fijo.operativoId === null || fijo.operativoId === undefined
+          ? []
+          : [fijo.operativoId],
+      puro: {
+        id: fijo.tramoId,
+        tipo: fijo.tipo,
+        inicio: fijo.tramo.franja.inicio,
+        fin: fijo.tramo.franja.fin,
+        origen: fijo.tramo.origen,
+        esMacrooperativo: fijo.esMacrooperativo,
+        puntoId: fijo.puntoId ?? null,
+        operativoId: clave,
+        compartidoConTramoId: fijo.compartidoConTramoId ?? null,
+      },
+      evaluado: fijo.tramo,
+    });
     const lista = estado.tramosDe.get(fijo.conductorId) ?? [];
     lista.push(fijo.tramo);
     estado.tramosDe.set(fijo.conductorId, lista);
@@ -328,32 +412,46 @@ function ejecutar(
   // operativo se reparte DESPUÉS del resto, para que su anfitrión ya tenga conductor; entonces se
   // intenta primero viajar con él y, si la regla pura no lo deja, se asigna como siempre. Sin
   // pedidos (o sin «compartir carro»), la lista está vacía y el resultado no cambia.
+  // El «completo» deja y retira en su punto (2026-10-21): lo contenible va después, en esa unidad.
+  const contenibles = entrada.opciones.compartirCarro
+    ? orden.filter((b) => esContenible(b, entrada))
+    : [];
   const preferidos = entrada.opciones.compartirCarro
     ? orden.filter(
         (b) =>
           b.compartirConOperativoId !== null &&
           b.compartirConOperativoId !== undefined &&
           !b.esMacrooperativo &&
-          !b.esTareaTaller,
+          !b.esTareaTaller &&
+          !contenibles.includes(b),
       )
     : [];
   const pendientes: BloqueOptimizable[] = [];
   for (const bloque of orden) {
-    if (preferidos.includes(bloque)) continue;
+    if (preferidos.includes(bloque) || contenibles.includes(bloque)) continue;
     const elegido = elegir(bloque, entrada, estado, estrategia.libres);
-    if (elegido) aplicar(bloque, elegido, estado);
+    if (elegido) aplicar(bloque, elegido, estado, entrada);
     else pendientes.push(bloque);
   }
 
   const compartidos: { tramoId: number; compartidoConTramoId: number }[] = [];
   const compartidosBloques = new Set<string>();
-  const ocupacion = new Map<number, number>();
+  for (const bloque of contenibles) {
+    const pares = contener(bloque, entrada, estado);
+    if (pares) {
+      compartidos.push(...pares);
+      compartidosBloques.add(bloque.clave);
+      continue;
+    }
+    const elegido = elegir(bloque, entrada, estado, estrategia.libres);
+    if (elegido) aplicar(bloque, elegido, estado, entrada);
+    else pendientes.push(bloque);
+  }
   for (const bloque of preferidos) {
     const pares = compartir(
       bloque,
       entrada,
       estado,
-      ocupacion,
       bloque.compartirConOperativoId ?? undefined,
     );
     if (pares) {
@@ -362,14 +460,14 @@ function ejecutar(
       continue;
     }
     const elegido = elegir(bloque, entrada, estado, estrategia.libres);
-    if (elegido) aplicar(bloque, elegido, estado);
+    if (elegido) aplicar(bloque, elegido, estado, entrada);
     else pendientes.push(bloque);
   }
 
   // Compartir carro con lo ya asignado, si se pidió.
   if (entrada.opciones.compartirCarro) {
     for (const bloque of pendientes) {
-      const pares = compartir(bloque, entrada, estado, ocupacion);
+      const pares = compartir(bloque, entrada, estado);
       if (pares) {
         compartidos.push(...pares);
         compartidosBloques.add(bloque.clave);
@@ -389,7 +487,7 @@ function ejecutar(
   const operativosNuevos = new Set<number>();
   for (const a of estado.asignaciones)
     a.operativoIds.forEach((id) => operativosNuevos.add(id));
-  for (const b of [...pendientes, ...preferidos])
+  for (const b of [...pendientes, ...preferidos, ...contenibles])
     if (compartidosBloques.has(b.clave))
       b.operativoIds.forEach((id) => operativosNuevos.add(id));
   // Un operativo con algún bloque aún sin recurso no está cubierto del todo.
@@ -560,10 +658,28 @@ function aplicar(
   bloque: BloqueOptimizable,
   elegido: Candidato,
   estado: Estado,
+  entrada: EntradaOptimizador,
 ): void {
   const lista = estado.tramosDe.get(elegido.conductorId) ?? [];
   lista.push(...bloque.tramos);
   estado.tramosDe.set(elegido.conductorId, lista);
+  if (!bloque.esTareaTaller) {
+    const clave = claveDeBloque(entrada, bloque);
+    estado.personas.set(clave, bloque.personas);
+    bloque.tramos.forEach((tramo, i) =>
+      estado.enUnidad.push({
+        conductorId: elegido.conductorId,
+        vehiculoId: elegido.vehiculoId,
+        operativoIds: bloque.operativoIds,
+        puro: {
+          ...puroDeBloque(bloque, i),
+          operativoId: clave,
+          compartidoConTramoId: null,
+        },
+        evaluado: tramo,
+      }),
+    );
+  }
   if (elegido.vehiculoId !== null) {
     const actual = estado.vehiculoDe.get(elegido.conductorId);
     if (
@@ -643,7 +759,6 @@ function compartir(
   bloque: BloqueOptimizable,
   entrada: EntradaOptimizador,
   estado: Estado,
-  ocupacion: Map<number, number>,
   soloConOperativo?: number,
 ): { tramoId: number; compartidoConTramoId: number }[] | null {
   if (bloque.esMacrooperativo || bloque.esTareaTaller) return null;
@@ -653,7 +768,7 @@ function compartir(
       h.operativoIds.includes(soloConOperativo),
   );
   const pares: { tramoId: number; compartidoConTramoId: number }[] = [];
-  const reservado = new Map<number, number>();
+  const unidadDe = new Map<number, Anfitrion>();
 
   for (let i = 0; i < bloque.tramos.length; i += 1) {
     const tramo = bloque.tramos[i];
@@ -677,30 +792,255 @@ function compartir(
         {
           ventanaMin: entrada.parametros.compartirVentanaMin,
           capacidad: {
+            // Los asientos de cada momento se cuentan después, con toda la unidad.
             asientos: v ? v.asientos : null,
-            ocupados:
-              h.personas +
-              (ocupacion.get(h.tramoId) ?? 0) +
-              (reservado.get(h.tramoId) ?? 0),
+            ocupados: 0,
             personasInvitado: bloque.personas,
           },
         },
       ).compatible;
     });
     if (!anfitrion) return null;
-    reservado.set(
-      anfitrion.tramoId,
-      (reservado.get(anfitrion.tramoId) ?? 0) + bloque.personas,
-    );
+    unidadDe.set(i, anfitrion);
     pares.push({
       tramoId: bloque.tramoIds[i],
       compartidoConTramoId: anfitrion.tramoId,
     });
   }
 
-  for (const [tramoId, personas] of reservado)
-    ocupacion.set(tramoId, (ocupacion.get(tramoId) ?? 0) + personas);
+  // ASIENTOS POR MOMENTO (2026-10-21): en cada unidad que lo lleva, lo que va a bordo mientras
+  // viaja el bloque (`personasPorMomento`, la misma regla que la DAF a mano).
+  const clave = claveDeBloque(entrada, bloque);
+  const llaveDe = (conductorId: number, vehiculoId: number | null): string =>
+    `${conductorId}|${vehiculoId ?? ''}`;
+  const conductorDe = (h: Anfitrion): number | null =>
+    estado.enUnidad.find((u) => u.puro.id === h.tramoId)?.conductorId ?? null;
+  const porUnidad = new Map<
+    string,
+    { conductorId: number; vehiculoId: number | null; indices: number[] }
+  >();
+  for (const [i, h] of unidadDe) {
+    const conductorId = conductorDe(h);
+    if (conductorId === null) continue;
+    const llave = llaveDe(conductorId, h.vehiculoId);
+    const una = porUnidad.get(llave) ?? {
+      conductorId,
+      vehiculoId: h.vehiculoId,
+      indices: [],
+    };
+    una.indices.push(i);
+    porUnidad.set(llave, una);
+  }
+  for (const una of porUnidad.values()) {
+    const asientos =
+      una.vehiculoId === null
+        ? null
+        : (entrada.vehiculos.find((x) => x.id === una.vehiculoId)?.asientos ??
+          null);
+    if (asientos === null) continue;
+    const propios = una.indices.map((i) => ({
+      ...puroDeBloque(bloque, i),
+      operativoId: clave,
+    }));
+    estado.personas.set(clave, bloque.personas);
+    const lleno = maximoEn(
+      personasPorMomento(
+        [
+          ...estado.enUnidad
+            .filter(
+              (u) =>
+                llaveDe(u.conductorId, u.vehiculoId) ===
+                llaveDe(una.conductorId, una.vehiculoId),
+            )
+            .map((u) => u.puro),
+          ...propios,
+        ],
+        propios,
+        {
+          ventanaMin: entrada.parametros.compartirVentanaMin,
+          personasDe: (id) => estado.personas.get(id) ?? 0,
+        },
+      ),
+    );
+    if (lleno > asientos) {
+      estado.personas.delete(clave);
+      return null;
+    }
+  }
+
+  // El bloque viaja en esas unidades: lo que lleven después también cuenta sus personas.
+  estado.personas.set(clave, bloque.personas);
+  for (const [i, h] of unidadDe) {
+    const conductorId = conductorDe(h);
+    if (conductorId === null) continue;
+    estado.enUnidad.push({
+      conductorId,
+      vehiculoId: h.vehiculoId,
+      operativoIds: bloque.operativoIds,
+      puro: {
+        ...puroDeBloque(bloque, i),
+        operativoId: clave,
+        compartidoConTramoId: raizDeTramo(h.tramoId, estado),
+      },
+      evaluado: null,
+    });
+  }
   return pares;
+}
+
+/** Las personas del momento más lleno (0 si no hay momentos). */
+function maximoEn(momentos: readonly MomentoDeLaUnidad[]): number {
+  return Math.max(0, ...momentos.map((m) => m.personas));
+}
+
+/** La raíz del grupo de un tramo de la estrategia (el propio, si no viaja dentro de otro). */
+function raizDeTramo(tramoId: number, estado: Estado): number {
+  const t = estado.enUnidad.find((u) => u.puro.id === tramoId);
+  return t?.puro.compartidoConTramoId ?? tramoId;
+}
+
+/**
+ * ¿Caen TODOS los traslados del bloque (dejar o retirar) dentro de un «completo» del día en el mismo
+ * punto conocido? Es lo que decide si el bloque se intenta primero en la unidad de ese «completo».
+ */
+function esContenible(
+  bloque: BloqueOptimizable,
+  entrada: EntradaOptimizador,
+): boolean {
+  if (bloque.esMacrooperativo || bloque.esTareaTaller) return false;
+  if (!bloque.tipos.every((t) => t === 'DEJAR' || t === 'RETIRAR'))
+    return false;
+  const ventana = entrada.parametros.compartirVentanaMin;
+  const completos: TramoQueSeSuma[] = [
+    ...entrada.fijos
+      .filter((f) => f.tipo === 'COMPLETO')
+      .map((f) => ({
+        id: f.tramoId,
+        tipo: f.tipo,
+        inicio: f.tramo.franja.inicio,
+        fin: f.tramo.franja.fin,
+        origen: f.tramo.origen,
+        esMacrooperativo: f.esMacrooperativo,
+        puntoId: f.puntoId ?? null,
+      })),
+    ...entrada.bloques
+      .filter((b) => b !== bloque)
+      .flatMap((b) =>
+        b.tipos.flatMap((tipo, i) =>
+          tipo === 'COMPLETO' ? [puroDeBloque(b, i)] : [],
+        ),
+      ),
+  ];
+  return bloque.tipos.every((_, i) => {
+    const tramo = puroDeBloque(bloque, i);
+    return (
+      tramo.puntoId !== null &&
+      completos.some(
+        (c) => c.puntoId === tramo.puntoId && contiene(c, tramo, ventana),
+      )
+    );
+  });
+}
+
+/**
+ * Lleva el bloque en la unidad de un «completo» que lo contiene (2026-10-21): la que pidió quien
+ * registró primero, después las demás. Cada unidad se prueba con la regla única
+ * (`encajarEnUnidad`, asientos por momento) y con la política del conductor contra lo que hace
+ * FUERA del grupo. Devuelve los pares (tramo → raíz del grupo) o `null` si ninguna lo admite.
+ */
+function contener(
+  bloque: BloqueOptimizable,
+  entrada: EntradaOptimizador,
+  estado: Estado,
+): { tramoId: number; compartidoConTramoId: number }[] | null {
+  const clave = claveDeBloque(entrada, bloque);
+  const tramos = bloque.tipos.map((_, i) => puroDeBloque(bloque, i));
+  // Las personas del bloque cuentan en los asientos de sus momentos aunque aún no viaje.
+  estado.personas.set(clave, bloque.personas);
+  const unidades = new Map<string, TramoEnUnidad[]>();
+  for (const t of estado.enUnidad) {
+    const llave = `${t.conductorId}|${t.vehiculoId ?? ''}`;
+    unidades.set(llave, [...(unidades.get(llave) ?? []), t]);
+  }
+  const pedido = bloque.compartirConOperativoId ?? null;
+  const loPidio = (u: TramoEnUnidad[]): number =>
+    Number(pedido !== null && u.some((t) => t.operativoIds.includes(pedido)));
+  const candidatas = [...unidades.values()]
+    .filter((u) =>
+      u.some(
+        (t) =>
+          t.puro.tipo === 'COMPLETO' && t.puro.puntoId === tramos[0].puntoId,
+      ),
+    )
+    .sort(
+      (a, b) => loPidio(b) - loPidio(a) || a[0].conductorId - b[0].conductorId,
+    );
+
+  for (const unidad of candidatas) {
+    const { conductorId, vehiculoId } = unidad[0];
+    const vehiculo =
+      vehiculoId === null
+        ? null
+        : (entrada.vehiculos.find((v) => v.id === vehiculoId) ?? null);
+    const resultado = encajarEnUnidad(
+      { operativoId: clave, tramos },
+      unidad.map((t) => t.puro),
+      {
+        ventanaMin: entrada.parametros.compartirVentanaMin,
+        asientos: vehiculo?.asientos ?? null,
+        personasDe: (id) => estado.personas.get(id) ?? 0,
+      },
+    );
+    if (
+      !resultado.compatible ||
+      resultado.sinPareja.length > 0 ||
+      resultado.raices.length > 0
+    )
+      continue;
+
+    // La política, contra lo que el conductor hace FUERA del grupo (el grupo es el mismo viaje).
+    const grupos = new Set(resultado.pares.map((p) => p.raizId));
+    const delGrupo = new Set(
+      unidad
+        .filter((t) => grupos.has(t.puro.compartidoConTramoId ?? t.puro.id))
+        .map((t) => t.evaluado),
+    );
+    const c = entrada.conductores.find((x) => x.conductor.id === conductorId);
+    if (!c) continue;
+    const evaluacion = evaluar(
+      { ...c.conductor, activado: estado.activados.has(conductorId) },
+      vehiculo,
+      {
+        tramos: bloque.tramos,
+        personas: bloque.personas,
+        esTareaTaller: false,
+        restricciones: bloque.restricciones?.get(conductorId),
+      },
+      (estado.tramosDe.get(conductorId) ?? []).filter((t) => !delGrupo.has(t)),
+      { ...entrada.contexto, ventanaTurno: c.ventanaTurno },
+      entrada.parametros,
+    );
+    if (evaluacion.estado === 'DURO') continue;
+
+    const raizDe = new Map(resultado.pares.map((p) => [p.tramoId, p.raizId]));
+    for (const t of tramos)
+      estado.enUnidad.push({
+        conductorId,
+        vehiculoId,
+        operativoIds: bloque.operativoIds,
+        puro: {
+          ...t,
+          operativoId: clave,
+          compartidoConTramoId: raizDe.get(t.id) ?? null,
+        },
+        evaluado: null,
+      });
+    return resultado.pares.map((p) => ({
+      tramoId: p.tramoId,
+      compartidoConTramoId: p.raizId,
+    }));
+  }
+  return null;
 }
 
 /** El motivo DURO que más se repite entre los conductores, para explicar el «sin recurso». */

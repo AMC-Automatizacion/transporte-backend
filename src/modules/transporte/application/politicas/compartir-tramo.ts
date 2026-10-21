@@ -25,6 +25,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import { aHora } from './linea-de-tiempo';
 import type { Lugar } from './traslados';
 
 /** Un traslado visto para compartir: su tipo, cuándo empieza (minutos) y desde dónde. */
@@ -41,6 +42,11 @@ export interface TramoCompartible {
   origen: Lugar | null;
   /** El operativo del tramo pide vehículo exclusivo. */
   esMacrooperativo: boolean;
+  /**
+   * El punto de encuentro del operativo, si se conoce. Solo lo mira la CONTENCIÓN en un «completo»
+   * (2026-10-20): la unidad que acompaña un operativo todo el día no se mueve de su punto.
+   */
+  puntoId?: number | null;
 }
 
 /** Lo que ya ocupa la unidad del anfitrión, para el control de asientos. */
@@ -180,6 +186,15 @@ export type ResultadoCompartirOperativo =
       compatible: true;
       tramosCompartidos: TramoCompartible[];
       tramosPropios: TramoCompartible[];
+      /**
+       * Traslados que se CRUZAN con la unidad y van con ella porque uno es «completo» (2026-10-20):
+       * el del invitado cae dentro del «completo» de la unidad (`DENTRO`), o el «completo» del
+       * invitado abarca los traslados de la unidad (`ABARCA`). Ver `contiene`.
+       */
+      tramosContenidos: {
+        tramo: TramoCompartible;
+        sentido: SentidoContencion;
+      }[];
     }
   | { compatible: false; codigo: MotivoNoCompartir; motivo: string };
 
@@ -226,30 +241,120 @@ export function puedeCompartirOperativo(
 
   const tramosCompartidos: TramoCompartible[] = [];
   const tramosPropios: TramoCompartible[] = [];
+  const tramosContenidos: {
+    tramo: TramoCompartible;
+    sentido: SentidoContencion;
+  }[] = [];
   let conflicto: NoCompartible | null = null;
   for (const tramo of invitado.tramos) {
     const clase = clasificarTramo(tramo, anfitrion.tramos, opciones);
     if (clase.clase === 'COMPARTIDO') tramosCompartidos.push(tramo);
     else if (clase.clase === 'SECUENCIAL') tramosPropios.push(tramo);
+    else if (clase.clase === 'CONTENIDO')
+      tramosContenidos.push({ tramo, sentido: clase.sentido });
     // Entre varios conflictos, explica mejor el que SÍ tenía un traslado del mismo tipo (falló por
     // la hora o el lugar) que el que no lo tenía.
     else if (!conflicto || conflicto.codigo === 'TIPO_DISTINTO')
       conflicto = clase.motivo;
   }
   if (conflicto) return conflicto;
-  return { compatible: true, tramosCompartidos, tramosPropios };
+  return {
+    compatible: true,
+    tramosCompartidos,
+    tramosPropios,
+    tramosContenidos,
+  };
 }
+
+/**
+ * Cómo va un traslado con un «completo» de la unidad (2026-10-20): DENTRO = el del invitado cae en
+ * el horario del «completo» de la unidad; ABARCA = el «completo» del invitado cubre traslados de la
+ * unidad.
+ */
+export type SentidoContencion = 'DENTRO' | 'ABARCA';
 
 /** Lo que es un traslado del invitado frente a la unidad del anfitrión (ver arriba). */
 export type ClaseDeTramo =
   | { clase: 'COMPARTIDO'; pareja: TramoCompartible }
   | { clase: 'SECUENCIAL' }
+  | {
+      clase: 'CONTENIDO';
+      sentido: SentidoContencion;
+      /** El «completo» que lo contiene (DENTRO) o el primer traslado que abarca (ABARCA). */
+      pareja: TramoCompartible;
+      /** Los traslados de la unidad con los que se cruza (para saber qué cruza). */
+      cruzados: TramoCompartible[];
+    }
   | { clase: 'CONFLICTO'; motivo: NoCompartible };
 
 /**
- * Clasifica UN traslado del invitado contra los de la unidad: con pareja (compartido), sin cruce
- * (secuencial) o con un cruce que no se puede compartir (conflicto, con el motivo del traslado
- * del MISMO tipo si lo hay: dice qué falla de verdad). Con `capacidad`, la pareja exige asientos.
+ * Mismo sitio en sentido ESTRICTO (2026-10-20): misma zonal —el sector no basta— y, si los dos
+ * traen punto de encuentro, el mismo. La unidad que acompaña un operativo todo el día no se mueve
+ * de allí: solo puede dejar o retirar a otros en ese mismo sitio.
+ */
+export function mismoSitio(a: TramoCompartible, b: TramoCompartible): boolean {
+  if (!a.origen || !b.origen) return false;
+  if (a.origen.zonalId === null || a.origen.zonalId !== b.origen.zonalId)
+    return false;
+  const puntoA = a.puntoId ?? null;
+  const puntoB = b.puntoId ?? null;
+  return puntoA === null || puntoB === null || puntoA === puntoB;
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA UNIDAD QUE ACOMPAÑA TODO EL OPERATIVO TAMBIÉN DEJA Y RETIRA (2026-10-20, a pedido del
+ * negocio). Un «completo» tiene su conductor y su vehículo en el punto de encuentro de principio a
+ * fin; si en ese mismo sitio otro operativo pide que dejen a su personal al inicio o que lo retiren
+ * al final, esa misma unidad lo hace sin moverse. ¿`completo` contiene a `otro`?
+ *   · `completo` es un «completo» y `otro` es un dejar o un retirar (2026-10-21: otro «completo»
+ *     no; dos operativos que se acompañan todo el día comparten solo si empiezan juntos, COMPARTIDO);
+ *   · ninguno es exclusivo (macrooperativo);
+ *   · `otro` cae dentro del horario de `completo`, con ±ventanaMin en los bordes;
+ *   · mismo sitio estricto (`mismoSitio`).
+ * Los asientos NO van aquí: los cuenta quien conoce las personas (`encajarEnUnidad`, por momento).
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function contiene(
+  completo: TramoCompartible,
+  otro: TramoCompartible,
+  ventanaMin: number,
+): boolean {
+  if (completo.tipo !== 'COMPLETO') return false;
+  if (otro.tipo !== 'DEJAR' && otro.tipo !== 'RETIRAR') return false;
+  if (completo.esMacrooperativo || otro.esMacrooperativo) return false;
+  if (completo.fin === undefined || otro.fin === undefined) return false;
+  if (otro.inicio < completo.inicio - ventanaMin) return false;
+  if (otro.fin > completo.fin + ventanaMin) return false;
+  return mismoSitio(completo, otro);
+}
+
+/** Por qué un «completo» y un traslado que se cruzan no van en la misma unidad. */
+function motivoSinContencion(
+  completo: TramoCompartible,
+  otro: TramoCompartible,
+): NoCompartible {
+  if (completo.esMacrooperativo || otro.esMacrooperativo)
+    return incompatible(
+      'EXCLUSIVO',
+      'Uno de los dos operativos pide vehículo exclusivo (macrooperativo): no comparte unidad.',
+    );
+  if (!mismoSitio(completo, otro))
+    return incompatible(
+      'OTRO_LUGAR',
+      'La unidad que acompaña todo el operativo no se mueve de su punto: el otro traslado es en otra zonal o en otro punto de encuentro.',
+    );
+  return incompatible(
+    'FUERA_DE_VENTANA',
+    'El traslado no cae dentro del horario del operativo completo que acompaña esa unidad.',
+  );
+}
+
+/**
+ * Clasifica UN traslado del invitado contra los de la unidad: con pareja (compartido), dentro de
+ * un «completo» o abarcándolos (contenido, 2026-10-20), sin cruce (secuencial) o con un cruce que
+ * no se puede compartir (conflicto, con el motivo del traslado del MISMO tipo si lo hay: dice qué
+ * falla de verdad). Con `capacidad`, la pareja exige asientos.
  */
 export function clasificarTramo(
   tramo: TramoCompartible,
@@ -263,9 +368,355 @@ export function clasificarTramo(
     if (!seCruzan(candidato, tramo)) continue;
     if (!fallo || candidato.tipo === tramo.tipo) fallo = resultado;
   }
-  return fallo
-    ? { clase: 'CONFLICTO', motivo: fallo }
-    : { clase: 'SECUENCIAL' };
+  if (!fallo) return { clase: 'SECUENCIAL' };
+
+  // Se cruza con algo y no hay pareja del mismo tipo: ¿lo resuelve un «completo»?
+  const cruzados = unidad.filter((c) => seCruzan(c, tramo));
+  const juntos = (a: TramoCompartible, b: TramoCompartible): boolean =>
+    puedeCompartirTramo(a, b, { ventanaMin: opciones.ventanaMin }).compatible;
+  const v = opciones.ventanaMin;
+
+  // DENTRO: el traslado cae en un «completo» de la unidad, y lo demás que cruza está en ese mismo
+  // «completo» (la unidad está allí) o viaja junto con él.
+  const contenedor = cruzados.find((c) => contiene(c, tramo, v));
+  if (
+    contenedor &&
+    cruzados.every(
+      (c) => c === contenedor || contiene(contenedor, c, v) || juntos(c, tramo),
+    )
+  )
+    return {
+      clase: 'CONTENIDO',
+      sentido: 'DENTRO',
+      pareja: contenedor,
+      cruzados,
+    };
+
+  // ABARCA: el «completo» del invitado cubre todo lo que la unidad hace en su horario.
+  if (
+    tramo.tipo === 'COMPLETO' &&
+    cruzados.every((c) => contiene(tramo, c, v) || juntos(c, tramo))
+  )
+    return {
+      clase: 'CONTENIDO',
+      sentido: 'ABARCA',
+      pareja: cruzados[0],
+      cruzados,
+    };
+
+  // Con un «completo» de por medio, el motivo es el de la contención (otro sitio, fuera de hora).
+  const conCompleto =
+    tramo.tipo === 'COMPLETO'
+      ? cruzados.find((c) => !contiene(tramo, c, v) && !juntos(c, tramo))
+      : cruzados.find((c) => c.tipo === 'COMPLETO');
+  if (conCompleto && fallo.codigo === 'TIPO_DISTINTO')
+    fallo =
+      tramo.tipo === 'COMPLETO'
+        ? motivoSinContencion(tramo, conCompleto)
+        : motivoSinContencion(conCompleto, tramo);
+  return { clase: 'CONFLICTO', motivo: fallo };
+}
+
+// ─────────────────────────── Encajar un operativo en una unidad ───────────────────────────
+
+/** Un traslado que ya hace la unidad (conductor + placa), con su grupo y su operativo. */
+export interface TramoDeLaUnidad extends TramoCompartible {
+  id: number;
+  fin: number;
+  /** El operativo del tramo (para los asientos de cada momento); `null` = una TAREA. */
+  operativoId: number | null;
+  /** El tramo raíz con el que viaja; `null` si es raíz. */
+  compartidoConTramoId: number | null;
+}
+
+/** Un traslado del operativo que se suma a la unidad. */
+export interface TramoQueSeSuma extends TramoCompartible {
+  id: number;
+  fin: number;
+}
+
+export interface OpcionesEncaje {
+  ventanaMin: number;
+  /** Asientos de la placa; `null` si no están registrados (no se comparte a ciegas). */
+  asientos: number | null;
+  /** Personas de cada operativo. */
+  personasDe: (operativoId: number) => number;
+  /**
+   * Los funcionarios de cada operativo, para contar PERSONAS DISTINTAS (quien va en dos operativos
+   * del grupo ocupa un solo asiento). Sin él, se suman las personas de cada operativo.
+   */
+  funcionariosDe?: (operativoId: number) => readonly number[];
+  /**
+   * Todo lo que la unidad hace hoy (conductor + placa). Sin él, `unidad`. Puede traer más que
+   * `unidad`: dice quién viaja con cada raíz del grupo.
+   */
+  aBordo?: readonly TramoDeLaUnidad[];
+}
+
+export type ResultadoEncaje =
+  | {
+      compatible: true;
+      /** Cada traslado que viaja con la unidad y la raíz del grupo al que entra. */
+      pares: {
+        tramoId: number;
+        raizId: number;
+        clase: 'COMPARTIDO' | 'CONTENIDO';
+        sentido: SentidoContencion | null;
+      }[];
+      /** Los «completos» del invitado que abarcan la unidad: pasan a ser la RAÍZ del grupo. */
+      raices: number[];
+      /** Traslados que no se cruzan con la unidad (los hace después, si su agenda lo permite). */
+      sinPareja: { tramoId: number; tipo: string }[];
+      /** Tramos de la unidad que pasan al grupo de un «completo» invitado. */
+      reraizar: { tramoId: number; raizId: number }[];
+      /** Las personas del momento más lleno con el invitado (sin el conductor). */
+      personas: number;
+      /** Cada momento en que viaja el invitado, con las personas a bordo (uno por tipo). */
+      momentos: MomentoDeLaUnidad[];
+    }
+  | NoCompartible;
+
+/**
+ * Las personas distintas de unos operativos: por funcionario si se conocen (quien va en dos
+ * operativos ocupa un asiento); si no, la suma de las de cada operativo.
+ */
+export function personasDistintas(
+  operativoIds: readonly number[],
+  opciones: Pick<OpcionesEncaje, 'personasDe' | 'funcionariosDe'>,
+): number {
+  const ids = [...new Set(operativoIds)];
+  const { funcionariosDe } = opciones;
+  if (funcionariosDe)
+    return new Set(ids.flatMap((id) => [...funcionariosDe(id)])).size;
+  return ids.reduce((suma, id) => suma + opciones.personasDe(id), 0);
+}
+
+/** El mensaje de una unidad sin sitio en un momento (`minuto`, si se conoce). */
+export function mensajeSinCupo(
+  personas: number,
+  asientos: number,
+  minuto?: number,
+): string {
+  const cuando = minuto === undefined ? '' : ` a las ${aHora(minuto)}`;
+  return `No caben${cuando}: la unidad llevaría ${personas} ${personas === 1 ? 'persona' : 'personas'} y el vehículo tiene ${asientos} ${asientos === 1 ? 'asiento' : 'asientos'}.`;
+}
+
+/** Un traslado a bordo de la unidad, para contar quién va en cada momento. */
+export interface TramoConPersonas {
+  id: number;
+  tipo: string;
+  inicio: number;
+  fin: number;
+  /** `null` = una TAREA (no lleva personal). */
+  operativoId: number | null;
+}
+
+/** Un momento de la unidad: qué traslado lo marca, cuándo y cuántas personas van a bordo. */
+export interface MomentoDeLaUnidad {
+  tramoId: number;
+  tipo: string;
+  inicio: number;
+  personas: number;
+}
+
+/**
+ * ¿Va a bordo en ese minuto? Un dejar o un retirar, durante su traslado; un «completo», todo su
+ * horario con ±ventanaMin en los bordes (el dejar y el retirar que contiene caben en esa holgura).
+ */
+function aBordoEn(
+  tramo: Pick<TramoConPersonas, 'tipo' | 'inicio' | 'fin'>,
+  minuto: number,
+  ventanaMin: number,
+): boolean {
+  const holgura = tramo.tipo === 'COMPLETO' ? ventanaMin : 0;
+  return tramo.inicio - holgura <= minuto && minuto < tramo.fin + holgura;
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LOS ASIENTOS SE CUENTAN POR MOMENTO (2026-10-21, decisión del negocio). En cada momento en que
+ * viaja el invitado —el inicio de cada traslado de la unidad mientras él va a bordo— se cuentan las
+ * personas DISTINTAS de los operativos a bordo en ese minuto: el «completo» durante todo su
+ * horario, cada dejar y cada retirar solo durante su traslado. El conductor no cuenta; quien va en
+ * dos operativos ocupa un asiento. Ej. (21-OCT): a las 08:00 van el «completo» y los dos dejar (3);
+ * a las 16:00, el «completo» y los dos retirar (3): con 3 asientos caben los cuatro operativos.
+ * Devuelve un momento por tipo de traslado (el más lleno), en orden de hora.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function personasPorMomento(
+  tramos: readonly TramoConPersonas[],
+  invitado: readonly Pick<TramoConPersonas, 'tipo' | 'inicio' | 'fin'>[],
+  opciones: Pick<
+    OpcionesEncaje,
+    'ventanaMin' | 'personasDe' | 'funcionariosDe'
+  >,
+): MomentoDeLaUnidad[] {
+  const v = opciones.ventanaMin;
+  const unicos = [...new Map(tramos.map((t) => [t.id, t])).values()];
+  const puntos = unicos
+    .filter((t) => invitado.some((s) => aBordoEn(s, t.inicio, v)))
+    .sort((a, b) => a.inicio - b.inicio);
+  const porTipo = new Map<string, MomentoDeLaUnidad>();
+  for (const punto of puntos) {
+    const operativos = unicos
+      .filter((u) => u.operativoId !== null && aBordoEn(u, punto.inicio, v))
+      .map((u) => u.operativoId as number);
+    const personas = personasDistintas(operativos, opciones);
+    // El inicio de un «completo» que coincide con un dejar se nombra por el dejar.
+    const mismoMinuto = unicos.find(
+      (u) => u.tipo !== 'COMPLETO' && u.inicio === punto.inicio,
+    );
+    const tipo =
+      punto.tipo === 'COMPLETO' && mismoMinuto ? mismoMinuto.tipo : punto.tipo;
+    const previo = porTipo.get(tipo);
+    if (!previo || personas > previo.personas)
+      porTipo.set(tipo, {
+        tramoId: punto.id,
+        tipo,
+        inicio: punto.inicio,
+        personas,
+      });
+  }
+  return [...porTipo.values()].sort((a, b) => a.inicio - b.inicio);
+}
+
+/** Las personas del momento más lleno de unos traslados de la unidad (0 si no lleva a nadie). */
+export function maximoAbordo(
+  tramos: readonly TramoConPersonas[],
+  opciones: Pick<
+    OpcionesEncaje,
+    'ventanaMin' | 'personasDe' | 'funcionariosDe'
+  >,
+): number {
+  return Math.max(
+    0,
+    ...personasPorMomento(tramos, tramos, opciones).map((m) => m.personas),
+  );
+}
+
+/** La raíz del grupo de un tramo de la unidad. */
+function raizDe(tramo: TramoDeLaUnidad): number {
+  return tramo.compartidoConTramoId ?? tramo.id;
+}
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * ENCAJAR UN OPERATIVO EN UNA UNIDAD (2026-10-21). La regla única de «compartir unidad», la que usan
+ * la DAF a mano (`emparejar`), la asignación de varios operativos de una vez, el optimizador y su
+ * confirmación. Cada traslado del invitado frente a la unidad (`clasificarTramo`) es:
+ *   · COMPARTIDO: viaja con un traslado del mismo tipo y hora → entra al grupo de ese traslado;
+ *   · CONTENIDO DENTRO: cae dentro de un «completo» de la unidad → entra al grupo del «completo»;
+ *   · CONTENIDO ABARCA: el «completo» del invitado cubre lo que la unidad hace en su horario →
+ *     EL «COMPLETO» PASA A SER LA RAÍZ, y todo lo cubierto (con quienes viajaban con ello) se
+ *     re-enraíza a él. El que acompaña el operativo todo el día es el dueño de la unidad, sin
+ *     importar en qué orden llegaron los traslados;
+ *   · SECUENCIAL: no se cruza → `sinPareja`;
+ *   · CONFLICTO: incompatible, con su motivo.
+ * ASIENTOS POR MOMENTO (2026-10-21, decisión del negocio, `personasPorMomento`): en cada momento en
+ * que viaja el invitado, las personas distintas a bordo —el «completo», el dejar o el retirar de ese
+ * momento y el propio invitado— no pasan de los asientos de la placa. El conductor no cuenta.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function encajarEnUnidad(
+  invitado: { operativoId: number; tramos: readonly TramoQueSeSuma[] },
+  unidad: readonly TramoDeLaUnidad[],
+  opciones: OpcionesEncaje,
+): ResultadoEncaje {
+  if (invitado.tramos.some((t) => t.esMacrooperativo))
+    return incompatible(
+      'EXCLUSIVO',
+      'Uno de los dos operativos pide vehículo exclusivo (macrooperativo): no comparte unidad.',
+    );
+  if (invitado.tramos.length === 0 || unidad.length === 0)
+    return incompatible(
+      'SIN_TRAMOS',
+      'Ese operativo no tiene un traslado asignado con el que compartir.',
+    );
+  const aBordo = opciones.aBordo ?? unidad;
+
+  const pares: Extract<ResultadoEncaje, { compatible: true }>['pares'] = [];
+  const raices: number[] = [];
+  const sinPareja: { tramoId: number; tipo: string }[] = [];
+  const reraizar = new Map<number, number>();
+  let conflicto: NoCompartible | null = null;
+  const anotar = (fallo: NoCompartible): void => {
+    if (!conflicto || conflicto.codigo === 'TIPO_DISTINTO') conflicto = fallo;
+  };
+
+  for (const tramo of invitado.tramos) {
+    const clase = clasificarTramo(tramo, unidad, {
+      ventanaMin: opciones.ventanaMin,
+    });
+    if (clase.clase === 'SECUENCIAL') {
+      sinPareja.push({ tramoId: tramo.id, tipo: tramo.tipo });
+      continue;
+    }
+    if (clase.clase === 'CONFLICTO') {
+      anotar(clase.motivo);
+      continue;
+    }
+    const pareja = clase.pareja as TramoDeLaUnidad;
+    if (clase.clase === 'COMPARTIDO' || clase.sentido === 'DENTRO') {
+      pares.push({
+        tramoId: tramo.id,
+        raizId: raizDe(pareja),
+        clase: clase.clase,
+        sentido: clase.clase === 'CONTENIDO' ? clase.sentido : null,
+      });
+      continue;
+    }
+    // ABARCA: el «completo» del invitado pasa a ser la raíz de lo que cubre.
+    const cubiertos = clase.cruzados as TramoDeLaUnidad[];
+    raices.push(tramo.id);
+    // Todo el grupo de lo cubierto (y quien viajaba con ello) pasa a ser del «completo».
+    const grupos = new Set(cubiertos.map((c) => raizDe(c)));
+    for (const t of [...unidad, ...aBordo])
+      if (grupos.has(raizDe(t)) || grupos.has(t.id))
+        reraizar.set(t.id, tramo.id);
+  }
+  if (conflicto) return conflicto;
+
+  // ASIENTOS POR MOMENTO: todo lo que la unidad lleva mientras el invitado va a bordo.
+  const momentos = personasPorMomento(
+    [
+      ...unidad,
+      ...aBordo,
+      ...invitado.tramos.map((t) => ({
+        ...t,
+        operativoId: invitado.operativoId,
+      })),
+    ],
+    invitado.tramos,
+    opciones,
+  );
+  const lleno = momentos.reduce<MomentoDeLaUnidad | null>(
+    (max, m) => (max === null || m.personas > max.personas ? m : max),
+    null,
+  );
+  const personas = lleno?.personas ?? 0;
+  if (opciones.asientos === null) {
+    if (pares.length > 0 || raices.length > 0)
+      return incompatible(
+        'SIN_ASIENTOS',
+        'La placa no tiene asientos registrados: no se puede saber si caben.',
+      );
+  } else if (lleno && personas > opciones.asientos)
+    return incompatible(
+      'SIN_CUPO',
+      mensajeSinCupo(personas, opciones.asientos, lleno.inicio),
+    );
+  return {
+    compatible: true,
+    personas,
+    momentos,
+    pares,
+    raices,
+    sinPareja,
+    reraizar: [...reraizar.entries()].map(([tramoId, raizId]) => ({
+      tramoId,
+      raizId,
+    })),
+  };
 }
 
 // ─────────────────────────── La unidad compartida como UN intervalo ───────────────────────────

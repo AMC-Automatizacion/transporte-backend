@@ -686,6 +686,9 @@ model Conductor {
   /// E ECU noche, L libre, A administrativo—, de 2 a 14. La propuesta del mes lo usa si el
   /// historial no alcanza para continuar el ciclo. Lo valida el DTO y un CHECK.
   patronRotacion        String?   @map("cond_patron_rotacion") @db.VarChar(14)
+  /// Cuándo y quién lo dio de baja (2026-10-20). Nulos mientras está activo; reactivar los vacía.
+  bajaEn                DateTime? @map("cond_baja_en") @db.Timestamptz(3)
+  bajaPor               Int?      @map("cond_baja_por")
 
   operativos       Operativo[]
   disponibilidades Disponibilidad[]
@@ -713,6 +716,9 @@ model Vehiculo {
   kilometraje          Int?      @map("vehi_kilometraje")
   matriculaVencimiento DateTime? @map("vehi_matricula_vencimiento") @db.Date
   soatVencimiento      DateTime? @map("vehi_soat_vencimiento") @db.Date
+  /// Cuándo y quién lo dio de baja (2026-10-20). Nulos mientras está activo; reactivar los vacía.
+  bajaEn               DateTime? @map("vehi_baja_en") @db.Timestamptz(3)
+  bajaPor              Int?      @map("vehi_baja_por")
 
   conductores      Conductor[]
   operativos       Operativo[]
@@ -741,6 +747,9 @@ model UbicacionFlota {
   garajeAutorizado Boolean @default(false) @map("ubic_garaje_autorizado")
   /// Zonal donde está la ubicación, para medir el traslado hasta el primer punto del día.
   zonalId          Int?    @map("zona_id")
+  /// Cuándo y quién lo dio de baja (2026-10-20). Nulos mientras está vigente; reactivar los vacía.
+  bajaEn           DateTime? @map("ubic_baja_en") @db.Timestamptz(3)
+  bajaPor          Int?      @map("ubic_baja_por")
 
   zonal    Zonal?            @relation(fields: [zonalId], references: [id], onDelete: SetNull, map: "fk_ubicacion_zonal")
   destinos DestinoVehiculo[]
