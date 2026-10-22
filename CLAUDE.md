@@ -172,6 +172,14 @@ Contrato: `docs/CONTRATO-flota-y-garajes.md` §9.
 
 Límites conocidos (I6–I9) y consumidores en el contrato: `docs/CONTRATO-traslados.md`.
 
+### Composición del registro (RN-31 y RN-32, 2026-10-22)
+
+**La composición se mide POR REGISTRO (`grupoRegistro`), no por operativo.** Los formularios de «un operativo por persona» (5, 6 y 8) parten un registro en varios operativos de una persona; medidos uno por uno, cada código reclamaba las áreas de sus compañeros y la Jornada avisaba «N operativos esperan personal» sobre patrullas completas. Reglas puras en `operativos/application/politicas/composicion-personal.ts` (`personalPorRegistro`, `claveDeRegistro`, `areasPorInformar`).
+
+- **Quien APORTA** (el DMIT en el 4 y el 6) sigue recibiendo `areasPendientesDelRol`, medido sobre todo el registro: es el aviso de arriba y el «Falta …» de Acciones. El frontend lo cuenta una vez por registro.
+- **Quien REGISTRA** (ESCRITURA) ya no recibe pendientes: recibe `composicionPorInformar` en la Jornada y `composicion.areasPendientes` en los operativos, y la pantalla lo pinta como nota informativa en Observaciones. Decide él si agrega a esa persona. Solo en formularios de varias áreas, **incluido el 8**, que no es patrulla (decisión del negocio).
+- **Mis operativos y el panel:** `OperativosService.personalDelRegistro` trae el personal de todo el registro en una consulta (`personalDeRegistros`), también el del operativo que aportó otro departamento, y el controlador arma `composicion` con `composicionDelRegistro` en cada respuesta.
+
 ### Alineación con `SIGOC_Logica_de_Negocio_Transporte_DAF.md` (2026-10-15)
 
 - **Sin vehículo vale, y se dice.** `vehiculoId: null` se evalúa sin vehículo (sin taller, asientos ni arranque lejos) y lleva el aviso `SIN_VEHICULO` «Asignado sin vehículo: falta la placa.». El operativo sigue PENDIENTE hasta tener placa: el reflejo necesita los dos.

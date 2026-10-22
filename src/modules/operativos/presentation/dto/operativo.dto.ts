@@ -59,7 +59,10 @@ import {
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
 import { notasDeOperativo } from '../../../../common/notas/notas-operativo';
 import type { Alerta } from '../../application/politicas/alertas-operativo';
-import { estadoDeComposicion } from '../../application/politicas/composicion-personal';
+import {
+  areasPorInformar,
+  type AsignacionExistente,
+} from '../../application/politicas/composicion-personal';
 import type { OperativoCompleto } from '../../infrastructure/operativos.repository';
 
 /** RN-07. Horas en punto o y media. Mismo patrón que `ck_operativo_hora_inicio`. */
@@ -1147,7 +1150,13 @@ export interface OperativoResponseDto {
   tipoLibre: string | null;
   instituciones: { id: number; sigla: string; nombre: string }[];
   personal: PersonaAsignadaDto[];
-  /** RN-31 y RN-32. Se informa, no bloquea. Ver PV-29. */
+  /**
+   * RN-31 y RN-32. Se informa, no bloquea. Ver PV-29.
+   *
+   * DESDE EL 2026-10-22 ES DEL REGISTRO (`grupoRegistro`), no del operativo, y solo en
+   * formularios de varias áreas: `areasPendientes` son las que ningún operativo del registro
+   * tiene. Es una nota informativa; quien registra decide si agrega a esa persona.
+   */
   composicion: {
     esPatrulla: boolean;
     completa: boolean;
@@ -1318,7 +1327,9 @@ export function aOperativoResponse(
           }
         : null,
     })),
-    composicion: composicionDe(operativo),
+    // Con el personal del propio operativo. Las respuestas que pinta una pantalla la
+    // reemplazan por la del registro completo (`OperativosService.composicionDelListado`).
+    composicion: composicionDelRegistro(operativo, personalDe(operativo)),
     estadoTransporte: operativo.estadoTransporte,
     tipoTransporte: operativo.tipoTransporte,
     esMacrooperativo: operativo.esMacrooperativo,
@@ -1346,35 +1357,45 @@ export function aOperativoResponse(
   };
 }
 
-/** RN-31 y RN-32. Qué áreas le faltan al operativo, sin impedir nada. */
-function composicionDe(
+/** El personal del operativo, como lo lee la regla de composición. */
+function personalDe(operativo: OperativoCompleto): AsignacionExistente[] {
+  return operativo.personal.map((fila) => ({
+    funcionarioId: fila.funcionarioId,
+    area: fila.funcionario.area,
+    asignadoPorRol: fila.asignadoPorRol,
+  }));
+}
+
+/**
+ * RN-31 y RN-32. Qué áreas le faltan al REGISTRO del operativo, sin impedir nada.
+ *
+ * `asignadasDelRegistro` es el personal de todos los operativos de su `grupoRegistro`
+ * (o el suyo, si no tiene). `areasPendientes` sale de `areasPorInformar`: la misma regla
+ * que pinta la Jornada en Observaciones (2026-10-22).
+ */
+export function composicionDelRegistro(
   operativo: OperativoCompleto,
+  asignadasDelRegistro: readonly AsignacionExistente[],
 ): OperativoResponseDto['composicion'] {
-  const estado = estadoDeComposicion(
-    {
-      nombre: operativo.formulario.nombre,
-      rolDueno: operativo.formulario.rolDueno,
-      roles: operativo.formulario.roles.map((fila) => ({
-        rol: fila.rol,
-        acceso: fila.acceso,
-        cupo: fila.cupo,
-      })),
-      esPatrulla: operativo.formulario.esPatrulla,
-      areas: operativo.formulario.areas.map((fila) => ({
-        area: fila.area,
-        esCompartida: fila.esCompartida,
-      })),
-    },
-    operativo.personal.map((fila) => ({
-      funcionarioId: fila.funcionarioId,
-      area: fila.funcionario.area,
-      asignadoPorRol: fila.asignadoPorRol,
+  const formulario = {
+    nombre: operativo.formulario.nombre,
+    rolDueno: operativo.formulario.rolDueno,
+    roles: operativo.formulario.roles.map((fila) => ({
+      rol: fila.rol,
+      acceso: fila.acceso,
+      cupo: fila.cupo,
     })),
-  );
+    esPatrulla: operativo.formulario.esPatrulla,
+    areas: operativo.formulario.areas.map((fila) => ({
+      area: fila.area,
+      esCompartida: fila.esCompartida,
+    })),
+  };
+  const areasPendientes = areasPorInformar(formulario, asignadasDelRegistro);
 
   return {
-    esPatrulla: estado.esPatrulla,
-    completa: estado.completa,
-    areasPendientes: estado.areasPendientes,
+    esPatrulla: formulario.esPatrulla,
+    completa: areasPendientes.length === 0,
+    areasPendientes,
   };
 }

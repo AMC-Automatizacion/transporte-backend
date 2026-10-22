@@ -278,3 +278,63 @@ export function estadoDeComposicion(
     completa: areasPendientes.length === 0,
   };
 }
+
+// ──────────────── RN-31 y RN-32 · la composición se mide POR REGISTRO ────────────────
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA COMPOSICIÓN ES DEL REGISTRO, NO DE CADA OPERATIVO. 2026-10-22.
+ *
+ * Desde el 2026-09-17 los formularios de «un operativo por persona» (5, 6 y 8) parten un
+ * registro en varios operativos de UNA persona, enlazados por `grupoRegistro`. Medir cada
+ * uno por separado hacía que el IGNECU reclamara al Técnico y a Instrucción aunque el
+ * ITNECU y el INECU de la misma patrulla ya los pusieran: la Jornada avisaba «N operativos
+ * esperan personal» sobre patrullas completas.
+ *
+ * Un área le falta al registro solo si NINGUNO de sus operativos la tiene. Sin
+ * `grupoRegistro`, el registro es el propio operativo y nada cambia.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function personalPorRegistro<
+  T extends {
+    id: number;
+    grupoRegistro: string | null;
+    personal: readonly AsignacionExistente[];
+  },
+>(operativos: readonly T[]): Map<string, AsignacionExistente[]> {
+  const porRegistro = new Map<string, AsignacionExistente[]>();
+  for (const operativo of operativos) {
+    const clave = claveDeRegistro(operativo);
+    porRegistro.set(clave, [
+      ...(porRegistro.get(clave) ?? []),
+      ...operativo.personal,
+    ]);
+  }
+  return porRegistro;
+}
+
+/** El registro al que pertenece el operativo: su `grupoRegistro`, o él mismo si no tiene. */
+export function claveDeRegistro(operativo: {
+  id: number;
+  grupoRegistro: string | null;
+}): string {
+  return operativo.grupoRegistro ?? `operativo:${operativo.id}`;
+}
+
+/**
+ * Lo que se INFORMA a quien registra (2026-10-22, decisión del negocio): las áreas que el
+ * formulario admite y que ningún operativo del registro tiene. Es una nota en Observaciones,
+ * no un pendiente: quien registra decide si agrega a esa persona o no.
+ *
+ * Solo en formularios de VARIAS áreas: en uno de una sola, faltar el área es no tener
+ * personal, y eso no es composición. Incluye el 8, que no es patrulla: el negocio pidió la
+ * misma nota también allí.
+ */
+export function areasPorInformar(
+  formulario: FormularioParaComposicion,
+  asignadasDelRegistro: readonly AsignacionExistente[],
+): AreaPersonal[] {
+  if (formulario.areas.length < 2) return [];
+  return estadoDeComposicion(formulario, [...asignadasDelRegistro])
+    .areasPendientes;
+}

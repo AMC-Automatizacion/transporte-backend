@@ -63,6 +63,7 @@ import {
   ActualizarOperativoDto,
   ActualizarTurnoPersonalDto,
   aOperativoResponse,
+  composicionDelRegistro,
   AsignacionPersonalDto,
   CrearOperativoDto,
   EditarPatrullaDto,
@@ -79,11 +80,33 @@ import {
   type RangoConsultaDto,
 } from './dto/operativo.dto';
 import { resolverRango } from '../application/politicas/rango-consulta';
+import type { OperativoCompleto } from '../infrastructure/operativos.repository';
 
 @Controller('operativos')
 @UseGuards(IdentidadGuard, PermisosGuard, FormularioRolGuard, VentanaCargaGuard)
 export class OperativosController {
   constructor(private readonly operativos: OperativosService) {}
+
+  /**
+   * La respuesta con la composición DEL REGISTRO (2026-10-22): el panel del operativo la
+   * pinta, y medida sobre el operativo solo, un IGNECU «reclamaba» al Técnico de su patrulla.
+   */
+  private async aRespuestas(
+    operativos: readonly OperativoCompleto[],
+  ): Promise<OperativoResponseDto[]> {
+    const registros = await this.operativos.personalDelRegistro(operativos);
+    return operativos.map((operativo, i) => ({
+      ...aOperativoResponse(operativo),
+      composicion: composicionDelRegistro(operativo, registros[i]),
+    }));
+  }
+
+  private async aRespuesta(
+    operativo: OperativoCompleto,
+  ): Promise<OperativoResponseDto> {
+    const [respuesta] = await this.aRespuestas([operativo]);
+    return respuesta;
+  }
 
   /** PER-02. Cada perfil recibe ya filtrado lo que le corresponde. */
   @Get()
@@ -115,14 +138,16 @@ export class OperativosController {
       usuario.roles,
     );
 
-    const [admision, transporte] = await Promise.all([
+    const [admision, transporte, registros] = await Promise.all([
       this.operativos.admisionDeEdicion(datos, usuario.roles),
       this.operativos.transporteDelListado(datos),
+      this.operativos.personalDelRegistro(datos),
     ]);
 
     return componerPaginada(
       datos.map((operativo, i) => ({
         ...aOperativoResponse(operativo),
+        composicion: composicionDelRegistro(operativo, registros[i]),
         admiteEdicion: admision[i],
         transporteAsignado: transporte[i],
       })),
@@ -192,7 +217,7 @@ export class OperativosController {
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
+    return this.aRespuesta(
       await this.operativos.obtener(id, comoAutor(usuario), usuario.roles),
     );
   }
@@ -205,7 +230,7 @@ export class OperativosController {
     @Body() dto: CrearOperativoDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
+    return this.aRespuesta(
       await this.operativos.registrar(
         {
           ...dto,
@@ -233,9 +258,10 @@ export class OperativosController {
       usuario.roles,
     );
     // Avisos de la edición (2026-10-19, COMPARTIR_RETIRADO): solo si los hay.
+    const respuesta = await this.aRespuesta(editado);
     return editado.avisos
-      ? { ...aOperativoResponse(editado), avisos: editado.avisos }
-      : aOperativoResponse(editado);
+      ? { ...respuesta, avisos: editado.avisos }
+      : respuesta;
   }
 
   /**
@@ -257,7 +283,7 @@ export class OperativosController {
       comoAutor(usuario),
       usuario.roles,
     );
-    return operativos.map(aOperativoResponse);
+    return this.aRespuestas(operativos);
   }
 
   /**
@@ -274,7 +300,7 @@ export class OperativosController {
     @Body() dto: AsignacionPersonalDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
+    return this.aRespuesta(
       await this.operativos.asignarPersonal(
         id,
         dto,
@@ -299,7 +325,7 @@ export class OperativosController {
     @Body() dto: ActualizarTurnoPersonalDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
+    return this.aRespuesta(
       await this.operativos.actualizarTurnoPersonal(
         id,
         funcionarioId,
@@ -324,7 +350,7 @@ export class OperativosController {
     @Body() dto: FijarTramitePersonalDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
+    return this.aRespuesta(
       await this.operativos.fijarTramitePersonal(
         id,
         funcionarioId,
@@ -349,7 +375,7 @@ export class OperativosController {
     @Body() dto: ReemplazarPersonalDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
+    return this.aRespuesta(
       await this.operativos.reemplazarPersonal(
         id,
         dto.funcionarioId,
@@ -368,7 +394,7 @@ export class OperativosController {
     @Param('funcionarioId', ParseIntPipe) funcionarioId: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
+    return this.aRespuesta(
       await this.operativos.retirarPersonal(
         id,
         funcionarioId,

@@ -28,6 +28,7 @@ import {
   EstadoTransporte,
   PoliticaVehiculo,
   Prisma,
+  type AreaPersonal,
   type Operativo,
   type RolDepartamental,
   TipoTransporte,
@@ -201,6 +202,13 @@ export interface CambiosOperativo {
   compartirSolicitadoEn?: Date | null;
 }
 
+/** Una persona de un registro, como la lee la composición (2026-10-22). */
+export interface PersonaDelRegistro {
+  funcionarioId: number;
+  area: AreaPersonal;
+  asignadoPorRol: RolDepartamental;
+}
+
 /** Criterios de la consulta. El filtro por rol NO es opcional: lo impone PER-02. */
 export interface FiltroOperativos {
   /**
@@ -284,6 +292,44 @@ export class OperativosRepository extends RepositorioPrisma {
       include: RELACIONES,
       orderBy: { id: 'asc' },
     });
+  }
+
+  /**
+   * El personal de los operativos ACTIVOS de cada registro (`grupoRegistro`), en UNA consulta
+   * (2026-10-22). Es lo que mide la composición POR REGISTRO: incluye los operativos que el
+   * listado de quien pregunta no trae, como el INECU que aportó el DMIT en la patrulla.
+   */
+  async personalDeRegistros(
+    grupos: readonly string[],
+  ): Promise<Map<string, PersonaDelRegistro[]>> {
+    const porRegistro = new Map<string, PersonaDelRegistro[]>();
+    if (grupos.length === 0) return porRegistro;
+
+    const filas = await this.prisma.asignacionPersonal.findMany({
+      where: {
+        operativo: { grupoRegistro: { in: [...grupos] }, activo: true },
+      },
+      select: {
+        funcionarioId: true,
+        asignadoPorRol: true,
+        funcionario: { select: { area: true } },
+        operativo: { select: { grupoRegistro: true } },
+      },
+    });
+
+    for (const fila of filas) {
+      const grupo = fila.operativo.grupoRegistro;
+      if (grupo === null) continue;
+      porRegistro.set(grupo, [
+        ...(porRegistro.get(grupo) ?? []),
+        {
+          funcionarioId: fila.funcionarioId,
+          area: fila.funcionario.area,
+          asignadoPorRol: fila.asignadoPorRol,
+        },
+      ]);
+    }
+    return porRegistro;
   }
 
   async listar(

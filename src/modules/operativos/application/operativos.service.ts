@@ -621,6 +621,35 @@ export class OperativosService {
    * Conductor y placa de cada fila del listado (2026-10-13), en el mismo orden que `operativos`.
    * Solo lectura de lo que asignó la DAF; dos consultas para toda la página.
    */
+  /**
+   * RN-31 y RN-32 POR REGISTRO (2026-10-22): el personal de TODO el `grupoRegistro` de cada
+   * operativo (o el suyo, si no tiene), con una sola consulta. Con él se mide la composición:
+   * sin esto, cada operativo de una patrulla partida por persona reclamaba las áreas que ya
+   * tenían sus compañeros.
+   */
+  async personalDelRegistro(
+    operativos: readonly OperativoCompleto[],
+  ): Promise<AsignacionExistente[][]> {
+    const grupos = [
+      ...new Set(
+        operativos
+          .map((op) => op.grupoRegistro)
+          .filter((grupo): grupo is string => grupo !== null),
+      ),
+    ];
+    const porRegistro = await this.repositorio.personalDeRegistros(grupos);
+    return operativos.map((op) => {
+      const propio = op.personal.map((fila) => ({
+        funcionarioId: fila.funcionarioId,
+        area: fila.funcionario.area,
+        asignadoPorRol: fila.asignadoPorRol,
+      }));
+      return op.grupoRegistro === null
+        ? propio
+        : (porRegistro.get(op.grupoRegistro) ?? propio);
+    });
+  }
+
   async transporteDelListado(
     operativos: readonly OperativoCompleto[],
   ): Promise<{ conductor: string; placa: string | null }[][]> {

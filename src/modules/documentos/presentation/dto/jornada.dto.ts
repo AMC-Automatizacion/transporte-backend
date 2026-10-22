@@ -42,7 +42,14 @@ import {
   type NotaOperativo,
 } from '../../../../common/notas/notas-operativo';
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
-import { estadoDeComposicion } from '../../../operativos/application/politicas/composicion-personal';
+import {
+  areasPorInformar,
+  claveDeRegistro,
+  estadoDeComposicion,
+  personalPorRegistro,
+  type AsignacionExistente,
+  type FormularioParaComposicion,
+} from '../../../operativos/application/politicas/composicion-personal';
 import { textoDeTipoControl } from '../../application/tipo-control-texto';
 import type {
   AccesoSeccion,
@@ -141,6 +148,16 @@ export interface FilaJornadaDto {
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   areasPendientesDelRol: AreaPersonal[];
+  /**
+   * LO QUE SE INFORMA A QUIEN REGISTRA (2026-10-22): las áreas que el formulario admite y que
+   * ningún operativo del REGISTRO tiene (`grupoRegistro`). La pantalla lo pinta como nota
+   * informativa en Observaciones; quien registra decide si agrega a esa persona. Solo en las
+   * secciones con ESCRITURA y en formularios de varias áreas; vacío en el resto.
+   *
+   * Es la otra mitad de `areasPendientesDelRol`: aquella queda para quien APORTA (el DMIT en
+   * la patrulla), que es a quien el aviso de arriba le pide gente.
+   */
+  composicionPorInformar: AreaPersonal[];
   /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
   alertas: Alerta[];
 }
@@ -240,18 +257,43 @@ export function aJornadaResponse(
       acceso: seccion.acceso,
       puedeEditarPersonal: seccion.puedeEditarPersonal,
       totalOperativos: seccion.operativos.length,
-      filas: seccion.operativos.map((operativo) =>
-        aFilaJornada(operativo, seccion, visibles),
-      ),
+      filas: filasDeSeccion(seccion, visibles),
       evidencia: seccion.evidencia,
     })),
   };
+}
+
+/**
+ * Las filas de una sección. El personal se junta POR REGISTRO una sola vez (2026-10-22): la
+ * sección trae todos los operativos del formulario en el día, así que los de una misma
+ * patrulla están todos aquí, también los que aportó otro departamento.
+ */
+function filasDeSeccion(
+  seccion: SeccionJornada,
+  visibles: ReadonlySet<number>,
+): FilaJornadaDto[] {
+  const registros = personalPorRegistro(
+    seccion.operativos.map((operativo) => ({
+      id: operativo.id,
+      grupoRegistro: operativo.grupoRegistro,
+      personal: asignadasDe(operativo),
+    })),
+  );
+  return seccion.operativos.map((operativo) =>
+    aFilaJornada(
+      operativo,
+      seccion,
+      visibles,
+      registros.get(claveDeRegistro(operativo)) ?? [],
+    ),
+  );
 }
 
 function aFilaJornada(
   operativo: OperativoDeJornada,
   seccion: SeccionJornada,
   visibles: ReadonlySet<number>,
+  asignadasDelRegistro: AsignacionExistente[],
 ): FilaJornadaDto {
   return {
     id: operativo.id,
@@ -298,39 +340,61 @@ function aFilaJornada(
     ),
     estadoTransporte: operativo.estadoTransporte,
     esNocturno: operativo.esNocturno,
-    areasPendientesDelRol: areasPendientesDelRol(operativo, seccion),
+    areasPendientesDelRol: areasPendientesDelRol(seccion, asignadasDelRegistro),
+    composicionPorInformar:
+      seccion.acceso === 'ESCRITURA'
+        ? areasPorInformar(composicionDe(seccion), asignadasDelRegistro)
+        : [],
     alertas: (operativo.alertas as unknown as Alerta[] | null) ?? [],
   };
 }
 
 /**
- * Qué le falta a este operativo **de lo que quien consulta puede poner**.
+ * Qué le falta a este REGISTRO **de lo que quien consulta APORTA**.
  *
  * Se apoya en `estadoDeComposicion`, que es donde vive la definición de «área pendiente»
  * (RN-31 y RN-32), y solo le recorta el alcance al rol. Escribir aquí un segundo recuento
  * daría dos sitios que podrían discrepar el día que cambie qué cuenta como presente.
+ *
+ * DOS CAMBIOS DEL 2026-10-22, pedidos por el negocio:
+ *   · Se mide sobre el personal de TODO el registro (`grupoRegistro`), no del operativo: en
+ *     la 6 el IGNECU ya no reclama a Instrucción cuando el INECU de su patrulla la puso.
+ *   · Solo para quien APORTA. A quien registra (ESCRITURA) ya no se le cuenta como pendiente:
+ *     se le informa en Observaciones (`composicionPorInformar`) y decide él.
  */
 function areasPendientesDelRol(
-  operativo: OperativoDeJornada,
   seccion: SeccionJornada,
+  asignadasDelRegistro: AsignacionExistente[],
 ): AreaPersonal[] {
-  if (seccion.areasDelRol.length === 0) return [];
+  if (seccion.acceso !== 'APORTA' || seccion.areasDelRol.length === 0) {
+    return [];
+  }
 
-  const { formulario } = seccion;
   const { areasPendientes } = estadoDeComposicion(
-    {
-      nombre: formulario.nombre,
-      rolDueno: formulario.rolDueno,
-      roles: formulario.roles,
-      esPatrulla: formulario.esPatrulla,
-      areas: formulario.areas,
-    },
-    operativo.personal.map((fila) => ({
-      funcionarioId: fila.funcionarioId,
-      area: fila.funcionario.area,
-      asignadoPorRol: fila.asignadoPorRol,
-    })),
+    composicionDe(seccion),
+    asignadasDelRegistro,
   );
 
   return areasPendientes.filter((area) => seccion.areasDelRol.includes(area));
+}
+
+/** La definición del formulario de la sección, como la lee la regla de composición. */
+function composicionDe(seccion: SeccionJornada): FormularioParaComposicion {
+  const { formulario } = seccion;
+  return {
+    nombre: formulario.nombre,
+    rolDueno: formulario.rolDueno,
+    roles: formulario.roles,
+    esPatrulla: formulario.esPatrulla,
+    areas: formulario.areas,
+  };
+}
+
+/** El personal del operativo, como lo lee la regla de composición. */
+function asignadasDe(operativo: OperativoDeJornada): AsignacionExistente[] {
+  return operativo.personal.map((fila) => ({
+    funcionarioId: fila.funcionarioId,
+    area: fila.funcionario.area,
+    asignadoPorRol: fila.asignadoPorRol,
+  }));
 }

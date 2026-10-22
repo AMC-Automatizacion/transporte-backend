@@ -398,6 +398,13 @@ describe('JornadaService · qué personal se espera de quien consulta', () => {
     respuesta.secciones.find((seccion) => seccion.numero === numero)?.filas[0]
       ?.areasPendientesDelRol;
 
+  const informadoDe = (
+    respuesta: Awaited<ReturnType<typeof jornadaDelDmit>>,
+    numero: number,
+  ) =>
+    respuesta.secciones.find((seccion) => seccion.numero === numero)?.filas[0]
+      ?.composicionPorInformar;
+
   it('el operativo que DMIP registró sin el DMIT lo reclama por su nombre', async () => {
     // Es el caso del encargo. DMIP puso a su gente de Operativos; falta la de Instrucción.
     const respuesta = await jornadaDelDmit(
@@ -467,8 +474,12 @@ describe('JornadaService · qué personal se espera de quien consulta', () => {
     expect(pendientesDe(respuesta, 4)).toEqual([]);
   });
 
-  it('donde registra, se le reclaman todas las áreas del formulario', async () => {
-    // `ESCRITURA` es el otro extremo: ahí el operativo es suyo entero.
+  /**
+   * GIRO DEL 2026-10-22 (decisión del negocio). Donde registra ya NO se le reclama nada: se le
+   * INFORMA en Observaciones (`composicionPorInformar`) y decide si agrega a esa persona. El
+   * aviso de arriba queda para quien aporta.
+   */
+  it('donde registra, no se le reclama: se le informa lo que falta del formulario', async () => {
     const propio = formulario(
       7,
       'OPERATIVO DMIT',
@@ -484,7 +495,183 @@ describe('JornadaService · qué personal se espera de quien consulta', () => {
       [operativo(1, 7, [AreaPersonal.INSTRUCCION])],
     );
 
-    expect(pendientesDe(respuesta, 7)).toEqual([AreaPersonal.OPERATIVOS]);
+    expect(pendientesDe(respuesta, 7)).toEqual([]);
+    expect(informadoDe(respuesta, 7)).toEqual([AreaPersonal.OPERATIVOS]);
+  });
+
+  it('a quien solo aporta no se le informa nada: para eso tiene el aviso', async () => {
+    const respuesta = await jornadaDelDmit(
+      [ECU_APORTE],
+      [operativo(1, 4, [AreaPersonal.OPERATIVOS])],
+    );
+
+    expect(informadoDe(respuesta, 4)).toEqual([]);
+  });
+});
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA COMPOSICIÓN ES DEL REGISTRO, NO DE CADA OPERATIVO (2026-10-22).
+ *
+ * Los formularios de «un operativo por persona» (5, 6 y 8) parten un registro en varios
+ * operativos enlazados por `grupoRegistro`. Medidos uno por uno, el IGNECU reclamaba al
+ * Técnico y a Instrucción de su propia patrulla: «9 operativos esperan personal» sobre
+ * patrullas completas, que es lo que se reportó.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+describe('JornadaService · composición por registro', () => {
+  const REACN = formulario(
+    6,
+    'PATRULLA ECU NOCTURNA',
+    [
+      { rol: RolDepartamental.DMIP_INSPECCIONES, acceso: 'ESCRITURA' },
+      { rol: RolDepartamental.DMIT_INSTRUCTOR, acceso: 'APORTA' },
+    ],
+    [
+      { area: AreaPersonal.GENERAL, esCompartida: false },
+      { area: AreaPersonal.TECNICO, esCompartida: false },
+      { area: AreaPersonal.INSTRUCCION, esCompartida: true },
+    ],
+  );
+
+  const INSPECCIONES = formulario(
+    8,
+    'INSPECCIONES TÉCNICAS Y GENERALES',
+    [{ rol: RolDepartamental.DMIP_INSPECCIONES, acceso: 'ESCRITURA' }],
+    [
+      { area: AreaPersonal.GENERAL, esCompartida: false },
+      { area: AreaPersonal.TECNICO, esCompartida: false },
+    ],
+  );
+
+  const FIJOS = formulario(
+    1,
+    'OPERATIVOS DE CONTROL FIJOS',
+    [{ rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' }],
+    [{ area: AreaPersonal.OPERATIVOS, esCompartida: false }],
+  );
+
+  const enRegistro = (
+    grupo: string,
+    base: OperativoDeJornada,
+  ): OperativoDeJornada => ({ ...base, grupoRegistro: grupo });
+
+  const jornadaDe = async (
+    roles: RolDepartamental[],
+    formularios: FormularioDeJornada[],
+    operativos: OperativoDeJornada[],
+  ) => {
+    const { servicio } = armar({ formularios, operativos });
+    return aJornadaResponse(await servicio.componer(JORNADA, roles));
+  };
+
+  const filasDe = (
+    respuesta: Awaited<ReturnType<typeof jornadaDe>>,
+    numero: number,
+  ) =>
+    respuesta.secciones.find((seccion) => seccion.numero === numero)?.filas ??
+    [];
+
+  it('al DMIT la patrulla con General y Técnico le pide Instrucción, en cada código', async () => {
+    const respuesta = await jornadaDe(
+      [RolDepartamental.DMIT_INSTRUCTOR],
+      [REACN],
+      [
+        enRegistro('P1', operativo(1, 6, [AreaPersonal.GENERAL])),
+        enRegistro('P1', operativo(2, 6, [AreaPersonal.TECNICO])),
+      ],
+    );
+
+    expect(
+      filasDe(respuesta, 6).map((fila) => fila.areasPendientesDelRol),
+    ).toEqual([[AreaPersonal.INSTRUCCION], [AreaPersonal.INSTRUCCION]]);
+  });
+
+  it('con el INECU en la patrulla, ningún código reclama nada', async () => {
+    const respuesta = await jornadaDe(
+      [RolDepartamental.DMIT_INSTRUCTOR],
+      [REACN],
+      [
+        enRegistro('P1', operativo(1, 6, [AreaPersonal.GENERAL])),
+        enRegistro('P1', operativo(2, 6, [AreaPersonal.TECNICO])),
+        enRegistro('P1', operativo(3, 6, [AreaPersonal.INSTRUCCION])),
+      ],
+    );
+
+    expect(
+      filasDe(respuesta, 6).map((fila) => fila.areasPendientesDelRol),
+    ).toEqual([[], [], []]);
+  });
+
+  it('dos patrullas del mismo día no se mezclan', async () => {
+    const respuesta = await jornadaDe(
+      [RolDepartamental.DMIT_INSTRUCTOR],
+      [REACN],
+      [
+        enRegistro('P1', operativo(1, 6, [AreaPersonal.GENERAL])),
+        enRegistro('P1', operativo(2, 6, [AreaPersonal.INSTRUCCION])),
+        enRegistro('P2', operativo(3, 6, [AreaPersonal.GENERAL])),
+      ],
+    );
+
+    expect(
+      filasDe(respuesta, 6).map((fila) => fila.areasPendientesDelRol),
+    ).toEqual([[], [], [AreaPersonal.INSTRUCCION]]);
+  });
+
+  it('a DMIP Inspecciones no le reclama la patrulla: le informa lo que falta', async () => {
+    const respuesta = await jornadaDe(
+      [RolDepartamental.DMIP_INSPECCIONES],
+      [REACN],
+      [
+        enRegistro('P1', operativo(1, 6, [AreaPersonal.GENERAL])),
+        enRegistro('P1', operativo(2, 6, [AreaPersonal.INSTRUCCION])),
+      ],
+    );
+
+    const filas = filasDe(respuesta, 6);
+    expect(filas.map((fila) => fila.areasPendientesDelRol)).toEqual([[], []]);
+    expect(filas.map((fila) => fila.composicionPorInformar)).toEqual([
+      [AreaPersonal.TECNICO],
+      [AreaPersonal.TECNICO],
+    ]);
+  });
+
+  it('en el 8, una inspección con solo el General informa que no lleva Técnico', async () => {
+    const respuesta = await jornadaDe(
+      [RolDepartamental.DMIP_INSPECCIONES],
+      [INSPECCIONES],
+      [enRegistro('I1', operativo(1, 8, [AreaPersonal.GENERAL]))],
+    );
+
+    expect(filasDe(respuesta, 8)[0].composicionPorInformar).toEqual([
+      AreaPersonal.TECNICO,
+    ]);
+  });
+
+  it('en el 8, General y Técnico del mismo registro no informan nada', async () => {
+    const respuesta = await jornadaDe(
+      [RolDepartamental.DMIP_INSPECCIONES],
+      [INSPECCIONES],
+      [
+        enRegistro('I1', operativo(1, 8, [AreaPersonal.GENERAL])),
+        enRegistro('I1', operativo(2, 8, [AreaPersonal.TECNICO])),
+      ],
+    );
+
+    expect(
+      filasDe(respuesta, 8).map((fila) => fila.composicionPorInformar),
+    ).toEqual([[], []]);
+  });
+
+  it('un formulario de una sola área no informa composición, ni vacío', async () => {
+    const respuesta = await jornadaDe(
+      [RolDepartamental.DMIP_OPERATIVOS],
+      [FIJOS],
+      [operativo(1, 1)],
+    );
+
+    expect(filasDe(respuesta, 1)[0].composicionPorInformar).toEqual([]);
   });
 });
 

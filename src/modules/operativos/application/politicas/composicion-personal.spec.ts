@@ -11,7 +11,10 @@
 import { AreaPersonal, RolDepartamental } from '@prisma/client';
 
 import {
+  areasPorInformar,
+  claveDeRegistro,
   estadoDeComposicion,
+  personalPorRegistro,
   verificarComposicion,
   type AsignacionExistente,
   type FormularioParaComposicion,
@@ -299,5 +302,94 @@ describe('RN-31 y RN-32 · la composición se informa, no bloquea', () => {
 
     expect(veredicto.admitida).toBe(true);
     expect(estadoDeComposicion(FORMULARIO, []).completa).toBe(false);
+  });
+});
+
+/**
+ * LA COMPOSICIÓN SE MIDE POR REGISTRO (2026-10-22). Los formularios de «un operativo por
+ * persona» parten un registro en varios operativos de una persona: medidos uno por uno, cada
+ * código reclamaba las áreas de sus compañeros.
+ */
+describe('RN-31 y RN-32 · por registro', () => {
+  const INSPECCIONES: FormularioParaComposicion = {
+    ...FORMULARIO,
+    nombre: 'INSPECCIONES TÉCNICAS Y GENERALES',
+    esPatrulla: false,
+    areas: [
+      { area: AreaPersonal.GENERAL, esCompartida: false },
+      { area: AreaPersonal.TECNICO, esCompartida: false },
+    ],
+  };
+
+  const FIJOS: FormularioParaComposicion = {
+    ...FORMULARIO,
+    nombre: 'OPERATIVOS DE CONTROL FIJOS',
+    esPatrulla: false,
+    areas: [{ area: AreaPersonal.OPERATIVOS, esCompartida: false }],
+  };
+
+  it('junta el personal de los operativos del mismo registro', () => {
+    const porRegistro = personalPorRegistro([
+      {
+        id: 1,
+        grupoRegistro: 'P1',
+        personal: [asignada(1, AreaPersonal.GENERAL)],
+      },
+      {
+        id: 2,
+        grupoRegistro: 'P1',
+        personal: [asignada(2, AreaPersonal.TECNICO)],
+      },
+      {
+        id: 3,
+        grupoRegistro: null,
+        personal: [asignada(3, AreaPersonal.GENERAL)],
+      },
+    ]);
+
+    expect(porRegistro.get('P1')?.map((fila) => fila.area)).toEqual([
+      AreaPersonal.GENERAL,
+      AreaPersonal.TECNICO,
+    ]);
+    // Sin registro, el operativo es su propio registro: no se mezcla con nadie.
+    expect(
+      porRegistro.get(claveDeRegistro({ id: 3, grupoRegistro: null })),
+    ).toHaveLength(1);
+  });
+
+  it('informa solo lo que no tiene ningún operativo del registro', () => {
+    expect(
+      areasPorInformar(FORMULARIO, [
+        asignada(1, AreaPersonal.GENERAL),
+        asignada(2, AreaPersonal.INSTRUCCION, COMPARTIDO),
+      ]),
+    ).toEqual([AreaPersonal.TECNICO]);
+  });
+
+  it('la patrulla completa no informa nada', () => {
+    expect(
+      areasPorInformar(FORMULARIO, [
+        asignada(1, AreaPersonal.GENERAL),
+        asignada(2, AreaPersonal.TECNICO),
+        asignada(3, AreaPersonal.INSTRUCCION, COMPARTIDO),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('también en el 8, que no es patrulla (pedido del negocio)', () => {
+    expect(
+      areasPorInformar(INSPECCIONES, [asignada(1, AreaPersonal.GENERAL)]),
+    ).toEqual([AreaPersonal.TECNICO]);
+  });
+
+  it('un registro todavía vacío informa todas las áreas del formulario', () => {
+    expect(areasPorInformar(INSPECCIONES, [])).toEqual([
+      AreaPersonal.GENERAL,
+      AreaPersonal.TECNICO,
+    ]);
+  });
+
+  it('un formulario de una sola área nunca informa composición', () => {
+    expect(areasPorInformar(FIJOS, [])).toEqual([]);
   });
 });
