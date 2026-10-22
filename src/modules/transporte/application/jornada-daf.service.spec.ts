@@ -107,6 +107,8 @@ const armar = (
     emisiones?: unknown[];
     finDelDia?: unknown[];
     tramosDeFecha?: TramoCompleto[];
+    /** Operativos que se suman a los dos de siempre (2026-10-23). */
+    operativosExtra?: unknown[];
   } = {},
 ) => {
   const registrar = jest.fn().mockResolvedValue(undefined);
@@ -151,6 +153,7 @@ const armar = (
       zonales: [{ zonal: CALDERON }],
       personal: [{ funcionarioId: 51 }],
     },
+    ...(opciones.operativosExtra ?? []),
   ];
 
   const planificacion = {
@@ -274,6 +277,37 @@ const capturar = async (promesa: Promise<unknown>): Promise<unknown> =>
   promesa.catch((error: unknown) => error);
 
 describe('JornadaDafService · resumen', () => {
+  it('el vehículo de otra institución no pide transporte y se cuenta aparte (2026-10-23)', async () => {
+    const { servicio } = armar(dia({ tramosHoy: [tramo(1)] }), {
+      operativosExtra: [
+        {
+          id: 3,
+          identificador: 'OCPMO-003',
+          horaInicio: '09:00',
+          horaFin: '12:00',
+          tipoTransporte: TipoTransporte.OTRA_INSTITUCION,
+          estadoTransporte: 'PENDIENTE',
+          esMacrooperativo: false,
+          transporteLiberadoEn: null,
+          formulario: { numero: 2, nombre: 'PMO' },
+          zonales: [{ zonal: CALDERON }],
+          personal: [{ funcionarioId: 52 }],
+        },
+      ],
+    });
+
+    const r = await servicio.resumen(FECHA);
+
+    expect(r.totales).toEqual(
+      expect.objectContaining({
+        operativos: 1,
+        propiosMedios: 1,
+        otraInstitucion: 1,
+      }),
+    );
+    expect(r.operativos.map((o) => o.id)).toEqual([1]);
+  });
+
   it('cuenta solo los operativos que piden transporte y deriva el paso', async () => {
     const { servicio } = armar(dia({ tramosHoy: [tramo(1)] }), {
       filasJornada: [

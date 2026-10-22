@@ -978,3 +978,37 @@ describe('JornadaService · notas de la celda Observaciones', () => {
     expect(JSON.stringify(visible?.notas)).not.toContain('IGECU-001');
   });
 });
+
+/**
+ * VEHÍCULO DE OTRA INSTITUCIÓN (2026-10-23). La DAF no asigna conductor ni placa: la fila lo dice
+ * con palabras en vez de quedar «Pendiente».
+ */
+describe('JornadaService · vehículo de otra institución', () => {
+  it('el conductor dice «Otra institución» y la placa «No se activa»', async () => {
+    const FIJOS = formulario(1, 'OPERATIVOS DE CONTROL FIJOS', [
+      { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' },
+    ]);
+    const { servicio } = armar({
+      formularios: [FIJOS],
+      operativos: [
+        {
+          ...operativo(1, 1),
+          tipoTransporte: 'OTRA_INSTITUCION',
+        } as unknown as OperativoDeJornada,
+      ],
+    });
+
+    const respuesta = aJornadaResponse(
+      await servicio.componer(JORNADA, [RolDepartamental.DMIP_OPERATIVOS]),
+    );
+    const [fila] = respuesta.secciones[0].filas;
+
+    expect(fila).toEqual(
+      expect.objectContaining({
+        conductor: 'Otra institución',
+        placa: 'No se activa',
+        tipoTransporte: 'OTRA_INSTITUCION',
+      }),
+    );
+  });
+});

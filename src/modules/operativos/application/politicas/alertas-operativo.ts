@@ -30,6 +30,7 @@ import {
   PoliticaVehiculo,
   TipoTransporte,
 } from '@prisma/client';
+import { pideVehiculoDaf } from '../../domain/tipo-transporte';
 
 /** Celda del cuadro que la alerta marca. FASE2 §18.1. */
 export type CampoAlertado =
@@ -113,9 +114,9 @@ function alertaPersonal(estado: EstadoParaAlertas): Alerta[] {
 function alertasDeTransporte(estado: EstadoParaAlertas): Alerta[] {
   if (estado.politicaVehiculo === PoliticaVehiculo.NO_APLICA) return [];
   if (estado.estadoTransporte !== EstadoTransporte.PENDIENTE) return [];
-  // Quien registra pidió PROPIOS_MEDIOS: no se solicita vehículo a la DAF y no hay nada que
-  // completar. Marcarlo en amarillo sería una alerta que nadie puede resolver.
-  if (estado.tipoTransporte === TipoTransporte.PROPIOS_MEDIOS) return [];
+  // Quien registra pidió PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23): no se solicita vehículo a
+  // la DAF y no hay nada que completar. Marcarlo en amarillo sería una alerta que nadie puede resolver.
+  if (!pideVehiculoDaf(estado.tipoTransporte)) return [];
 
   // ALV-04. El condicionante nocturno convierte lo pendiente en crítico: RN-43 exige
   // conductor cuando el horario entra en la franja, y sin él el cuadro no cierra

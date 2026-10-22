@@ -38,6 +38,7 @@ import { autoresPorIds } from '../../../common/notas/autores';
 import { firmantesDeNotas } from '../../../common/notas/notas-operativo';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { TIPOS_SIN_VEHICULO_DAF } from '../domain/tipo-transporte';
 
 /**
  * Operativo con todo lo que la respuesta necesita, cargado por anticipado.
@@ -455,7 +456,7 @@ export class OperativosRepository extends RepositorioPrisma {
       where: {
         ...where,
         puntoEncuentroId: filtro.puntoEncuentroId,
-        tipoTransporte: { not: TipoTransporte.PROPIOS_MEDIOS },
+        tipoTransporte: { notIn: [...TIPOS_SIN_VEHICULO_DAF] },
         zonales: { some: { zonalId: filtro.zonalId } },
         ...(filtro.excluirOperativoId
           ? { id: { not: filtro.excluirOperativoId } }
@@ -502,7 +503,7 @@ export class OperativosRepository extends RepositorioPrisma {
       where: {
         ...where,
         compartirConId: { in: [...new Set(anfitrionIds)] },
-        tipoTransporte: { not: TipoTransporte.PROPIOS_MEDIOS },
+        tipoTransporte: { notIn: [...TIPOS_SIN_VEHICULO_DAF] },
         ...(excluirOperativoId ? { id: { not: excluirOperativoId } } : {}),
       },
       select: SELECCION_COINCIDENCIA,
@@ -680,6 +681,9 @@ export class OperativosRepository extends RepositorioPrisma {
           ? EstadoTransporte.PENDIENTE
           : undefined,
         formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
+        // Vehículo de otra institución (2026-10-23): la DAF no tiene nada que resolver. PROPIOS_MEDIOS
+        // sigue entrando como hasta hoy.
+        tipoTransporte: { not: TipoTransporte.OTRA_INSTITUCION },
       },
       include: RELACIONES,
       // Los nocturnos primero: son los que impiden cerrar la jornada (INV-11).
@@ -704,9 +708,9 @@ export class OperativosRepository extends RepositorioPrisma {
         activo: true,
         cuadro: { fecha },
         estadoTransporte: { not: EstadoTransporte.PROPIOS_MEDIOS },
-        // Transporte requerido (2026-10-07): quien registra pidió PROPIOS_MEDIOS, así que no
-        // solicita vehículo a la DAF y no es demanda de flota.
-        tipoTransporte: { not: TipoTransporte.PROPIOS_MEDIOS },
+        // Transporte requerido (2026-10-07): quien registra pidió PROPIOS_MEDIOS u OTRA_INSTITUCION
+        // (2026-10-23), así que no solicita vehículo a la DAF y no es demanda de flota.
+        tipoTransporte: { notIn: [...TIPOS_SIN_VEHICULO_DAF] },
         formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
       },
     });

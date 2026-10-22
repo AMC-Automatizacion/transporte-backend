@@ -73,6 +73,7 @@ import { ElegibilidadService } from '../../talento-operativo/application/elegibi
 import { FuncionariosService } from '../../talento-operativo/application/funcionarios.service';
 import { ClasificacionControl } from '../domain/clasificacion-control';
 import { RangoHorario } from '../domain/rango-horario';
+import { pideVehiculoDaf } from '../domain/tipo-transporte';
 import { UbicacionOperativa } from '../domain/ubicacion-operativa';
 import { AsignacionPersonalRepository } from '../infrastructure/asignacion-personal.repository';
 import {
@@ -143,9 +144,9 @@ export interface DatosRegistro {
   /** Notas del operativo (bitácora, 2026-09-09). Cada una entra como una fila propia. */
   observaciones?: string[];
   /**
-   * Qué transporte pide el departamento (2026-10-06): COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o
-   * PROPIOS_MEDIOS. Lo dice QUIEN REGISTRA; no es conductor ni vehículo, así que no toca RN-40.
-   * Si no viaja, COMPLETO (valor por defecto del esquema).
+   * Qué transporte pide el departamento (2026-10-06): COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN,
+   * PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). Lo dice QUIEN REGISTRA; no es conductor ni
+   * vehículo, así que no toca RN-40. Si no viaja, COMPLETO (valor por defecto del esquema).
    */
   tipoTransporte?: TipoTransporte;
   /** Macrooperativo: la DAF lo prioriza al asignar. */
@@ -930,10 +931,7 @@ export class OperativosService {
       datos.esMacrooperativo,
     );
     let compartirConId: number | null = null;
-    if (
-      tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
-      datos.compartirConOperativoId
-    ) {
+    if (pideVehiculoDaf(tipoTransporte) && datos.compartirConOperativoId) {
       const resultado = await this.evaluarDestinoCompartir(
         datos.compartirConOperativoId,
         {
@@ -1324,8 +1322,8 @@ export class OperativosService {
       anfitrion.cuadroId === propio.cuadroId &&
       propio.puntoEncuentroId !== null &&
       anfitrion.puntoEncuentroId === propio.puntoEncuentroId &&
-      anfitrion.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
-      propio.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
+      pideVehiculoDaf(anfitrion.tipoTransporte) &&
+      pideVehiculoDaf(propio.tipoTransporte) &&
       anfitrion.zonales.some((fila) =>
         propio.zonalIds.includes(fila.zonalId),
       ) &&
@@ -1687,7 +1685,7 @@ export class OperativosService {
       datos.justificacionExclusivo !== undefined
         ? datos.justificacionExclusivo
         : (actual.justificacionExclusivo ?? null);
-    if (cambios.tipoTransporte === TipoTransporte.PROPIOS_MEDIOS) {
+    if (!pideVehiculoDaf(cambios.tipoTransporte ?? actual.tipoTransporte)) {
       compartirConId = null;
       justificacionExclusivo = null;
     }
@@ -1906,8 +1904,7 @@ export class OperativosService {
       operativo.id,
       {
         conTransporte,
-        marcarLiberado:
-          operativo.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS,
+        marcarLiberado: pideVehiculoDaf(operativo.tipoTransporte),
       },
       cliente,
     );

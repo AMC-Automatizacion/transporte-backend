@@ -471,6 +471,12 @@ describe('plan de tramos por tipo de transporte', () => {
       ).map((t) => t.tipo),
     ).toEqual(['COMPLETO']);
   });
+  it('OTRA_INSTITUCION no genera tramos: la DAF no pone vehículo (2026-10-23)', () => {
+    expect(
+      planificarTramos({ ...op, tipoTransporte: 'OTRA_INSTITUCION' }, D30),
+    ).toEqual([]);
+  });
+
   it('PROPIOS_MEDIOS no genera tramos; el cruce de medianoche se marca', () => {
     expect(
       planificarTramos({ ...op, tipoTransporte: 'PROPIOS_MEDIOS' }, D30),

@@ -235,6 +235,17 @@ describe('Transporte requerido (2026-10-07)', () => {
     ).toEqual([]);
   });
 
+  it('OTRA_INSTITUCION tampoco espera conductor (2026-10-23)', () => {
+    expect(
+      codigos({
+        ...pendiente,
+        tipoTransporte: TipoTransporte.OTRA_INSTITUCION,
+        condicionanteNocturno: true,
+        esNocturno: true,
+      }),
+    ).toEqual([]);
+  });
+
   it('ALV-07 avisa a la DAF de un transporte liberado, primero', () => {
     expect(codigos({ ...pendiente, transporteLiberado: true })).toEqual([
       'ALV-07',

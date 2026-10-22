@@ -51,6 +51,7 @@ import { notasDeOperativo } from '../../../common/notas/notas-operativo';
 import { NOMBRE_ROL } from '../../../common/roles/catalogo-roles';
 import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
 import { textoDeTipoControl } from './tipo-control-texto';
+import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
 import { comoHoraInstitucional } from './reglas-matriz';
 import {
   imprimirFilete,
@@ -636,8 +637,12 @@ function celdasCompartidas(operativo: OperativoDeMatriz): (string | null)[] {
     textoDeTipoControl(operativo, '—'),
     operativo.instituciones.map((fila) => fila.institucion.sigla).join(', ') ||
       '—',
-    operativo.conductor?.nombreCompleto ?? pendiente(operativo),
-    operativo.vehiculo?.placa ?? pendiente(operativo),
+    operativo.conductor?.nombreCompleto ??
+      celdasDeOtraInstitucion(operativo)?.conductor ??
+      pendiente(operativo),
+    operativo.vehiculo?.placa ??
+      celdasDeOtraInstitucion(operativo)?.placa ??
+      pendiente(operativo),
     observacionesDelPdf(operativo),
   ];
 }

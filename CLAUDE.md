@@ -172,6 +172,17 @@ Contrato: `docs/CONTRATO-flota-y-garajes.md` §9.
 
 Límites conocidos (I6–I9) y consumidores en el contrato: `docs/CONTRATO-traslados.md`.
 
+### Vehículo de otra institución (2026-10-23)
+
+Sexta opción de «Transporte requerido»: el personal va en el vehículo de otra institución (por ejemplo GIR) y **la DAF no asigna vehículo**. Es **solo el tipo**, como «Propios medios»: no se guarda cuál institución lo presta (se decidió que era redundante con «Instituciones»; si hace falta, va en las observaciones).
+
+| Pieza | Qué fija |
+|---|---|
+| **Enumerado** | `OTRA_INSTITUCION` en `e_tipo_transporte` (migración `20261023090000`, sin transacción) |
+| **Una sola regla** | `pideVehiculoDaf` / `TIPOS_SIN_VEHICULO_DAF` (`operativos/domain/tipo-transporte.ts`). Tramos, alertas ALV-02/03/04, Jornada DAF (cuenta aparte en `otraInstitucion`), coincidencias, compartir y demanda de flota preguntan ahí. **No vuelva a comparar con `'PROPIOS_MEDIOS'` suelto**: el `switch` de `plan-tramos.ts` cae en COMPLETO por omisión y un tipo olvidado generaría tramos |
+| **Estado** | `estadoTransporte` sigue PENDIENTE, como con el tipo PROPIOS_MEDIOS. Matriz, Jornada y PDF dicen «Otra institución» en el conductor y «No se activa» en la placa (`documentos/application/transporte-otra-institucion.ts`), y la Jornada y la Matriz llevan `tipoTransporte` para el distintivo |
+| **Bandeja clásica** | `listarPendientesDeTransporte` excluye solo `OTRA_INSTITUCION`; con PROPIOS_MEDIOS sigue como antes |
+
 ### Composición del registro (RN-31 y RN-32, 2026-10-22)
 
 **La composición se mide POR REGISTRO (`grupoRegistro`), no por operativo.** Los formularios de «un operativo por persona» (5, 6 y 8) parten un registro en varios operativos de una persona; medidos uno por uno, cada código reclamaba las áreas de sus compañeros y la Jornada avisaba «N operativos esperan personal» sobre patrullas completas. Reglas puras en `operativos/application/politicas/composicion-personal.ts` (`personalPorRegistro`, `claveDeRegistro`, `areasPorInformar`).

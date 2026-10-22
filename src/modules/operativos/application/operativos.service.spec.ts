@@ -4457,3 +4457,100 @@ describe('OperativosService · compartir unidad', () => {
     });
   });
 });
+
+/**
+ * VEHÍCULO DE OTRA INSTITUCIÓN (2026-10-23). El personal va en el vehículo de otra institución (p.
+ * ej. GIR) y la DAF no asigna nada. Es solo el tipo, como Propios medios: cuál institución lo
+ * presta, si hace falta, va en las observaciones.
+ */
+describe('OperativosService · vehículo de otra institución (2026-10-23)', () => {
+  it('al registrar se guarda el tipo, sin macrooperativo', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        tipoTransporte: 'OTRA_INSTITUCION',
+        esMacrooperativo: true,
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipoTransporte: 'OTRA_INSTITUCION',
+        esMacrooperativo: false,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('no busca con quién compartir unidad: no hay unidad de la DAF', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        tipoTransporte: 'OTRA_INSTITUCION',
+        compartirConOperativoId: 77,
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ compartirConId: null }),
+      CLIENTE,
+    );
+  });
+
+  it('desde un transporte asignado, con la confirmación, libera el vehículo sin alerta de liberado', async () => {
+    const { servicio, actualizar, liberarPorCambio } = armar({
+      existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+      transporteAsignado: true,
+    });
+    actualizar.mockResolvedValueOnce(
+      operativoGuardado({ tipoTransporte: 'OTRA_INSTITUCION', conductorId: 3 }),
+    );
+
+    await servicio.editar(
+      500,
+      {
+        version: 1,
+        tipoTransporte: 'OTRA_INSTITUCION',
+        confirmarLiberacion: true,
+      },
+      AUTOR,
+    );
+
+    // Igual que Propios medios: la DAF ya no tiene nada que reasignar (ALV-07 no aplica).
+    expect(liberarPorCambio).toHaveBeenCalledWith(
+      500,
+      { conTransporte: true, marcarLiberado: false },
+      CLIENTE,
+    );
+  });
+
+  it('el adicional hereda el tipo de su padre', async () => {
+    const { servicio, crear } = armar({
+      existente: operativoGuardado({ tipoTransporte: 'OTRA_INSTITUCION' }),
+    });
+
+    await servicio.registrarAdicional(
+      500,
+      {
+        horaInicio: '14:00',
+        horaFin: '18:00',
+        zonalesIds: [1],
+        puntoEncuentroId: 10,
+        tipoControlId: 30,
+        institucionesIds: [40],
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ tipoTransporte: 'OTRA_INSTITUCION' }),
+      CLIENTE,
+    );
+  });
+});

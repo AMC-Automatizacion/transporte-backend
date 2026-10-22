@@ -324,11 +324,12 @@ export class CrearOperativoDto {
   observaciones?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -493,11 +494,12 @@ export class CrearAdicionalDto {
   observaciones?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -606,11 +608,12 @@ export class ActualizarOperativoDto {
   observacionesNuevas?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -808,11 +811,12 @@ export class EditarPatrullaDto {
   observacionesNuevas?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;

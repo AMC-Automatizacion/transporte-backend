@@ -166,13 +166,16 @@ enum TipoContrato {
 /// Zona de Quito donde vive el conductor. Los cuatro valores de la columna DOMICILIO de
 /// la hoja maestra de la DAF, contados sobre sus 34 conductores. No hay un quinto.
 /// Cómo se transporta al personal de un operativo (2026-10-06). Lo elige quien registra.
-/// PROPIOS_MEDIOS = el operativo no pide transporte: no genera tramos (ver TramosTransporteService).
+/// PROPIOS_MEDIOS = el operativo no pide transporte: no genera tramos (ver PlanificacionTransporteService).
+/// OTRA_INSTITUCION (2026-10-23) = va en el vehículo de otra institución (p. ej. GIR): tampoco pide
+/// vehículo a la DAF. Ver `pideVehiculoDaf`.
 enum TipoTransporte {
   COMPLETO
   SOLO_INICIO
   SOLO_FIN
   INICIO_Y_FIN
   PROPIOS_MEDIOS
+  OTRA_INSTITUCION
 
   @@map("e_tipo_transporte")
 }

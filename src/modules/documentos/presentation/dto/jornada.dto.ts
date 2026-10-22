@@ -33,6 +33,7 @@ import type {
   AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
+  TipoTransporte,
 } from '@prisma/client';
 import { PoliticaVehiculo } from '@prisma/client';
 
@@ -51,6 +52,7 @@ import {
   type FormularioParaComposicion,
 } from '../../../operativos/application/politicas/composicion-personal';
 import { textoDeTipoControl } from '../../application/tipo-control-texto';
+import { celdasDeOtraInstitucion } from '../../application/transporte-otra-institucion';
 import type {
   AccesoSeccion,
   JornadaCompuesta,
@@ -128,6 +130,8 @@ export interface FilaJornadaDto {
    */
   notas: NotaOperativo[];
   estadoTransporte: EstadoTransporte;
+  /** Transporte pedido (2026-10-23): con OTRA_INSTITUCION el distintivo no dice «Pendiente». */
+  tipoTransporte: TipoTransporte;
   esNocturno: boolean;
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
@@ -323,16 +327,20 @@ function aFilaJornada(
     // placa por definición, y la celda quedaba en blanco (indistinguible de «aún no asignado»). Se
     // dice con palabras, como en P-02: «Propios medios» / «No se activa». Solo cuando de verdad no
     // hay conductor/placa asignados; si la DAF ya los puso, se muestran.
+    // Vehículo de otra institución (2026-10-23): «Otra institución» / «No se activa», como propios medios.
     conductor:
       operativo.conductor?.nombreCompleto ??
+      celdasDeOtraInstitucion(operativo)?.conductor ??
       (seccion.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
         ? 'Propios medios'
         : null),
     placa:
       operativo.vehiculo?.placa ??
+      celdasDeOtraInstitucion(operativo)?.placa ??
       (seccion.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
         ? 'No se activa'
         : null),
+    tipoTransporte: operativo.tipoTransporte,
     observaciones: operativo.observaciones.map((nota) => nota.texto),
     notas: ocultarCompartidaAjena(
       notasDeOperativo(operativo, operativo.autores ?? {}),

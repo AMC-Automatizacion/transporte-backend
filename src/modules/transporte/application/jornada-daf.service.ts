@@ -43,6 +43,7 @@ import {
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type { Autor } from '../../operativos/application/operativos.service';
+import { pideVehiculoDaf } from '../../operativos/domain/tipo-transporte';
 import { JornadaDafRepository } from '../infrastructure/jornada-daf.repository';
 import {
   PlanificacionTransporteRepository,
@@ -138,9 +139,13 @@ export class JornadaDafService {
     // ── Operativos que piden transporte, con su asignación ──
     const conTransporte = operativos.filter(
       (o) =>
-        o.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
+        pideVehiculoDaf(o.tipoTransporte) &&
         o.estadoTransporte !== EstadoTransporte.PROPIOS_MEDIOS,
     );
+    // Vehículo de otra institución (2026-10-23): no pide vehículo, y se cuenta aparte de propios medios.
+    const otraInstitucion = operativos.filter(
+      (o) => o.tipoTransporte === TipoTransporte.OTRA_INSTITUCION,
+    ).length;
     const tramosDe = new Map<number, TramoCompleto[]>();
     for (const t of dia.tramosHoy) {
       if (t.operativoId === null) continue;
@@ -321,7 +326,9 @@ export class JornadaDafService {
         operativos: conTransporte.length,
         cubiertos,
         sinConductor: conTransporte.length - cubiertos,
-        propiosMedios: operativos.length - conTransporte.length,
+        propiosMedios:
+          operativos.length - conTransporte.length - otraInstitucion,
+        otraInstitucion,
         conductoresEnUso: enUso.length,
         libresEnUso: enUso.filter((c) => c.turno === 'LIBRE').length,
         vehiculosDisponibles: confirmada
