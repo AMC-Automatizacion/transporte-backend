@@ -31,6 +31,7 @@ comentado en `docker-compose.yml`, en `docker-compose.prod.yml`, en los dos `Doc
 | Compose | `docker-compose.yml` (construye) | `docker-compose.prod.yml` | `docker-compose.prod.yml` **+** `docker-compose.gateway.yml` |
 | Portal de Auth (horneado en el frontend) | el del `.env` local (`VITE_AUTH_PORTAL_URL`) | el del Auth actual (`http://<IP_SERVIDOR_AUTH>:10006/login`) | el de Auth de ese ambiente (pruebas: `https://usit-automatizacion.quito.gob.ec/login`) |
 | `TRUST_PROXY` | vacío | **1** (nginx → app) | **2** (Gateway → nginx → app) |
+| Certificado intermedio del Auth (2026-10-22) | no aplica | no aplica | `NODE_EXTRA_CA_CERTS` con la intermedia de DigiCert, montada desde la carpeta del Gateway (`docker-compose.gateway.yml`, `CERTS_GATEWAY`) |
 | HTTPS y cookie | no · `AUTH_COOKIE_SECURE=false` | no · `AUTH_COOKIE_SECURE=false`, sin `NODE_ENV=production` | sí · `NODE_ENV=production` y `AUTH_COOKIE_SECURE=true` |
 | Plantilla del `.env` | `.env.example` → `.env` | `.env.preproduccion.example` → `.env.prod` | `.env.produccion.example` → `.env.prod` |
 | Guía | §0–§6 | `COMANDOS-PREPRODUCCION.md` (plantilla) y §7–§8 | `INSTALACION-PRODUCCION.md` |
