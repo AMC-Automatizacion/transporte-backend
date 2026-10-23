@@ -27,6 +27,7 @@ import {
   IsBoolean,
   IsEnum,
   IsInt,
+  IsPositive,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -38,7 +39,6 @@ import {
 import {
   EstadoMantenimiento,
   SectorCiudad,
-  TipoContrato,
   TipoUbicacionVehiculo,
 } from '@prisma/client';
 import type {
@@ -122,11 +122,11 @@ export class CrearConductorDto {
   @IsOptional()
   parqueaderoAutorizado?: boolean;
 
-  @IsEnum(TipoContrato, {
-    message: 'El tipo de contrato no es válido.',
-  })
+  /** La jornada laboral (2026-10-23): sin ella no se le asigna transporte. */
+  @IsInt({ message: 'La jornada laboral seleccionada no es válida.' })
+  @IsPositive({ message: 'La jornada laboral seleccionada no es válida.' })
   @IsOptional()
-  tipoContrato?: TipoContrato;
+  jornadaLaboralId?: number;
   /** Acta de parqueadero (Art. 8, 2026-10-06). Sin acta vigente no se declara DOMICILIO. */
   @MaxLength(40, { message: 'El número de acta no supera los 40 caracteres.' })
   @IsString({ message: 'El número de acta debe ser texto.' })
@@ -185,9 +185,11 @@ export class ActualizarConductorDto {
   @IsOptional()
   parqueaderoAutorizado?: boolean;
 
-  @IsEnum(TipoContrato, { message: 'El tipo de contrato no es válido.' })
+  /** La jornada laboral (2026-10-23). `null` la retira: deja de asignársele transporte. */
+  @IsInt({ message: 'La jornada laboral seleccionada no es válida.' })
+  @IsPositive({ message: 'La jornada laboral seleccionada no es válida.' })
   @IsOptional()
-  tipoContrato?: TipoContrato;
+  jornadaLaboralId?: number | null;
   /** Acta de parqueadero (Art. 8, 2026-10-06). Sin acta vigente no se declara DOMICILIO. */
   @MaxLength(40, { message: 'El número de acta no supera los 40 caracteres.' })
   @IsString({ message: 'El número de acta debe ser texto.' })
@@ -614,13 +616,14 @@ export interface ConductorResponseDto {
   bajaPorNombre: string | null;
   /**
    * Lo que le falta para que la DAF lo planifique bien (2026-10-14): VEHICULO_HABITUAL (ninguno o
-   * dado de baja), TIPO_CONTRATO, PATRON_ROTACION. Vacío = completo. Ver `politicas/datos-flota.ts`.
+   * dado de baja), JORNADA_LABORAL, PATRON_ROTACION. Vacío = completo. Ver `politicas/datos-flota.ts`.
    */
   faltantes: FaltanteConductor[];
   /** Los tres del 2026-08-31. `null` significa «no consta», no un valor por defecto. */
   sector: SectorCiudad | null;
   parqueaderoAutorizado: boolean;
-  tipoContrato: TipoContrato | null;
+  /** La jornada laboral (2026-10-23), o `null` si aún no tiene. */
+  jornadaLaboralId: number | null;
   actaParqueaderoNumero: string | null;
   actaParqueaderoDesde: string | null;
   actaParqueaderoHasta: string | null;
@@ -712,7 +715,7 @@ export function aConductorResponse(
     faltantes: faltantesDeConductor(conductor),
     sector: conductor.sector,
     parqueaderoAutorizado: conductor.parqueaderoAutorizado,
-    tipoContrato: conductor.tipoContrato,
+    jornadaLaboralId: conductor.jornadaLaboralId,
     actaParqueaderoNumero: conductor.actaParqueaderoNumero,
     actaParqueaderoDesde: diaONulo(conductor.actaParqueaderoDesde),
     actaParqueaderoHasta: diaONulo(conductor.actaParqueaderoHasta),

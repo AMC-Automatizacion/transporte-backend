@@ -31,7 +31,6 @@ import {
   DenominacionInstruccion,
   EstadoDisponibilidad,
   RolDepartamental,
-  TipoContrato,
   type Disponibilidad,
   type Funcionario,
 } from '@prisma/client';
@@ -128,14 +127,16 @@ export class CrearFuncionarioDto {
   @IsNotEmpty({ message: 'Indique el área del funcionario.' })
   area: AreaPersonal;
 
-  @IsEnum(TipoContrato, {
-    message: `El tipo de contrato admite estos valores: ${Object.values(TipoContrato).join(', ')}.`,
-  })
-  @IsNotEmpty({
+  /**
+   * La JORNADA LABORAL (2026-10-23), del catálogo de «Ventanas y parámetros». Reemplaza al tipo de
+   * contrato: de ella depende en qué días y horas se puede convocar a la persona.
+   */
+  @IsInt({
     message:
-      'Indique el tipo de contrato. De él depende si la persona puede salir de noche o en fin de semana.',
+      'Indique la jornada laboral. De ella depende en qué días y horas se puede convocar a la persona.',
   })
-  tipoContrato: TipoContrato;
+  @IsPositive({ message: 'La jornada laboral seleccionada no es válida.' })
+  jornadaLaboralId: number;
 
   /**
    * Zonal de trabajo. OPCIONAL; se ofrece al personal DMIP (OPERATIVOS/GENERAL/TECNICO). Para
@@ -233,9 +234,11 @@ export class ActualizarFuncionarioDto {
   @IsOptional()
   area?: AreaPersonal;
 
-  @IsEnum(TipoContrato, { message: 'El tipo de contrato indicado no existe.' })
+  /** La jornada laboral (2026-10-23). `null` la retira: la persona deja de ser convocable. */
+  @IsInt({ message: 'La jornada laboral seleccionada no es válida.' })
+  @IsPositive({ message: 'La jornada laboral seleccionada no es válida.' })
   @IsOptional()
-  tipoContrato?: TipoContrato;
+  jornadaLaboralId?: number | null;
 
   /* La dirección tampoco se recibe al editar: cambia con el área. Ver el alta. */
 
@@ -323,7 +326,8 @@ export interface FuncionarioResponseDto {
   correoPersonal: string | null;
   cargo: string | null;
   area: AreaPersonal;
-  tipoContrato: TipoContrato;
+  /** La jornada laboral (2026-10-23), o `null` si aún no tiene: entonces no se la convoca. */
+  jornadaLaboralId: number | null;
   direccion: RolDepartamental;
   /** Zona y denominación de Instrucción (nulos para el resto del personal). */
   zonalId: number | null;
@@ -458,7 +462,7 @@ export function aFuncionarioResponse(
     correoPersonal: funcionario.correoPersonal,
     cargo: funcionario.cargo,
     area: funcionario.area,
-    tipoContrato: funcionario.tipoContrato,
+    jornadaLaboralId: funcionario.jornadaLaboralId,
     direccion: funcionario.direccion,
     zonalId: funcionario.zonalId,
     denominacion: funcionario.denominacion,

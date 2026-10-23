@@ -13,7 +13,7 @@
  * su día, y devuelve tres cosas:
  *
  *   · DUROS  — impiden asignar: se pisa con otro tramo, no llega por el traslado (también desde el
- *              destino de una TAREA de taller), nombramiento fuera de su ventana o en fin de semana,
+ *              destino de una TAREA de taller), sin jornada laboral o fuera de sus días u horas,
  *              jornada > DAF_MAX_JORNADA_HORAS, turno LIBRE sin activar, más personas que asientos,
  *              vehículo en taller, conductor ausente.
  *   · AVISOS — se puede, pero conviene saberlo: fuera de su turno (horas extra), descanso desde el
@@ -51,6 +51,11 @@ import {
   seSolapan,
   type Franja,
 } from './linea-de-tiempo';
+import type { JornadaDelConductor } from './jornada-conductor';
+import {
+  nombreDia,
+  textoJornada,
+} from '../../../talento-operativo/domain/jornada-laboral';
 import {
   minutosTraslado,
   type Lugar,
@@ -86,7 +91,11 @@ export interface VehiculoEvaluado {
 export interface ConductorEvaluado {
   id: number;
   nombre: string;
-  tipoContrato: 'NOMBRAMIENTO' | 'OCASIONAL' | null;
+  /**
+   * Su JORNADA LABORAL (2026-10-23), que reemplaza al tipo de contrato: días y ventana —con la
+   * tolerancia del conductor— sobre la línea de tiempo. `null` = sin jornada: no se le asigna.
+   */
+  jornada: JornadaDelConductor | null;
   /** Turno planificado ese día, o `null` si no está planificado. */
   turno: TurnoDelConductor | null;
   /** Un LIBRE activado ese día (horas extra). */
@@ -117,9 +126,8 @@ export interface BloqueEvaluado {
 }
 
 export interface ContextoEvaluacion {
-  esFinDeSemana: boolean;
-  /** Ventana del nombramiento del conductor (HORA_NOMBRAMIENTO_INICIO a _CONDUCTOR_FIN). */
-  ventanaNombramiento: Franja;
+  /** Día del cuadro, 1 = lunes … 7 = domingo (en UTC, como las fechas del cuadro). */
+  diaSemana: number;
   /** Ventana del turno planificado del conductor, si tiene uno con horario (DIA/NOCHE/ECU_NOCHE). */
   ventanaTurno: Franja | null;
 }
@@ -138,7 +146,8 @@ export interface ParametrosAsignacion {
 export type CodigoMotivo =
   | 'SOLAPAMIENTO'
   | 'NO_LLEGA'
-  | 'NOMBRAMIENTO_FUERA_DE_HORARIO'
+  | 'SIN_JORNADA'
+  | 'JORNADA_FUERA_DE_HORARIO'
   | 'JORNADA_MAXIMA'
   | 'LIBRE_NO_ACTIVADO'
   | 'ASIENTOS'
@@ -281,15 +290,24 @@ export function evaluar(
     }
   }
 
-  // ── Nombramiento: solo dentro de su ventana y en día laborable ──
-  if (conductor.tipoContrato === 'NOMBRAMIENTO') {
-    const fuera = bloque.tramos.some(
-      (t) => !estaDentro(t.franja, contexto.ventanaNombramiento),
-    );
-    if (contexto.esFinDeSemana || fuera) {
+  // ── Jornada laboral (2026-10-23): solo en sus días y, si la tiene, dentro de su ventana ──
+  const suJornada = conductor.jornada;
+  if (!suJornada) {
+    duros.push({
+      codigo: 'SIN_JORNADA',
+      mensaje: `${conductor.nombre} no tiene jornada laboral asignada: asígnela en «Flota y garajes» para poder asignarle transporte.`,
+    });
+  } else {
+    const fueraDelDia = !suJornada.dias.includes(contexto.diaSemana);
+    const fueraDeHora =
+      suJornada.ventana !== null &&
+      bloque.tramos.some((t) => !estaDentro(t.franja, suJornada.ventana!));
+    if (fueraDelDia || fueraDeHora) {
       duros.push({
-        codigo: 'NOMBRAMIENTO_FUERA_DE_HORARIO',
-        mensaje: `${conductor.nombre} es de nombramiento: trabaja de lunes a viernes de ${institucional(contexto.ventanaNombramiento.inicio)} a ${institucional(contexto.ventanaNombramiento.fin)}.`,
+        codigo: 'JORNADA_FUERA_DE_HORARIO',
+        mensaje: fueraDelDia
+          ? `${conductor.nombre} no trabaja el ${nombreDia(contexto.diaSemana)}: su jornada «${suJornada.nombre}» es ${textoJornada(suJornada.valor)}.`
+          : `${conductor.nombre} está fuera de su horario: su jornada «${suJornada.nombre}» es ${textoJornada(suJornada.valor, suJornada.finConTolerancia ?? undefined)}.`,
       });
     }
   }

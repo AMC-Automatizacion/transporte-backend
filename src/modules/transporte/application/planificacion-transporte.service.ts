@@ -98,6 +98,8 @@ import {
 import { nombreDeUnidad } from './politicas/nombre-unidad';
 import { planificarTramos } from './politicas/plan-tramos';
 import { claveTraslado, type Lugar } from './politicas/traslados';
+import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
+import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
 
 const NOMBRE_TIPO: Record<TipoTramo, string> = {
   DEJAR: 'dejar',
@@ -400,10 +402,10 @@ export class PlanificacionTransporteService {
       inicioJornada: dia.parametros.inicioJornada,
       /**
        * Franjas para DIBUJAR la línea de tiempo (Fase 4), en minutos sobre la línea que empieza en
-       * `inicioJornada`: el límite del nombramiento de conductores y la ventana de cada turno. Son
-       * los mismos parámetros que evalúa la política (regla 2); el navegador no los recalcula.
+       * `inicioJornada`: la ventana de cada turno. El límite de la jornada laboral va por conductor
+       * (`conductores[].jornada`, 2026-10-23). Son los mismos parámetros que evalúa la política
+       * (regla 2); el navegador no los recalcula.
        */
-      ventanaNombramiento: enLinea(dia.parametros.ventanaNombramiento),
       ventanasTurno: {
         DIA: enLinea(dia.parametros.ventanasTurno.DIA),
         NOCHE: enLinea(dia.parametros.ventanasTurno.NOCHE),
@@ -439,7 +441,17 @@ export class PlanificacionTransporteService {
         id: c.id,
         nombre: c.nombreCompleto,
         sector: c.sector,
-        tipoContrato: c.tipoContrato,
+        // Su jornada laboral (2026-10-23): nombre y, si tiene horario, su límite sobre la línea.
+        jornada: (() => {
+          const suJornada = jornadaDelConductorEnDia(c, dia.parametros);
+          return suJornada
+            ? {
+                nombre: suJornada.nombre,
+                dias: [...suJornada.dias],
+                ventana: suJornada.ventana ? enLinea(suJornada.ventana) : null,
+              }
+            : null;
+        })(),
         parqueaderoAutorizado: c.parqueaderoAutorizado,
         actaVigente: actaVigente(c, fecha),
         turno: dia.turnos.get(c.id) ?? null,
@@ -2889,8 +2901,7 @@ export class PlanificacionTransporteService {
     const evaluado: ConductorEvaluado = {
       id: conductor.id,
       nombre: conductor.nombreCompleto,
-      tipoContrato:
-        (conductor.tipoContrato as ConductorEvaluado['tipoContrato']) ?? null,
+      jornada: jornadaDelConductorEnDia(conductor, dia.parametros),
       turno,
       activado: dia.activados.has(conductor.id),
       ausente: dia.ausentes.has(conductor.id),
@@ -2912,8 +2923,7 @@ export class PlanificacionTransporteService {
       },
       this.agendaDe(suyosHoy, dia.parametros.inicioJornada),
       {
-        esFinDeSemana: [0, 6].includes(fecha.getUTCDay()),
-        ventanaNombramiento: dia.parametros.ventanaNombramiento,
+        diaSemana: diaIsoDe(fecha),
         ventanaTurno,
       },
       dia.asignacion,

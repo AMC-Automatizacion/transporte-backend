@@ -100,6 +100,8 @@ import {
   sugerirLibres,
   type SugerenciaLibres,
 } from './politicas/sugerencia-libres';
+import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
+import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
 
 /** Lo que el front confirma (lo mismo que devolvió la propuesta, quizá recortado). */
 export interface PropuestaAConfirmar {
@@ -1055,8 +1057,7 @@ export class OptimizacionTransporteService {
       const conductor: ConductorEvaluado = {
         id: c.id,
         nombre: c.nombreCompleto,
-        tipoContrato:
-          (c.tipoContrato as ConductorEvaluado['tipoContrato']) ?? null,
+        jornada: jornadaDelConductorEnDia(c, dia.parametros),
         turno,
         activado: dia.activados.has(c.id),
         ausente: dia.ausentes.has(c.id),
@@ -1085,10 +1086,7 @@ export class OptimizacionTransporteService {
         amaneceEn: dia.amaneceEn.get(v.id) ?? null,
       })),
       fijos,
-      contexto: {
-        esFinDeSemana: [0, 6].includes(fecha.getUTCDay()),
-        ventanaNombramiento: dia.parametros.ventanaNombramiento,
-      },
+      contexto: { diaSemana: diaIsoDe(fecha) },
       parametros: { ...dia.asignacion, compartirVentanaMin },
       opciones,
       operativosYaCubiertos: yaCubiertos,

@@ -471,7 +471,13 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       cedula: string;
       nombreCompleto: string;
       sector: string | null;
-      tipoContrato: string | null;
+      /** Su jornada laboral (2026-10-23), que reemplaza al tipo de contrato; nula si no tiene. */
+      jornadaLaboral: {
+        nombre: string;
+        dias: number[];
+        horaInicio: string | null;
+        horaFin: string | null;
+      } | null;
       parqueaderoAutorizado: boolean;
       actaParqueaderoNumero: string | null;
       actaParqueaderoDesde: Date | null;
@@ -489,7 +495,9 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
         cedula: true,
         nombreCompleto: true,
         sector: true,
-        tipoContrato: true,
+        jornadaLaboral: {
+          select: { nombre: true, dias: true, horaInicio: true, horaFin: true },
+        },
         parqueaderoAutorizado: true,
         actaParqueaderoNumero: true,
         actaParqueaderoDesde: true,

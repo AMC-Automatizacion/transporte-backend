@@ -43,6 +43,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M20';
 const API = '/api/v1';
@@ -104,6 +105,7 @@ describe('Órdenes de servicio · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
 
     await limpiar();
 
@@ -342,7 +344,7 @@ describe('Órdenes de servicio · integración', () => {
         apellidos: `${PREFIJO} ${apellidos}`,
         nombres,
         area: AreaPersonal.GENERAL,
-        tipoContrato: 'OCASIONAL',
+        jornadaLaboralId: JORNADAS.total,
         direccion: RolDepartamental.DMIP_OPERATIVOS,
       },
     });

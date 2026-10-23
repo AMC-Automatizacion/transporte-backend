@@ -46,7 +46,7 @@ export interface FichaDelDirectorio {
   apellidos: string;
   nombres: string;
   area: string;
-  tipoContrato: string;
+  jornadaLaboralId: number | null;
   activo: boolean;
 }
 
@@ -161,7 +161,7 @@ export class DirectorioAuthService {
                   apellidos: ficha.apellidos,
                   nombres: ficha.nombres,
                   area: ficha.area,
-                  tipoContrato: ficha.tipoContrato,
+                  jornadaLaboralId: ficha.jornadaLaboralId,
                   activo: ficha.activo,
                 }
               : null,

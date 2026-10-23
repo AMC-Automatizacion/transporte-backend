@@ -27,7 +27,6 @@ import {
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
   type VentanaCarga,
 } from '@prisma/client';
 import type { Server } from 'node:http';
@@ -40,6 +39,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M15';
 const API = '/api/v1';
@@ -115,6 +115,7 @@ describe('Asignación de personal · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
 
     await limpiar();
 
@@ -277,9 +278,9 @@ describe('Asignación de personal · integración', () => {
         nombres: `NOMBRE ${sufijo}`,
         telefono: `09${sufijo}00000`,
         area,
-        // OCASIONAL: RN-26 no restringe su jornada, de modo que el caso que se prueba
-        // aquí es la composición y no el contrato, que ya tiene sus pruebas en M-12.
-        tipoContrato: TipoContrato.OCASIONAL,
+        // Jornada 24/7: RN-26 no restringe sus días ni horas, de modo que el caso que se prueba
+        // aquí es la composición y no la jornada, que ya tiene sus pruebas en M-12.
+        jornadaLaboralId: JORNADAS.total,
         direccion: RolDepartamental.DMIP_INSPECCIONES,
       },
     });

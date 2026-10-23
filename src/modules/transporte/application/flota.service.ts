@@ -172,6 +172,7 @@ export class FlotaService {
     }
 
     await this.exigirVehiculoSiSeIndica(datos.vehiculoHabitualId);
+    await this.exigirJornadaSiSeIndica(datos.jornadaLaboralId);
     exigirActaCoherente(datos);
 
     return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
@@ -209,6 +210,10 @@ export class FlotaService {
     }
 
     await this.exigirVehiculoSiSeIndica(cambios.vehiculoHabitualId);
+    // Solo si la cambia: quien ya tenía una jornada luego desactivada la conserva.
+    if (cambios.jornadaLaboralId !== actual.jornadaLaboralId) {
+      await this.exigirJornadaSiSeIndica(cambios.jornadaLaboralId);
+    }
     exigirActaCoherente({ ...actual, ...definidos(cambios) });
 
     const traza = this.auditoria.compararCambios(
@@ -668,6 +673,17 @@ export class FlotaService {
     return vehiculo;
   }
 
+  /** La jornada laboral (2026-10-23), si se indica, existe y está ACTIVA. */
+  private async exigirJornadaSiSeIndica(id?: number | null): Promise<void> {
+    if (id === undefined || id === null) return;
+    if (!(await this.repositorio.existeJornadaActiva(id))) {
+      throw new ValidacionError(
+        'La jornada laboral seleccionada no está vigente. Vuelva a elegirla en la lista.',
+        { jornadaLaboralId: id },
+      );
+    }
+  }
+
   private async exigirVehiculoSiSeIndica(id?: number | null): Promise<void> {
     if (id === undefined || id === null) return;
     await this.exigirVehiculo(id);
@@ -1027,7 +1043,7 @@ function columnasDeConductor(conductor: {
   licenciaTipo: string | null;
   sector?: string | null;
   parqueaderoAutorizado?: boolean;
-  tipoContrato?: string | null;
+  jornadaLaboralId?: number | null;
   vehiculoHabitualId: number | null;
   activo: boolean;
 }): Record<string, unknown> {
@@ -1045,7 +1061,7 @@ function columnasDeConductor(conductor: {
     // llevarse un vehículo a casa —que es justamente lo que hay que poder auditar—.
     cond_sector: conductor.sector ?? null,
     cond_parqueadero_autorizado: conductor.parqueaderoAutorizado ?? false,
-    cond_tipo_contrato: conductor.tipoContrato ?? null,
+    jorl_id: conductor.jornadaLaboralId ?? null,
     // El acta de parqueadero (2026-10-06): es lo que habilita llevarse el vehículo a casa.
     cond_acta_parqueadero_numero: conductor.actaParqueaderoNumero ?? null,
     cond_acta_parqueadero_desde: diaONulo(conductor.actaParqueaderoDesde),

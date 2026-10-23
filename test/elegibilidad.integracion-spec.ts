@@ -24,7 +24,6 @@ import {
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
 } from '@prisma/client';
 import type { Server } from 'node:http';
 import cookieParser from 'cookie-parser';
@@ -38,6 +37,7 @@ import { ParametroPoliticaService } from '../src/modules/configuracion/applicati
 import { ElegibilidadService } from '../src/modules/talento-operativo/application/elegibilidad.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M12';
 const API = '/api/v1';
@@ -93,6 +93,7 @@ describe('Políticas de descanso · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
     elegibilidad = app.get(ElegibilidadService);
     parametros = app.get(ParametroPoliticaService);
 
@@ -109,7 +110,7 @@ describe('Políticas de descanso · integración', () => {
 
     ocasional = (
       await prisma.funcionario.create({
-        data: persona(CEDULAS[0], `${PREFIJO}_OCASIONAL`, TipoContrato.OCASIONAL),
+        data: persona(CEDULAS[0], `${PREFIJO}_OCASIONAL`, JORNADAS.total),
       })
     ).id;
     nombramiento = (
@@ -117,13 +118,13 @@ describe('Políticas de descanso · integración', () => {
         data: persona(
           CEDULAS[1],
           `${PREFIJO}_NOMBRAMIENTO`,
-          TipoContrato.NOMBRAMIENTO,
+          JORNADAS.lv,
         ),
       })
     ).id;
     conPatrullaAyer = (
       await prisma.funcionario.create({
-        data: persona(CEDULAS[2], `${PREFIJO}_PATRULLERO`, TipoContrato.OCASIONAL),
+        data: persona(CEDULAS[2], `${PREFIJO}_PATRULLERO`, JORNADAS.total),
       })
     ).id;
 
@@ -180,13 +181,13 @@ describe('Políticas de descanso · integración', () => {
   const persona = (
     cedula: string,
     apellidos: string,
-    tipoContrato: TipoContrato,
+    jornadaLaboralId: number,
   ) => ({
     cedula,
     apellidos,
     nombres: 'PERSONA',
     area: AreaPersonal.GENERAL,
-    tipoContrato,
+    jornadaLaboralId,
     direccion: RolDepartamental.DMIP_INSPECCIONES,
   });
 
@@ -236,7 +237,7 @@ describe('Políticas de descanso · integración', () => {
         horaFin: '23:00',
       });
 
-      expect(veredicto.codigo).toBe('CONTRATO_NO_ADMITE_TURNO');
+      expect(veredicto.codigo).toBe('JORNADA_NO_ADMITE_TURNO');
     });
 
     it('3 · el nombramiento no puede en sábado', async () => {
@@ -245,7 +246,7 @@ describe('Políticas de descanso · integración', () => {
         fecha: SABADO,
       });
 
-      expect(veredicto.codigo).toBe('CONTRATO_NO_ADMITE_TURNO');
+      expect(veredicto.codigo).toBe('JORNADA_NO_ADMITE_TURNO');
     });
 
     it('4 · el ocasional sí puede en turno nocturno', async () => {
@@ -546,14 +547,14 @@ describe('Políticas de descanso · integración', () => {
     /**
      * VIAJA EL VEREDICTO, NO LOS DATOS CON LOS QUE SE TOMÓ. Es la frontera que sostiene
      * que las reglas de descanso vivan solo en `talento-operativo`: quien pregunta
-     * recibe «puede o no puede, y por qué», nunca el tipo de contrato ni el historial
+     * recibe «puede o no puede, y por qué», nunca la jornada laboral ni el historial
      * con el que se decidió.
      *
      * `elegible` y `motivo` FORMAN PARTE DEL CONTRATO desde PV-37, así que ya no se
      * prohíben —esta prueba los exigía ausentes y por eso fallaba—. Lo que sigue
      * prohibido es lo de debajo:
      *
-     *   · `tipoContrato` · dato laboral de la persona, y el insumo de RN-26.
+     *   · `jornadaLaboralId` · dato laboral de la persona, y el insumo de RN-26.
      *   · `codigo` · el identificador de la regla, escrito para el desarrollador. El
      *     funcionario lee el motivo redactado, no `PATRULLA_CONSECUTIVA`.
      *   · cédula y teléfono · datos personales que ninguna pantalla del cuadro necesita.
@@ -576,7 +577,7 @@ describe('Políticas de descanso · integración', () => {
 
       const cuerpo = JSON.stringify(respuesta.body);
       for (const campo of [
-        'tipoContrato',
+        'jornadaLaboralId',
         'codigo',
         'PATRULLA_CONSECUTIVA',
         'cedula',

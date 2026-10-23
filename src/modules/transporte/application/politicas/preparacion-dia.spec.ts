@@ -20,7 +20,7 @@ const conductor = (
   id,
   nombreCompleto: `CONDUCTOR ${id}`,
   sector: 'NORTE',
-  tipoContrato: 'OCASIONAL',
+  jornadaLaboral: { nombre: 'Lunes a Domingo 24/7' },
   parqueaderoAutorizado: false,
   actaParqueaderoNumero: null,
   actaParqueaderoDesde: null,
@@ -107,7 +107,7 @@ describe('prepararDia', () => {
       cuadro: null,
       conductores: [
         conductor(1),
-        conductor(2, { sector: null, tipoContrato: null }),
+        conductor(2, { sector: null, jornadaLaboral: null }),
         conductor(3, { parqueaderoAutorizado: true }),
         conductor(4, {
           parqueaderoAutorizado: true,
@@ -119,7 +119,7 @@ describe('prepararDia', () => {
       conductoresConTurno: new Set([1, 2, 3, 4]),
     });
     expect(r.conductoresIncompletos).toEqual([
-      { id: 2, nombre: 'CONDUCTOR 2', faltan: ['sector', 'contrato'] },
+      { id: 2, nombre: 'CONDUCTOR 2', faltan: ['sector', 'jornada'] },
       { id: 3, nombre: 'CONDUCTOR 3', faltan: ['parqueadero'] },
     ]);
     expect(r.turnos.cargados).toBe(true);

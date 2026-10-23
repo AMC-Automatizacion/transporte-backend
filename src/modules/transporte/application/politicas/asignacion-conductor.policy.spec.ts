@@ -22,6 +22,7 @@ import { agruparCadenas } from './cadenas';
 import { franjaDe, minutoDeJornada, seSolapan } from './linea-de-tiempo';
 import { planificarTramos } from './plan-tramos';
 import { claveTraslado, minutosTraslado, type Lugar } from './traslados';
+import { jornadaDelConductor } from './jornada-conductor';
 
 const INICIO = '05:00';
 const NORTE: Lugar = { zonalId: 1, sector: 'NORTE' };
@@ -39,9 +40,31 @@ const PARAMETROS: ParametrosAsignacion = {
   costoArranqueLejos: 20,
 };
 
+/** Las jornadas sembradas (2026-10-23), con la tolerancia de 30 minutos del conductor. */
+const L_V = jornadaDelConductor(
+  {
+    nombre: 'Lunes a Viernes 8 horas',
+    dias: [1, 2, 3, 4, 5],
+    horaInicio: '08:00',
+    horaFin: '16:00',
+  },
+  INICIO,
+  30,
+);
+const VEINTICUATRO_SIETE = jornadaDelConductor(
+  {
+    nombre: 'Lunes a Domingo 24/7',
+    dias: [1, 2, 3, 4, 5, 6, 7],
+    horaInicio: null,
+    horaFin: null,
+  },
+  INICIO,
+  30,
+);
+
+/** Un miércoles. */
 const CONTEXTO: ContextoEvaluacion = {
-  esFinDeSemana: false,
-  ventanaNombramiento: franjaDe('08:00', '16:30', INICIO),
+  diaSemana: 3,
   ventanaTurno: null,
 };
 
@@ -50,7 +73,7 @@ const conductor = (
 ): ConductorEvaluado => ({
   id: 1,
   nombre: 'PÉREZ JUAN',
-  tipoContrato: 'OCASIONAL',
+  jornada: VEINTICUATRO_SIETE,
   turno: null,
   activado: false,
   ausente: false,
@@ -175,8 +198,8 @@ describe('asignacion-conductor.policy', () => {
     expect(r.costo).toBeGreaterThanOrEqual(60);
   });
 
-  it('DURO: el nombramiento no pasa de las 16H30', () => {
-    const nombramiento = conductor({ tipoContrato: 'NOMBRAMIENTO' });
+  it('DURO: la jornada L-V no pasa de las 16H30 (16H00 + la tolerancia del conductor)', () => {
+    const nombramiento = conductor({ jornada: L_V });
     const dentro = evaluar(
       nombramiento,
       null,
@@ -195,21 +218,49 @@ describe('asignacion-conductor.policy', () => {
     );
     expect(dentro.duros).toHaveLength(0);
     expect(fuera.duros.map((m) => m.codigo)).toContain(
-      'NOMBRAMIENTO_FUERA_DE_HORARIO',
+      'JORNADA_FUERA_DE_HORARIO',
     );
   });
 
-  it('DURO: nombramiento en fin de semana', () => {
+  it('DURO: la jornada L-V en sábado', () => {
     const r = evaluar(
-      conductor({ tipoContrato: 'NOMBRAMIENTO' }),
+      conductor({ jornada: L_V }),
       null,
       bloque([tramo('09:00', '10:00')]),
       [],
-      { ...CONTEXTO, esFinDeSemana: true },
+      { ...CONTEXTO, diaSemana: 6 },
       PARAMETROS,
     );
-    expect(r.duros.map((m) => m.codigo)).toContain(
-      'NOMBRAMIENTO_FUERA_DE_HORARIO',
+    expect(
+      r.duros.find((m) => m.codigo === 'JORNADA_FUERA_DE_HORARIO')?.mensaje,
+    ).toContain('sábado');
+    expect(r.duros.map((m) => m.codigo)).toContain('JORNADA_FUERA_DE_HORARIO');
+  });
+
+  it('DURO: sin jornada laboral no se le asigna, y se dice dónde asignarla (2026-10-23)', () => {
+    const r = evaluar(
+      conductor({ jornada: null }),
+      null,
+      bloque([tramo('09:00', '10:00')]),
+      [],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    const motivo = r.duros.find((m) => m.codigo === 'SIN_JORNADA');
+    expect(motivo?.mensaje).toContain('Flota y garajes');
+  });
+
+  it('la 24/7 admite un domingo de noche', () => {
+    const r = evaluar(
+      conductor({ jornada: VEINTICUATRO_SIETE }),
+      null,
+      bloque([tramo('22:00', '23:30')]),
+      [],
+      { ...CONTEXTO, diaSemana: 7 },
+      PARAMETROS,
+    );
+    expect(r.duros.map((m) => m.codigo)).not.toContain(
+      'JORNADA_FUERA_DE_HORARIO',
     );
   });
 

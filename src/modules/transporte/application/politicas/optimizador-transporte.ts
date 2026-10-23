@@ -148,7 +148,8 @@ export interface EntradaOptimizador {
   conductores: ConductorOptimizable[];
   vehiculos: VehiculoEvaluado[];
   fijos: TramoFijo[];
-  contexto: { esFinDeSemana: boolean; ventanaNombramiento: Franja };
+  /** Día del cuadro, 1 = lunes … 7 = domingo: la jornada de cada conductor decide si trabaja. */
+  contexto: { diaSemana: number };
   parametros: ParametrosAsignacion & { compartirVentanaMin: number };
   opciones: OpcionesOptimizador;
   /** Operativos que ya tienen todos sus tramos cubiertos (cuentan en «cubiertos» y «total»). */

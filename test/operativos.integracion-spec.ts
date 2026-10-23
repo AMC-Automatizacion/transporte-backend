@@ -32,7 +32,6 @@ import {
   EstadoTransporte,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
   type VentanaCarga,
 } from '@prisma/client';
 import type { Server } from 'node:http';
@@ -46,6 +45,7 @@ import { LoggerService } from '../src/common/logger/logger.service';
 import { OperativosRepository } from '../src/modules/operativos/infrastructure/operativos.repository';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M14';
 const API = '/api/v1';
@@ -130,6 +130,7 @@ describe('Operativos · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
     repositorio = app.get(OperativosRepository);
 
     await limpiar();
@@ -292,7 +293,7 @@ describe('Operativos · integración', () => {
             apellidos: `${PREFIJO}_${persona.sufijo}`,
             nombres: 'INSPECTOR',
             area: persona.area,
-            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            jornadaLaboralId: JORNADAS.lv,
             direccion: RolDepartamental.DMIP_INSPECCIONES,
           },
         }),
@@ -1468,7 +1469,7 @@ describe('Operativos · integración', () => {
           apellidos: 'PRUEBA BAJA',
           nombres: 'ORDEN EMITIDA',
           area: AreaPersonal.OPERATIVOS,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
           direccion: RolDepartamental.DMIP_INSPECCIONES,
         },
       });

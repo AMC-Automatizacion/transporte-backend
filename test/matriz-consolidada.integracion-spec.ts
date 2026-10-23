@@ -45,6 +45,7 @@ import { LoggerService } from '../src/common/logger/logger.service';
 import { VentanaCargaService } from '../src/modules/configuracion/application/ventana-carga.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M19';
 const API = '/api/v1';
@@ -125,6 +126,7 @@ describe('Matriz consolidada · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
 
     await limpiar();
 
@@ -181,7 +183,7 @@ describe('Matriz consolidada · integración', () => {
         apellidos: `${PREFIJO} SEGOVIA`,
         nombres: 'MARIA',
         area: AreaPersonal.GENERAL,
-        tipoContrato: 'OCASIONAL',
+        jornadaLaboralId: JORNADAS.total,
         direccion: RolDepartamental.DMIP_OPERATIVOS,
       },
     });

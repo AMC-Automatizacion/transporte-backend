@@ -15,7 +15,10 @@ import {
   validarDatos,
 } from './carga-inicial';
 
-const CONTEXTO = { zonales: [{ id: 3, nombre: 'Calderón' }] };
+const CONTEXTO = {
+  zonales: [{ id: 3, nombre: 'Calderón' }],
+  jornadas: [{ id: 2, nombre: 'Lunes a Domingo 24/7' }],
+};
 
 describe('fechaDeCelda', () => {
   it('admite fecha de Excel, AAAA-MM-DD y DD/MM/AAAA; vacía es ""; otra cosa, null', () => {
@@ -38,7 +41,7 @@ describe('carga inicial · conductores', () => {
       'Nombres',
       'Teléfono',
       'Sector',
-      'Contrato',
+      'Jornada',
       'Parqueadero',
       'Acta',
       'Acta desde',
@@ -50,7 +53,7 @@ describe('carga inicial · conductores', () => {
       'Pérez Juan',
       '0991234567',
       'norte',
-      'ocasional',
+      'lunes a domingo 24/7',
       'SI',
       'A-1',
       '01/01/2026',
@@ -74,7 +77,7 @@ describe('carga inicial · conductores', () => {
         nombreCompleto: 'PÉREZ JUAN',
         telefono: '0991234567',
         sector: 'NORTE',
-        tipoContrato: 'OCASIONAL',
+        jornadaLaboralId: 2,
         parqueaderoAutorizado: true,
         actaParqueaderoNumero: 'A-1',
         actaParqueaderoDesde: '2026-01-01',
@@ -93,7 +96,7 @@ describe('carga inicial · conductores', () => {
         'Falta el nombre del conductor.',
         'El teléfono no tiene un formato válido.',
         expect.stringMatching(/sector admite/),
-        expect.stringMatching(/contrato admite/),
+        expect.stringMatching(/jornada no existe/),
         'PARQUEADERO admite SI o NO.',
         expect.stringMatching(/patrón lleva/),
       ]),

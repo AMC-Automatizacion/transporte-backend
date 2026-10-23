@@ -86,6 +86,8 @@ import {
   seSolapan,
   type Franja,
 } from './politicas/linea-de-tiempo';
+import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
+import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
 
 /** Un aviso en el carril de un conductor. */
 export interface AvisoConductor {
@@ -582,8 +584,8 @@ export class JornadaDafService {
    * `datosDelDia` ya carga en lote (una sola lectura para toda la flota). No escribe nada.
    *
    * VENTANA DEL CONDUCTOR (límite duro): la jornada 05H00 → 05H00, salvo que esté ausente o de LIBRE
-   * sin activar (ninguna) o sea de NOMBRAMIENTO (su ventana de lunes a viernes; ninguna el fin de
-   * semana). VENTANA DEL TURNO (D9): la de su turno DIA/NOCHE/ECU_NOCHE; un LIBRE activado, un
+   * sin activar (ninguna), no tenga jornada laboral o ese día no sea de su jornada (ninguna), o su
+   * jornada tenga horario (esa ventana, con la tolerancia del conductor; 2026-10-23). VENTANA DEL TURNO (D9): la de su turno DIA/NOCHE/ECU_NOCHE; un LIBRE activado, un
    * ADMINISTRATIVO o quien no tiene mes publicado no la tienen (D5): sus huecos son horas extra.
    *
    * VENTANA DEL VEHÍCULO: la jornada entera, salvo que esté en taller ese día (ninguna). No tiene
@@ -645,7 +647,7 @@ export class JornadaDafService {
     }
 
     const jornada = franjaDe(inicio, inicio, inicio);
-    const esFinDeSemana = [0, 6].includes(fecha.getUTCDay());
+    const diaSemana = diaIsoDe(fecha);
     const comun = {
       traslado: dia.asignacion.traslado,
       tablaTraslados: dia.asignacion.tablaTraslados,
@@ -677,13 +679,11 @@ export class JornadaDafService {
         const puede =
           !dia.ausentes.has(c.id) &&
           !(turno === 'LIBRE' && !dia.activados.has(c.id));
-        const ventana = !puede
-          ? null
-          : c.tipoContrato === 'NOMBRAMIENTO'
-            ? esFinDeSemana
-              ? null
-              : dia.parametros.ventanaNombramiento
-            : jornada;
+        const suJornada = jornadaDelConductorEnDia(c, dia.parametros);
+        const ventana =
+          !puede || !suJornada || !suJornada.dias.includes(diaSemana)
+            ? null
+            : (suJornada.ventana ?? jornada);
         const ventanaTurno =
           turno === 'DIA' || turno === 'NOCHE' || turno === 'ECU_NOCHE'
             ? dia.parametros.ventanasTurno[turno]

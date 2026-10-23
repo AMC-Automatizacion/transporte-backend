@@ -11,7 +11,6 @@
 import {
   AreaPersonal,
   RolDepartamental,
-  TipoContrato,
   type Funcionario,
 } from '@prisma/client';
 
@@ -37,7 +36,7 @@ const persona = (
     telefono: '98 514 4231',
     cargo: 'Inspector',
     area,
-    tipoContrato: TipoContrato.NOMBRAMIENTO,
+    jornadaLaboralId: 1,
     direccion: RolDepartamental.DMIP_INSPECCIONES,
     activo: true,
     creadoEn: new Date(),

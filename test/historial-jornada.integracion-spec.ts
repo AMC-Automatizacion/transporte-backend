@@ -25,7 +25,6 @@ import {
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
 } from '@prisma/client';
 import type { Server } from 'node:http';
 import cookieParser from 'cookie-parser';
@@ -35,6 +34,7 @@ import { AppModule } from '../src/app.module';
 import { HistorialJornadaService } from '../src/modules/talento-operativo/application/historial-jornada.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M11';
 const API = '/api/v1';
@@ -70,6 +70,7 @@ describe('Historial de jornada · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
     historial = app.get(HistorialJornadaService);
 
     await limpiar();
@@ -136,7 +137,7 @@ describe('Historial de jornada · integración', () => {
     apellidos,
     nombres: 'PERSONA',
     area: AreaPersonal.GENERAL,
-    tipoContrato: TipoContrato.NOMBRAMIENTO,
+    jornadaLaboralId: JORNADAS.lv,
     direccion: RolDepartamental.DMIP_INSPECCIONES,
   });
 

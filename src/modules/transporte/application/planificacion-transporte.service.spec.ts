@@ -43,7 +43,7 @@ const PARAMETROS: ParametrosPlanificacion = {
   inicioJornada: '05:00',
   duracionTramo: { dejar: 30, retirar: 30 },
   huecoMinimoMin: 60,
-  ventanaNombramiento: franjaDe('08:00', '16:30', '05:00'),
+  toleranciaFinConductorMin: 30,
   ventanasTurno: {
     DIA: franjaDe('06:00', '18:00', '05:00'),
     NOCHE: franjaDe('18:00', '06:00', '05:00'),
@@ -143,7 +143,12 @@ const CONDUCTOR = {
   id: 7,
   nombreCompleto: 'PÉREZ JUAN',
   sector: 'SUR',
-  tipoContrato: null,
+  jornadaLaboral: {
+    nombre: 'Lunes a Domingo 24/7',
+    dias: [1, 2, 3, 4, 5, 6, 7],
+    horaInicio: null,
+    horaFin: null,
+  },
   parqueaderoAutorizado: false,
   actaParqueaderoNumero: null,
   actaParqueaderoDesde: null,
@@ -763,10 +768,14 @@ describe('Plan del día · escala de la línea y nombres de unidad (2026-10-07)'
   it('las ventanas viajan en minutos DESDE el inicio de la jornada, no desde las 00H00', async () => {
     const { servicio } = armar();
     const plan = await servicio.planDelDia(FECHA);
-    // DIA 06:00–18:00 con inicio 05:00 → {60, 780}; nombramiento 08:00–16:30 → {180, 690}.
+    // DIA 06:00–18:00 con inicio 05:00 → {60, 780}. La jornada 24/7 del conductor no tiene límite.
     expect(plan.ventanasTurno.DIA).toEqual({ inicio: 60, fin: 780 });
     expect(plan.ventanasTurno.NOCHE).toEqual({ inicio: 780, fin: 1500 });
-    expect(plan.ventanaNombramiento).toEqual({ inicio: 180, fin: 690 });
+    expect(plan.conductores[0].jornada).toEqual({
+      nombre: 'Lunes a Domingo 24/7',
+      dias: [1, 2, 3, 4, 5, 6, 7],
+      ventana: null,
+    });
   });
 
   it('el departamento se nombra en palabras y conserva su código', async () => {

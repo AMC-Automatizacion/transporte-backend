@@ -11,7 +11,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  * UN CONDUCTOR «INCOMPLETO» ES EL QUE LA DAF NO PUEDE PLANIFICAR BIEN:
  *   · sin vehículo habitual (o con uno dado de baja): ningún vehículo se le propone;
- *   · sin tipo de contrato: la regla de nocturnidad por nombramiento no se le aplica;
+ *   · sin jornada laboral (2026-10-23): no se le asigna transporte hasta tenerla;
  *   · sin patrón de rotación: los turnos del mes no se le proponen.
  * Sector, teléfono y licencia no lo vuelven incompleto: informan, no bloquean.
  *
@@ -31,7 +31,7 @@ import { estadoDocumentos } from './vencimiento-documentos';
 
 export type FaltanteConductor =
   | 'VEHICULO_HABITUAL'
-  | 'TIPO_CONTRATO'
+  | 'JORNADA_LABORAL'
   | 'PATRON_ROTACION';
 
 /** AAA-999 o AAA-9999, ya en mayúsculas. */
@@ -71,12 +71,12 @@ export function kilometrajeExcedeTope(
 
 export function faltantesDeConductor(conductor: {
   vehiculoHabitual: { activo: boolean } | null;
-  tipoContrato: string | null;
+  jornadaLaboralId: number | null;
   patronRotacion: string | null;
 }): FaltanteConductor[] {
   const faltantes: FaltanteConductor[] = [];
   if (!conductor.vehiculoHabitual?.activo) faltantes.push('VEHICULO_HABITUAL');
-  if (!conductor.tipoContrato) faltantes.push('TIPO_CONTRATO');
+  if (!conductor.jornadaLaboralId) faltantes.push('JORNADA_LABORAL');
   if (!conductor.patronRotacion) faltantes.push('PATRON_ROTACION');
   return faltantes;
 }
@@ -122,7 +122,7 @@ export function resumenDeFlota(
     activo: boolean;
     vehiculoHabitualId: number | null;
     vehiculoHabitual: { activo: boolean } | null;
-    tipoContrato: string | null;
+    jornadaLaboralId: number | null;
     patronRotacion: string | null;
   }[],
   garajes: readonly { activo: boolean; garajeAutorizado: boolean }[],

@@ -106,21 +106,10 @@ const DOMINIO_TEXTO: Record<
     mensaje:
       'El fin del turno nocturno se escribe en formato HH:MM, por ejemplo 02:00.',
   },
-  // Jornada del personal de NOMBRAMIENTO (RN-26): fuera de esta ventana no se le asigna.
-  HORA_NOMBRAMIENTO_INICIO: {
-    valido: (valor) => PATRON_HORA.test(valor),
-    mensaje:
-      'El inicio de la jornada del nombramiento se escribe en formato HH:MM, por ejemplo 08:00.',
-  },
-  HORA_NOMBRAMIENTO_FIN: {
-    valido: (valor) => PATRON_HORA.test(valor),
-    mensaje:
-      'El fin de la jornada del nombramiento se escribe en formato HH:MM, por ejemplo 16:00.',
-  },
+  // HORA_NOMBRAMIENTO_INICIO/FIN se retiraron el 2026-10-23: sus horas viven en la jornada laboral
+  // «Lunes a Viernes 8 horas» (t_jornada_laboral), que se administra en su propia pestaña.
   // Transporte por tramos (2026-10-06): las horas de la línea de tiempo de los conductores.
   ...horasDeTransporte({
-    HORA_NOMBRAMIENTO_CONDUCTOR_FIN:
-      'El fin de la jornada del conductor de nombramiento',
     INICIO_JORNADA_TRANSPORTE: 'El inicio de la línea de tiempo del transporte',
     HORA_TURNO_CONDUCTOR_DIA_INICIO: 'El inicio del turno DÍA de conductores',
     HORA_TURNO_CONDUCTOR_DIA_FIN: 'El fin del turno DÍA de conductores',

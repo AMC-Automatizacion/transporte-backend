@@ -43,7 +43,7 @@ export interface CambiosFuncionario {
   correoPersonal?: string | null;
   cargo?: string | null;
   area?: AreaPersonal;
-  tipoContrato?: Funcionario['tipoContrato'];
+  jornadaLaboralId?: number | null;
   direccion?: RolDepartamental;
   /**
    * Zonal de trabajo. Para el personal DMIP (OPERATIVOS/GENERAL/TECNICO) se captura en la ficha
@@ -159,6 +159,15 @@ export class FuncionariosRepository extends RepositorioPrisma {
     cliente: Prisma.TransactionClient,
   ): Promise<Funcionario> {
     return cliente.funcionario.create({ data: datos });
+  }
+
+  /** Existe una jornada laboral ACTIVA con ese id (2026-10-23). Para validar la de la ficha. */
+  async existeJornadaActiva(jornadaLaboralId: number): Promise<boolean> {
+    const jornada = await this.prisma.jornadaLaboral.findFirst({
+      where: { id: jornadaLaboralId, activo: true },
+      select: { id: true },
+    });
+    return jornada !== null;
   }
 
   /** Existe una zonal ACTIVA con ese id. Para validar la zonal de la ficha (2026-09-21). */

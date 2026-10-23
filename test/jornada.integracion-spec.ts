@@ -35,7 +35,6 @@ import {
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
 } from '@prisma/client';
 import type { Server } from 'node:http';
 import cookieParser from 'cookie-parser';
@@ -47,6 +46,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const OPERATIVOS = '1';
 const INSPECCIONES = '2';
@@ -102,6 +102,7 @@ describe('Jornada del día · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
     await limpiar();
 
     const cuadro = await prisma.cuadroDiario.create({
@@ -175,7 +176,7 @@ describe('Jornada del día · integración', () => {
           apellidos: `${PREFIJO}_DE_OPERATIVOS`,
           nombres: 'PERSONA',
           area: AreaPersonal.OPERATIVOS,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
           direccion: RolDepartamental.DMIP_OPERATIVOS,
         },
       }),
@@ -185,7 +186,7 @@ describe('Jornada del día · integración', () => {
           apellidos: `${PREFIJO}_DE_INSPECCIONES`,
           nombres: 'PERSONA',
           area: AreaPersonal.GENERAL,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
           direccion: RolDepartamental.DMIP_INSPECCIONES,
         },
       }),

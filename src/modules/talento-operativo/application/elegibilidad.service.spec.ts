@@ -8,7 +8,7 @@
  * Fecha: 2026-08-06
  */
 
-import { EstadoTurno, TipoContrato, type Funcionario } from '@prisma/client';
+import { EstadoTurno, type Funcionario } from '@prisma/client';
 
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
@@ -33,8 +33,6 @@ const PARAMETROS: Record<string, string> = {
   HORA_TURNO_DIURNO_FIN: '16:30',
   HORA_TURNO_NOCTURNO_INICIO: '17:30',
   HORA_TURNO_NOCTURNO_FIN: '02:00',
-  HORA_NOMBRAMIENTO_INICIO: '08:00',
-  HORA_NOMBRAMIENTO_FIN: '16:00',
   // Índice de carga / fatiga (los mismos valores que siembra la migración 20260924140000).
   FATIGA_UMBRAL_AMBAR: '6',
   FATIGA_UMBRAL_ROJO: '10',
@@ -44,6 +42,28 @@ const PARAMETROS: Record<string, string> = {
   // Acumulación por período de equidad (migración 20260925120000).
   PERIODO_EQUIDAD: 'SEMANAL',
   PESO_CARGA_PERIODO: '1',
+};
+
+/** Las dos jornadas que sembró la migración 20261023100000 (lo que antes eran los contratos). */
+const JORNADA_LV = {
+  id: 1,
+  nombre: 'Lunes a Viernes 8 horas',
+  dias: [1, 2, 3, 4, 5],
+  horaInicio: '08:00',
+  horaFin: '16:00',
+  activo: true,
+  creadoPor: null,
+  creadoEn: new Date(),
+  modificadoPor: null,
+  modificadoEn: new Date(),
+};
+const JORNADA_24_7 = {
+  ...JORNADA_LV,
+  id: 2,
+  nombre: 'Lunes a Domingo 24/7',
+  dias: [1, 2, 3, 4, 5, 6, 7],
+  horaInicio: null,
+  horaFin: null,
 };
 
 const funcionario = (
@@ -58,7 +78,8 @@ const funcionario = (
     telefono: '98 514 4231',
     cargo: 'Inspector',
     area: 'GENERAL',
-    tipoContrato: TipoContrato.OCASIONAL,
+    jornadaLaboralId: JORNADA_24_7.id,
+    jornadaLaboral: JORNADA_24_7,
     direccion: 'DMIP_INSPECCIONES',
     activo: true,
     creadoEn: new Date(),
@@ -203,7 +224,12 @@ describe('ElegibilidadService · veredicto', () => {
 
   it('DERIVA `esNocturno` de la franja configurada, no lo recibe de quien pregunta', async () => {
     const { servicio } = armar({
-      personas: [funcionario(1, { tipoContrato: TipoContrato.NOMBRAMIENTO })],
+      personas: [
+        funcionario(1, {
+          jornadaLaboralId: 1,
+          jornadaLaboral: JORNADA_LV,
+        } as Partial<Funcionario>),
+      ],
     });
 
     // 21H00 a 23H00 cae dentro de 20H00–05H00: nocturno.
@@ -212,15 +238,20 @@ describe('ElegibilidadService · veredicto', () => {
       horaInicio: '21:00',
       horaFin: '23:00',
     });
-    expect(nocturno.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(nocturno.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
 
-    // El mismo nombramiento en horario diurno sí puede.
+    // La misma jornada L-V en horario diurno sí puede.
     expect((await servicio.verificar(1, CONTEXTO)).elegible).toBe(true);
   });
 
-  it('el nombramiento fuera de su ventana se bloquea aunque la franja diga que no es nocturno', async () => {
+  it('la jornada L-V fuera de su ventana se bloquea aunque la franja diga que no es nocturno', async () => {
     const { servicio } = armar({
-      personas: [funcionario(1, { tipoContrato: TipoContrato.NOMBRAMIENTO })],
+      personas: [
+        funcionario(1, {
+          jornadaLaboralId: 1,
+          jornadaLaboral: JORNADA_LV,
+        } as Partial<Funcionario>),
+      ],
       parametros: { FRANJA_NOCTURNA_INICIO: '23:00' },
     });
 
@@ -232,12 +263,17 @@ describe('ElegibilidadService · veredicto', () => {
       horaFin: '22:30',
     });
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
   });
 
   it('DERIVA el fin de semana de la fecha', async () => {
     const { servicio } = armar({
-      personas: [funcionario(1, { tipoContrato: TipoContrato.NOMBRAMIENTO })],
+      personas: [
+        funcionario(1, {
+          jornadaLaboralId: 1,
+          jornadaLaboral: JORNADA_LV,
+        } as Partial<Funcionario>),
+      ],
     });
 
     const veredicto = await servicio.verificar(1, {
@@ -245,8 +281,8 @@ describe('ElegibilidadService · veredicto', () => {
       fecha: dia('2026-08-08'),
     });
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
-    expect(veredicto.motivo).toContain('fin de semana');
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
+    expect(veredicto.motivo).toContain('sábado');
   });
 
   it('caso 10 del plan · el umbral sale del parámetro en cada verificación', async () => {
@@ -348,7 +384,7 @@ describe('ElegibilidadService · veredicto', () => {
     const { servicio } = armar({
       personas: [
         funcionario(1, {
-          tipoContrato: TipoContrato.OCASIONAL,
+          jornadaLaboralId: 2,
           area: 'INSTRUCCION',
         }),
       ],
@@ -402,7 +438,10 @@ describe('ElegibilidadService · trabajo por lote', () => {
     const { servicio } = armar({
       personas: [
         funcionario(1),
-        funcionario(2, { tipoContrato: TipoContrato.NOMBRAMIENTO }),
+        funcionario(2, {
+          jornadaLaboralId: 1,
+          jornadaLaboral: JORNADA_LV,
+        } as Partial<Funcionario>),
       ],
       ausencias: new Map([
         [1, { estado: 'VACACIONES', hasta: dia('2026-08-15') }],

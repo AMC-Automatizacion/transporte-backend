@@ -37,6 +37,9 @@ function montar() {
     actualizarUbicacion: jest.fn().mockResolvedValue({ id: 30 }),
   };
   const flotaRepositorio = {
+    jornadasActivas: jest
+      .fn()
+      .mockResolvedValue([{ id: 2, nombre: 'Lunes a Domingo 24/7' }]),
     buscarConductorPorCedula: jest.fn((cedula: string) =>
       Promise.resolve(
         cedula === '1712345678' ? { id: 11, activo: true } : null,

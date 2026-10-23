@@ -395,8 +395,6 @@ export class ElegibilidadService {
       diurnoFin,
       nocturnoInicio,
       nocturnoFin,
-      nombramientoInicio,
-      nombramientoFin,
     ] = await Promise.all([
       this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
       this.parametros.obtenerEntero('TOPE_SALIDAS_PESADAS'),
@@ -405,8 +403,6 @@ export class ElegibilidadService {
       this.parametros.obtenerTexto('HORA_TURNO_DIURNO_FIN'),
       this.parametros.obtenerTexto('HORA_TURNO_NOCTURNO_INICIO'),
       this.parametros.obtenerTexto('HORA_TURNO_NOCTURNO_FIN'),
-      this.parametros.obtenerTexto('HORA_NOMBRAMIENTO_INICIO'),
-      this.parametros.obtenerTexto('HORA_NOMBRAMIENTO_FIN'),
     ]);
 
     return {
@@ -416,8 +412,6 @@ export class ElegibilidadService {
       // Ventanas de los turnos de la cobertura de Instrucción (RN de cobertura).
       ventanaDiurna: { inicio: diurnoInicio, fin: diurnoFin },
       ventanaNocturna: { inicio: nocturnoInicio, fin: nocturnoFin },
-      // Jornada del personal de nombramiento (RN-26): fuera de ella no se asigna.
-      ventanaNombramiento: { inicio: nombramientoInicio, fin: nombramientoFin },
     };
   }
 
@@ -526,7 +520,8 @@ export class ElegibilidadService {
         persona.id,
         {
           nombre: `${persona.apellidos} ${persona.nombres}`,
-          tipoContrato: persona.tipoContrato,
+          // La jornada laboral (2026-10-23): sus días y su ventana, o nula si no tiene.
+          jornada: persona.jornadaLaboral,
           area: persona.area,
           ausencia: ausencias.get(persona.id),
           turnoCobertura: turnos.get(persona.id),

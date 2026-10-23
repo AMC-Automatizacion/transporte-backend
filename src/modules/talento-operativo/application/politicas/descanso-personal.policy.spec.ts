@@ -11,7 +11,7 @@
  * que el día de mañana sale dos veces seguidas en patrulla o encadena dieciséis horas.
  */
 
-import { AreaPersonal, EstadoTurno, TipoContrato } from '@prisma/client';
+import { AreaPersonal, EstadoTurno } from '@prisma/client';
 
 import { CODIGOS_ERROR } from '../../../../common/errors/codigos-error';
 import { RangoHorario } from '../../../operativos/domain/rango-horario';
@@ -21,6 +21,7 @@ import {
   type ContextoAsignacion,
   type UmbralesDescanso,
 } from './descanso-personal.policy';
+import type { JornadaLaboralValor } from '../../domain/jornada-laboral';
 
 const dia = (texto: string): Date => new Date(`${texto}T00:00:00.000Z`);
 
@@ -31,7 +32,20 @@ const UMBRALES: UmbralesDescanso = {
   jornadaMaximaHoras: 12,
   ventanaDiurna: { inicio: '08:00', fin: '16:30' },
   ventanaNocturna: { inicio: '17:30', fin: '02:00' },
-  ventanaNombramiento: { inicio: '08:00', fin: '16:00' },
+};
+
+/** Las dos jornadas que sembró la migración 20261023100000 (lo que antes eran los contratos). */
+const LUNES_A_VIERNES: JornadaLaboralValor = {
+  nombre: 'Lunes a Viernes 8 horas',
+  dias: [1, 2, 3, 4, 5],
+  horaInicio: '08:00',
+  horaFin: '16:00',
+};
+const VEINTICUATRO_SIETE: JornadaLaboralValor = {
+  nombre: 'Lunes a Domingo 24/7',
+  dias: [1, 2, 3, 4, 5, 6, 7],
+  horaInicio: null,
+  horaFin: null,
 };
 
 const MIERCOLES = dia('2026-08-05');
@@ -41,7 +55,7 @@ const persona = (
   parcial: Partial<AntecedentesPersona> = {},
 ): AntecedentesPersona => ({
   nombre: 'BENAVIDES FERNANDO',
-  tipoContrato: TipoContrato.OCASIONAL,
+  jornada: VEINTICUATRO_SIETE,
   area: AreaPersonal.GENERAL,
   ultimaPatrulla: null,
   salidasPesadas: 0,
@@ -212,47 +226,48 @@ describe('1·ter · Ventana del turno de la cobertura', () => {
   });
 });
 
-describe('2 · Tipo de contrato (RN-26 y RN-33)', () => {
-  it('caso 2 del plan · nombramiento en turno nocturno', () => {
+describe('2 · Jornada laboral (RN-26 y RN-33; antes el tipo de contrato)', () => {
+  it('caso 2 del plan · L-V en turno nocturno', () => {
     const veredicto = verificarDescanso(
-      persona({ tipoContrato: TipoContrato.NOMBRAMIENTO }),
+      persona({ jornada: LUNES_A_VIERNES }),
       contexto({ rango: RangoHorario.de('22:00', '01:00'), esNocturno: true }),
       UMBRALES,
     );
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
     expect(veredicto.motivo).toContain('nocturno');
   });
 
-  it('VENTANA ESTRICTA (2026-09-22) · nombramiento en horas extra de día laborable se bloquea', () => {
+  it('VENTANA ESTRICTA (2026-09-22) · L-V en horas extra de día laborable se bloquea', () => {
     // Antes (VAL-13) un operativo de 17H00 a 19H00 en día laborable SÍ se permitía. Ahora cae
     // fuera de la jornada del nombramiento (08H00–16H00) y se rechaza, sin ser noche ni fin de
     // semana. Es la reversa que pidió el negocio.
     const veredicto = verificarDescanso(
-      persona({ tipoContrato: TipoContrato.NOMBRAMIENTO }),
+      persona({ jornada: LUNES_A_VIERNES }),
       contexto({ rango: RangoHorario.de('17:00', '19:00') }),
       UMBRALES,
     );
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
     expect(veredicto.motivo).toContain('fuera de su horario');
     expect(veredicto.motivo).toContain('08H00 a 16H00');
   });
 
-  it('caso 3 del plan · nombramiento en sábado', () => {
+  it('caso 3 del plan · L-V en sábado', () => {
     const veredicto = verificarDescanso(
-      persona({ tipoContrato: TipoContrato.NOMBRAMIENTO }),
+      persona({ jornada: LUNES_A_VIERNES }),
       contexto({ fecha: SABADO, esFinDeSemana: true }),
       UMBRALES,
     );
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
-    expect(veredicto.motivo).toContain('fin de semana');
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
+    expect(veredicto.motivo).toContain('sábado');
+    expect(veredicto.motivo).toContain('Lunes a Viernes 8 horas');
   });
 
-  it('caso 4 del plan · ocasional en turno nocturno SÍ es elegible', () => {
+  it('caso 4 del plan · 24/7 en turno nocturno SÍ es elegible', () => {
     const veredicto = verificarDescanso(
-      persona({ tipoContrato: TipoContrato.OCASIONAL }),
+      persona({ jornada: VEINTICUATRO_SIETE }),
       contexto({ esNocturno: true }),
       UMBRALES,
     );
@@ -260,14 +275,87 @@ describe('2 · Tipo de contrato (RN-26 y RN-33)', () => {
     expect(veredicto.elegible).toBe(true);
   });
 
-  it('el nombramiento en turno diurno de día laborable es elegible', () => {
+  it('L-V en turno diurno de día laborable es elegible', () => {
     const veredicto = verificarDescanso(
-      persona({ tipoContrato: TipoContrato.NOMBRAMIENTO }),
+      persona({ jornada: LUNES_A_VIERNES }),
       contexto(),
       UMBRALES,
     );
 
     expect(veredicto.elegible).toBe(true);
+  });
+});
+
+describe('2·bis · Jornada laboral: sin jornada y la 24/7 (2026-10-23)', () => {
+  it('sin jornada asignada no se convoca, con el motivo y dónde asignarla', () => {
+    const veredicto = verificarDescanso(
+      persona({ jornada: null }),
+      contexto(),
+      UMBRALES,
+    );
+
+    expect(veredicto.elegible).toBe(false);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
+    expect(veredicto.motivo).toContain('no tiene jornada laboral');
+    expect(veredicto.motivo).toContain('Personal y disponibilidad');
+  });
+
+  it('la 24/7 admite un domingo de noche', () => {
+    const veredicto = verificarDescanso(
+      persona({ jornada: VEINTICUATRO_SIETE }),
+      contexto({
+        fecha: dia('2026-08-09'),
+        esFinDeSemana: true,
+        rango: RangoHorario.de('22:00', '04:00'),
+        esNocturno: true,
+      }),
+      UMBRALES,
+    );
+
+    expect(veredicto.elegible).toBe(true);
+  });
+
+  it('la 24/7 sigue sujeta a las reglas de descanso: patrulla de ayer', () => {
+    const veredicto = verificarDescanso(
+      persona({
+        jornada: VEINTICUATRO_SIETE,
+        ultimaPatrulla: dia('2026-08-04'),
+      }),
+      contexto({ esPatrulla: true }),
+      UMBRALES,
+    );
+
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.PATRULLA_CONSECUTIVA);
+  });
+
+  it('una jornada con ventana que cruza la medianoche admite lo que cae dentro', () => {
+    const nocturna: JornadaLaboralValor = {
+      nombre: 'Nocturna',
+      dias: [1, 2, 3, 4, 5, 6, 7],
+      horaInicio: '22:00',
+      horaFin: '06:00',
+    };
+
+    expect(
+      verificarDescanso(
+        persona({ jornada: nocturna }),
+        contexto({
+          rango: RangoHorario.de('23:00', '03:00'),
+          esNocturno: true,
+        }),
+        UMBRALES,
+      ).elegible,
+    ).toBe(true);
+    expect(
+      verificarDescanso(
+        persona({ jornada: nocturna }),
+        contexto({
+          rango: RangoHorario.de('20:00', '23:00'),
+          esNocturno: true,
+        }),
+        UMBRALES,
+      ).codigo,
+    ).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
   });
 });
 
@@ -287,7 +375,7 @@ describe('3 · Patrulla consecutiva (RN-24)', () => {
   it('caso 6 del plan · lo mismo en patrulla nocturna: la regla no distingue', () => {
     const veredicto = verificarDescanso(
       persona({
-        tipoContrato: TipoContrato.OCASIONAL,
+        jornada: VEINTICUATRO_SIETE,
         ultimaPatrulla: dia('2026-08-04'),
       }),
       contexto({ esPatrulla: true, esNocturno: true }),
@@ -499,7 +587,7 @@ describe('el orden de las reglas', () => {
     // Gana la disponibilidad, que es la regla 1.
     const veredicto = verificarDescanso(
       persona({
-        tipoContrato: TipoContrato.NOMBRAMIENTO,
+        jornada: LUNES_A_VIERNES,
         ausencia: { estado: 'VACACIONES', hasta: dia('2026-08-15') },
         salidasPesadas: 9,
         ultimaPatrulla: dia('2026-08-04'),
@@ -514,7 +602,7 @@ describe('el orden de las reglas', () => {
   it('el contrato pesa más que la patrulla consecutiva', () => {
     const veredicto = verificarDescanso(
       persona({
-        tipoContrato: TipoContrato.NOMBRAMIENTO,
+        jornada: LUNES_A_VIERNES,
         ultimaPatrulla: dia('2026-08-04'),
       }),
       contexto({
@@ -525,7 +613,7 @@ describe('el orden de las reglas', () => {
       UMBRALES,
     );
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
   });
 
   it('la patrulla consecutiva pesa más que el tope', () => {
@@ -584,7 +672,7 @@ describe('caso 12 del plan · contenido del veredicto', () => {
       'cedula',
       'telefono',
       'area',
-      'tipoContrato',
+      'jornadaLaboralId',
       'funcionarioId',
       'direccion',
     ]) {
@@ -599,7 +687,7 @@ describe('Cobertura por turnos · solo Instrucción (decisión 2026-10-05)', () 
   ): AntecedentesPersona =>
     persona({
       area: AreaPersonal.INSTRUCCION,
-      tipoContrato: TipoContrato.NOMBRAMIENTO,
+      jornada: LUNES_A_VIERNES,
       ...parcial,
     });
 
@@ -627,28 +715,28 @@ describe('Cobertura por turnos · solo Instrucción (decisión 2026-10-05)', () 
     expect(veredicto).toEqual({ elegible: true });
   });
 
-  it('Instrucción + nombramiento SIN turno + nocturno → CONTRATO_NO_ADMITE_TURNO (como hoy)', () => {
+  it('Instrucción + nombramiento SIN turno + nocturno → JORNADA_NO_ADMITE_TURNO (como hoy)', () => {
     const veredicto = verificarDescanso(
       instruccion(),
       contexto({ rango: RangoHorario.de('22:00', '01:00'), esNocturno: true }),
       UMBRALES,
     );
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
   });
 
   it('Inspección + nombramiento + nocturno → bloqueado, aunque tuviera turno (sin cambios)', () => {
     const veredicto = verificarDescanso(
       persona({
         area: AreaPersonal.GENERAL,
-        tipoContrato: TipoContrato.NOMBRAMIENTO,
+        jornada: LUNES_A_VIERNES,
         turnoCobertura: EstadoTurno.NOCTURNO,
       }),
       contexto({ rango: RangoHorario.de('22:00', '01:00'), esNocturno: true }),
       UMBRALES,
     );
 
-    expect(veredicto.codigo).toBe(CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO);
+    expect(veredicto.codigo).toBe(CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO);
   });
 
   it('Instrucción + turno D + horario fuera de la ventana → TURNO_FUERA_DE_RANGO', () => {

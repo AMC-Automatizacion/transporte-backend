@@ -16,11 +16,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type {
-  SectorCiudad,
-  TipoContrato,
-  TurnoConductor,
-} from '@prisma/client';
+import type { SectorCiudad, TurnoConductor } from '@prisma/client';
 
 import { ApplicationError } from '../../../common/errors/application.error';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
@@ -85,14 +81,15 @@ export class CargaInicialService {
   ): Promise<PreviaCarga> {
     if (tipo === 'turnos')
       return this.previsualizarTurnos(exigirMes(mes), contenido);
-    const [hoja, zonales] = await Promise.all([
+    const [hoja, zonales, jornadas] = await Promise.all([
       leerHojaHorario(
         contenido,
         `con las columnas ${FORMATO_ESPERADO[tipo].join(', ')}`,
       ),
       this.planificacion.zonalesActivas(),
+      this.flotaRepositorio.jornadasActivas(),
     ]);
-    return previsualizarCarga(tipo, hoja, { zonales });
+    return previsualizarCarga(tipo, hoja, { zonales, jornadas });
   }
 
   async aplicar(
@@ -104,14 +101,20 @@ export class CargaInicialService {
     if (tipo === 'turnos')
       return this.aplicarTurnos(exigirMes(mes), filas, autor);
 
-    const zonales = await this.planificacion.zonalesActivas();
+    const [zonales, jornadas] = await Promise.all([
+      this.planificacion.zonalesActivas(),
+      this.flotaRepositorio.jornadasActivas(),
+    ]);
     const resultado: ResultadoCarga = {
       creados: 0,
       actualizados: 0,
       omitidos: [],
     };
     for (const { fila, datos: crudos } of filas) {
-      const { datos, errores } = validarDatos(tipo, crudos ?? {}, { zonales });
+      const { datos, errores } = validarDatos(tipo, crudos ?? {}, {
+        zonales,
+        jornadas,
+      });
       if (errores.length > 0) {
         resultado.omitidos.push({ fila, motivo: errores.join(' ') });
         continue;
@@ -144,7 +147,7 @@ export class CargaInicialService {
       nombreCompleto: d.nombreCompleto as string,
       telefono: d.telefono as string | null,
       sector: d.sector as SectorCiudad | null,
-      tipoContrato: d.tipoContrato as TipoContrato | null,
+      jornadaLaboralId: d.jornadaLaboralId as number | null,
       parqueaderoAutorizado: d.parqueaderoAutorizado as boolean | null,
       actaParqueaderoNumero: d.actaParqueaderoNumero as string | null,
       actaParqueaderoDesde: aFecha(d.actaParqueaderoDesde),

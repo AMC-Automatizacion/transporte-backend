@@ -38,6 +38,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M18';
 const API = '/api/v1';
@@ -98,6 +99,7 @@ describe('Capacidad de flota · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
 
     await limpiar();
 
@@ -149,6 +151,8 @@ describe('Capacidad de flota · integración', () => {
           cedula: '7777770301',
           nombreCompleto: `${PREFIJO} CONDUCTOR`,
           licenciaTipo: 'E',
+          // 24/7 (2026-10-23): sin límite de días ni horas, como el conductor sin contrato de antes.
+          jornadaLaboralId: JORNADAS.total,
           vehiculoHabitualId: vehiculo,
         },
       })

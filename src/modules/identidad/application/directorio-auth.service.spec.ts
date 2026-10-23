@@ -20,7 +20,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { AreaPersonal, RolDepartamental, TipoContrato } from '@prisma/client';
+import { AreaPersonal, RolDepartamental } from '@prisma/client';
 
 import type { FuncionariosService } from '../../talento-operativo/application/funcionarios.service';
 import {
@@ -55,7 +55,7 @@ const ficha = (parcial: Record<string, unknown> = {}) =>
     telefono: null,
     cargo: 'Agente',
     area: AreaPersonal.OPERATIVOS,
-    tipoContrato: TipoContrato.NOMBRAMIENTO,
+    jornadaLaboralId: 1,
     direccion: RolDepartamental.DMIP_OPERATIVOS,
     activo: true,
     creadoEn: new Date(),
@@ -135,7 +135,7 @@ describe('DirectorioAuthService · el cruce', () => {
     const [fila] = await servicio.consultar(TOKEN);
 
     expect(fila.ficha?.id).toBe(150);
-    expect(fila.ficha?.tipoContrato).toBe(TipoContrato.NOMBRAMIENTO);
+    expect(fila.ficha?.jornadaLaboralId).toBe(1);
   });
 
   /**

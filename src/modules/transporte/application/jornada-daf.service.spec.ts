@@ -40,6 +40,14 @@ import { huellaDeTramos } from './politicas/hoja-ruta-emision';
 import { franjaDe } from './politicas/linea-de-tiempo';
 
 const INICIO = '05:00';
+
+/** La jornada 24/7 (2026-10-23): sin límite de horas, como el ocasional de antes. */
+const VEINTICUATRO_SIETE = {
+  nombre: 'Lunes a Domingo 24/7',
+  dias: [1, 2, 3, 4, 5, 6, 7],
+  horaInicio: null,
+  horaFin: null,
+};
 const FECHA = new Date(Date.UTC(2026, 9, 9));
 const AUTOR = { usuarioId: 7, rol: RolDepartamental.DAF };
 const CALDERON = { id: 3, nombre: 'Calderón', sector: 'NORTE' };
@@ -83,8 +91,18 @@ const dia = (cambios: Partial<DatosDelDia> = {}): DatosDelDia =>
       },
     },
     conductores: [
-      { id: 1, nombreCompleto: 'Kevin Escaleras', vehiculoHabitualId: 11 },
-      { id: 2, nombreCompleto: 'Marco Toapanta', vehiculoHabitualId: 12 },
+      {
+        id: 1,
+        nombreCompleto: 'Kevin Escaleras',
+        vehiculoHabitualId: 11,
+        jornadaLaboral: VEINTICUATRO_SIETE,
+      },
+      {
+        id: 2,
+        nombreCompleto: 'Marco Toapanta',
+        vehiculoHabitualId: 12,
+        jornadaLaboral: VEINTICUATRO_SIETE,
+      },
     ],
     vehiculos: VEHICULOS,
     tramosHoy: [],
@@ -656,7 +674,7 @@ describe('JornadaDafService · horas libres', () => {
       parametros: {
         inicioJornada: INICIO,
         huecoMinimoMin: 60,
-        ventanaNombramiento: franjaDe('08:00', '16:30', INICIO),
+        toleranciaFinConductorMin: 30,
         ventanasTurno: {
           DIA: franjaDe('06:00', '18:00', INICIO),
           NOCHE: franjaDe('18:00', '07:00', INICIO),

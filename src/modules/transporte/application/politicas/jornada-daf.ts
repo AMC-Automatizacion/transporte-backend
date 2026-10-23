@@ -114,7 +114,7 @@ const plural = (n: number, uno: string, varios: string): string =>
 
 const NOMBRE_FALTANTE: Record<FaltanteConductor, string> = {
   sector: 'el sector',
-  contrato: 'el contrato',
+  jornada: 'la jornada laboral',
   parqueadero: 'el acta de parqueadero vigente',
 };
 
@@ -178,7 +178,7 @@ export function armarRequisitos(
       : 'Datos de conductores completos',
     detalle: primero
       ? `Falta ${enumerar(primero.faltan.map((f) => NOMBRE_FALTANTE[f]))} de ${primero.nombre}${conductoresIncompletos.length > 1 ? ` (y ${plural(conductoresIncompletos.length - 1, 'conductor más', 'conductores más')})` : ''}.`
-      : 'Todos tienen sector, contrato y parqueadero.',
+      : 'Todos tienen sector, jornada laboral y parqueadero.',
     accion: primero
       ? { tipo: 'COMPLETAR_CONDUCTOR', conductorId: primero.id }
       : null,

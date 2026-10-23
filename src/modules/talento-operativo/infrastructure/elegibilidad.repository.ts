@@ -22,11 +22,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import {
-  EstadoDisponibilidad,
-  EstadoTurno,
-  type Funcionario,
-} from '@prisma/client';
+import { EstadoDisponibilidad, EstadoTurno, type Prisma } from '@prisma/client';
 
 import {
   duracionEnHoras,
@@ -34,6 +30,11 @@ import {
 } from '../../operativos/domain/rango-horario';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+
+/** La ficha con su jornada laboral (2026-10-23), que decide en qué días y horas se la convoca. */
+export type FuncionarioConJornada = Prisma.FuncionarioGetPayload<{
+  include: { jornadaLaboral: true };
+}>;
 
 /** Operativo del día al que una persona ya está asignada. */
 export interface AsignacionDelDia {
@@ -67,9 +68,13 @@ export class ElegibilidadRepository extends RepositorioPrisma {
 
   // ─────────────────────── Personal ───────────────────────
 
-  async buscarFuncionarios(ids: number[]): Promise<Funcionario[]> {
+  async buscarFuncionarios(ids: number[]): Promise<FuncionarioConJornada[]> {
     if (ids.length === 0) return [];
-    return this.prisma.funcionario.findMany({ where: { id: { in: ids } } });
+    // La jornada laboral (2026-10-23) viaja en la misma consulta: sin una por persona.
+    return this.prisma.funcionario.findMany({
+      where: { id: { in: ids } },
+      include: { jornadaLaboral: true },
+    });
   }
 
   /**

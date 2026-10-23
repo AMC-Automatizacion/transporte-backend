@@ -121,7 +121,7 @@ docker exec transporte-app node dist/scripts/limpieza-catalogos.js --aplicar --i
 
 - **`PATCH /transporte/operativos/:id` delega en la asignación por tramos** (`asignarBloque`): mismas reglas que «Planificar el día». `ActualizarTransporteDto` sigue con dos campos (regla 3). `/desasignar` vacía los tramos del operativo.
 - **El macrooperativo (vehículo exclusivo) solo existe en `COMPLETO` (2026-10-19).** `macroSegunTipo` lo deja en `false` con cualquier otro tipo, en el alta, la edición y la herencia del adicional, sin error (como ya hacía con `PROPIOS_MEDIOS`). No se migraron datos: rige al crear y al editar.
-- **RN-44 (patrulla consecutiva) y RN-25 (tope de salidas pesadas) siguen en `talento-operativo`** y llegan a la política de tramos como veredictos (`ElegibilidadService.evaluadorDeConduccion`, por lote). El solapamiento, el nombramiento, la ausencia y la jornada (lapso del primer al último tramo, D8) los mide la política de tramos (`transporte/application/politicas/asignacion-conductor.policy.ts`), con traslados.
+- **RN-44 (patrulla consecutiva) y RN-25 (tope de salidas pesadas) siguen en `talento-operativo`** y llegan a la política de tramos como veredictos (`ElegibilidadService.evaluadorDeConduccion`, por lote). El solapamiento, la jornada laboral (antes el nombramiento), la ausencia y la jornada (lapso del primer al último tramo, D8) los mide la política de tramos (`transporte/application/politicas/asignacion-conductor.policy.ts`), con traslados.
 - **El adicional hereda conductor y vehículo del original POR TRAMOS**: después de confirmar el alta, `transporte` crea sus tramos ya asignados (el conductor del tramo del original del mismo tipo, o su reflejo), validados con las mismas reglas que `asignarBloque` y sin mirar la ventana (regla 9). Si no es viable, nace PENDIENTE con el motivo en la traza. `operativos` lo pide por el puerto `RegistroHerenciaTransporte`, en el que `transporte` se inscribe al iniciar, sin dependencia circular.
 - **Cambiar el horario o la zonal** de un operativo con transporte asignado exige `confirmarLiberacion` (409 `CAMBIO_CON_TRANSPORTE`; si solo cambia el tipo, sigue `CAMBIO_TIPO_CON_TRANSPORTE`). Sus tramos se borran y transporte los regenera.
 - **Horas libres**: `GET /transporte/huecos/:fecha` y `GET /transporte/conductores/:id/huecos-libres` (`politicas/huecos-libres.ts`, no se guardan). Parámetro `DAF_HUECO_MINIMO_MIN`.
@@ -171,6 +171,21 @@ Contrato: `docs/CONTRATO-flota-y-garajes.md` §9.
 - **Matriz validada del DMQ (2026-10-21):** migración de datos `20261021090000_matriz_traslados_dmq`. Carga como valor propio los 90 pares (simétricos, sin diagonal) que entregó la DAF, por `zona_codigo`. Inserta lo que falta y actualiza solo los pares de Chocó Andino que siguen en el 90 de la siembra; lo editado a mano no se toca. Deja una fila resumen en `t_auditoria` (`carga_matriz_dmq`, usuario 0, rol `DAF`). Revisión previa de solo lectura en `COMANDOS-PREPRODUCCION.md`.
 
 Límites conocidos (I6–I9) y consumidores en el contrato: `docs/CONTRATO-traslados.md`.
+
+### Jornada laboral (2026-10-23)
+
+El **tipo de contrato** (Nombramiento / Ocasional) **se dio de baja** y lo reemplaza la **jornada laboral**, que deciden personal y conductores por igual (RN-26, RN-33).
+
+| Pieza | Qué fija |
+|---|---|
+| **Catálogo** | `t_jornada_laboral`: nombre único, `jorl_dias` (1 = lunes … 7 = domingo) y una ventana `jorl_hora_inicio`/`fin` **opcional** (sin ella, cualquier hora de esos días). Se administra en «Ventanas y parámetros › Jornadas laborales» (`/administracion/jornadas-laborales`: leer pide sesión; escribir, `jornadas:administrar`, de ADMINISTRADOR y ADMINISTRADOR_DMIP). No se borra: se desactiva y quien la tiene la conserva |
+| **Siembra** | Migración `20261023100000`: «Lunes a Viernes 8 horas» (1–5, 08:00–16:00) y «Lunes a Domingo 24/7» (1–7, sin horario). **Nadie queda con jornada**: el administrador la asigna a cada uno |
+| **Sin jornada no se convoca** | Personal: `JORNADA_NO_ADMITE_TURNO` («no tiene jornada laboral asignada…»). Conductor: duro `SIN_JORNADA` |
+| **Una sola regla** | `admiteJornada` (`talento-operativo/domain/jornada-laboral.ts`, pura): día fuera → `DIA_FUERA_DE_JORNADA`; horario fuera de la ventana → `FUERA_DE_HORARIO`. La usan `reglaJornadaLaboral` (personal, con la excepción de Instrucción con turno de cobertura) y `asignacion-conductor.policy.ts` (`JORNADA_FUERA_DE_HORARIO`) |
+| **Conductor** | Su ventana lleva `MINUTOS_TOLERANCIA_FIN_CONDUCTOR` (30): la L-V le llega hasta las 16:30, como el nombramiento de antes (`politicas/jornada-conductor.ts`) |
+| **Lo demás no cambia** | La 24/7 sigue sujeta a ausencias, cruce de horario y reglas de descanso (RN-24, RN-25, jornada máxima) |
+| **Se retiró** | `e_tipo_contrato`, `func_tipo_contrato`, `cond_tipo_contrato`, `HORA_NOMBRAMIENTO_INICIO/FIN` y `HORA_NOMBRAMIENTO_CONDUCTOR_FIN`. La migración es irreversible: respaldar antes |
+| **Pruebas de integración** | Las fichas toman la jornada con `test/jornadas-de-prueba.ts` (`cargarJornadas` en `beforeAll`; `JORNADAS.lv` = lo que era nombramiento, `JORNADAS.total` = ocasional) |
 
 ### Vehículo de otra institución (2026-10-23)
 
@@ -516,7 +531,7 @@ se cerró así; lo que sigue es el estado, no historia.
    | Dónde | Qué reglas |
    |---|---|
    | `talento-operativo` | Todas las del **personal**, y **RN-44** (patrulla consecutiva) y **RN-25** (tope de salidas pesadas) del **conductor**. Transporte consume las dos del conductor por `ElegibilidadService.evaluadorDeConduccion`, como veredictos por lote. |
-   | La política de tramos de `transporte` (`transporte/application/politicas/asignacion-conductor.policy.ts`), **desde el 2026-10-14** | Cuatro del **conductor**: la ausencia, el nombramiento (RN-26/33), el solapamiento (VAL-21) y la jornada (VAL-22). |
+   | La política de tramos de `transporte` (`transporte/application/politicas/asignacion-conductor.policy.ts`), **desde el 2026-10-14** | Cuatro del **conductor**: la ausencia, la jornada laboral (RN-26/33; antes el nombramiento), el solapamiento (VAL-21) y la jornada (VAL-22). |
 
    - **La jornada del conductor (VAL-22) se mide como el lapso del primer al último tramo** (D8),
      con `DAF_MAX_JORNADA_HORAS`.
@@ -600,7 +615,7 @@ Doce puntos siguen sin definición del negocio. Están en `docs/IMPLEMENTATION_G
 Los más frecuentes:
 
 - Matriz de correspondencia zonal ↔ punto de encuentro
-- Base de personal con teléfono y tipo de contrato
+- Base de personal con teléfono y jornada laboral (antes, tipo de contrato)
 - Catálogo de conductores y vehículos
 - Momento de verificación del condicionante nocturno
 - Contradicción del formulario 9: condicionante nocturno y a la vez vehículo no habilitado

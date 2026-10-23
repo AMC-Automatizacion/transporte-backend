@@ -25,6 +25,7 @@ import { Module } from '@nestjs/common';
 
 import { CatalogosService } from './application/catalogos.service';
 import { RolesAuthService } from './application/roles-auth.service';
+import { JornadasLaboralesService } from './application/jornadas-laborales.service';
 import { AreasFormularioService } from './application/areas-formulario.service';
 import { FormulariosAdminService } from './application/formularios-admin.service';
 import { FormulariosService } from './application/formularios.service';
@@ -33,6 +34,7 @@ import { PermisosAdminService } from './application/permisos-admin.service';
 import { VentanaCargaService } from './application/ventana-carga.service';
 import { CatalogosRepository } from './infrastructure/catalogos.repository';
 import { RolesAuthRepository } from './infrastructure/roles-auth.repository';
+import { JornadasLaboralesRepository } from './infrastructure/jornadas-laborales.repository';
 import { FormulariosRepository } from './infrastructure/formularios.repository';
 import { ParametroPoliticaRepository } from './infrastructure/parametro-politica.repository';
 import { VentanasRepository } from './infrastructure/ventanas.repository';
@@ -40,6 +42,7 @@ import { AdministracionAreasController } from './presentation/administracion-are
 import { AdministracionCatalogosController } from './presentation/administracion-catalogos.controller';
 import { AdministracionFormulariosController } from './presentation/administracion-formularios.controller';
 import { AdministracionRolesAuthController } from './presentation/administracion-roles-auth.controller';
+import { JornadasLaboralesController } from './presentation/jornadas-laborales.controller';
 import { AdministracionVentanasController } from './presentation/administracion-ventanas.controller';
 import { FormulariosController } from './presentation/formularios.controller';
 import { ParametrosController } from './presentation/parametros.controller';
@@ -61,6 +64,7 @@ import { ZonalesController } from './presentation/zonales.controller';
     AdministracionFormulariosController,
     AdministracionVentanasController,
     AdministracionRolesAuthController,
+    JornadasLaboralesController,
   ],
   providers: [
     ParametroPoliticaService,
@@ -81,6 +85,8 @@ import { ZonalesController } from './presentation/zonales.controller';
     VentanasRepository,
     RolesAuthService,
     RolesAuthRepository,
+    JornadasLaboralesService,
+    JornadasLaboralesRepository,
   ],
   exports: [
     ParametroPoliticaService,

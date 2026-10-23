@@ -156,13 +156,6 @@ enum EstadoCoberturaMes {
   @@map("e_estado_cobertura_mes")
 }
 
-enum TipoContrato {
-  NOMBRAMIENTO
-  OCASIONAL
-
-  @@map("e_tipo_contrato")
-}
-
 /// Zona de Quito donde vive el conductor. Los cuatro valores de la columna DOMICILIO de
 /// la hoja maestra de la DAF, contados sobre sus 34 conductores. No hay un quinto.
 /// Cómo se transporta al personal de un operativo (2026-10-06). Lo elige quien registra.
@@ -577,6 +570,29 @@ model ParametroPolitica {
 
 // ───────────────────────── Talento operativo ─────────────────────────
 
+/// JORNADA LABORAL (2026-10-23): en qué días y horas se puede convocar a una persona o a un
+/// conductor. Reemplaza al tipo de contrato. Catálogo del administrador general («Ventanas y
+/// parámetros»). Sin ventana = cualquier hora de esos días (la 24/7). CHECKs: ck_jornada_dias,
+/// ck_jornada_horas_par, ck_jornada_hora_formato, ck_jornada_hora_distinta (migración 20261023100000).
+model JornadaLaboral {
+  id            Int      @id @default(autoincrement()) @map("jorl_id")
+  nombre        String   @unique(map: "uq_jornada_laboral_nombre") @map("jorl_nombre") @db.VarChar(80)
+  /// 1 = lunes … 7 = domingo.
+  dias          Int[]    @map("jorl_dias") @db.SmallInt
+  horaInicio    String?  @map("jorl_hora_inicio") @db.VarChar(5)
+  horaFin       String?  @map("jorl_hora_fin") @db.VarChar(5)
+  activo        Boolean  @default(true) @map("jorl_activo")
+  creadoPor     Int?     @map("jorl_creado_por")
+  creadoEn      DateTime @default(now()) @map("jorl_creado_en") @db.Timestamptz(3)
+  modificadoPor Int?     @map("jorl_modificado_por")
+  modificadoEn  DateTime @default(now()) @updatedAt @map("jorl_modificado_en") @db.Timestamptz(3)
+
+  funcionarios Funcionario[]
+  conductores  Conductor[]
+
+  @@map("t_jornada_laboral")
+}
+
 model Funcionario {
   id                  Int                      @id @default(autoincrement()) @map("func_id")
   cedula              String                   @unique(map: "uq_funcionario_cedula") @map("func_cedula") @db.VarChar(13)
@@ -597,8 +613,9 @@ model Funcionario {
   cargo               String?                  @map("func_cargo") @db.VarChar(90)
   /// Determina en que formularios puede participar.
   area                AreaPersonal             @map("func_area")
-  /// RN-26 y RN-27: determina la jornada admisible.
-  tipoContrato        TipoContrato             @map("func_tipo_contrato")
+  /// RN-26 y RN-27 (2026-10-23): la JORNADA LABORAL decide en qué días y horas se la convoca.
+  /// Reemplaza al tipo de contrato. Nula = sin jornada: no se convoca hasta asignársela.
+  jornadaLaboralId    Int?                     @map("jorl_id")
   direccion           RolDepartamental         @map("func_direccion")
   /// Zonal de trabajo. Desde el 2026-09-21 la captura la FICHA para el personal DMIP
   /// (OPERATIVOS/GENERAL/TECNICO), donde es OPCIONAL; para INSTRUCCION la fija la matriz de
@@ -623,8 +640,9 @@ model Funcionario {
   zonal            Zonal?               @relation(fields: [zonalId], references: [id], onDelete: SetNull, map: "fk_funcionario_zonal")
   /// M-20. Cuenta de acceso de esta persona, si la tiene.
   usuario          Usuario?
+  jornadaLaboral   JornadaLaboral?      @relation(fields: [jornadaLaboralId], references: [id], onDelete: Restrict, map: "fk_funcionario_jornada")
 
-  @@index([tipoContrato], map: "idx_funcionario_contrato")
+  @@index([jornadaLaboralId], map: "idx_funcionario_jornada")
   @@map("t_funcionario")
 }
 
@@ -676,8 +694,10 @@ model Conductor {
   /// RN-DAF-04. Si puede llevarse el vehiculo a casa.
   /// NOT NULL con defecto falso: no saberlo y no tenerlo llevan a la MISMA decision.
   parqueaderoAutorizado Boolean       @default(false) @map("cond_parqueadero_autorizado")
-  /// RN-DAF-06. Nulable a proposito: sin contrato consta, la regla NO se aplica.
-  tipoContrato          TipoContrato? @map("cond_tipo_contrato")
+  /// RN-DAF-06 (2026-10-23): la JORNADA LABORAL del conductor, que reemplaza al tipo de contrato.
+  /// Nula = sin jornada: no se le asigna transporte hasta asignársela.
+  jornadaLaboralId      Int?          @map("jorl_id")
+  jornadaLaboral        JornadaLaboral? @relation(fields: [jornadaLaboralId], references: [id], onDelete: Restrict, map: "fk_conductor_jornada")
 
   vehiculoHabitual      Vehiculo? @relation(fields: [vehiculoHabitualId], references: [id], onDelete: SetNull, map: "fk_conductor_vehiculo")
   /// Acta del parqueadero autorizado (2026-10-06): obligatoria si parqueaderoAutorizado. Sin acta

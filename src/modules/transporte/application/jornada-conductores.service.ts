@@ -34,7 +34,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type { SectorCiudad, TipoContrato } from '@prisma/client';
+import type { SectorCiudad } from '@prisma/client';
 
 import { FlotaRepository } from '../infrastructure/flota.repository';
 import { nombreDeUnidad } from './politicas/nombre-unidad';
@@ -59,7 +59,8 @@ export interface JornadaDeConductor {
   nombreCompleto: string;
   sector: SectorCiudad | null;
   parqueaderoAutorizado: boolean;
-  tipoContrato: TipoContrato | null;
+  /** La jornada laboral (2026-10-23), o `null` si aún no tiene. */
+  jornadaLaboralId: number | null;
   /** Vacío si está disponible y todavía no lleva nada. */
   tramos: TramoDeJornada[];
   /** Suma de las horas de sus tramos. Se muestra, no bloquea. */
@@ -118,7 +119,7 @@ export class JornadaConductoresService {
         nombreCompleto: conductor.nombreCompleto,
         sector: conductor.sector,
         parqueaderoAutorizado: conductor.parqueaderoAutorizado,
-        tipoContrato: conductor.tipoContrato,
+        jornadaLaboralId: conductor.jornadaLaboralId,
         tramos,
         horasAcumuladas: sumarHoras(conducciones, conductor.id),
         disponible: !ausentes.has(conductor.id),
