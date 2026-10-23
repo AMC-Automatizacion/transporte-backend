@@ -187,6 +187,18 @@ El **tipo de contrato** (Nombramiento / Ocasional) **se dio de baja** y lo reemp
 | **Se retiró** | `e_tipo_contrato`, `func_tipo_contrato`, `cond_tipo_contrato`, `HORA_NOMBRAMIENTO_INICIO/FIN` y `HORA_NOMBRAMIENTO_CONDUCTOR_FIN`. La migración es irreversible: respaldar antes |
 | **Pruebas de integración** | Las fichas toman la jornada con `test/jornadas-de-prueba.ts` (`cargarJornadas` en `beforeAll`; `JORNADAS.lv` = lo que era nombramiento, `JORNADAS.total` = ocasional) |
 
+### Ventanas y parámetros: guardado único y valor de siembra (2026-10-24)
+
+La pantalla pasó a pestañas y guarda los parámetros **todos juntos**.
+
+| Pieza | Qué fija |
+|---|---|
+| **`PUT /parametros`** | Cuerpo `{ cambios: [{ clave, valor }] }` (1 a 60), mismo permiso `parametros:administrar` y `exigirAlcance` por clave (403). `ParametroPoliticaService.actualizarVarios` valida TODOS antes de escribir: clave inexistente → 404; repetida o no admisible → 400 `VALIDACION` con `detalles.errores: [{ clave, motivo }]` y **no guarda ninguno**. Si pasan, una transacción con su traza por clave; lo que no cambia no se escribe. `PUT /parametros/:clave` sigue, con la misma validación |
+| **Respuesta** | Suma `valorSiembra`, `opciones` (listas: períodos y SI/NO/SIN_CONFIGURAR, de `opcionesDe` en `reglas-parametro.ts`) y `modificadoPorNombre` (una consulta con `autoresPorIds`) |
+| **Migración `20261024090000`** | Aditiva e idempotente: `para_valor_siembra` con el valor de la migración que creó cada clave (NULL si no se conoce), y los mensajes de ventana con una hora escrita a mano pasan al sugerido con `{apertura}`/`{cierre}` (traza en `t_auditoria`, usuario 0, correlación `migracion-20261024090000`) |
+| **Corrección** | `PERIODO_EQUIDAD` aceptaba cualquier texto: ahora SEMANAL, QUINCENAL o MENSUAL |
+| **Un parámetro nuevo** | Su INSERT trae `para_valor_siembra`; sin entrada en el catálogo del frontend cae en «Otros» |
+
 ### Vehículo de otra institución (2026-10-23)
 
 Sexta opción de «Transporte requerido»: el personal va en el vehículo de otra institución (por ejemplo GIR) y **la DAF no asigna vehículo**. Es **solo el tipo**, como «Propios medios»: no se guarda cuál institución lo presta (se decidió que era redundante con «Instituciones»; si hace falta, va en las observaciones).

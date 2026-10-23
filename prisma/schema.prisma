@@ -562,6 +562,8 @@ model ParametroPolitica {
   unidad        String?       @map("para_unidad") @db.VarChar(30)
   minimo        String?       @map("para_minimo") @db.VarChar(120)
   maximo        String?       @map("para_maximo") @db.VarChar(120)
+  /// Valor con que se sembró la clave (2026-10-24): «Modificado» y «Restaurar». NULL = sin siembra conocida.
+  valorSiembra  String?       @map("para_valor_siembra") @db.VarChar(120)
   modificadoPor Int?          @map("para_modificado_por")
   modificadoEn  DateTime      @default(now()) @updatedAt @map("para_modificado_en") @db.Timestamptz(3)
 

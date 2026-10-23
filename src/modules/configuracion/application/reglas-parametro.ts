@@ -25,6 +25,26 @@ import { TipoParametro, type ParametroPolitica } from '@prisma/client';
 /** Períodos admitidos para el cómputo del tope de salidas pesadas. RN-37. */
 export const PERIODOS_COMPUTO = ['SEMANAL', 'QUINCENAL', 'MENSUAL'];
 
+/** Respuesta de tres estados de los avisos que se pueden apagar. */
+const SI_NO_SIN_CONFIGURAR = ['SI', 'NO', 'SIN_CONFIGURAR'];
+
+/**
+ * Los valores admitidos de los parámetros que son una LISTA (2026-10-24). La pantalla los ofrece
+ * en un `select`; la validación es la misma de `DOMINIO_TEXTO`.
+ */
+const OPCIONES: Record<string, readonly string[]> = {
+  PERIODO_COMPUTO_SALIDAS: PERIODOS_COMPUTO,
+  PERIODO_EQUIDAD: PERIODOS_COMPUTO,
+  COBERTURA_PERMITE_NOCTURNO_A_DIURNO: SI_NO_SIN_CONFIGURAR,
+  DAF_PERMITE_NOCHE_A_DIA: SI_NO_SIN_CONFIGURAR,
+};
+
+/** Las opciones de un parámetro de lista, o `null` si su valor es libre. */
+export function opcionesDe(clave: string): string[] | null {
+  const opciones = OPCIONES[clave];
+  return opciones ? [...opciones] : null;
+}
+
 const PATRON_HORA = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
 /** Siete enteros ≥ 0 separados por comas (L,M,X,J,V,S,D), o SIN_CONFIGURAR. 2026-10-07. */
@@ -45,6 +65,11 @@ const DOMINIO_TEXTO: Record<
   PERIODO_COMPUTO_SALIDAS: {
     valido: (valor) => PERIODOS_COMPUTO.includes(valor),
     mensaje: `El período de cómputo admite estos valores: ${PERIODOS_COMPUTO.join(', ')}.`,
+  },
+  // Equidad de carga (2026-10-24): aceptaba cualquier texto, y el período solo admite estos tres.
+  PERIODO_EQUIDAD: {
+    valido: (valor) => PERIODOS_COMPUTO.includes(valor),
+    mensaje: `El período de equidad admite estos valores: ${PERIODOS_COMPUTO.join(', ')}.`,
   },
   HORA_LIMITE_CUADRO: {
     valido: (valor) => PATRON_HORA.test(valor),

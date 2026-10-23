@@ -18,6 +18,7 @@
  */
 
 import { Body, Controller, Get, Param, Put, UseGuards } from '@nestjs/common';
+import type { ParametroPolitica } from '@prisma/client';
 
 import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
@@ -33,6 +34,7 @@ import {
   type ParametroResponseDto,
 } from './dto/parametro-response.dto';
 import { ActualizarParametroDto } from './dto/actualizar-parametro.dto';
+import { ActualizarParametrosDto } from './dto/actualizar-parametros.dto';
 
 /**
  * PER · La configuración de política la administran el ADMINISTRADOR_DMIP y el
@@ -49,10 +51,25 @@ export class ParametrosController {
   async listar(
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<ParametroResponseDto[]> {
-    const parametros = await this.servicio.listar();
-    return parametros
-      .filter((parametro) => puedeVerParametro(parametro.clave, usuario.roles))
-      .map(aParametroResponse);
+    return this.responder(await this.servicio.listar(), usuario);
+  }
+
+  /**
+   * Guarda VARIOS parámetros en una transacción (2026-10-24): todos o ninguno. Cada clave pasa
+   * por el alcance del rol antes de validar nada; un valor no admitido responde 400 con
+   * `detalles.errores: [{ clave, motivo }]`. Devuelve la lista visible, ya actualizada.
+   */
+  @Put()
+  async actualizarVarios(
+    @Body() dto: ActualizarParametrosDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ParametroResponseDto[]> {
+    for (const cambio of dto.cambios) this.exigirAlcance(cambio.clave, usuario);
+    const parametros = await this.servicio.actualizarVarios(
+      dto.cambios,
+      usuario.usuarioId,
+    );
+    return this.responder(parametros, usuario);
   }
 
   @Get(':clave')
@@ -61,7 +78,11 @@ export class ParametrosController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<ParametroResponseDto> {
     this.exigirAlcance(clave, usuario);
-    return aParametroResponse(await this.servicio.obtener(clave));
+    const parametro = await this.servicio.obtener(clave);
+    return aParametroResponse(
+      parametro,
+      await this.servicio.nombresDeModificadores([parametro]),
+    );
   }
 
   @Put(':clave')
@@ -76,7 +97,22 @@ export class ParametrosController {
       dto.valor,
       usuario.usuarioId,
     );
-    return aParametroResponse(actualizado);
+    return aParametroResponse(
+      actualizado,
+      await this.servicio.nombresDeModificadores([actualizado]),
+    );
+  }
+
+  /** Solo los del alcance del rol, con el nombre de quien los modificó. */
+  private async responder(
+    parametros: ParametroPolitica[],
+    usuario: UsuarioAutenticado,
+  ): Promise<ParametroResponseDto[]> {
+    const visibles = parametros.filter((parametro) =>
+      puedeVerParametro(parametro.clave, usuario.roles),
+    );
+    const nombres = await this.servicio.nombresDeModificadores(visibles);
+    return visibles.map((parametro) => aParametroResponse(parametro, nombres));
   }
 
   /** El rol pasó la guarda del controlador, pero este parámetro no es de su alcance. */
