@@ -442,6 +442,40 @@ describe('FuncionariosService · zonal en la ficha (2026-09-21)', () => {
   });
 });
 
+describe('FuncionariosService · zonal desactivada después (2026-10-26)', () => {
+  it('al editar otro campo conserva la zonal que ya tenía, aunque se haya desactivado', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [funcionario({ zonalId: 7 })],
+      zonalVigente: false,
+    });
+
+    await servicio.actualizar(
+      1,
+      { cargo: 'Inspector Técnico', zonalId: 7 },
+      6,
+      COMO_DMIP,
+    );
+
+    expect(actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ cargo: 'Inspector Técnico', zonalId: 7 }),
+      CLIENTE,
+    );
+  });
+
+  it('cambiarla por una que no está vigente sí se rechaza, sin escribir', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [funcionario({ zonalId: 7 })],
+      zonalVigente: false,
+    });
+
+    await expect(
+      servicio.actualizar(1, { zonalId: 8 }, 6, COMO_DMIP),
+    ).rejects.toThrow('La zonal seleccionada no está vigente');
+    expect(actualizar).not.toHaveBeenCalled();
+  });
+});
+
 describe('FuncionariosService · baja lógica', () => {
   it('caso 3 del plan · la baja conserva la ficha y cuenta el histórico', async () => {
     const { servicio, registrar } = armar({

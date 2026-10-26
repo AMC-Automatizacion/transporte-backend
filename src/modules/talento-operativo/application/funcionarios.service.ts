@@ -387,7 +387,15 @@ export class FuncionariosService {
       propuesto.correoPersonal,
     );
 
-    await this.exigirZonalVigente(propuesto.zonalId);
+    /*
+      LA ZONAL SOLO SE COMPRUEBA SI CAMBIA (2026-10-26), como el teléfono y la jornada. Una ficha
+      cuya zonal se desactivó después en el catálogo no se podía editar en NADA: el formulario
+      devuelve la zonal que ya tenía y esta comprobación la rechazaba aunque nadie la tocara.
+      La conserva; elegir otra (o una desactivada) sí se comprueba.
+    */
+    if (propuesto.zonalId !== actual.zonalId) {
+      await this.exigirZonalVigente(propuesto.zonalId);
+    }
     // Solo si la cambia: quien ya tenía una jornada luego desactivada la conserva.
     if (propuesto.jornadaLaboralId !== actual.jornadaLaboralId) {
       await this.exigirJornadaVigente(propuesto.jornadaLaboralId);
