@@ -304,6 +304,12 @@ export class TransporteService {
       null,
       autor,
     );
+    // Registro por zonas del 8 (2026-10-28): la decisión vale para todo el registro.
+    for (const otroId of await this.operativos.otrosDelRegistroPorZonas(
+      operativoId,
+    )) {
+      await this.operativos.asignarTransporte(otroId, null, autor);
+    }
 
     // Evento `OperativoDeclaradoPropiosMedios`, después de confirmar.
     this.logger.log('Operativo declarado por propios medios', {
@@ -352,6 +358,15 @@ export class TransporteService {
         : await this.planificacion
             .liberarOperativo(operativoId, autor)
             .then(() => this.operativos.obtener(operativoId, autor));
+    // Registro por zonas (2026-10-28): «propios medios» se deshace en todo el registro. Lo asignado
+    // ya lo libera `liberarOperativo`, que sincroniza a todos sus identificadores.
+    if (operativo.estadoTransporte === EstadoTransporte.PROPIOS_MEDIOS) {
+      for (const otroId of await this.operativos.otrosDelRegistroPorZonas(
+        operativoId,
+      )) {
+        await this.operativos.desasignarTransporte(otroId, autor);
+      }
+    }
 
     // Evento `TransporteDesasignado`, después de confirmar.
     this.logger.log('Transporte desasignado', {

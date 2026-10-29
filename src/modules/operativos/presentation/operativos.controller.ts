@@ -35,6 +35,7 @@ import {
   HttpStatus,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
@@ -62,6 +63,7 @@ import {
 import {
   ActualizarOperativoDto,
   ActualizarTurnoPersonalDto,
+  GuardarPersonalLoteDto,
   aOperativoResponse,
   composicionDelRegistro,
   AsignacionPersonalDto,
@@ -79,7 +81,13 @@ import {
   type OperativoResponseDto,
   type RangoConsultaDto,
 } from './dto/operativo.dto';
+import {
+  EditarPorZonasDto,
+  ProximoIdentificadorDto,
+  RegistrarPorZonasDto,
+} from './dto/registro-por-zonas.dto';
 import { resolverRango } from '../application/politicas/rango-consulta';
+import { esZonaPrincipal } from '../domain/zona-principal';
 import type { OperativoCompleto } from '../infrastructure/operativos.repository';
 
 @Controller('operativos')
@@ -94,9 +102,16 @@ export class OperativosController {
   private async aRespuestas(
     operativos: readonly OperativoCompleto[],
   ): Promise<OperativoResponseDto[]> {
-    const registros = await this.operativos.personalDelRegistro(operativos);
+    const [registros, principales] = await Promise.all([
+      this.operativos.personalDelRegistro(operativos),
+      this.operativos.zonasPrincipales(operativos),
+    ]);
     return operativos.map((operativo, i) => ({
       ...aOperativoResponse(operativo),
+      esZonaPrincipal: esZonaPrincipal({
+        ...operativo,
+        zonaPrincipalId: principales.get(operativo.grupoRegistro),
+      }),
       composicion: composicionDelRegistro(operativo, registros[i]),
     }));
   }
@@ -138,15 +153,20 @@ export class OperativosController {
       usuario.roles,
     );
 
-    const [admision, transporte, registros] = await Promise.all([
+    const [admision, transporte, registros, principales] = await Promise.all([
       this.operativos.admisionDeEdicion(datos, usuario.roles),
       this.operativos.transporteDelListado(datos),
       this.operativos.personalDelRegistro(datos),
+      this.operativos.zonasPrincipales(datos),
     ]);
 
     return componerPaginada(
       datos.map((operativo, i) => ({
         ...aOperativoResponse(operativo),
+        esZonaPrincipal: esZonaPrincipal({
+          ...operativo,
+          zonaPrincipalId: principales.get(operativo.grupoRegistro),
+        }),
         composicion: composicionDelRegistro(operativo, registros[i]),
         admiteEdicion: admision[i],
         transporteAsignado: transporte[i],
@@ -209,6 +229,67 @@ export class OperativosController {
       },
       usuario.roles,
     );
+  }
+
+  /**
+   * Vista previa de la numeración del registro por zonas (2026-10-28): prefijo del tipo de
+   * personal y siguiente número del día, sin reservarlo. Va ANTES de `:id`.
+   */
+  @Get('proximo-identificador')
+  @RequierePermiso('operativos:registrar')
+  @FormularioDesde('query', 'formulario')
+  async proximoIdentificador(
+    @Query() consulta: ProximoIdentificadorDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ prefijo: string; siguiente: number }> {
+    return this.operativos.proximoIdentificador(
+      {
+        fecha: exigirFecha(consulta.fecha),
+        formularioCodigo: consulta.formulario,
+        area: consulta.area,
+      },
+      comoAutor(usuario),
+    );
+  }
+
+  /**
+   * REGISTRO POR ZONAS del formulario 8 (2026-10-28): una persona, varias zonas con su cantidad,
+   * un transporte común. Devuelve TODOS los identificadores creados, en orden.
+   */
+  @Post('por-zonas')
+  @RequierePermiso('operativos:registrar')
+  @FormularioDesde('body', 'formularioCodigo')
+  async registrarPorZonas(
+    @Body() dto: RegistrarPorZonasDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto[]> {
+    const creados = await this.operativos.registrarPorZonas(
+      { ...dto, cuadroFecha: exigirFecha(dto.cuadroFecha) },
+      comoAutor(usuario),
+      usuario.tokenAuth,
+    );
+    return this.aRespuestas(creados);
+  }
+
+  /**
+   * Edición del registro por zonas COMPLETO (2026-10-28): el estado final de sus zonas, el
+   * transporte común y las notas nuevas. Solo quien lo registró; el servicio lo comprueba.
+   */
+  @Put('registro/:grupoRegistro/zonas')
+  @RequierePermiso('operativos:editar')
+  async editarPorZonas(
+    @Param('grupoRegistro', new ParseUUIDPipe({ version: '4' }))
+    grupoRegistro: string,
+    @Body() dto: EditarPorZonasDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto[]> {
+    const operativos = await this.operativos.editarPorZonas(
+      grupoRegistro,
+      dto,
+      comoAutor(usuario),
+      usuario.roles,
+    );
+    return this.aRespuestas(operativos);
   }
 
   @Get(':id')
@@ -308,6 +389,36 @@ export class OperativosController {
         usuario.roles,
       ),
     );
+  }
+
+  /**
+   * Guarda el personal POR LOTE (2026-10-28): recibe el conjunto final de personas con su turno y
+   * aplica altas, bajas y cambios de horario en una sola transacción, con las validaciones de
+   * asignar, retirar y cambiar turno. Un rechazo no guarda nada y nombra a la persona en
+   * `detalles.funcionarioId`. Lo usan el cajón de aporte y el de personal de la Jornada. En la patrulla
+   * (5/6, 2026-10-29) el conjunto es el de todo el registro: crea, retira y ajusta sus códigos.
+   */
+  @Put(':id/personal/lote')
+  @RequierePermiso('operativos:personal:gestionar')
+  async guardarPersonal(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: GuardarPersonalLoteDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OperativoResponseDto> {
+    const guardado = await this.operativos.guardarPersonal(
+      id,
+      dto,
+      comoAutor(usuario),
+      usuario.roles,
+    );
+    const respuesta = await this.aRespuesta(guardado);
+    // La patrulla (5/6) nombra todo su registro: el aviso dice sus códigos.
+    return guardado.identificadoresDelRegistro
+      ? {
+          ...respuesta,
+          identificadoresDelRegistro: guardado.identificadoresDelRegistro,
+        }
+      : respuesta;
   }
 
   /**

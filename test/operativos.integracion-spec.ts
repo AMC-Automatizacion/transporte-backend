@@ -31,9 +31,11 @@ import {
   EstadoCuadro,
   EstadoTransporte,
   PoliticaVehiculo,
+  type Prisma,
   RolDepartamental,
   type VentanaCarga,
 } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
@@ -459,6 +461,21 @@ describe('Operativos · integración', () => {
       .post(`${API}/operativos`)
       .set(como(usuario))
       .send(cuerpo);
+
+  /** Los operativos del último registro del cuadro: todos comparten su id de registro (2026-10-27). */
+  const operativosDelUltimoRegistro = async (
+    cuadroId: number,
+    orderBy: Prisma.OperativoOrderByWithRelationInput,
+  ) => {
+    const ultimo = await prisma.operativo.findFirstOrThrow({
+      where: { cuadroId },
+      orderBy: { id: 'desc' },
+    });
+    return prisma.operativo.findMany({
+      where: { cuadroId, grupoRegistro: ultimo.grupoRegistro },
+      orderBy,
+    });
+  };
 
   describe('horario por persona (turno propio dentro del operativo)', () => {
     // Fecha propia para no cruzarse con FECHA ni OTRA_FECHA de los demas casos, y el
@@ -1562,6 +1579,7 @@ describe('Operativos · integración', () => {
               zonalIds: [zonalA],
               institucionIds: [institucion],
               origenId: null,
+              grupoRegistro: randomUUID(),
               // Un operativo nace sin transporte: los dos campos son de la DAF (RN-40).
               // El adicional también nace sin ellos y luego hereda por tramos (2026-10-14).
               rol: RolDepartamental.DMIP_INSPECCIONES,
@@ -1825,11 +1843,10 @@ describe('Operativos · integración', () => {
         const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
           where: { fecha: comoFecha(FECHA_VARIOS) },
         });
-        // Los del split-patrulla llevan grupoRegistro; los del primer caso (cantidad) lo llevan
-        // nulo, así que se filtran por «no nulo» para aislar la patrulla de esta prueba.
-        const patrulla = await prisma.operativo.findMany({
-          where: { cuadroId: cuadro.id, grupoRegistro: { not: null } },
-          orderBy: { secuencial: 'asc' },
+        // Todo registro lleva su id (2026-10-27): la patrulla de esta prueba es la del último
+        // operativo creado en el cuadro, no «la que tiene grupo».
+        const patrulla = await operativosDelUltimoRegistro(cuadro.id, {
+          secuencial: 'asc',
         });
 
         expect(patrulla).toHaveLength(2);
@@ -1960,9 +1977,8 @@ describe('Operativos · integración', () => {
         const cuadro = await prisma.cuadroDiario.findUniqueOrThrow({
           where: { fecha: comoFecha(FECHA_PATRULLA_EDIT) },
         });
-        const patrulla = await prisma.operativo.findMany({
-          where: { cuadroId: cuadro.id, grupoRegistro: { not: null } },
-          orderBy: { id: 'asc' },
+        const patrulla = await operativosDelUltimoRegistro(cuadro.id, {
+          id: 'asc',
         });
         expect(patrulla).toHaveLength(2);
         const grupo = patrulla[0].grupoRegistro as string;
@@ -1977,7 +1993,7 @@ describe('Operativos · integración', () => {
           .expect(200);
 
         const despues = await prisma.operativo.findMany({
-          where: { cuadroId: cuadro.id, grupoRegistro: { not: null } },
+          where: { cuadroId: cuadro.id, grupoRegistro: grupo },
           include: { observaciones: true },
           orderBy: { id: 'asc' },
         });

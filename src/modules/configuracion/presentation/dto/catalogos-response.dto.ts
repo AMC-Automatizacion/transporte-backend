@@ -108,6 +108,14 @@ export interface CatalogosFormularioResponseDto {
   puntoManual: boolean;
   /** Tipo de transporte que toma el operativo si el registro no lo indica (el PMO: INICIO_Y_FIN). */
   tipoTransportePorDefecto: string;
+  /** Tope de personas por operativo; `null` sin tope (2026-10-28). El 8 lleva 1. */
+  maxPersonas: number | null;
+  /** Si el registro elige primero UN tipo de personal y todos son de esa área (2026-10-28). */
+  elegirUnaArea: boolean;
+  /** Registro por zonas (2026-10-28): cada zona con su lugar, control y cantidad; un transporte. */
+  cantidadPorZona: boolean;
+  /** El prefijo ordinario de cada área (IG/IT en el 8): «identificador IG-» en el selector de tipo. */
+  prefijosPorArea: { area: string; prefijo: string }[];
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -176,6 +184,7 @@ export function aCatalogosResponse(
     puntos: catalogos.puntos.map(aPuntoConZonalResponse),
     tiposControl: catalogos.tiposControl.map(aTipoControlDelimitadoResponse),
     instituciones: catalogos.instituciones.map(aInstitucionResponse),
+    prefijosPorArea: catalogos.prefijosPorArea,
     capturaLibrePunto: catalogos.capturaLibrePunto,
     capturaLibreTipo: catalogos.capturaLibreTipo,
     tipoControlMultiple: catalogos.tipoControlMultiple,
@@ -183,6 +192,9 @@ export function aCatalogosResponse(
     cantidadPorPersona: catalogos.cantidadPorPersona,
     puntoManual: catalogos.puntoManual,
     tipoTransportePorDefecto: catalogos.tipoTransportePorDefecto,
+    maxPersonas: catalogos.maxPersonas,
+    elegirUnaArea: catalogos.elegirUnaArea,
+    cantidadPorZona: catalogos.cantidadPorZona,
   };
 }
 
@@ -206,7 +218,7 @@ export type InstitucionAdminResponseDto = InstitucionResponseDto &
 
 export interface CatalogosAdminResponseDto extends Omit<
   CatalogosFormularioResponseDto,
-  'puntos' | 'tiposControl' | 'instituciones'
+  'puntos' | 'tiposControl' | 'instituciones' | 'prefijosPorArea'
 > {
   puntos: PuntoAdminResponseDto[];
   tiposControl: TipoControlAdminResponseDto[];
@@ -260,6 +272,9 @@ export function aCatalogosAdminResponse(
     cantidadPorPersona: catalogos.cantidadPorPersona,
     puntoManual: catalogos.puntoManual,
     tipoTransportePorDefecto: catalogos.tipoTransportePorDefecto,
+    maxPersonas: catalogos.maxPersonas,
+    elegirUnaArea: catalogos.elegirUnaArea,
+    cantidadPorZona: catalogos.cantidadPorZona,
   };
 }
 

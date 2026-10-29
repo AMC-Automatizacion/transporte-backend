@@ -102,6 +102,7 @@ import {
 } from './politicas/sugerencia-libres';
 import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
 import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
+import { compactarIdentificadores } from '../../operativos/domain/rango-identificadores';
 
 /** Lo que el front confirma (lo mismo que devolvió la propuesta, quizá recortado). */
 export interface PropuestaAConfirmar {
@@ -878,22 +879,46 @@ export class OptimizacionTransporteService {
         vehiculoId,
       });
     }
+    // Registro por zonas del 8 (2026-10-28): UN transporte para la persona, con todos sus
+    // identificadores y las zonas que atiende, en la fila de su representante.
+    const registros = new Map(
+      (
+        await this.repositorio.operativosPorId([
+          ...new Set(
+            tramos
+              .map((t) => t.operativoId)
+              .filter((id): id is number => id !== null),
+          ),
+        ])
+      ).map((o) => [o.id, o.registro]),
+    );
     const filas = ordenarHojaRuta(
       tramos
         .filter((t) => t.conductorId !== null)
-        .map((t) => ({
-          id: t.id,
-          tipo: t.tipo,
-          horaInicio: t.horaInicio,
-          horaFin: t.horaFin,
-          identificador: t.operativo?.identificador ?? null,
-          descripcion: t.descripcion,
-          conductor: t.conductor?.nombreCompleto ?? null,
-          origen: t.zonalOrigen?.nombre ?? null,
-          destino: t.zonalDestino?.nombre ?? t.zonalOrigen?.nombre ?? null,
-          unidad: nombreDeUnidad(t.operativo?.creadoPorRol),
-          unidadCodigo: t.operativo?.creadoPorRol ?? null,
-        })),
+        .map((t) => {
+          const registro =
+            t.operativoId === null ? null : registros.get(t.operativoId);
+          return {
+            id: t.id,
+            tipo: t.tipo,
+            horaInicio: t.horaInicio,
+            horaFin: t.horaFin,
+            identificador: registro
+              ? compactarIdentificadores(registro.identificadores)
+              : (t.operativo?.identificador ?? null),
+            descripcion:
+              registro && registro.tambienAtiende.length > 0
+                ? `También atiende: ${registro.tambienAtiende
+                    .map((z) => (z.punto ? `${z.zonal} (${z.punto})` : z.zonal))
+                    .join(', ')}`
+                : t.descripcion,
+            conductor: t.conductor?.nombreCompleto ?? null,
+            origen: t.zonalOrigen?.nombre ?? null,
+            destino: t.zonalDestino?.nombre ?? t.zonalOrigen?.nombre ?? null,
+            unidad: nombreDeUnidad(t.operativo?.creadoPorRol),
+            unidadCodigo: t.operativo?.creadoPorRol ?? null,
+          };
+        }),
       parametros.inicioJornada,
     );
     const guarda = destinos.find((d) => d.vehiculoId === vehiculoId);

@@ -2324,3 +2324,64 @@ describe('El «completo» deja y retira en su punto, en cualquier orden (caso 21
     ).toContain('SOLAPAMIENTO');
   });
 });
+
+describe('DAF · el registro por zonas del 8 es UN operativo (2026-10-28)', () => {
+  // Un registro de 3 identificadores: 1 es el representante (zona principal); 2 y 3, los demás.
+  const registro = {
+    grupoRegistro: 'g-8',
+    representanteId: 1,
+    miembroIds: [1, 2, 3],
+    identificadores: ['IG-030', 'IG-031', 'IG-043'],
+    tambienAtiende: [{ zonal: 'Calderón', punto: 'AMC Calderón' }],
+  };
+  const delRegistro = () => [
+    operativo(1, '08:00', '16:30', { registro }),
+    operativo(2, '08:00', '16:30', { registro }),
+    operativo(3, '08:00', '16:30', { registro }),
+  ];
+
+  it('asignar a un identificador cualquiera asigna los tramos del representante y alcanza a los tres', async () => {
+    const { servicio, repositorio, operativosServicio } = armar({
+      operativos: delRegistro(),
+      tramos: [tramo(10, 1, '08:00', '16:30')],
+    });
+
+    await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [3], conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+
+    expect(repositorio.asignarTramos).toHaveBeenCalledWith(
+      [10],
+      7,
+      80,
+      expect.anything(),
+    );
+    // Ningún tramo propio para los demás identificadores.
+    expect(repositorio.crearTramos).not.toHaveBeenCalled();
+    const reflejados = (
+      operativosServicio.asignarTransporte.mock.calls as [number][]
+    ).map(([id]) => id);
+    expect(reflejados.sort()).toEqual([1, 2, 3]);
+  });
+
+  it('quitar la asignación del registro la quita a todos sus identificadores', async () => {
+    const asignado = { conductorId: 7, vehiculoId: 80 };
+    const operativos = delRegistro().map((o) => ({
+      ...o,
+      ...asignado,
+      estadoTransporte: EstadoTransporte.ASIGNADO,
+    }));
+    const { servicio, operativosServicio } = armar({
+      operativos,
+      tramos: [tramo(10, 1, '08:00', '16:30', asignado)],
+    });
+
+    await servicio.liberarOperativo(2, AUTOR);
+
+    const liberados = (
+      operativosServicio.desasignarTransporte.mock.calls as [number][]
+    ).map(([id]) => id);
+    expect(liberados.sort()).toEqual([1, 2, 3]);
+  });
+});

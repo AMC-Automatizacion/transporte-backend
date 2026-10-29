@@ -170,7 +170,7 @@ const INDICES_PARCIALES_ESPERADOS = [
 // 53 desde el 2026-10-13: t_zonal_formulario -cada formulario con sus propias zonales; t_zonal
 // queda como la zona de la ciudad-.
 // 54 desde el 2026-10-23: t_jornada_laboral, la jornada que reemplaza al tipo de contrato.
-const TABLAS_ESPERADAS = 54;
+const TABLAS_ESPERADAS = 55;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.

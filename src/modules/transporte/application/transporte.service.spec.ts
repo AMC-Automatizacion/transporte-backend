@@ -93,6 +93,8 @@ const armar = (
     escrituraBloqueada?: Error;
     /** Semáforo de carga por conductor (advisory), para el desplegable de la DAF. */
     cargasConductor?: Map<number, { nivelFatiga: string }>;
+    /** Los otros identificadores del registro por zonas (Form 8, 2026-10-28). */
+    otrosDelRegistro?: number[];
   } = {},
 ) => {
   const {
@@ -173,6 +175,9 @@ const armar = (
       asignarTransporte,
       desasignarTransporte,
       consultarPendientesDeTransporte,
+      otrosDelRegistroPorZonas: jest
+        .fn()
+        .mockResolvedValue(opciones.otrosDelRegistro ?? []),
     } as unknown as OperativosService,
     { calcularCargasConductores } as unknown as ElegibilidadService,
     { exigirEscritura } as unknown as CuadroDiarioService,
@@ -356,6 +361,18 @@ describe('TransporteService · asignación', () => {
 });
 
 describe('TransporteService · propios medios', () => {
+  it('en un registro por zonas del 8 alcanza a todos sus identificadores (2026-10-28)', async () => {
+    const { servicio, asignarTransporte } = armar({
+      otrosDelRegistro: [501, 502],
+    });
+
+    await servicio.declararPropiosMedios(500, DAF);
+
+    expect(
+      (asignarTransporte.mock.calls as [number][]).map(([id]) => id),
+    ).toEqual([500, 501, 502]);
+  });
+
   it('caso 8 del plan · queda en PROPIOS_MEDIOS, sin conductor ni vehículo', async () => {
     const { servicio, asignarTransporte } = armar();
 

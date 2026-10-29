@@ -70,6 +70,9 @@ export interface DatosNuevoFormulario {
   tipoControlMultiple: boolean;
   variosPorPersona: boolean;
   cantidadPorPersona: boolean;
+  maxPersonas: number | null;
+  elegirUnaArea: boolean;
+  cantidadPorZona: boolean;
   orden: number;
 }
 

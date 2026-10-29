@@ -40,6 +40,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import { esZonaPrincipal } from '../../operativos/domain/zona-principal';
 import PDFDocument from 'pdfkit';
 
 import type {
@@ -53,6 +54,7 @@ import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
 import { textoDeTipoControl } from './tipo-control-texto';
 import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
 import { comoHoraInstitucional } from './reglas-matriz';
+import { esLoteDeRegistro } from '../../operativos/domain/registro-operativo';
 import {
   imprimirFilete,
   imprimirMembrete,
@@ -250,9 +252,17 @@ function imprimirSeccion(
     (identificador por código, personal por persona con «(n)», el resto fusionado) y raya
     gris/blanco POR BLOQUE, no por código suelto. El PDF tiene que salir igual: se agrupan aquí
     y la cebra alterna por índice de BLOQUE. Un operativo sin lote es su propio bloque de uno.
+
+    Desde el 2026-10-27 todo operativo tiene id de registro: qué es lote lo dice
+    `esLoteDeRegistro` (formularios `variosPorPersona`, sin el adicional), no que el id exista.
     ═══════════════════════════════════════════════════════════════════════════════
   */
-  const bloques = agruparPorLote(seccion.operativos);
+  const esLote = (operativo: OperativoDeMatriz): boolean =>
+    esLoteDeRegistro({
+      origenId: operativo.origenId,
+      formulario: seccion.formulario,
+    });
+  const bloques = agruparPorLote(seccion.operativos, esLote);
 
   /*
     ALTURA VARIABLE DESDE EL 2026-08-27. Un operativo ya no ocupa una fila: ocupa una por
@@ -265,7 +275,8 @@ function imprimirSeccion(
     (bloques.length === 0
       ? ALTO_FILA
       : bloques.reduce(
-          (suma, bloque) => suma + altoDeBloque(documento, bloque),
+          (suma, bloque) =>
+            suma + altoDeBloque(documento, bloque, esLote(bloque[0])),
           0,
         ));
 
@@ -284,7 +295,10 @@ function imprimirSeccion(
   let bandaImpresa = false;
 
   bloques.forEach((bloque, indiceBloque) => {
-    exigirEspacio(documento, altoDeBloque(documento, bloque) + ALTO_FILA);
+    exigirEspacio(
+      documento,
+      altoDeBloque(documento, bloque, esLote(bloque[0])) + ALTO_FILA,
+    );
 
     // La banda se imprime UNA vez, justo antes del primer adicional de la sección.
     if (bloque[0].origenId !== null && !bandaImpresa) {
@@ -295,7 +309,7 @@ function imprimirSeccion(
     // CEBRA POR BLOQUE: par = gris, como `bandaGris = indiceGrupo % 2 === 0` de la pantalla.
     const bandaGris = indiceBloque % 2 === 0;
 
-    if (bloque[0].grupoRegistro) {
+    if (esLote(bloque[0])) {
       imprimirBloque(documento, bloque, bandaGris);
     } else {
       imprimirFila(documento, bloque[0], bandaGris);
@@ -312,13 +326,14 @@ function imprimirSeccion(
  */
 function agruparPorLote(
   operativos: OperativoDeMatriz[],
+  esLote: (operativo: OperativoDeMatriz) => boolean,
 ): OperativoDeMatriz[][] {
   const bloques: OperativoDeMatriz[][] = [];
   const indicePorLote = new Map<string, number>();
 
   for (const operativo of operativos) {
-    const lote = operativo.grupoRegistro;
-    if (lote) {
+    if (esLote(operativo)) {
+      const lote = operativo.grupoRegistro;
       const existente = indicePorLote.get(lote);
       if (existente !== undefined) {
         bloques[existente].push(operativo);
@@ -336,8 +351,9 @@ function agruparPorLote(
 function altoDeBloque(
   documento: PDFKit.PDFDocument,
   bloque: OperativoDeMatriz[],
+  esLote: boolean,
 ): number {
-  return bloque[0].grupoRegistro
+  return esLote
     ? medirBloque(documento, bloque).alto
     : medirFila(documento, bloque[0]).alto;
 }
@@ -772,8 +788,39 @@ type GrupoPersona = {
 
 /** Ordena los códigos del bloque por identificador, como la pantalla, para que el `rowSpan` calce. */
 function ordenarBloque(bloque: OperativoDeMatriz[]): OperativoDeMatriz[] {
-  return [...bloque].sort((una, otra) =>
-    una.identificador.localeCompare(otra.identificador),
+  // Por número (IG-002 antes que IG-010) y, encima, POR PERSONA en el orden de su primer código:
+  // dos personas intercaladas (A, B, A) partirían su bloque y repetirían el nombre (2026-10-28,
+  // la misma corrección que la Matriz en pantalla).
+  const porNumero = [...bloque].sort((una, otra) =>
+    una.identificador.localeCompare(otra.identificador, 'es', {
+      numeric: true,
+    }),
+  );
+  const personaDe = (operativo: OperativoDeMatriz) =>
+    operativo.personal[0]?.funcionarioId ?? -operativo.id;
+  const zonaDe = (operativo: OperativoDeMatriz) =>
+    `${personaDe(operativo)}|${operativo.zonales[0]?.zonalId ?? ''}`;
+  const primeraPersona = new Map<number, number>();
+  const primeraZona = new Map<string, number>();
+  porNumero.forEach((operativo, indice) => {
+    if (!primeraPersona.has(personaDe(operativo)))
+      primeraPersona.set(personaDe(operativo), indice);
+    if (!primeraZona.has(zonaDe(operativo)))
+      primeraZona.set(zonaDe(operativo), indice);
+  });
+  const posicion = new Map(porNumero.map((operativo, i) => [operativo.id, i]));
+  // REGISTRO POR ZONAS (2026-10-28): dentro de la persona, la zona principal primero y cada zona
+  // con sus identificadores juntos. En los demás formularios `esZonaPrincipal` es nulo y no cuenta.
+  const principal = (operativo: OperativoDeMatriz) =>
+    esZonaPrincipal(operativo) === true ? 0 : 1;
+  return porNumero.sort(
+    (una, otra) =>
+      (primeraPersona.get(personaDe(una)) ?? 0) -
+        (primeraPersona.get(personaDe(otra)) ?? 0) ||
+      principal(una) - principal(otra) ||
+      (primeraZona.get(zonaDe(una)) ?? 0) -
+        (primeraZona.get(zonaDe(otra)) ?? 0) ||
+      (posicion.get(una.id) ?? 0) - (posicion.get(otra.id) ?? 0),
   );
 }
 

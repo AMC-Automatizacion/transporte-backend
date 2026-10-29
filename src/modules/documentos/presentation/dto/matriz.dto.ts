@@ -33,14 +33,20 @@ import type { MatrizCompuesta } from '../../application/matriz-consolidada.servi
 import { textoDeTipoControl } from '../../application/tipo-control-texto';
 import { celdasDeOtraInstitucion } from '../../application/transporte-otra-institucion';
 import type { OperativoDeMatriz } from '../../infrastructure/matriz.repository';
+import { esLoteDeRegistro } from '../../../operativos/domain/registro-operativo';
+import { esZonaPrincipal } from '../../../operativos/domain/zona-principal';
 import { comoHoraInstitucional } from '../../application/reglas-matriz';
 
 /** Una fila de la matriz: las nueve columnas más observaciones. */
 export interface FilaMatrizDto {
   id: number;
   identificador: string;
-  /** Lote del registro-patrulla (Form 5/6): agrupa los N en la matriz. Nulo en el resto. */
-  grupoRegistro: string | null;
+  /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
+  grupoRegistro: string;
+  /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
+  esLote: boolean;
+  /** Registro por zonas del 8 (2026-10-28): de la zona principal. `null` en los demás. */
+  esZonaPrincipal: boolean | null;
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
    * DE QUÉ OPERATIVO NACE, SI ES UN ADICIONAL. Agregado el 2026-08-20.
@@ -191,17 +197,24 @@ export function aMatrizResponse(matriz: MatrizCompuesta): MatrizResponseDto {
         (prefijo) => prefijo.esAdicional,
       ),
       totalOperativos: seccion.operativos.length,
-      filas: seccion.operativos.map(aFilaMatriz),
+      filas: seccion.operativos.map((operativo) =>
+        aFilaMatriz(operativo, seccion.formulario),
+      ),
       evidencia: seccion.evidencia,
     })),
   };
 }
 
-function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
+function aFilaMatriz(
+  operativo: OperativoDeMatriz,
+  formulario: { variosPorPersona: boolean },
+): FilaMatrizDto {
   return {
     id: operativo.id,
     identificador: operativo.identificador,
     grupoRegistro: operativo.grupoRegistro,
+    esLote: esLoteDeRegistro({ origenId: operativo.origenId, formulario }),
+    esZonaPrincipal: esZonaPrincipal(operativo),
     // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
     // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
     esAdicional: operativo.origenId !== null,

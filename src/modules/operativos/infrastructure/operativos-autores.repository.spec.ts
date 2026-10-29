@@ -3,7 +3,8 @@
  * Módulo: Cuadro de Colores
  * Feature: Operativos
  * Archivo: operativos-autores.repository.spec.ts
- * Responsabilidad: Fijar que el nombre de quien firma las notas sale de UNA consulta por lote.
+ * Responsabilidad: Fijar que el nombre de quien firma las notas, y el de quien registró el
+ *                  operativo (2026-10-27), salen de UNA consulta por lote.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-10-19
  *
@@ -61,10 +62,39 @@ describe('OperativosRepository · conAutores (2026-10-19)', () => {
     });
   });
 
-  it('sin notas ni solicitud no consulta nada', async () => {
+  it('sin notas ni solicitud consulta solo a quien registró (el «Registrado por» del detalle)', async () => {
+    const { repositorio, findMany } = montar([{ id: 10, nombre: 'ANA PÉREZ' }]);
+
+    const [conAutor] = await repositorio.conAutores([operativo({})]);
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: [10] } },
+      select: { id: true, nombre: true },
+    });
+    expect((conAutor as { autores: unknown }).autores).toEqual({
+      10: 'ANA PÉREZ',
+    });
+  });
+
+  it('quien registró y firma a la vez se pide una sola vez, junto con los demás', async () => {
     const { repositorio, findMany } = montar();
 
-    await repositorio.conAutores([operativo({})]);
+    await repositorio.conAutores([
+      operativo({ observaciones: [{ creadoPor: 11 }, { creadoPor: 10 }] }),
+      operativo({ id: 2, creadoPor: 12 }),
+    ]);
+
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: [11, 10, 12] } },
+      select: { id: true, nombre: true },
+    });
+  });
+
+  it('un lote vacío no consulta nada', async () => {
+    const { repositorio, findMany } = montar();
+
+    await repositorio.conAutores([]);
 
     expect(findMany).not.toHaveBeenCalled();
   });

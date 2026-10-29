@@ -14,6 +14,8 @@ import {
   areasPorInformar,
   claveDeRegistro,
   estadoDeComposicion,
+  motivoAreasMezcladas,
+  motivoTopeDePersonas,
   personalPorRegistro,
   verificarComposicion,
   type AsignacionExistente,
@@ -376,7 +378,7 @@ describe('RN-31 y RN-32 · por registro', () => {
     ).toEqual([]);
   });
 
-  it('también en el 8, que no es patrulla (pedido del negocio)', () => {
+  it('un formulario de dos áreas que no es patrulla también informa la que falta', () => {
     expect(
       areasPorInformar(INSPECCIONES, [asignada(1, AreaPersonal.GENERAL)]),
     ).toEqual([AreaPersonal.TECNICO]);
@@ -391,5 +393,68 @@ describe('RN-31 y RN-32 · por registro', () => {
 
   it('un formulario de una sola área nunca informa composición', () => {
     expect(areasPorInformar(FIJOS, [])).toEqual([]);
+  });
+});
+
+describe('2026-10-28 · el 8: una persona y un solo tipo de personal', () => {
+  /** El 8 tal como queda: tope 1 y un solo tipo (General o Técnico). */
+  const FORM_8: FormularioParaComposicion = {
+    ...FORMULARIO,
+    nombre: 'INSPECCIONES TÉCNICAS Y GENERALES',
+    numero: 8,
+    esPatrulla: false,
+    areas: [
+      { area: AreaPersonal.GENERAL, esCompartida: false },
+      { area: AreaPersonal.TECNICO, esCompartida: false },
+    ],
+    maxPersonas: 1,
+    elegirUnaArea: true,
+  };
+
+  it('una persona cabe; dos se rechazan con el número del formulario', () => {
+    expect(motivoTopeDePersonas(1, FORM_8)).toBeUndefined();
+    expect(motivoTopeDePersonas(2, FORM_8)).toBe(
+      'El formulario 8 admite una sola persona por operativo.',
+    );
+  });
+
+  it('un tope mayor que 1 se redacta con el número de personas', () => {
+    expect(motivoTopeDePersonas(4, { ...FORM_8, maxPersonas: 3 })).toBe(
+      'El formulario 8 admite hasta 3 personas por operativo.',
+    );
+  });
+
+  it('las áreas mezcladas se rechazan; una sola, no', () => {
+    expect(
+      motivoAreasMezcladas(
+        [AreaPersonal.TECNICO, AreaPersonal.TECNICO],
+        FORM_8,
+      ),
+    ).toBeUndefined();
+    expect(
+      motivoAreasMezcladas(
+        [AreaPersonal.GENERAL, AreaPersonal.TECNICO],
+        FORM_8,
+      ),
+    ).toBe('El formulario 8 admite un solo tipo de personal por operativo.');
+  });
+
+  it('los demás formularios no tienen tope ni piden una sola área', () => {
+    expect(motivoTopeDePersonas(40, FORMULARIO)).toBeUndefined();
+    expect(
+      motivoAreasMezcladas(
+        [AreaPersonal.GENERAL, AreaPersonal.TECNICO, AreaPersonal.INSTRUCCION],
+        FORMULARIO,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('con un solo tipo ya está completo: no reclama el otro (ni al cerrar el cuadro)', () => {
+    expect(
+      areasPorInformar(FORM_8, [asignada(1, AreaPersonal.TECNICO)]),
+    ).toEqual([]);
+    expect(
+      estadoDeComposicion(FORM_8, [asignada(1, AreaPersonal.GENERAL)]).completa,
+    ).toBe(true);
   });
 });

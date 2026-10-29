@@ -61,6 +61,12 @@ export interface FormularioParaComposicion {
   roles: RolParticipante[];
   esPatrulla: boolean;
   areas: AreaAdmitida[];
+  /** Para redactar el tope: «El formulario 8 admite…». Sin él, se usa el nombre. */
+  numero?: number;
+  /** Tope de personas por operativo (2026-10-28). Sin dato o `null`: sin tope. El 8 lleva 1. */
+  maxPersonas?: number | null;
+  /** Si todas las personas del operativo deben ser de UNA misma área (2026-10-28). Solo el 8. */
+  elegirUnaArea?: boolean;
 }
 
 /** La persona que se pretende asignar. */
@@ -268,9 +274,15 @@ export function estadoDeComposicion(
   asignadas: AsignacionExistente[],
 ): EstadoComposicion {
   const presentes = new Set(asignadas.map((asignada) => asignada.area));
-  const areasPendientes = formulario.areas
-    .map((fila) => fila.area)
-    .filter((area) => !presentes.has(area));
+  // UN SOLO TIPO DE PERSONAL (2026-10-28, el 8): las áreas son ALTERNATIVAS, no una composición.
+  // Con una persona de cualquiera de ellas el operativo está completo; no se reclama la otra ni
+  // en las notas, ni en la Jornada, ni al cerrar el cuadro.
+  const unaBasta = formulario.elegirUnaArea === true && presentes.size > 0;
+  const areasPendientes = unaBasta
+    ? []
+    : formulario.areas
+        .map((fila) => fila.area)
+        .filter((area) => !presentes.has(area));
 
   return {
     esPatrulla: formulario.esPatrulla,
@@ -337,4 +349,44 @@ export function areasPorInformar(
   if (formulario.areas.length < 2) return [];
   return estadoDeComposicion(formulario, [...asignadasDelRegistro])
     .areasPendientes;
+}
+
+// ─────────── 2026-10-28 · Tope de personas y un solo tipo de personal ───────────
+
+/**
+ * El formulario 8 lleva UNA persona por operativo y UN solo tipo de personal. No es una regla con
+ * el número dentro: son dos datos del formulario (`maxPersonas`, `elegirUnaArea`), y cualquier
+ * otro que los active se comporta igual.
+ *
+ * NO VAN EN `verificarComposicion` porque responden distinto: son la FORMA de la petición
+ * —cuántas personas y de qué áreas llegan—, no algo de una persona concreta. Se rechazan con 400
+ * (`ValidacionError`) antes de escribir nada.
+ */
+function nombreDe(formulario: FormularioParaComposicion): string {
+  return formulario.numero !== undefined
+    ? `El formulario ${formulario.numero}`
+    : `El formulario ${formulario.nombre}`;
+}
+
+/** Motivo si `cantidad` personas superan el tope del formulario; `undefined` si caben. */
+export function motivoTopeDePersonas(
+  cantidad: number,
+  formulario: FormularioParaComposicion,
+): string | undefined {
+  const tope = formulario.maxPersonas;
+  if (tope == null || cantidad <= tope) return undefined;
+
+  return tope === 1
+    ? `${nombreDe(formulario)} admite una sola persona por operativo.`
+    : `${nombreDe(formulario)} admite hasta ${tope} personas por operativo.`;
+}
+
+/** Motivo si el formulario pide una sola área y llegan varias; `undefined` si no. */
+export function motivoAreasMezcladas(
+  areas: readonly AreaPersonal[],
+  formulario: FormularioParaComposicion,
+): string | undefined {
+  if (!formulario.elegirUnaArea || new Set(areas).size <= 1) return undefined;
+
+  return `${nombreDe(formulario)} admite un solo tipo de personal por operativo.`;
 }

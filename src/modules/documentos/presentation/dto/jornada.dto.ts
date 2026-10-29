@@ -51,6 +51,8 @@ import {
   type AsignacionExistente,
   type FormularioParaComposicion,
 } from '../../../operativos/application/politicas/composicion-personal';
+import { esLoteDeRegistro } from '../../../operativos/domain/registro-operativo';
+import { esZonaPrincipal } from '../../../operativos/domain/zona-principal';
 import { textoDeTipoControl } from '../../application/tipo-control-texto';
 import { celdasDeOtraInstitucion } from '../../application/transporte-otra-institucion';
 import type {
@@ -65,8 +67,15 @@ import { comoHoraInstitucional } from '../../application/reglas-matriz';
 export interface FilaJornadaDto {
   id: number;
   identificador: string;
-  /** Lote del registro-patrulla (Form 5/6): agrupa los N en la jornada. Nulo en el resto. */
-  grupoRegistro: string | null;
+  /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
+  grupoRegistro: string;
+  /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
+  esLote: boolean;
+  /**
+   * Registro por zonas del 8 (2026-10-28): si es de la zona principal, que va primero en el bloque
+   * de la persona. `null` en los demás formularios.
+   */
+  esZonaPrincipal: boolean | null;
   esAdicional: boolean;
   /** Identificador del operativo del que nace. Nulo en un operativo ordinario. */
   origen: string | null;
@@ -107,6 +116,11 @@ export interface FilaJornadaDto {
     funcionarioId: number;
     nombre: string;
     telefono: string | null;
+    /**
+     * El cargo ACTUAL del Maestro (`func_cargo`, 2026-10-27), leído en cada respuesta; vacío llega
+     * como `null`. Viaja en esta misma lista, así que las secciones de solo lectura tampoco lo publican.
+     */
+    cargo: string | null;
     esResponsable: boolean;
     /**
      * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
@@ -303,6 +317,11 @@ function aFilaJornada(
     id: operativo.id,
     identificador: operativo.identificador,
     grupoRegistro: operativo.grupoRegistro,
+    esLote: esLoteDeRegistro({
+      origenId: operativo.origenId,
+      formulario: seccion.formulario,
+    }),
+    esZonaPrincipal: esZonaPrincipal(operativo),
     // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
     // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
     esAdicional: operativo.origenId !== null,
@@ -312,6 +331,7 @@ function aFilaJornada(
       funcionarioId: fila.funcionarioId,
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
       telefono: fila.funcionario.telefono,
+      cargo: fila.funcionario.cargo?.trim() || null,
       esResponsable: fila.esResponsable,
       horaInicio: fila.horaInicio ?? operativo.horaInicio,
       horaFin: fila.horaFin ?? operativo.horaFin,
@@ -395,6 +415,7 @@ function composicionDe(seccion: SeccionJornada): FormularioParaComposicion {
     roles: formulario.roles,
     esPatrulla: formulario.esPatrulla,
     areas: formulario.areas,
+    elegirUnaArea: formulario.elegirUnaArea,
   };
 }
 

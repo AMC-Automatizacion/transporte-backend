@@ -58,11 +58,13 @@ import {
 
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
 import { notasDeOperativo } from '../../../../common/notas/notas-operativo';
+import { NOMBRE_ROL } from '../../../../common/roles/catalogo-roles';
 import type { Alerta } from '../../application/politicas/alertas-operativo';
 import {
   areasPorInformar,
   type AsignacionExistente,
 } from '../../application/politicas/composicion-personal';
+import { esLoteDeRegistro } from '../../domain/registro-operativo';
 import type { OperativoCompleto } from '../../infrastructure/operativos.repository';
 
 /** RN-07. Horas en punto o y media. Mismo patrón que `ck_operativo_hora_inicio`. */
@@ -736,6 +738,43 @@ export class ActualizarTurnoPersonalDto {
   confirmarLiberacion?: boolean;
 }
 
+/** Una persona del lote, con su turno completo (2026-10-28). */
+export class PersonaDelLoteDto {
+  @IsPositive({ message: 'La persona seleccionada no es válida.' })
+  @IsInt({ message: 'La persona seleccionada no es válida.' })
+  funcionarioId: number;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
+  @IsNotEmpty({
+    message: 'Indique la hora de inicio del turno de cada persona.',
+  })
+  @IsString({ message: 'La hora de inicio del turno no es válida.' })
+  horaInicio: string;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
+  @IsNotEmpty({ message: 'Indique la hora de fin del turno de cada persona.' })
+  @IsString({ message: 'La hora de fin del turno no es válida.' })
+  horaFin: string;
+}
+
+/**
+ * GUARDAR EL PERSONAL POR LOTE (2026-10-28). El CONJUNTO FINAL de personas del operativo, cada una
+ * con su turno; el servidor aplica altas, bajas y cambios de horario en una sola transacción. Una
+ * lista vacía retira a todo el personal que el rol puede retirar.
+ */
+export class GuardarPersonalLoteDto {
+  @ValidateNested({ each: true })
+  @Type(() => PersonaDelLoteDto)
+  @ArrayMaxSize(200, { message: 'No se pueden enviar más de 200 personas.' })
+  @IsArray({ message: 'El personal se indica como una lista.' })
+  personal: PersonaDelLoteDto[];
+
+  /** Como en el cambio de turno: confirma liberar el transporte si la ventana cambia. */
+  @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
+  @IsOptional()
+  confirmarLiberacion?: boolean;
+}
+
 /**
  * Editar los campos GENERALES de toda una patrulla (Form 5/6). 2026-09-18.
  *
@@ -1052,6 +1091,11 @@ export interface PersonaAsignadaDto {
   nombre: string;
   area: string;
   telefono: string | null;
+  /**
+   * El cargo ACTUAL del Maestro de personal (`func_cargo`, 2026-10-27): se lee en cada respuesta,
+   * no se copia al operativo. Vacío llega como `null`. No es dato reservado.
+   */
+  cargo: string | null;
   esResponsable: boolean;
   /** RF-063. Qué departamento la asignó, para el cupo compartido. */
   asignadoPorRol: string;
@@ -1125,8 +1169,20 @@ export interface OperativoResponseDto {
   id: number;
   identificador: string;
   secuencial: number;
-  /** Lote del registro-patrulla (Form 5/6): agrupa los N en las listas. Nulo en el resto. */
-  grupoRegistro: string | null;
+  /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
+  grupoRegistro: string;
+  /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
+  esLote: boolean;
+  /**
+   * Registro por zonas del 8 (2026-10-28): si es de la zona principal (va primero en el bloque de
+   * la persona). `null` en los demás formularios. Lo completa el controlador.
+   */
+  esZonaPrincipal?: boolean | null;
+  /**
+   * Solo en el lote de una patrulla (2026-10-29): los identificadores de todo su registro tras
+   * guardar, para el aviso «Personal guardado: … en la patrulla X · Y».
+   */
+  identificadoresDelRegistro?: string[];
   cuadroFecha: string;
   /** Estado del cuadro de la fila (2026-10-13): con un rango, cada fila puede ser de otro. */
   cuadroEstado: EstadoCuadro;
@@ -1188,6 +1244,11 @@ export interface OperativoResponseDto {
   notas: NotaOperativoDto[];
   creadoPorRol: string;
   creadoPor: number;
+  /**
+   * Nombre de quien registró el operativo (2026-10-27): el «Registrado por» del detalle. Si su
+   * cuenta ya no existe, el departamento en palabras. Solo el nombre: nada más de su cuenta.
+   */
+  registradoPor: string;
   modificadoPorRol: string;
   modificadoPor: number;
   version: number;
@@ -1246,6 +1307,7 @@ export function aOperativoResponse(
     identificador: operativo.identificador,
     secuencial: operativo.secuencial,
     grupoRegistro: operativo.grupoRegistro,
+    esLote: esLoteDeRegistro(operativo),
     cuadroFecha: operativo.cuadro.fecha.toISOString().slice(0, 10),
     cuadroEstado: operativo.cuadro.estado,
     // Se deriva de `origenId` y no de `origen`, que es la relación cargada: los dos dicen
@@ -1315,6 +1377,7 @@ export function aOperativoResponse(
       area: fila.funcionario.area,
       // RN-34. Del maestro, siempre. Nunca de la petición.
       telefono: fila.funcionario.telefono,
+      cargo: fila.funcionario.cargo?.trim() || null,
       esResponsable: fila.esResponsable,
       asignadoPorRol: fila.asignadoPorRol,
       // Ventana efectiva: la propia si la tiene, o la del operativo (2026-09-08).
@@ -1354,6 +1417,9 @@ export function aOperativoResponse(
     notas: notasDelOperativo(operativo),
     creadoPorRol: operativo.creadoPorRol,
     creadoPor: operativo.creadoPor,
+    registradoPor:
+      operativo.autores?.[operativo.creadoPor] ??
+      NOMBRE_ROL[operativo.creadoPorRol],
     modificadoPorRol: operativo.modificadoPorRol,
     modificadoPor: operativo.modificadoPor,
     version: operativo.version,
@@ -1394,6 +1460,7 @@ export function composicionDelRegistro(
       area: fila.area,
       esCompartida: fila.esCompartida,
     })),
+    elegirUnaArea: operativo.formulario.elegirUnaArea,
   };
   const areasPendientes = areasPorInformar(formulario, asignadasDelRegistro);
 

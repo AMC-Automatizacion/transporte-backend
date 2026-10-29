@@ -83,3 +83,77 @@ describe('OperativosRepository · conteo por formulario (2026-10-16)', () => {
     );
   });
 });
+
+describe('OperativosRepository · el secuencial sale del MÁXIMO, no del conteo (2026-10-28)', () => {
+  const montar = (maximo: number | null) => {
+    const aggregate = jest
+      .fn()
+      .mockResolvedValue({ _max: { secuencial: maximo } });
+    const cliente = {
+      operativo: { aggregate },
+      $executeRaw: jest.fn().mockResolvedValue(1),
+    } as unknown as Parameters<
+      OperativosRepository['ultimoSecuencialDelFormulario']
+    >[3];
+    const repositorio = new OperativosRepository(
+      {} as unknown as PrismaService,
+    );
+    return { repositorio, aggregate, cliente };
+  };
+
+  it('con IG-001…006 borrados y IG-007 vivo, el siguiente parte de 7 (no de 1)', async () => {
+    const { repositorio, aggregate, cliente } = montar(7);
+
+    expect(
+      await repositorio.ultimoSecuencialDelFormulario(9, 246, false, cliente),
+    ).toBe(7);
+    expect(aggregate).toHaveBeenCalledWith({
+      where: { cuadroId: 9, formularioId: 246, origenId: null },
+      _max: { secuencial: true },
+    });
+  });
+
+  it('toma el candado de la serie (cuadro, formulario) antes de leer el máximo', async () => {
+    const { repositorio, aggregate, cliente } = montar(4);
+    const candado = (cliente as unknown as { $executeRaw: jest.Mock })
+      .$executeRaw;
+
+    await repositorio.ultimoSecuencialDelFormulario(9, 246, false, cliente);
+
+    expect(candado).toHaveBeenCalledTimes(1);
+    // Plantilla etiquetada: los valores viajan como parámetros, no dentro del texto.
+    const [plantilla, ...valores] = candado.mock.calls[0] as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    expect(plantilla.join('?')).toContain('pg_advisory_xact_lock');
+    expect(valores).toEqual([9, 246]);
+    expect(candado.mock.invocationCallOrder[0]).toBeLessThan(
+      aggregate.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('sin operativos en la serie, es 0', async () => {
+    const { repositorio, cliente } = montar(null);
+
+    expect(
+      await repositorio.ultimoSecuencialDelFormulario(9, 246, true, cliente),
+    ).toBe(0);
+  });
+
+  it('la serie de la patrulla se mide por su prefijo', async () => {
+    const { repositorio, aggregate, cliente } = montar(3);
+
+    expect(
+      await repositorio.ultimoSecuencialDelPrefijo(9, 243, 'IGNECU', cliente),
+    ).toBe(3);
+    expect(aggregate).toHaveBeenCalledWith({
+      where: {
+        cuadroId: 9,
+        formularioId: 243,
+        identificador: { startsWith: 'IGNECU-' },
+      },
+      _max: { secuencial: true },
+    });
+  });
+});

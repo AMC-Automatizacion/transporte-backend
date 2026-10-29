@@ -11,7 +11,7 @@
  *
  * DOS GARANTÍAS VIVEN AQUÍ Y NO EN EL SERVICIO, porque solo la base puede darlas:
  *
- * 1. **El secuencial diario (RN-12, VAL-32).** `contarDelFormulario` y `crear` se
+ * 1. **El secuencial diario (RN-12, VAL-32).** `ultimoSecuencialDelFormulario` y `crear` se
  *    ejecutan con el MISMO cliente de transacción. Contar fuera y crear dentro dejaría
  *    una ventana entre las dos operaciones, que es exactamente el momento en el que dos
  *    departamentos registran a la vez a las 14H50. La garantía real es
@@ -64,8 +64,9 @@ export type OperativoCompleto = Prisma.OperativoGetPayload<{
   };
 }> & {
   /**
-   * Nombre de cada usuario que firma una nota o la solicitud de compartir (2026-10-19), por
-   * `usua_id`. Lo llena `conAutores` con UNA consulta por lote; sin él, las notas dicen el rol.
+   * Nombre de cada usuario que firma una nota o la solicitud de compartir (2026-10-19), o que
+   * registró el operativo (2026-10-27, «Registrado por» del detalle), por `usua_id`. Lo llena
+   * `conAutores` con UNA consulta por lote; sin él, las notas y el registro dicen el rol.
    * Opcional: lo que no viaja a la tabla (transacciones intermedias, pruebas) no lo necesita.
    */
   autores?: Record<number, string>;
@@ -171,8 +172,8 @@ export interface DatosOperativo {
   institucionIds: number[];
   /** Operativo del que nace, si es un adicional. Nulo en un registro ordinario. */
   origenId: number | null;
-  /** Lote del registro-patrulla (Form 5/6). El mismo para los N; nulo en el resto. */
-  grupoRegistro: string | null;
+  /** Id único del registro (2026-10-27): el mismo para los N operativos que nacen de él. */
+  grupoRegistro: string;
   /** Transporte pedido y macrooperativo (2026-10-06). Sin valor, los del esquema. */
   tipoTransporte?: TipoTransporte;
   esMacrooperativo?: boolean;
@@ -239,7 +240,8 @@ export class OperativosRepository extends RepositorioPrisma {
 
   /**
    * Pone a cada operativo el nombre de quien firmó sus notas y su solicitud de compartir
-   * (2026-10-19, plan «acciones-icono-notas»). UNA consulta para todo el lote, nunca por fila:
+   * (2026-10-19, plan «acciones-icono-notas») y, desde el 2026-10-27, el de quien lo registró
+   * (`oper_creado_por`). UNA consulta para todo el lote, nunca por fila:
    * `oobs_creado_por` y `oper_compartir_solicitado_por` no tienen FK (como `oper_creado_por`),
    * así que no hay relación que incluir. Solo el nombre: nada más de la cuenta.
    */
@@ -247,7 +249,12 @@ export class OperativosRepository extends RepositorioPrisma {
     operativos: T[],
     cliente?: Prisma.TransactionClient,
   ): Promise<T[]> {
-    const ids = firmantesDeNotas(operativos);
+    const ids = [
+      ...new Set([
+        ...firmantesDeNotas(operativos),
+        ...operativos.map((operativo) => operativo.creadoPor),
+      ]),
+    ];
     if (ids.length === 0) return operativos;
 
     const autores = await autoresPorIds(cliente ?? this.prisma, ids);
@@ -375,11 +382,17 @@ export class OperativosRepository extends RepositorioPrisma {
   }
 
   /**
-   * RN-12. Cuántos operativos lleva el formulario en esa jornada.
+   * RN-12. El secuencial MÁS ALTO que lleva el formulario en esa jornada (0 si ninguno).
    *
-   * Cuenta también los dados de baja: el secuencial de un operativo retirado NO se
-   * reutiliza. `uq_operativo_cuad_form_sec` sigue ocupándolo, y volver a emitirlo
-   * produciría dos códigos iguales en dos órdenes de servicio distintas.
+   * Incluye a los dados de baja: el secuencial de un operativo retirado NO se reutiliza.
+   * `uq_operativo_cuad_ident` sigue ocupándolo, y volver a emitirlo produciría dos códigos
+   * iguales en dos órdenes de servicio distintas.
+   *
+   * ES EL MÁXIMO, NO EL CONTEO (2026-10-28). Un operativo sin órdenes se BORRA de verdad (PV-10),
+   * y borrar uno de en medio dejaba el conteo por debajo del último número: con IG-001…IG-006
+   * borrados y IG-007 vivo, el conteo daba 1 y la sexta copia salía IG-007 → 409 en cada
+   * reintento. Con el máximo, borrar el ÚLTIMO sigue liberando su número; los huecos de en
+   * medio no se reutilizan.
    *
    * ═══════════════════════════════════════════════════════════════════════════════
    * DOS SERIES, NO UNA · 2026-08-20. `esAdicional` decide cuál se cuenta, y la consulta
@@ -394,44 +407,152 @@ export class OperativosRepository extends RepositorioPrisma {
    * simultáneos: sin ella el conteo seguiría siendo solo una intención.
    * ═══════════════════════════════════════════════════════════════════════════════
    */
-  async contarDelFormulario(
+  async ultimoSecuencialDelFormulario(
     cuadroId: number,
     formularioId: number,
     esAdicional: boolean,
     cliente: Prisma.TransactionClient,
   ): Promise<number> {
-    return cliente.operativo.count({
+    await this.bloquearSerie(cuadroId, formularioId, cliente);
+    const { _max } = await cliente.operativo.aggregate({
       where: {
         cuadroId,
         formularioId,
         origenId: esAdicional ? { not: null } : null,
       },
+      _max: { secuencial: true },
     });
+    return _max.secuencial ?? 0;
   }
 
   /**
-   * Cuenta los operativos de un PREFIJO en el cuadro (numeración por área de las patrullas 5/6).
+   * El secuencial más alto de un PREFIJO en el cuadro (numeración por área de las patrullas 5/6).
+   * Es el máximo y no el conteo por lo mismo que `ultimoSecuencialDelFormulario` (2026-10-28).
    *
    * Cada prefijo lleva su propia serie: `IGNECU-001`, `ITNECU-001`, `INECU-001`. Se cuenta por el
    * identificador (`startsWith '${prefijo}-'`): el guion desambigua (`IG-` no cuenta a `IGA-` ni a
    * `IGNECU-`; `INECU-` no cuenta a `IGNECU-`), y subsume ordinario/adicional porque el prefijo del
    * adicional ya es distinto. Como la fecha es constante por cuadro, contar el prefijo es contar su
-   * serie del día. Se cuenta también a los dados de baja, igual que `contarDelFormulario`: su
+   * serie del día. Se cuenta también a los dados de baja, igual que `ultimoSecuencialDelFormulario`: su
    * identificador sigue ocupado (`uq_operativo_cuad_ident`) y reutilizarlo lo duplicaría.
    */
-  async contarDelPrefijo(
+  async ultimoSecuencialDelPrefijo(
     cuadroId: number,
     formularioId: number,
     prefijo: string,
     cliente: Prisma.TransactionClient,
   ): Promise<number> {
-    return cliente.operativo.count({
+    await this.bloquearSerie(cuadroId, formularioId, cliente);
+    const { _max } = await cliente.operativo.aggregate({
       where: {
         cuadroId,
         formularioId,
         identificador: { startsWith: `${prefijo}-` },
       },
+      _max: { secuencial: true },
     });
+    return _max.secuencial ?? 0;
+  }
+
+  /**
+   * DOS REGISTROS SIMULTÁNEOS NO DUPLICAN NÚMEROS (2026-10-28). Antes de leer el máximo se toma un
+   * candado de transacción por (cuadro, formulario): el segundo registro espera a que el primero
+   * confirme y, como READ COMMITTED toma una instantánea nueva por sentencia, lee el máximo ya
+   * actualizado. Sin él, IG e IT de la serie común del 8 podían quedar con el mismo secuencial (el
+   * único índice es por identificador) y un lote grande agotaba los reintentos. Se libera solo al
+   * terminar la transacción; tomarlo dos veces en la misma no bloquea. Plantilla etiquetada:
+   * parametrizada, nunca `$executeRawUnsafe`.
+   */
+  private async bloquearSerie(
+    cuadroId: number,
+    formularioId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.$executeRaw`SELECT pg_advisory_xact_lock(${cuadroId}::int4, ${formularioId}::int4)`;
+  }
+
+  /**
+   * La ZONA PRINCIPAL de un registro por zonas (2026-10-28, Form 8), en la transacción del alta o
+   * de la edición. Una fila por `grupoRegistro`: la edición la reescribe.
+   */
+  async guardarRegistroPrincipal(
+    datos: {
+      grupoRegistro: string;
+      formularioId: number;
+      zonaId: number;
+      puntoId: number;
+      usuarioId: number;
+    },
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.registroOperativo.upsert({
+      where: { grupoRegistro: datos.grupoRegistro },
+      create: {
+        grupoRegistro: datos.grupoRegistro,
+        formularioId: datos.formularioId,
+        zonaId: datos.zonaId,
+        puntoId: datos.puntoId,
+        creadoPor: datos.usuarioId,
+      },
+      update: {
+        zonaId: datos.zonaId,
+        puntoId: datos.puntoId,
+        modificadoPor: datos.usuarioId,
+        modificadoEn: new Date(),
+      },
+    });
+  }
+
+  /**
+   * El máximo secuencial ordinario del formulario, FUERA de una transacción y sin candado: solo
+   * para la vista previa de la numeración (2026-10-28). El número real lo decide el registro.
+   */
+  async secuencialVigenteDelFormulario(
+    cuadroId: number,
+    formularioId: number,
+  ): Promise<number> {
+    const { _max } = await this.prisma.operativo.aggregate({
+      where: { cuadroId, formularioId, origenId: null },
+      _max: { secuencial: true },
+    });
+    return _max.secuencial ?? 0;
+  }
+
+  /**
+   * Los tramos de transporte de un registro por zonas pasan a su NUEVO representante (2026-10-28):
+   * el anterior se retira o deja de ser el primero de la zona principal. Solo cambia de quién
+   * cuelgan; la asignación de la DAF se conserva (RN-40 intacta).
+   */
+  async moverTramos(
+    deOperativoId: number,
+    aOperativoId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.tramoTransporte.updateMany({
+      where: { operativoId: deOperativoId },
+      data: { operativoId: aOperativoId },
+    });
+  }
+
+  /**
+   * Las zonas principales de varios registros, en UNA consulta (listados, DAF). Los registros que no
+   * son por zonas no tienen fila y no aparecen en el mapa.
+   */
+  async registrosPrincipales(
+    gruposRegistro: readonly string[],
+    cliente: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<Map<string, { zonaId: number; puntoId: number }>> {
+    if (gruposRegistro.length === 0) return new Map();
+    const filas = await cliente.registroOperativo.findMany({
+      where: { grupoRegistro: { in: [...new Set(gruposRegistro)] } },
+      select: { grupoRegistro: true, zonaId: true, puntoId: true },
+    });
+    return new Map(
+      filas.map((fila) => [
+        fila.grupoRegistro,
+        { zonaId: fila.zonaId, puntoId: fila.puntoId },
+      ]),
+    );
   }
 
   /**

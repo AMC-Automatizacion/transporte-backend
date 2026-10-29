@@ -88,6 +88,7 @@ import {
 } from './politicas/linea-de-tiempo';
 import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
 import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
+import { registroParaDaf } from './politicas/registro-agrupado';
 
 /** Un aviso en el carril de un conductor. */
 export interface AvisoConductor {
@@ -171,6 +172,12 @@ export class JornadaDafService {
         horaFin: o.horaFin,
         zonal: o.zonales[0]?.zonal.nombre ?? null,
         zonalId: o.zonales[0]?.zonal.id ?? null,
+        punto: o.puntoEncuentro?.nombre ?? null,
+        /**
+         * Registro por zonas del 8 (2026-10-28): UNA solicitud por registro. Sus identificadores y
+         * las zonas que no son la principal («También atiende»). Nulo en los demás formularios.
+         */
+        registro: registroParaDaf(o.registro),
         tipoTransporte: o.tipoTransporte,
         esMacrooperativo: o.esMacrooperativo,
         /**

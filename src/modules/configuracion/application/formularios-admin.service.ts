@@ -128,6 +128,9 @@ export class FormulariosAdminService {
       tipoControlMultiple: dto.tipoControlMultiple ?? false,
       variosPorPersona: dto.variosPorPersona ?? false,
       cantidadPorPersona: dto.cantidadPorPersona ?? false,
+      maxPersonas: dto.maxPersonas ?? null,
+      elegirUnaArea: dto.elegirUnaArea ?? false,
+      cantidadPorZona: dto.cantidadPorZona ?? false,
       orden: dto.orden ?? dto.numero,
     };
 
@@ -384,6 +387,34 @@ export class FormulariosAdminService {
       'form_cantidad_por_persona',
       () => {
         data.cantidadPorPersona = dto.cantidadPorPersona;
+      },
+    );
+    // Tope de personas (2026-10-28): `null` lo quita; `undefined` lo conserva.
+    if (
+      dto.maxPersonas !== undefined &&
+      dto.maxPersonas !== formulario.maxPersonas
+    ) {
+      cambios.push({
+        campo: 'form_max_personas',
+        valorAnterior: String(formulario.maxPersonas ?? ''),
+        valorNuevo: String(dto.maxPersonas ?? ''),
+      });
+      data.maxPersonas = dto.maxPersonas;
+    }
+    bandera(
+      dto.elegirUnaArea,
+      formulario.elegirUnaArea,
+      'form_elegir_una_area',
+      () => {
+        data.elegirUnaArea = dto.elegirUnaArea;
+      },
+    );
+    bandera(
+      dto.cantidadPorZona,
+      formulario.cantidadPorZona,
+      'form_cantidad_por_zona',
+      () => {
+        data.cantidadPorZona = dto.cantidadPorZona;
       },
     );
     bandera(dto.activo, formulario.activo, 'form_activo', () => {

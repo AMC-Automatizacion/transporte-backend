@@ -76,6 +76,12 @@ interface FormularioResponseDto {
   tipoControlMultiple: boolean;
   variosPorPersona: boolean;
   cantidadPorPersona: boolean;
+  /** Tope de personas por operativo; `null` sin tope (2026-10-28). */
+  maxPersonas: number | null;
+  /** Si el registro elige primero UN tipo de personal (2026-10-28). */
+  elegirUnaArea: boolean;
+  /** Registro por zonas (2026-10-28). */
+  cantidadPorZona: boolean;
   orden: number;
   activo: boolean;
   areas: string[];
@@ -118,6 +124,9 @@ function aRespuesta(formulario: FormularioCompleto): FormularioResponseDto {
     tipoControlMultiple: formulario.tipoControlMultiple,
     variosPorPersona: formulario.variosPorPersona,
     cantidadPorPersona: formulario.cantidadPorPersona,
+    maxPersonas: formulario.maxPersonas,
+    elegirUnaArea: formulario.elegirUnaArea,
+    cantidadPorZona: formulario.cantidadPorZona,
     orden: formulario.orden,
     activo: formulario.activo,
     areas: formulario.areas.map((area) => area.area),

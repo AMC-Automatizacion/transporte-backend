@@ -1012,3 +1012,61 @@ describe('JornadaService · vehículo de otra institución', () => {
     );
   });
 });
+
+/*
+  CARGO DEL MAESTRO (2026-10-27). Cada persona de la fila trae el cargo ACTUAL de su ficha,
+  leído en cada respuesta; vacío llega como null.
+*/
+describe('JornadaService · cargo del personal', () => {
+  const PMO = formulario(2, 'PMO', [
+    { rol: RolDepartamental.DMIP_OPERATIVOS, acceso: 'ESCRITURA' },
+  ]);
+
+  const conPersona = (cargo: string | null): OperativoDeJornada =>
+    ({
+      ...operativo(1, 2),
+      personal: [
+        {
+          funcionarioId: 100,
+          esResponsable: true,
+          asignadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+          horaInicio: null,
+          horaFin: null,
+          funcionario: {
+            area: AreaPersonal.OPERATIVOS,
+            apellidos: 'ABAD MOLINA',
+            nombres: 'VERONICA GABRIELA',
+            telefono: '0991234567',
+            cargo,
+          },
+        },
+      ],
+    }) as unknown as OperativoDeJornada;
+
+  const personaDe = async (cargo: string | null) => {
+    const { servicio } = armar({
+      formularios: [PMO],
+      operativos: [conPersona(cargo)],
+    });
+    const respuesta = aJornadaResponse(
+      await servicio.componer(JORNADA, [RolDepartamental.DMIP_OPERATIVOS]),
+    );
+    return respuesta.secciones.flatMap((seccion) => seccion.filas)[0]
+      .personal[0];
+  };
+
+  it('trae el cargo de la ficha, junto al nombre y el teléfono', async () => {
+    expect(await personaDe('Agente de control')).toEqual(
+      expect.objectContaining({
+        nombre: 'ABAD MOLINA VERONICA GABRIELA',
+        cargo: 'Agente de control',
+        telefono: '0991234567',
+      }),
+    );
+  });
+
+  it('sin cargo, o con solo espacios, llega como null', async () => {
+    expect((await personaDe(null)).cargo).toBeNull();
+    expect((await personaDe('  ')).cargo).toBeNull();
+  });
+});

@@ -394,6 +394,12 @@ const armar = (opciones: Opciones = {}) => {
       }
       return Promise.resolve({ ...formulario, puntoManual });
     }),
+    // Prefijos del 8 (2026-10-28): el ordinario de cada área viaja; el general y el adicional, no.
+    obtenerPrefijos: jest.fn().mockResolvedValue([
+      { prefijo: 'INSP', areaAplica: null, esAdicional: false },
+      { prefijo: 'IG', areaAplica: 'GENERAL', esAdicional: false },
+      { prefijo: 'IGA', areaAplica: 'GENERAL', esAdicional: true },
+    ]),
   } as unknown as FormulariosService;
 
   const auditoria = {
@@ -504,6 +510,16 @@ describe('CatalogosService · consulta', () => {
     ]);
     expect(catalogos.capturaLibreTipo).toBe(true);
     expect(catalogos.tipoTransportePorDefecto).toBe('SOLO_INICIO');
+  });
+
+  it('2026-10-28 · el registro recibe el prefijo ordinario de cada área (IG-), no el adicional', async () => {
+    const { servicio } = armar();
+
+    const catalogos = await servicio.obtenerCatalogos('PMO');
+
+    expect(catalogos.prefijosPorArea).toEqual([
+      { area: 'GENERAL', prefijo: 'IG' },
+    ]);
   });
 
   it('RN-17 · pedir los puntos de una zonal que el formulario NO tiene es 404', async () => {
