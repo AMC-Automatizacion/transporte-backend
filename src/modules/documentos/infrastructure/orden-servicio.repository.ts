@@ -39,12 +39,19 @@ export type OperativoParaOrden = Prisma.OperativoGetPayload<{
   };
 }>;
 
+/**
+ * Lo que se carga con cada orden: su operativo, la persona y el FORMATO (departamento de su
+ * plantilla, 2026-10-27). Una orden de antes de los formatos lleva `departamento: null`.
+ */
+const INCLUDE_ORDEN = {
+  operativo: { include: { cuadro: true, formulario: true } },
+  funcionario: true,
+  plantilla: { select: { departamento: true } },
+} as const satisfies Prisma.OrdenServicioInclude;
+
 /** Orden con la persona a la que se entregó, para la consulta propia. */
 export type OrdenConOperativo = Prisma.OrdenServicioGetPayload<{
-  include: {
-    operativo: { include: { cuadro: true; formulario: true } };
-    funcionario: true;
-  };
+  include: typeof INCLUDE_ORDEN;
 }>;
 
 /** Asignación de una persona con su operativo, zonales e instituciones, para el memorando. */
@@ -98,7 +105,7 @@ export interface ConfigCuadroFila {
   elaboradoPor: string | null;
 }
 
-/** Un borrador candidato a numerarse (al guardar la plantilla de su Director). */
+/** Un borrador candidato a numerarse (al guardar el formato con que se resuelve). */
 export interface BorradorDeCuadro {
   id: number;
   codigo: string;
@@ -120,8 +127,8 @@ export interface BorradorDeCuadro {
 }
 
 /**
- * Un borrador de CUALQUIER jornada de un Director, candidato a numerarse al guardar SU plantilla:
- * lleva además la fecha de su cuadro, para agrupar la config por día.
+ * Un borrador de CUALQUIER jornada, candidato a numerarse al guardar SU formato: lleva además la
+ * fecha de su cuadro, para agrupar la config por día.
  */
 export interface BorradorGlobal extends BorradorDeCuadro {
   operativo: { cuadro: { fecha: Date } };
@@ -131,15 +138,17 @@ export interface BorradorGlobal extends BorradorDeCuadro {
 const SELECCION_PLANTILLA = {
   id: true,
   directorId: true,
+  departamento: true,
   version: true,
   apartados: true,
   datosGenerales: true,
 } as const;
 
-/** Una plantilla (de un Director o la base) en su versión vigente. */
+/** Una plantilla (un formato de departamento, o la base) en su versión vigente. */
 export interface PlantillaFila {
   id: number;
   directorId: number | null;
+  departamento: RolDepartamental | null;
   version: number;
   apartados: Prisma.JsonValue;
   datosGenerales: Prisma.JsonValue | null;
@@ -180,10 +189,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
   async listarDeOperativo(operativoId: number): Promise<OrdenConOperativo[]> {
     return this.prisma.ordenServicio.findMany({
       where: { operativoId, vigente: true },
-      include: {
-        operativo: { include: { cuadro: true, formulario: true } },
-        funcionario: true,
-      },
+      include: INCLUDE_ORDEN,
       orderBy: { id: 'asc' },
     });
   }
@@ -218,28 +224,37 @@ export class OrdenServicioRepository extends RepositorioPrisma {
         vigente: true,
         operativo: desde ? { cuadro: { fecha: { gte: desde } } } : undefined,
       },
-      include: {
-        operativo: { include: { cuadro: true, formulario: true } },
-        funcionario: true,
-      },
+      include: INCLUDE_ORDEN,
       orderBy: { emitidaEn: 'desc' },
     });
   }
 
-  // ─────────────────── Plantilla del memorando, por Director ───────────────────
-  // Desde el 2026-10-05 cada Director tiene SU plantilla (una fila por director, versionada) y hay
-  // UNA plantilla BASE institucional (solo apartados). Cada versión queda en el historial inmutable
-  // `t_plantilla_orden_version`, con el que se resuelve cada orden.
+  // ─────────────────── Formatos de la orden, por departamento ───────────────────
+  // Desde el 2026-10-27 hay UN formato por departamento (DMIT · Instrucción, DMIP · Unidad de
+  // Operativos, DMIP · Inspecciones), administrado por la Dirección. Cada versión queda en el historial
+  // inmutable `t_plantilla_orden_version`, con el que se resuelve cada orden. Las plantillas por
+  // Director (2026-10-05) quedan sin uso; la BASE sigue de respaldo de las órdenes sin versión.
 
-  /** La plantilla de un Director (su versión vigente), o `null` si aún no tiene. */
-  async plantillaDeDirector(
-    directorId: number,
+  /** El formato de un departamento (su versión vigente), o `null` si no está configurado. */
+  async plantillaDeDepartamento(
+    departamento: RolDepartamental,
     cliente?: Prisma.TransactionClient,
   ): Promise<PlantillaFila | null> {
     const db = cliente ?? this.prisma;
-    // `directorId` es único por el índice PARCIAL uq_plantilla_director (no declarable en Prisma).
+    // Único por el índice PARCIAL uq_plantilla_departamento (no declarable en Prisma).
     return db.plantillaOrden.findFirst({
-      where: { directorId },
+      where: { departamento },
+      select: SELECCION_PLANTILLA,
+    });
+  }
+
+  /** Los formatos configurados de una lista de departamentos, en UNA consulta. */
+  async plantillasDeDepartamentos(
+    departamentos: readonly RolDepartamental[],
+  ): Promise<PlantillaFila[]> {
+    if (departamentos.length === 0) return [];
+    return this.prisma.plantillaOrden.findMany({
+      where: { departamento: { in: [...departamentos] } },
       select: SELECCION_PLANTILLA,
     });
   }
@@ -256,12 +271,13 @@ export class OrdenServicioRepository extends RepositorioPrisma {
   }
 
   /**
-   * Crea la plantilla de un Director (versión 1) y la registra en el historial. Va en la transacción
-   * del llamador; si dos peticiones la crean a la vez, `uq_plantilla_director` rechaza la segunda.
+   * Crea el formato de un departamento (versión 1) y lo registra en el historial: el primer «Guardar»
+   * de un departamento sin formato. Va en la transacción del llamador; si dos peticiones lo crean a la
+   * vez, `uq_plantilla_departamento` rechaza la segunda.
    */
-  async crearPlantillaDirector(
+  async crearPlantillaDepartamento(
     datos: {
-      directorId: number;
+      departamento: RolDepartamental;
       apartados: Prisma.InputJsonValue;
       datosGenerales: Prisma.InputJsonValue;
       usuarioId: number;
@@ -270,8 +286,8 @@ export class OrdenServicioRepository extends RepositorioPrisma {
   ): Promise<PlantillaFila> {
     const creada = await cliente.plantillaOrden.create({
       data: {
-        clave: `director-${datos.directorId}`,
-        directorId: datos.directorId,
+        clave: `departamento-${datos.departamento.toLowerCase()}`,
+        departamento: datos.departamento,
         apartados: datos.apartados,
         datosGenerales: datos.datosGenerales,
         version: 1,
@@ -292,7 +308,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
   }
 
   /**
-   * Guarda una NUEVA versión de la plantilla de un Director: incrementa `plor_version` (atómico, en
+   * Guarda una NUEVA versión de un formato: incrementa `plor_version` (atómico, en
    * la misma sentencia) y deja la versión en el historial. Devuelve la versión resultante.
    */
   async guardarNuevaVersion(
@@ -350,24 +366,6 @@ export class OrdenServicioRepository extends RepositorioPrisma {
     });
   }
 
-  /**
-   * Lo que el primer ingreso de un Director necesita para prellenar su plantilla: su nombre y, si su
-   * cuenta está enlazada a una ficha de personal, su cargo y su dirección (de la que sale la
-   * dependencia). Una sola lectura.
-   */
-  async usuarioParaPlantilla(usuarioId: number): Promise<{
-    nombre: string;
-    funcionario: { cargo: string | null; direccion: RolDepartamental } | null;
-  } | null> {
-    return this.prisma.usuario.findUnique({
-      where: { id: usuarioId },
-      select: {
-        nombre: true,
-        funcionario: { select: { cargo: true, direccion: true } },
-      },
-    });
-  }
-
   /** El nombre de varios usuarios (los directores de una lista de órdenes), en UNA consulta. */
   async nombresDeUsuarios(ids: number[]): Promise<Map<number, string>> {
     if (ids.length === 0) return new Map();
@@ -394,10 +392,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
   async buscarPorCodigo(codigo: string): Promise<OrdenConOperativo | null> {
     return this.prisma.ordenServicio.findUnique({
       where: { codigo },
-      include: {
-        operativo: { include: { cuadro: true, formulario: true } },
-        funcionario: true,
-      },
+      include: INCLUDE_ORDEN,
     });
   }
 
@@ -622,16 +617,16 @@ export class OrdenServicioRepository extends RepositorioPrisma {
   }
 
   /**
-   * Los borradores VIGENTES sin número de UN Director (de cualquier jornada), para regenerarlos al
-   * guardar SU plantilla: solo los suyos —nunca los de otro Director—. Lleva la fecha del cuadro para
-   * leer el respaldo de «elaborado por» de cada jornada por separado.
+   * Los borradores VIGENTES sin número de UN formato (de cualquier jornada y de cualquier Director),
+   * para regenerarlos al guardarlo: el formato es del departamento, no de quien emitió (2026-10-27).
+   * Lleva la fecha del cuadro para leer el respaldo de «elaborado por» de cada jornada por separado.
    */
-  async borradoresDeDirector(
-    directorId: number,
+  async borradoresDePlantilla(
+    plantillaId: number,
     cliente: Prisma.TransactionClient,
   ): Promise<BorradorGlobal[]> {
     return cliente.ordenServicio.findMany({
-      where: { vigente: true, numeroSecuencial: null, directorId },
+      where: { vigente: true, numeroSecuencial: null, plantillaId },
       select: {
         id: true,
         codigo: true,

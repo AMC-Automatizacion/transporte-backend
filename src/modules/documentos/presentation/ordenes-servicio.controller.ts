@@ -8,7 +8,7 @@
  * Fecha: 2026-08-06
  *
  * ═══════════════════════════════════════════════════════════════════════════════
- * DOS ENDPOINTS CON DOS LÓGICAS DE ACCESO OPUESTAS.
+ * DOS LÓGICAS DE ACCESO OPUESTAS.
  *
  *   · **Emitir** es exclusivo del `DIRECTOR` (PER-05). Es un acto de la Dirección.
  *   · **Consultar las propias** lo hace **cualquier usuario autenticado**, y por eso no
@@ -53,8 +53,14 @@ import {
   OrdenServicioService,
   type SugerenciaFirmante,
   type DatosGenerales,
-  type PlantillaDeDirector,
+  type FormatoDeDepartamento,
+  type SinFormato,
 } from '../application/orden-servicio.service';
+import {
+  nombreDeFormato,
+  type DepartamentoFormato,
+} from '../domain/formato-orden';
+import { DepartamentoFormatoPipe } from './departamento-formato.pipe';
 import { DirectorGuard } from './director.guard';
 import { EditarMemorandoDto } from './dto/editar-memorando.dto';
 import { GuardarPlantillaDto } from './dto/guardar-plantilla.dto';
@@ -66,32 +72,43 @@ import {
   type OrdenServicioResponseDto,
 } from './dto/orden-servicio.dto';
 
+/*
+  EL ROL VA ANTES QUE EL PERMISO (2026-10-27): en las rutas de la Dirección, `DirectorGuard` corre antes
+  que `PermisosGuard`, así todo rol que no emite recibe «Solo la Dirección emite órdenes de servicio.».
+  Las dos del destinatario (`mias`, `documento`) solo exigen sesión.
+*/
 @Controller()
-@UseGuards(IdentidadGuard, PermisosGuard)
+@UseGuards(IdentidadGuard)
 export class OrdenesServicioController {
   constructor(private readonly ordenes: OrdenServicioService) {}
 
-  /** CU-09. Una orden por cada funcionario asignado. Solo la Dirección emite. */
+  /**
+   * CU-09. Una orden por cada funcionario asignado, con el formato de SU área. Solo la Dirección emite.
+   * Quien no tiene formato no recibe orden y va en `sinFormato`, con su aviso.
+   */
   @Post('operativos/:id/ordenes-servicio')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
   async emitir(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<OrdenServicioResponseDto[]> {
-    const emitidas = await this.ordenes.emitir(id, {
+  ): Promise<EmisionRespuesta> {
+    const { ordenes, sinFormato } = await this.ordenes.emitir(id, {
       usuarioId: usuario.usuarioId,
       nombre: usuario.nombre,
       roles: usuario.roles,
     });
 
-    return this.responder(emitidas, usuario.usuarioId, true);
+    return {
+      ordenes: await this.responder(ordenes, usuario.usuarioId, true),
+      sinFormato,
+    };
   }
 
   /** Lo ya emitido para un operativo. Pantalla P-05. */
   @Get('operativos/:id/ordenes-servicio')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
   async consultarDeOperativo(
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -206,7 +223,7 @@ export class OrdenesServicioController {
    */
   @Get('ordenes-servicio/:codigo/memorando')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
   @Header('Content-Type', 'application/pdf')
   async memorando(
     @Param('codigo') codigo: string,
@@ -231,7 +248,7 @@ export class OrdenesServicioController {
    */
   @Get('ordenes-servicio/:codigo/memorando/datos')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
   async datosMemorando(
     @Param('codigo') codigo: string,
   ): Promise<DatosOrdenMemorando> {
@@ -246,7 +263,7 @@ export class OrdenesServicioController {
    */
   @Post('ordenes-servicio/:codigo/memorando')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
   @Header('Content-Type', 'application/pdf')
   async memorandoEditado(
     @Param('codigo') codigo: string,
@@ -272,21 +289,32 @@ export class OrdenesServicioController {
   }
 
   /**
-   * La plantilla DEL DIRECTOR EN SESIÓN (plantilla por Director, 2026-10-05). Sin id en la URL: un
-   * Director nunca ve ni edita la de otro. Si aún no tiene, se crea desde la base institucional con
-   * sus datos prellenados. Se aplica a las órdenes que ESE Director genere después de guardarla.
+   * Los TRES formatos de la orden (2026-10-27), uno por departamento, en el orden en que se muestran.
+   * Uno sin configurar llega con `configurado: false` y la propuesta del editor.
    */
-  @Get('plantilla-orden')
+  @Get('plantillas-orden')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
+  async listarPlantillas(): Promise<PlantillaRespuesta[]> {
+    return (await this.ordenes.formatos()).map(aPlantillaRespuesta);
+  }
+
+  /**
+   * El formato de UN departamento, para el editor. La sugerencia del firmante sale de quien está en
+   * sesión (su ficha) y solo prellena lo vacío.
+   */
+  @Get('plantilla-orden/:departamento')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
   async obtenerPlantilla(
+    @Param('departamento', DepartamentoFormatoPipe)
+    departamento: DepartamentoFormato,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<
     PlantillaRespuesta & { sugerenciaFirmante: SugerenciaFirmante | null }
   > {
-    // La sugerencia del firmante sale del Director EN SESIÓN (su ficha): solo prellena lo vacío.
     const [plantilla, sugerenciaFirmante] = await Promise.all([
-      this.ordenes.plantillaDelDirector(usuario.usuarioId),
+      this.ordenes.formatoDe(departamento),
       this.ordenes.sugerenciaFirmante({
         funcionarioId: usuario.funcionarioId,
         nombre: usuario.nombre,
@@ -295,15 +323,19 @@ export class OrdenesServicioController {
     return { ...aPlantillaRespuesta(plantilla), sugerenciaFirmante };
   }
 
-  @Put('plantilla-orden')
+  /** Guarda el formato de un departamento como una nueva versión. Los otros dos no se tocan. */
+  @Put('plantilla-orden/:departamento')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
   async guardarPlantilla(
+    @Param('departamento', DepartamentoFormatoPipe)
+    departamento: DepartamentoFormato,
     @Body() dto: GuardarPlantillaDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<PlantillaRespuesta> {
     return aPlantillaRespuesta(
       await this.ordenes.guardarPlantilla(
+        departamento,
         dto.apartados as Apartado[],
         dto.datosGenerales,
         usuario.usuarioId,
@@ -318,19 +350,20 @@ export class OrdenesServicioController {
    * memorando renderizado para verlo tal cual saldrá, con los datos generales EN EDICIÓN. Es
    * genérica (D17): los datos de la orden salen como marcadores grises. No se persiste ni se firma.
    */
-  @Post('plantilla-orden/previsualizar')
+  @Post('plantilla-orden/:departamento/previsualizar')
   @RequierePermiso('ordenes:gestionar')
-  @UseGuards(DirectorGuard)
+  @UseGuards(DirectorGuard, PermisosGuard)
   @Header('Content-Type', 'application/pdf')
   async previsualizarPlantilla(
+    @Param('departamento', DepartamentoFormatoPipe)
+    departamento: DepartamentoFormato,
     @Body() dto: PrevisualizarPlantillaDto,
-    @UsuarioActual() usuario: UsuarioAutenticado,
     @Res({ passthrough: true }) respuesta: Response,
   ): Promise<StreamableFile> {
     const contenido = await this.ordenes.previsualizarPlantilla(
+      departamento,
       dto.apartados as Apartado[],
       dto.datosGenerales,
-      usuario.usuarioId,
     );
 
     respuesta.setHeader(
@@ -342,22 +375,34 @@ export class OrdenesServicioController {
   }
 }
 
-/** La plantilla del Director tal como viaja por la API (GET/PUT `/plantilla-orden`). */
+/** Lo que devuelve la emisión: las órdenes del operativo y quién quedó sin formato. */
+interface EmisionRespuesta {
+  ordenes: OrdenServicioResponseDto[];
+  sinFormato: SinFormato[];
+}
+
+/** Un formato tal como viaja por la API (`/plantillas-orden`, `/plantilla-orden/:departamento`). */
 interface PlantillaRespuesta {
+  departamento: DepartamentoFormato;
+  /** «DMIT · Instrucción»: el nombre con que la Dirección lo reconoce. */
+  nombre: string;
+  /** `false` = aún no se ha guardado; se emite solo con un formato configurado. */
+  configurado: boolean;
   apartados: Apartado[];
   datosGenerales: DatosGenerales;
   version: number;
-  directorId: number;
 }
 
 function aPlantillaRespuesta(
-  plantilla: PlantillaDeDirector,
+  plantilla: FormatoDeDepartamento,
 ): PlantillaRespuesta {
   return {
+    departamento: plantilla.departamento,
+    nombre: nombreDeFormato(plantilla.departamento),
+    configurado: plantilla.id !== null,
     apartados: plantilla.apartados,
     datosGenerales: plantilla.datosGenerales,
     version: plantilla.version,
-    directorId: plantilla.directorId,
   };
 }
 

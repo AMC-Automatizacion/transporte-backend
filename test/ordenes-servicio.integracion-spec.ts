@@ -361,9 +361,14 @@ describe('Órdenes de servicio · integración', () => {
   describe('casos 1 y 2 · la emisión', () => {
     it('caso 1 · un operativo con tres funcionarios produce TRES órdenes', async () => {
       const respuesta = await emitir(DIRECTOR, operativoConTres).expect(201);
-      const ordenes = respuesta.body as OrdenRespuesta[];
+      // 2026-10-27: la emisión devuelve las órdenes y quién quedó sin formato.
+      const { ordenes, sinFormato } = respuesta.body as {
+        ordenes: OrdenRespuesta[];
+        sinFormato: unknown[];
+      };
 
       expect(ordenes).toHaveLength(3);
+      expect(sinFormato).toEqual([]);
       expect(new Set(ordenes.map((orden) => orden.codigo)).size).toBe(3);
     });
 
@@ -419,16 +424,17 @@ describe('Órdenes de servicio · integración', () => {
       );
     });
 
-    it('caso 4 · un rol distinto de DIRECTOR no emite', async () => {
-      const respuesta = await emitir(OPERATIVOS_ROL, operativoConTres).expect(
-        403,
-      );
-
-      expect((respuesta.body as { codigo: string }).codigo).toBe(
-        'PERMISO_INSUFICIENTE',
-      );
-
-      await emitir(DAF, operativoConTres).expect(403);
+    it('caso 4 · un rol distinto de DIRECTOR no emite, y todos reciben el mismo mensaje', async () => {
+      // 2026-10-27: el rol va antes que el permiso, así el 403 es el de la Dirección para todos.
+      for (const usuario of [OPERATIVOS_ROL, DAF]) {
+        const respuesta = await emitir(usuario, operativoConTres).expect(403);
+        expect(respuesta.body).toEqual(
+          expect.objectContaining({
+            codigo: 'ROL_NO_AUTORIZADO',
+            mensaje: 'Solo la Dirección emite órdenes de servicio.',
+          }),
+        );
+      }
     });
 
     it('sin identidad responde 401', async () => {
@@ -638,6 +644,80 @@ describe('Órdenes de servicio · integración', () => {
       const contenido = respuesta.body as Buffer;
       expect(contenido.subarray(0, 4).toString()).toBe('%PDF');
       expect(contenido.byteLength).toBeGreaterThan(1000);
+    });
+  });
+
+  /*
+    UN FORMATO POR DEPARTAMENTO (2026-10-27): tres formatos, solo la Dirección los administra, y
+    guardar uno no toca los otros dos.
+  */
+  describe('formatos de la orden por departamento', () => {
+    type Formato = { departamento: string; version: number; configurado: boolean };
+    const listar = async (): Promise<Formato[]> =>
+      (
+        await request(servidor())
+          .get(`${API}/plantillas-orden`)
+          .set(como(DIRECTOR))
+          .expect(200)
+      ).body as Formato[];
+
+    it('la Dirección ve los tres formatos, en orden', async () => {
+      expect((await listar()).map((formato) => formato.departamento)).toEqual([
+        'DMIT_INSTRUCTOR',
+        'DMIP_OPERATIVOS',
+        'DMIP_INSPECCIONES',
+      ]);
+    });
+
+    it('otro rol recibe 403 al leer o editar un formato', async () => {
+      await request(servidor())
+        .get(`${API}/plantillas-orden`)
+        .set(como(OPERATIVOS_ROL))
+        .expect(403);
+      const respuesta = await request(servidor())
+        .put(`${API}/plantilla-orden/DMIT_INSTRUCTOR`)
+        .set(como(DAF))
+        .send({ apartados: [] })
+        .expect(403);
+      expect((respuesta.body as { mensaje: string }).mensaje).toBe(
+        'Solo la Dirección emite órdenes de servicio.',
+      );
+    });
+
+    it('un departamento sin formato en la ruta responde 400', async () => {
+      await request(servidor())
+        .get(`${API}/plantilla-orden/DAF`)
+        .set(como(DIRECTOR))
+        .expect(400);
+    });
+
+    it('editar el formato de Instrucción no cambia los otros dos', async () => {
+      const antes = await listar();
+      const actual = (
+        await request(servidor())
+          .get(`${API}/plantilla-orden/DMIT_INSTRUCTOR`)
+          .set(como(DIRECTOR))
+          .expect(200)
+      ).body as { apartados: unknown[]; datosGenerales: unknown };
+
+      await request(servidor())
+        .put(`${API}/plantilla-orden/DMIT_INSTRUCTOR`)
+        .set(como(DIRECTOR))
+        .send({ apartados: actual.apartados, datosGenerales: actual.datosGenerales })
+        .expect(200);
+
+      const despues = await listar();
+      const version = (lista: Formato[], departamento: string) =>
+        lista.find((formato) => formato.departamento === departamento)?.version;
+      expect(version(despues, 'DMIT_INSTRUCTOR')).toBe(
+        (version(antes, 'DMIT_INSTRUCTOR') ?? 0) + 1,
+      );
+      expect(version(despues, 'DMIP_OPERATIVOS')).toBe(
+        version(antes, 'DMIP_OPERATIVOS'),
+      );
+      expect(version(despues, 'DMIP_INSPECCIONES')).toBe(
+        version(antes, 'DMIP_INSPECCIONES'),
+      );
     });
   });
 });
