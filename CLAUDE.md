@@ -210,12 +210,83 @@ Sexta opción de «Transporte requerido»: el personal va en el vehículo de otr
 | **Estado** | `estadoTransporte` sigue PENDIENTE, como con el tipo PROPIOS_MEDIOS. Matriz, Jornada y PDF dicen «Otra institución» en el conductor y «No se activa» en la placa (`documentos/application/transporte-otra-institucion.ts`), y la Jornada y la Matriz llevan `tipoTransporte` para el distintivo |
 | **Bandeja clásica** | `listarPendientesDeTransporte` excluye solo `OTRA_INSTITUCION`; con PROPIOS_MEDIOS sigue como antes |
 
+### Órdenes de servicio: solo la Dirección y un formato por departamento (2026-10-27)
+
+| Pieza | Qué fija |
+|---|---|
+| **Quién emite** | `ROLES_QUE_EMITEN_ORDENES` (`documentos/domain/formato-orden.ts`), hoy solo `DIRECTOR`. Lo leen `DirectorGuard` y `emitir`. En las rutas de la Dirección `DirectorGuard` va ANTES que `PermisosGuard`: todo otro rol recibe 403 `ROL_NO_AUTORIZADO` «Solo la Dirección emite órdenes de servicio.». `mias` y `documento` solo exigen sesión |
+| **Una orden por persona** | Una por cada `t_asignacion_personal` del operativo (ya era así; la patrulla tiene un operativo por persona) |
+| **Formato por área** | `formatoDelArea` (`ROL_DEL_AREA`): INSTRUCCION → DMIT_INSTRUCTOR, OPERATIVOS → DMIP_OPERATIVOS, GENERAL/TECNICO → DMIP_INSPECCIONES. Se elige por el área de la persona, no por el formulario. Sin formato, la persona no recibe orden y va en `sinFormato` con «No hay formato de orden para <departamento>. Configúrelo en Editar plantilla.»; las demás se emiten |
+| **Contrato** | `POST /operativos/:id/ordenes-servicio` → `{ ordenes, sinFormato }`. Cada orden suma `formato: { departamento, nombre } | null`. Plantillas: `GET /plantillas-orden` (los tres) y `GET`/`PUT /plantilla-orden/:departamento`, `POST /plantilla-orden/:departamento/previsualizar` (`DepartamentoFormatoPipe`: otro valor → 400). Se retiraron `GET`/`PUT /plantilla-orden` sin departamento |
+| **Plantillas** | `t_plantilla_orden.plor_departamento` (único parcial `uq_plantilla_departamento`). Guardar un formato sube SU versión y regenera SUS borradores (de cualquier Director); los otros dos y las vigentes no cambian. El primer «Guardar» de un formato sin configurar lo crea en la versión 1. Las plantillas por Director y la base quedan sin uso |
+| **Migración `20261027120000`** | Idempotente. Crea los tres formatos copiando la plantilla actual (la de Director más reciente; si no, la base) y pasa los BORRADORES al formato de su área. Las vigentes no se tocan |
+
+### Personal por lote (2026-10-28)
+
+**`PUT /operativos/:id/personal/lote`** (`OperativosService.guardarPersonal`) recibe el **conjunto final** de personas con su turno. Aplica altas, bajas y cambios de horario en **una transacción: todo o nada**.
+
+| Pieza | Qué fija |
+|---|---|
+| **Validaciones** | Las de asignar, retirar y cambiar turno, todas antes de escribir: participación, cuadro escribible, RF-063 (el compartido solo toca lo suyo), composición de cada alta sobre lo que queda tras las bajas, elegibilidad de cada alta y cada cambio, y 409 `CAMBIO_CON_TRANSPORTE` sin `confirmarLiberacion`. La ventana la pone `VentanaCargaGuard` |
+| **Rechazo** | El primero detiene el lote con `detalles.funcionarioId` y no se escribe nada |
+| **Ventana (RN-66)** | Se re-deriva si un turno cambia o un alta no cabe; quitar a alguien no la encoge |
+| **Quién lo usa** | El cajón de aporte (Mis operativos, Registro) y el de la Jornada, con «Guardar cambios», en todas sus variantes |
+| **Patrulla 5/6 (2026-10-29)** | Con `variosPorPersona` sin `cantidadPorPersona`, el conjunto es el de TODO el registro (`guardarPersonalDePatrulla`): una persona nueva crea su código por prefijo de área (`crearAporteEn`, en la misma transacción), una quitada retira su código con la regla de «Eliminar» (borrado, o baja lógica con órdenes) y un turno cambiado ajusta la ventana de su código. La respuesta suma `identificadoresDelRegistro`. Integración: `test/aporte-patrulla-lote.integracion-spec.ts` |
+
+Los tres endpoints de una persona siguen. Contrato: `docs/CONTRATO-personal-por-lote.md`.
+
+### Una persona y un tipo de personal por operativo (2026-10-28)
+
+El formulario 8 lleva **una sola persona** y **un solo tipo de personal** (Inspector General o Técnico). No es un `if` con el número: son dos columnas de `t_formulario`, que se editan en la administración de formularios (migración `20261028120000_una_persona_y_un_tipo_por_operativo`).
+
+| Pieza | Qué fija |
+|---|---|
+| **`form_max_personas`** | Tope por operativo; `NULL` = sin tope. El 8 lleva 1 (`ck_formulario_max_personas`: ≥ 1) |
+| **`form_elegir_una_area`** | Todas las personas del operativo, de una misma área. Solo el 8 |
+| **Validación** | `motivoTopeDePersonas` y `motivoAreasMezcladas` (`politicas/composicion-personal.ts`) → **400** `ValidacionError` antes de escribir: «El formulario 8 admite una sola persona por operativo.» / «… un solo tipo de personal por operativo.». En el registro, el adicional, `asignarPersonal` y el lote. `reemplazarPersonal` ya exige la misma área |
+| **Composición** | Con `elegirUnaArea`, una persona de cualquiera de las áreas deja el registro **completo** (`estadoDeComposicion`): ni la nota «falta…», ni la Jornada, ni el cierre del cuadro reclaman el otro tipo |
+| **Catálogos** | `GET /formularios/:codigo/catalogos` suma `maxPersonas`, `elegirUnaArea` y `prefijosPorArea` (el prefijo ordinario de cada área, IG/IT) |
+
+El prefijo IG/IT sigue saliendo del área de la persona.
+
+### Registro por zonas del formulario 8 (2026-10-28)
+
+Un registro del 8 es **un solo operativo lógico**: una persona de un tipo (IG o IT) que atiende una o más zonales en el mismo horario. Cada zona lleva su zonal, su punto, sus instituciones, su tipo de control y su **cantidad** de identificadores. Persona, horario, transporte y observaciones son comunes. Todos los identificadores comparten `oper_grupo_registro`.
+
+| Pieza | Qué fija |
+|---|---|
+| **Configuración** | `form_cantidad_por_zona` (solo el 8), junto a `form_max_personas` y `form_elegir_una_area`. Llega en catálogos y en la administración de formularios |
+| **Migración `20261028150000_registro_por_zonas`** | La columna y `t_registro_operativo` (`rope_grupo_registro` PK, zona y punto principales). Rellena los registros del 8 que ya existían con la zonal de orden 1 y el punto del primer identificador. Idempotente |
+| **Alta** | `POST /operativos/por-zonas` (`RegistrarPorZonasDto`, mismas guardas que el registro). Más de una persona da 400 «El formulario 8 admite una sola persona por operativo.». Cada zona se valida con `exigirCatalogosDelFormulario`. La numeración es correlativa zona por zona, en la serie común IG/IT del formulario |
+| **Zona principal** | `indiceZonaPrincipal` (`operativos/domain/registro-por-zonas.ts`): la zonal del Maestro si está entre las elegidas y, si no, la Zona 1. Se guarda en `t_registro_operativo` |
+| **Concurrencia** | `bloquearSerie` (`pg_advisory_xact_lock(cuadro, formulario)`, plantilla etiquetada) antes de leer el máximo secuencial, en TODOS los registros. Dos registros simultáneos no duplican números; el reintento por P2002 sigue como red |
+| **Edición** | `PUT /operativos/registro/:grupoRegistro/zonas` con el estado final. Si sube la cantidad, los identificadores nuevos toman el siguiente número del día; si baja, se retiran los números más altos de esa zona; una zona quitada retira los suyos. Cambiar la principal con transporte asignado pide `confirmarLiberacion` y libera el registro. `editarPatrulla` rechaza un registro por zonas (400) |
+| **Vista previa** | `GET /operativos/proximo-identificador?fecha&formulario&area`: prefijo y siguiente número, sin reservar |
+| **Cruce de horario** | `ElegibilidadRepository.asignacionesDelDia` excluye el registro entero del operativo que se edita. `unaVezPorRegistro` cuenta el registro una vez para el cruce, la jornada máxima y la carga. Contra otros formularios, y entre dos registros distintos del 8 de la misma persona, el cruce se mantiene |
+| **DAF** | `operativosDeFecha` entrega UN operativo por registro: el **representante** (`representanteDelRegistro`, el primer identificador de la zona principal), anotado con `registro` (`transporte/application/politicas/registro-agrupado.ts`). Los tramos cuelgan solo de él. Asignar, evaluar, quitar, liberar y compartir resuelven el representante (`representantes`), y `sincronizarOperativos` copia conductor y placa a TODOS los identificadores. «Propios medios» y su reversión alcanzan al registro (`otrosDelRegistroPorZonas`). El resumen, el plan y la hoja de ruta llevan los identificadores y «También atiende» |
+| **Listados** | Las filas llevan `esZonaPrincipal` (`domain/zona-principal.ts`). El PDF de la Matriz ordena por persona, con la zona principal primero |
+| **Datos heredados** | `node dist/scripts/tramos-registro-agrupado.js` reporta los tramos de los identificadores que no son el representante. Con `--aplicar --usuario=<id>` borra solo los que no tienen conductor; los asignados quedan en el reporte para la DAF |
+
+`ActualizarTransporteDto` no cambió: la DAF sigue escribiendo dos campos. Pruebas: `test/registro-por-zonas.integracion-spec.ts` (14 correlativos, concurrencia, una sola solicitud en la DAF, dos personas rechazadas).
+
+### Id único del registro (2026-10-27)
+
+**Todo operativo lleva `oper_grupo_registro`, nunca nulo** (decisión del negocio). Es el id del operativo como registro: lo comparten los operativos que nacen de un mismo registro (patrulla 5/6 y Form 8, uno por persona/código), y un registro de un solo operativo y el adicional tienen el suyo. El aporte del DMIT hereda el de la patrulla.
+
+| Pieza | Qué fija |
+|---|---|
+| **Alta** | `registrar` genera un `randomUUID()` por registro, en todos los formularios; `registrarAdicional`, uno propio (no el del padre) |
+| **Migración `20261027090000`** | Rellena los NULL con `gen_random_uuid()` (uno por operativo), deja la columna `NOT NULL DEFAULT gen_random_uuid()` y crea `idx_operativo_grupo_registro`. Idempotente |
+| **Agrupar ≠ tener id** | «Nulo = suelto» ya no existe. Qué se agrupa lo decide `esLoteDeRegistro` (`operativos/domain/registro-operativo.ts`): formularios `variosPorPersona`, sin el adicional. Las respuestas de operativos, Jornada y Matriz llevan `esLote`, y el PDF de la Matriz agrupa con la misma regla. **No vuelva a preguntar `if (grupoRegistro)`** para decidir si es lote |
+| **Patrulla** | `PATCH /operativos/patrulla/:grupoRegistro` con el id de un operativo que no es lote responde 404, como una patrulla inexistente |
+
 ### Composición del registro (RN-31 y RN-32, 2026-10-22)
 
 **La composición se mide POR REGISTRO (`grupoRegistro`), no por operativo.** Los formularios de «un operativo por persona» (5, 6 y 8) parten un registro en varios operativos de una persona; medidos uno por uno, cada código reclamaba las áreas de sus compañeros y la Jornada avisaba «N operativos esperan personal» sobre patrullas completas. Reglas puras en `operativos/application/politicas/composicion-personal.ts` (`personalPorRegistro`, `claveDeRegistro`, `areasPorInformar`).
 
 - **Quien APORTA** (el DMIT en el 4 y el 6) sigue recibiendo `areasPendientesDelRol`, medido sobre todo el registro: es el aviso de arriba y el «Falta …» de Acciones. El frontend lo cuenta una vez por registro.
 - **Quien REGISTRA** (ESCRITURA) ya no recibe pendientes: recibe `composicionPorInformar` en la Jornada y `composicion.areasPendientes` en los operativos, y la pantalla lo pinta como nota informativa en Observaciones. Decide él si agrega a esa persona. Solo en formularios de varias áreas, **incluido el 8**, que no es patrulla (decisión del negocio).
+- **El cierre del cuadro también mide el aporte compartido POR REGISTRO (2026-10-27).** En la patrulla el aporte del DMIT es su propio operativo (INECU) del mismo registro; medido por operativo, IGNECU/ITNECU bloqueaban el cierre con «falta DMIT_INSTRUCTOR» con la patrulla completa. Regla pura `faltantesDeAporte` (`cuadro-diario/domain/aporte-compartido.ts`), con `esLoteDeRegistro`; un formulario de un operativo (el 4) se sigue midiendo por operativo.
 - **Mis operativos y el panel:** `OperativosService.personalDelRegistro` trae el personal de todo el registro en una consulta (`personalDeRegistros`), también el del operativo que aportó otro departamento, y el controlador arma `composicion` con `composicionDelRegistro` en cada respuesta.
 
 ### Alineación con `SIGOC_Logica_de_Negocio_Transporte_DAF.md` (2026-10-15)
