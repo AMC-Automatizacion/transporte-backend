@@ -504,6 +504,60 @@ export class ElegibilidadRepository extends RepositorioPrisma {
   }
 
   /**
+   * REPARTO DE CARGA DE LOS CONDUCTORES (2026-10-30). Por cada conductor, en el período de equidad:
+   * las HORAS al volante (sus tramos, tareas de taller incluidas, como `horasConducidasDelDiaDeVarios`)
+   * y cuántos OPERATIVOS distintos condujo. Una sola consulta para todo el lote (usa
+   * `idx_tramo_conductor_fecha`), no una por conductor.
+   */
+  async cargaDeConductoresEnPeriodo(
+    conductorIds: number[],
+    desde: Date,
+    hasta: Date,
+  ): Promise<Map<number, { horas: number; operativos: number }>> {
+    if (conductorIds.length === 0) return new Map();
+
+    const filas = await this.prisma.tramoTransporte.findMany({
+      where: {
+        conductorId: { in: conductorIds },
+        fecha: { gte: desde, lte: hasta },
+        OR: [{ operativoId: null }, { operativo: { activo: true } }],
+      },
+      select: {
+        conductorId: true,
+        operativoId: true,
+        horaInicio: true,
+        horaFin: true,
+      },
+    });
+
+    const horas = new Map<number, number>();
+    const operativos = new Map<number, Set<number>>();
+    for (const fila of filas) {
+      if (fila.conductorId === null) continue;
+      horas.set(
+        fila.conductorId,
+        (horas.get(fila.conductorId) ?? 0) +
+          duracionEnHoras(fila.horaInicio, fila.horaFin),
+      );
+      // Dos tramos del mismo operativo (dejar y retirar) son UN operativo.
+      if (fila.operativoId !== null) {
+        const suyos = operativos.get(fila.conductorId) ?? new Set<number>();
+        suyos.add(fila.operativoId);
+        operativos.set(fila.conductorId, suyos);
+      }
+    }
+
+    const resultado = new Map<number, { horas: number; operativos: number }>();
+    for (const [conductorId, total] of horas) {
+      resultado.set(conductorId, {
+        horas: total,
+        operativos: operativos.get(conductorId)?.size ?? 0,
+      });
+    }
+    return resultado;
+  }
+
+  /**
    * Los operativos que cada conductor condujo en el período (al menos un tramo suyo), con su fecha
    * y si fueron nocturnos. Uno por par conductor–operativo: dos tramos del mismo operativo son UNA
    * salida. El servicio cuenta las PESADAS (nocturnas o de fin de semana) con `esFinDeSemana`: una

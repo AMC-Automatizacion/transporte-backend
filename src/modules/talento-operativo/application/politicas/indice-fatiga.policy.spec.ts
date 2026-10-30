@@ -11,6 +11,7 @@
 import {
   calcularFatiga,
   clasificarEquidad,
+  nivelPorOperativos,
   type FactoresCarga,
   type UmbralesFatiga,
 } from './indice-fatiga.policy';
@@ -224,5 +225,21 @@ describe('clasificarEquidad · reparto frente a la cuota justa', () => {
     expect(equidad.cuotaJusta).toBe(4.7);
     expect(equidad.desviacion).toBe(3.3);
     expect(equidad.nivel).toBe('ENCIMA');
+  });
+});
+
+describe('nivelPorOperativos (2026-10-30)', () => {
+  const UMBRALES = { media: 2, alta: 3 };
+
+  it('0–1 Baja, 2 Media, 3 o más Alta (en el borde gana el nivel más alto)', () => {
+    expect(nivelPorOperativos(0, UMBRALES)).toBe('VERDE');
+    expect(nivelPorOperativos(1, UMBRALES)).toBe('VERDE');
+    expect(nivelPorOperativos(2, UMBRALES)).toBe('AMBAR');
+    expect(nivelPorOperativos(3, UMBRALES)).toBe('ROJO');
+    expect(nivelPorOperativos(7, UMBRALES)).toBe('ROJO');
+  });
+
+  it('los umbrales son parámetros: con 4 y 6, 3 operativos siguen en Baja', () => {
+    expect(nivelPorOperativos(3, { media: 4, alta: 6 })).toBe('VERDE');
   });
 });

@@ -18,7 +18,10 @@ import type { FormulariosService } from '../../configuracion/application/formula
 import type { DisponibilidadService } from './disponibilidad.service';
 import type { ElegibilidadService } from './elegibilidad.service';
 import type { FuncionariosService } from './funcionarios.service';
-import { PersonalElegibleService } from './personal-elegible.service';
+import {
+  marcarSugeridos,
+  PersonalElegibleService,
+} from './personal-elegible.service';
 import { aFechaUtc } from './reglas-personal';
 
 const dia = (texto: string): Date => aFechaUtc(texto) as Date;
@@ -61,7 +64,12 @@ const armar = (
     /** Índice de carga/fatiga por persona, para las pruebas de sugerencia (advisory). */
     cargas?: Map<
       number,
-      { indiceCarga: number; nivelFatiga: string; factores: string[] }
+      {
+        indiceCarga: number;
+        nivelFatiga: string;
+        factores: string[];
+        operativos?: number;
+      }
     >;
     /** Banda relativa de la cuota justa para la señal de equidad (`EQUIDAD_MARGEN`). */
     margen?: number;
@@ -86,6 +94,10 @@ const armar = (
   const listarPorAreas = jest.fn().mockResolvedValue(candidatos);
   const calcularCargas = jest.fn().mockResolvedValue(cargas);
   const margenEquidad = jest.fn().mockResolvedValue(margen);
+  // CARGA_OP_MEDIA / CARGA_OP_ALTA sembrados (2026-10-30): 0–1 Baja, 2 Media, 3 o más Alta.
+  const umbralesCargaOperativos = jest
+    .fn()
+    .mockResolvedValue({ media: 2, alta: 3 });
   const verificarVarios = jest.fn().mockResolvedValue(veredictos);
 
   const servicio = new PersonalElegibleService(
@@ -106,6 +118,7 @@ const armar = (
       descansosEnFecha: jest.fn().mockResolvedValue(new Set(enDescanso)),
       calcularCargas,
       margenEquidad,
+      umbralesCargaOperativos,
       verificarVarios,
     } as unknown as ElegibilidadService,
   );
@@ -392,10 +405,15 @@ describe('PersonalElegibleService · el rol acota la lista', () => {
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 describe('PersonalElegibleService · señales de fatiga y equidad', () => {
-  const carga = (indiceCarga: number, nivelFatiga: string) => ({
+  const carga = (
+    indiceCarga: number,
+    nivelFatiga: string,
+    operativos?: number,
+  ) => ({
     indiceCarga,
     nivelFatiga,
     factores: [],
+    operativos,
   });
 
   it('la señal de FATIGA es ABSOLUTA: se respeta el nivel que trae la política, no se recalcula', async () => {
@@ -441,26 +459,7 @@ describe('PersonalElegibleService · señales de fatiga y equidad', () => {
     expect(persona(2)?.desviacionCarga).toBe(3.3);
   });
 
-  it('sugiere a los elegibles por DEBAJO de su cuota justa, no a los equilibrados ni a los de encima', async () => {
-    // Cargas {0, 10, 20} → cuota = 10. 0 por debajo → sugerido; 10 en su parte → no; 20 encima → no.
-    const { servicio } = armar({
-      cargas: new Map([
-        [1, carga(0, 'VERDE')],
-        [2, carga(10, 'AMBAR')],
-        [3, carga(20, 'ROJO')],
-      ]),
-    });
-
-    const candidatos = await servicio.consultar(CONSULTA);
-    const sugerido = (id: number) =>
-      candidatos.find((persona) => persona.id === id)?.sugerido;
-
-    expect(sugerido(1)).toBe(true);
-    expect(sugerido(2)).toBe(false);
-    expect(sugerido(3)).toBe(false);
-  });
-
-  it('si todos cargan lo mismo, todos quedan EQUILIBRADO y no se sugiere a nadie', async () => {
+  it('si todos cargan lo mismo, todos quedan EQUILIBRADO (barras del reparto)', async () => {
     // Cargas iguales → cada uno está en su cuota (ratio 1). No hay desbalance que repartir.
     const { servicio } = armar({
       cargas: new Map([
@@ -475,19 +474,16 @@ describe('PersonalElegibleService · señales de fatiga y equidad', () => {
     expect(
       candidatos.every((persona) => persona.nivelEquidad === 'EQUILIBRADO'),
     ).toBe(true);
-    expect(candidatos.every((persona) => persona.sugerido === false)).toBe(
-      true,
-    );
   });
 
-  it('un NO elegible nunca es sugerido, aunque esté por debajo de su cuota', async () => {
-    // El ausente 1 está muy por debajo de la cuota, pero no puede salir: no se sugiere.
+  it('un NO elegible nunca es sugerido, aunque tenga menos operativos que nadie', async () => {
+    // El ausente 1 no tiene operativos, pero no puede salir: no se sugiere ni cuenta para el mínimo.
     const { servicio } = armar({
       ausentes: [1],
       cargas: new Map([
-        [1, carga(0, 'VERDE')],
-        [2, carga(10, 'VERDE')],
-        [3, carga(20, 'ROJO')],
+        [1, carga(0, 'VERDE', 0)],
+        [2, carga(10, 'VERDE', 1)],
+        [3, carga(20, 'ROJO', 3)],
       ]),
     });
 
@@ -581,5 +577,102 @@ describe('PersonalElegibleService · areasAsignables (alcance de los trámites, 
     expect(
       await servicio.areasAsignables([RolDepartamental.DMIT_INSTRUCTOR]),
     ).toEqual([AreaPersonal.GENERAL]);
+  });
+});
+
+describe('PersonalElegibleService · carga por OPERATIVOS y «Sugerido» (2026-10-30)', () => {
+  /** El caso real del 30-oct: los seis de la Unidad de Operativos y sus operativos de la semana. */
+  const SEIS = [
+    persona(161, AreaPersonal.OPERATIVOS, 'BAUTISTA'),
+    persona(162, AreaPersonal.OPERATIVOS, 'BOLANOS'),
+    persona(221, AreaPersonal.OPERATIVOS, 'AGUIRRE'),
+    persona(176, AreaPersonal.OPERATIVOS, 'VELASQUEZ'),
+    persona(224, AreaPersonal.OPERATIVOS, 'ABAD'),
+    persona(193, AreaPersonal.OPERATIVOS, 'YUNDA'),
+  ];
+  const carga = (operativos: number, indiceCarga: number) => ({
+    indiceCarga,
+    nivelFatiga: 'ROJO',
+    factores: [],
+    operativos,
+  });
+  const CARGAS_REALES = new Map([
+    [161, carga(2, 16.5)],
+    [162, carga(2, 16.5)],
+    [221, carga(2, 17)],
+    [176, carga(3, 25)],
+    [224, carga(3, 25.5)],
+    [193, carga(4, 36)],
+  ]);
+
+  it('caso real: 2 op. es Media y Sugerido; 3 o más es Alta; la fatiga por horas sigue viajando aparte', async () => {
+    const { servicio } = armar({
+      areas: [AreaPersonal.OPERATIVOS],
+      candidatos: SEIS,
+      cargas: CARGAS_REALES,
+    });
+
+    const lista = await servicio.consultar(CONSULTA);
+    const de = (id: number) => lista.find((p) => p.id === id);
+
+    for (const id of [161, 162, 221]) {
+      expect(de(id)).toMatchObject({
+        nivelCarga: 'AMBAR',
+        operativosAsignados: 2,
+        sugerido: true,
+      });
+    }
+    for (const id of [176, 224, 193]) {
+      expect(de(id)).toMatchObject({ nivelCarga: 'ROJO', sugerido: false });
+    }
+    // El índice de horas no cambia: sigue ROJO para todos y desempata en la pantalla.
+    expect(de(161)?.nivelFatiga).toBe('ROJO');
+  });
+
+  it('si hasta quien menos tiene está en Alta, nadie sale sugerido', async () => {
+    const { servicio } = armar({
+      areas: [AreaPersonal.OPERATIVOS],
+      candidatos: SEIS.slice(3),
+      cargas: CARGAS_REALES,
+    });
+
+    const lista = await servicio.consultar(CONSULTA);
+
+    expect(lista.every((p) => p.nivelCarga === 'ROJO')).toBe(true);
+    expect(lista.some((p) => p.sugerido)).toBe(false);
+  });
+
+  it('sin operativos se sugiere a todos los empatados en cero (Baja)', async () => {
+    const { servicio } = armar({
+      cargas: new Map([
+        [1, carga(0, 0)],
+        [2, carga(0, 0)],
+        [3, carga(1, 8.5)],
+      ]),
+    });
+
+    const lista = await servicio.consultar(CONSULTA);
+
+    expect(lista.map((p) => [p.id, p.nivelCarga, p.sugerido])).toEqual([
+      [1, 'VERDE', true],
+      [2, 'VERDE', true],
+      [3, 'VERDE', false],
+    ]);
+  });
+});
+
+describe('marcarSugeridos', () => {
+  it('quien no trae conteo de operativos queda como estaba (contrato anterior)', () => {
+    const sinCarga = {
+      id: 1,
+      apellidos: 'A',
+      nombres: 'B',
+      area: AreaPersonal.GENERAL,
+      cargo: null,
+      zonalId: null,
+      elegible: true,
+      motivo: null,
+    };
+    expect(marcarSugeridos([sinCarga])).toEqual([sinCarga]);
   });
 });

@@ -22,6 +22,7 @@ import {
 } from '../../../common/errors/errores-dominio';
 import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
+import type { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
 import type { JornadaDafRepository } from '../infrastructure/jornada-daf.repository';
 import type {
   PlanificacionTransporteRepository,
@@ -127,8 +128,13 @@ const armar = (
     tramosDeFecha?: TramoCompleto[];
     /** Operativos que se suman a los dos de siempre (2026-10-23). */
     operativosExtra?: unknown[];
+    /** Reparto de carga de los conductores (2026-10-30), por conductor. */
+    reparto?: Map<number, unknown>;
   } = {},
 ) => {
+  const repartoDeConductores = jest
+    .fn()
+    .mockResolvedValue(opciones.reparto ?? new Map());
   const registrar = jest.fn().mockResolvedValue(undefined);
   const guardarVehiculoJornada = jest.fn().mockResolvedValue(undefined);
   const registrarEmision = jest
@@ -280,9 +286,11 @@ const armar = (
     repositorio as unknown as PlanificacionTransporteRepository,
     jornada as unknown as JornadaDafRepository,
     { registrar } as unknown as AuditoriaService,
+    { repartoDeConductores } as unknown as ElegibilidadService,
   );
   return {
     servicio,
+    repartoDeConductores,
     registrar,
     guardarVehiculoJornada,
     registrarEmision,
@@ -538,6 +546,70 @@ describe('JornadaDafService · candidatos', () => {
     expect(r.candidatos[1]).toEqual(
       expect.objectContaining({ actual: true, placa: 'PMA0011' }),
     );
+  });
+
+  it('reparto de carga (2026-10-30): adjunta fatiga y equidad sin cambiar categoría ni orden; la cuota es de los asignables', async () => {
+    const actual = tramo(1, { conductorId: 1, vehiculoId: 11 });
+    const { servicio, repartoDeConductores } = armar(
+      dia({ tramosHoy: [actual] }),
+      {
+        evaluaciones: [
+          {
+            conductorId: 1,
+            nombre: 'Kevin Escaleras',
+            estado: 'OK',
+            motivos: [],
+            costo: 0,
+            vehiculoId: 11,
+          },
+          {
+            conductorId: 2,
+            nombre: 'Marco Toapanta',
+            estado: 'DURO',
+            motivos: [
+              { codigo: 'SOLAPAMIENTO', mensaje: 'Se pisa.', tipo: 'DURO' },
+            ],
+            costo: 0,
+            vehiculoId: 12,
+          },
+        ],
+        reparto: new Map([
+          [
+            1,
+            {
+              indiceCarga: 12,
+              nivelFatiga: 'ROJO',
+              factores: [],
+              operativos: 5,
+              cuotaJusta: 12,
+              desviacionCarga: 0,
+              nivelEquidad: 'EQUILIBRADO',
+            },
+          ],
+        ]),
+      },
+    );
+
+    const r = await servicio.candidatos(FECHA, 1);
+
+    // El orden no cambia: el asignado actual sigue al final.
+    expect(repartoDeConductores).toHaveBeenCalledWith([2, 1], FECHA, [1]);
+    expect(r.candidatos.map((c) => [c.conductorId, c.categoria])).toEqual([
+      [2, 'OCUPADO'],
+      [1, 'DISPONIBLE'],
+    ]);
+    expect(r.candidatos[1]).toEqual(
+      expect.objectContaining({
+        asignable: true,
+        indiceCarga: 12,
+        nivelFatiga: 'ROJO',
+        operativosAsignados: 5,
+        cuotaJusta: 12,
+        nivelEquidad: 'EQUILIBRADO',
+      }),
+    );
+    // Sin carga calculada, el candidato viaja como antes.
+    expect(r.candidatos[0]).not.toHaveProperty('nivelFatiga');
   });
 });
 

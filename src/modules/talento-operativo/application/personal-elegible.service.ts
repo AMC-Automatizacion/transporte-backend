@@ -32,7 +32,11 @@ import type { DatosParaSeleccion } from '../infrastructure/funcionarios.reposito
 import { DisponibilidadService } from './disponibilidad.service';
 import { ElegibilidadService } from './elegibilidad.service';
 import { FuncionariosService } from './funcionarios.service';
-import { clasificarEquidad } from './politicas/indice-fatiga.policy';
+import {
+  clasificarEquidad,
+  cuotaJustaDe,
+  nivelPorOperativos,
+} from './politicas/indice-fatiga.policy';
 import type {
   NivelEquidad,
   NivelFatiga,
@@ -85,6 +89,12 @@ export interface PersonaElegible {
    */
   indiceCarga?: number;
   nivelFatiga?: NivelFatiga;
+  /**
+   * NIVEL DE CARGA DEL PERSONAL (2026-10-30): por OPERATIVOS del período de equidad
+   * (`CARGA_OP_MEDIA` / `CARGA_OP_ALTA`), no por el índice de horas. Es lo que pinta la etiqueta
+   * Carga Baja/Media/Alta y coincide siempre con «N op. esta semana».
+   */
+  nivelCarga?: NivelFatiga;
   /** Cuántos operativos tiene asignados la persona en el período de equidad (semana/mes). */
   operativosAsignados?: number;
   /** Cuota justa del grupo (media de las cargas de los elegibles): la «parte» de cada persona. */
@@ -280,12 +290,13 @@ export class PersonalElegibleService {
     base: PersonaElegible[],
     fecha: Date,
   ): Promise<PersonaElegible[]> {
-    const [cargas, margen] = await Promise.all([
+    const [cargas, margen, umbralesOperativos] = await Promise.all([
       this.elegibilidad.calcularCargas(
         base.map((persona) => persona.id),
         fecha,
       ),
       this.elegibilidad.margenEquidad(),
+      this.elegibilidad.umbralesCargaOperativos(),
     ]);
 
     // SEÑAL 1 · FATIGA (absoluta): el nivel de seguridad que ya resolvió la política.
@@ -297,12 +308,16 @@ export class PersonalElegibleService {
             indiceCarga: carga.indiceCarga,
             nivelFatiga: carga.nivelFatiga,
             operativosAsignados: carga.operativos,
+            nivelCarga: nivelPorOperativos(
+              carga.operativos,
+              umbralesOperativos,
+            ),
           }
         : persona;
     });
 
-    // SEÑAL 2 · EQUIDAD (relativa a la cuota justa) y sugerencia de reparto.
-    return equilibrar(conIndice, margen);
+    // SEÑAL 2 · EQUIDAD (cuota justa, para las barras del reparto) y la marca «Sugerido».
+    return marcarSugeridos(equilibrar(conIndice, margen));
   }
 
   /**
@@ -372,9 +387,9 @@ function conVeredicto(
  * SEÑAL DE EQUIDAD Y SUGERENCIA DE REPARTO (2026-09-29).
  *
  * Calcula la CUOTA JUSTA del grupo de elegibles —la MEDIA de sus cargas— y sitúa a cada persona
- * frente a ella con `clasificarEquidad`: DEBAJO / EQUILIBRADO / ENCIMA de su parte. Marca `sugerido`
- * a los ELEGIBLES que están por DEBAJO de su cuota, que son los candidatos a recibir más para
- * equilibrar el reparto. No cambia `elegible` ni el orden: es advisory.
+ * frente a ella con `clasificarEquidad`: DEBAJO / EQUILIBRADO / ENCIMA de su parte. Alimenta las
+ * barras del reparto de carga. Desde el 2026-10-30 YA NO marca `sugerido`: lo hace
+ * `marcarSugeridos`, por operativos. No cambia `elegible` ni el orden: es advisory.
  *
  * ES DISTINTA DE LA FATIGA A PROPÓSITO. La fatiga es SEGURIDAD: absoluta, por umbrales, ya resuelta
  * en el `nivelFatiga` que trae la política. La equidad es REPARTO: relativa a la media del grupo.
@@ -382,9 +397,9 @@ function conVeredicto(
  * pequeños o cargas concentradas (el máximo podía quedar en ámbar, o alguien con una salida en
  * rojo). Separarlas resuelve las dos preguntas sin que una contamine a la otra.
  *
- * SI NADIE CARGA (cuota 0), no hay parte que repartir: `clasificarEquidad` deja a todos EQUILIBRADO
- * y no se sugiere a nadie. La cuota se toma solo de los ELEGIBLES —entre quienes de verdad se
- * reparte—; a un no elegible se le informa su nivel, pero nunca se le sugiere.
+ * SI NADIE CARGA (cuota 0), no hay parte que repartir: `clasificarEquidad` deja a todos
+ * EQUILIBRADO. La cuota se toma solo de los ELEGIBLES —entre quienes de verdad se reparte—; a un
+ * no elegible se le informa su nivel.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 function equilibrar(
@@ -395,11 +410,8 @@ function equilibrar(
     .filter((persona) => persona.elegible && persona.indiceCarga !== undefined)
     .map((persona) => persona.indiceCarga as number);
 
-  if (cargasElegibles.length === 0) return personas;
-
-  const cuotaJusta =
-    cargasElegibles.reduce((suma, carga) => suma + carga, 0) /
-    cargasElegibles.length;
+  const cuotaJusta = cuotaJustaDe(cargasElegibles);
+  if (cuotaJusta === null) return personas;
 
   return personas.map((persona) => {
     if (persona.indiceCarga === undefined) return persona;
@@ -410,8 +422,41 @@ function equilibrar(
       cuotaJusta: equidad.cuotaJusta,
       desviacionCarga: equidad.desviacion,
       nivelEquidad: equidad.nivel,
-      // Sugerido = elegible y por DEBAJO de su cuota justa (candidato a recibir más).
-      sugerido: persona.elegible && equidad.nivel === 'DEBAJO',
     };
   });
+}
+
+/**
+ * «SUGERIDO» POR OPERATIVOS (2026-10-30; reemplaza a «por debajo de la cuota justa»). Se sugiere a
+ * TODOS los elegibles empatados con el MENOR número de operativos del grupo, siempre que ese nivel
+ * no sea Alta: si hasta el que menos tiene está en Alta, no hay a quién proponer y nadie sale
+ * sugerido. Un no elegible nunca se sugiere. Es advisory: no cambia `elegible` ni el orden.
+ */
+export function marcarSugeridos(
+  personas: PersonaElegible[],
+): PersonaElegible[] {
+  const conCarga = personas.filter(
+    (persona) => persona.elegible && persona.operativosAsignados !== undefined,
+  );
+  if (conCarga.length === 0) return personas;
+
+  const minimo = Math.min(
+    ...conCarga.map((persona) => persona.operativosAsignados as number),
+  );
+  const nivelDelMinimo = conCarga.find(
+    (persona) => persona.operativosAsignados === minimo,
+  )?.nivelCarga;
+  const hayAQuien = nivelDelMinimo !== 'ROJO';
+
+  return personas.map((persona) =>
+    persona.operativosAsignados === undefined
+      ? persona
+      : {
+          ...persona,
+          sugerido:
+            hayAQuien &&
+            persona.elegible &&
+            persona.operativosAsignados === minimo,
+        },
+  );
 }

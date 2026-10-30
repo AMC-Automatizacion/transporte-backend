@@ -87,6 +87,7 @@ const armar = (
 
   const registrar = jest.fn().mockResolvedValue(undefined);
   const consolidarJornada = jest.fn().mockResolvedValue({ personas: 0 });
+  const descartarJornada = jest.fn().mockResolvedValue(0);
   const log = jest.fn();
   const warn = jest.fn();
 
@@ -120,12 +121,22 @@ const armar = (
         ),
     } as unknown as CuadroDiarioRepository,
     { obtenerEstado } as unknown as VentanaCargaService,
-    { consolidarJornada } as unknown as HistorialJornadaService,
+    {
+      consolidarJornada,
+      descartarJornada,
+    } as unknown as HistorialJornadaService,
     { registrar } as unknown as AuditoriaService,
     { log, warn } as unknown as LoggerService,
   );
 
-  return { servicio, crear, actualizarEstado, registrar, consolidarJornada };
+  return {
+    servicio,
+    crear,
+    actualizarEstado,
+    registrar,
+    consolidarJornada,
+    descartarJornada,
+  };
 };
 
 describe('CuadroDiarioService · apertura', () => {
@@ -558,6 +569,23 @@ describe('CuadroDiarioService · reapertura', () => {
       expect.objectContaining({ accion: AccionAuditoria.REABRIR }),
       CLIENTE,
     );
+  });
+
+  it('2026-10-30 · reabrir borra el historial del día en la MISMA transacción; se rehace al volver a cerrar', async () => {
+    const { servicio, descartarJornada, consolidarJornada } = armar({
+      existente: cuadro({
+        estado: EstadoCuadro.CERRADO,
+        cerradoPor: 5,
+        cerradoEn: new Date(),
+        reaperturas: 0,
+      }),
+    });
+
+    await servicio.reabrir(MIERCOLES, 5);
+
+    // Con el cliente de la transacción: si la reapertura falla, el historial no se pierde.
+    expect(descartarJornada).toHaveBeenCalledWith(MIERCOLES, CLIENTE);
+    expect(consolidarJornada).not.toHaveBeenCalled();
   });
 
   it('no se reabre lo que no está cerrado', async () => {

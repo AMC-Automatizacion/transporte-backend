@@ -42,6 +42,8 @@ const PARAMETROS: Record<string, string> = {
   // Acumulación por período de equidad (migración 20260925120000).
   PERIODO_EQUIDAD: 'SEMANAL',
   PESO_CARGA_PERIODO: '1',
+  // Banda de la cuota justa (señal de equidad).
+  EQUIDAD_MARGEN: '0.25',
 };
 
 /** Las dos jornadas que sembró la migración 20261023100000 (lo que antes eran los contratos). */
@@ -113,6 +115,11 @@ const armar = (
       fecha: Date;
       esNocturno: boolean;
     }[];
+    /** Reparto de carga del conductor: horas y operativos del período de equidad (2026-10-30). */
+    cargaConductoresPeriodo?: Map<
+      number,
+      { horas: number; operativos: number }
+    >;
     /** Horas acumuladas en el período de equidad por persona (arrastre de carga). */
     horasPeriodo?: Map<number, number>;
     /** Operativos asignados en el período de equidad por persona (conteo, junto a las horas). */
@@ -164,6 +171,9 @@ const armar = (
     salidasDeConductoresEnPeriodo: jest
       .fn()
       .mockResolvedValue(opciones.salidasConductores ?? []),
+    cargaDeConductoresEnPeriodo: jest
+      .fn()
+      .mockResolvedValue(opciones.cargaConductoresPeriodo ?? new Map()),
     horasAsignadasEnPeriodo: jest
       .fn()
       .mockResolvedValue(opciones.horasPeriodo ?? new Map()),
@@ -657,7 +667,46 @@ describe('ElegibilidadService · índice de carga y fatiga (calcularCargas)', ()
     await servicio.calcularCargas([1, 2, 3], MIERCOLES);
 
     expect(buscarFuncionarios).toHaveBeenCalledTimes(1);
-    expect(salidasPesadasEnPeriodo).toHaveBeenCalledTimes(1);
+    // Dos consultas POR LOTE (no por persona): la del período de cómputo (RN-25) y la del índice.
+    expect(salidasPesadasEnPeriodo).toHaveBeenCalledTimes(2);
+  });
+
+  it('2026-10-30 · las salidas pesadas del índice son del período de EQUIDAD y solo hasta la fecha; RN-25 sigue con el mes', async () => {
+    // Miércoles 05-ago: la semana va del lun 03 al dom 09, pero el índice cuenta hasta el 05.
+    const { servicio, salidasPesadasEnPeriodo } = armar({
+      personas: [funcionario(1)],
+    });
+    salidasPesadasEnPeriodo.mockImplementation((_ids: number[], desde: Date) =>
+      Promise.resolve(
+        // Mes completo (RN-25): 3 salidas. Semana hasta hoy (índice): 1.
+        new Map([[1, desde.getUTCDate() === 1 ? 3 : 1]]),
+      ),
+    );
+
+    const cargas = await servicio.calcularCargas([1], MIERCOLES);
+
+    expect(salidasPesadasEnPeriodo).toHaveBeenCalledWith(
+      [1],
+      dia('2026-08-03'),
+      MIERCOLES,
+    );
+    expect(salidasPesadasEnPeriodo).toHaveBeenCalledWith(
+      [1],
+      dia('2026-08-01'),
+      dia('2026-08-31'),
+    );
+    expect(cargas.get(1)?.indiceCarga).toBe(2); // 1 salida del índice · peso 2, no 3 · 2
+  });
+
+  it('2026-10-30 · umbrales de la carga por operativos (CARGA_OP_MEDIA / CARGA_OP_ALTA)', async () => {
+    const { servicio } = armar({
+      parametros: { CARGA_OP_MEDIA: '2', CARGA_OP_ALTA: '3' },
+    });
+
+    expect(await servicio.umbralesCargaOperativos()).toEqual({
+      media: 2,
+      alta: 3,
+    });
   });
 
   it('con la lista vacía no consulta nada', async () => {
@@ -769,5 +818,60 @@ describe('ElegibilidadService · carga del conductor (advisory)', () => {
     expect((await servicio.calcularCargasConductores([], MIERCOLES)).size).toBe(
       0,
     );
+  });
+
+  it('reparto (2026-10-30): suma las horas del período sin contar dos veces las de hoy y cuenta sus operativos', async () => {
+    const { servicio } = armar({
+      horasConductor: new Map([[1, 3]]),
+      // 8 h en la semana, 3 de ellas hoy → 5 h de otros días.
+      cargaConductoresPeriodo: new Map([[1, { horas: 8, operativos: 4 }]]),
+    });
+
+    const cargas = await servicio.calcularCargasConductores([1], MIERCOLES);
+
+    expect(cargas.get(1)).toMatchObject({
+      indiceCarga: 8, // 3 h hoy · 1 + 5 h del período · 1
+      nivelFatiga: 'AMBAR',
+      operativos: 4,
+    });
+  });
+});
+
+describe('ElegibilidadService · reparto de carga de los conductores (advisory)', () => {
+  it('sitúa a cada conductor frente a la cuota justa de los que reparten', async () => {
+    const { servicio } = armar({
+      horasConductor: new Map([
+        [1, 2],
+        [2, 10],
+        [3, 6],
+      ]),
+    });
+
+    // Reparten 1 y 2 (cuota = 6); el 3 no puede tomarlo y su carga no entra en la cuota.
+    const reparto = await servicio.repartoDeConductores(
+      [1, 2, 3],
+      MIERCOLES,
+      [1, 2],
+    );
+
+    expect(reparto.get(1)).toMatchObject({
+      cuotaJusta: 6,
+      desviacionCarga: -4,
+      nivelEquidad: 'DEBAJO',
+    });
+    expect(reparto.get(2)).toMatchObject({
+      nivelFatiga: 'ROJO',
+      nivelEquidad: 'ENCIMA',
+    });
+    expect(reparto.get(3)).toMatchObject({ nivelEquidad: 'EQUILIBRADO' });
+  });
+
+  it('sin nadie que reparta, viaja la fatiga y no la equidad', async () => {
+    const { servicio } = armar({ horasConductor: new Map([[1, 4]]) });
+
+    const reparto = await servicio.repartoDeConductores([1], MIERCOLES, []);
+
+    expect(reparto.get(1)).toMatchObject({ indiceCarga: 4 });
+    expect(reparto.get(1)?.nivelEquidad).toBeUndefined();
   });
 });

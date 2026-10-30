@@ -42,6 +42,7 @@ import {
 } from '../../../common/errors/errores-dominio';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
+import { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
 import type { Autor } from '../../operativos/application/operativos.service';
 import { pideVehiculoDaf } from '../../operativos/domain/tipo-transporte';
 import { JornadaDafRepository } from '../infrastructure/jornada-daf.repository';
@@ -63,6 +64,7 @@ import type {
 import {
   ordenarCandidatos,
   type Candidato,
+  type CandidatoConCarga,
   type EntradaCandidato,
 } from './politicas/candidatos';
 import {
@@ -111,6 +113,7 @@ export class JornadaDafService {
     private readonly repositorio: PlanificacionTransporteRepository,
     private readonly jornada: JornadaDafRepository,
     private readonly auditoria: AuditoriaService,
+    private readonly elegibilidad: ElegibilidadService,
   ) {}
 
   // ─────────────────────────── Resumen ───────────────────────────
@@ -551,6 +554,27 @@ export class JornadaDafService {
     });
 
     const actual = [...actuales][0];
+    const ordenados = ordenarCandidatos(entradas) satisfies Candidato[];
+    // REPARTO DE CARGA (2026-10-30): fatiga y equidad de cada conductor, por lote. La cuota justa
+    // es la de quienes PUEDEN tomar el operativo (como «elegibles» en el personal).
+    const reparto = await this.elegibilidad.repartoDeConductores(
+      ordenados.map((c) => c.conductorId),
+      fecha,
+      ordenados.filter((c) => c.asignable).map((c) => c.conductorId),
+    );
+    const candidatos: CandidatoConCarga[] = ordenados.map((candidato) => {
+      const carga = reparto.get(candidato.conductorId);
+      if (!carga) return candidato;
+      return {
+        ...candidato,
+        indiceCarga: carga.indiceCarga,
+        nivelFatiga: carga.nivelFatiga,
+        operativosAsignados: carga.operativos,
+        cuotaJusta: carga.cuotaJusta,
+        desviacionCarga: carga.desviacionCarga,
+        nivelEquidad: carga.nivelEquidad,
+      };
+    });
     return {
       operativo: {
         id: operativo.id,
@@ -578,7 +602,7 @@ export class JornadaDafService {
                 '',
             }
           : null,
-      candidatos: ordenarCandidatos(entradas) satisfies Candidato[],
+      candidatos,
     };
   }
 

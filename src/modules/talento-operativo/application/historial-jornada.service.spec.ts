@@ -60,6 +60,7 @@ const armar = (
 
   const guardar = jest.fn().mockResolvedValue(undefined);
   const retirarAusentes = jest.fn().mockResolvedValue(0);
+  const retirarJornada = jest.fn().mockResolvedValue(4);
   const log = jest.fn();
 
   const servicio = new HistorialJornadaService(
@@ -67,6 +68,7 @@ const armar = (
       aportesDeLaJornada: jest.fn().mockResolvedValue(aportes),
       guardar,
       retirarAusentes,
+      retirarJornada,
       ultimaPatrulla: jest.fn().mockResolvedValue(ultimaPatrulla),
       contarSalidasPesadas: jest.fn().mockResolvedValue(salidas),
       buscarDelDia: jest.fn().mockResolvedValue(delDia),
@@ -80,7 +82,7 @@ const armar = (
     { log } as unknown as LoggerService,
   );
 
-  return { servicio, guardar, retirarAusentes, log };
+  return { servicio, guardar, retirarAusentes, retirarJornada, log };
 };
 
 describe('HistorialJornadaService · consolidación', () => {
@@ -156,6 +158,17 @@ describe('HistorialJornadaService · consolidación', () => {
     const [mensaje, datos] = log.mock.calls[0] as [string, unknown];
     expect(mensaje).toContain('consolidado');
     expect(JSON.stringify(datos)).not.toContain('cedula');
+  });
+});
+
+describe('HistorialJornadaService · reapertura (2026-10-30)', () => {
+  it('descartarJornada borra la proyección del día con el cliente de la transacción de quien reabre', async () => {
+    const { servicio, retirarJornada } = armar();
+    const cliente = { tx: true } as never;
+    const fecha = new Date('2026-10-31T00:00:00.000Z');
+
+    expect(await servicio.descartarJornada(fecha, cliente)).toBe(4);
+    expect(retirarJornada).toHaveBeenCalledWith(fecha, cliente);
   });
 });
 

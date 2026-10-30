@@ -362,10 +362,15 @@ export interface PersonaElegibleResponseDto {
    * 2) EQUIDAD (reparto): `cuotaJusta` (media del grupo), `desviacionCarga` (carga − cuota) y
    *    `nivelEquidad` (DEBAJO/EQUILIBRADO/ENCIMA). ¿Carga más o menos que su parte justa?
    *
-   * `sugerido` marca a los elegibles por DEBAJO de su cuota: candidatos a recibir más para repartir.
+   * 3) CARGA POR OPERATIVOS (2026-10-30): `nivelCarga`, por los operativos del período
+   *    (`CARGA_OP_MEDIA` / `CARGA_OP_ALTA`). Es lo que pinta la etiqueta Carga Baja/Media/Alta.
+   *
+   * `sugerido` marca a los elegibles con el MENOR número de operativos del grupo, si ese nivel no
+   * es Alta (2026-10-30; antes, los que estaban por debajo de la cuota).
    */
   indiceCarga?: number;
   nivelFatiga?: NivelFatiga;
+  nivelCarga?: NivelFatiga;
   operativosAsignados?: number;
   cuotaJusta?: number;
   desviacionCarga?: number;
@@ -486,6 +491,7 @@ export function aPersonaElegibleResponse(
     // (cuando no se calcularon) queda idéntico al anterior.
     indiceCarga: persona.indiceCarga,
     nivelFatiga: persona.nivelFatiga,
+    nivelCarga: persona.nivelCarga,
     operativosAsignados: persona.operativosAsignados,
     cuotaJusta: persona.cuotaJusta,
     desviacionCarga: persona.desviacionCarga,
