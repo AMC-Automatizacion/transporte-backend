@@ -883,13 +883,17 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     });
   }
 
-  /** Los tramos de un vehículo en una fecha (para la hoja de ruta). */
+  /**
+   * Los tramos de un vehículo en una fecha (para la hoja de ruta). Los de un operativo RETIRADO
+   * no salen (2026-10-30): con la baja lógica (tenía orden de servicio) sus tramos siguen en la
+   * tabla, y la hoja de ruta los imprimía como si fueran a ejecutarse.
+   */
   async tramosDeVehiculo(
     vehiculoId: number,
     fecha: Date,
   ): Promise<TramoCompleto[]> {
     return this.prisma.tramoTransporte.findMany({
-      where: { vehiculoId, fecha },
+      where: { vehiculoId, fecha, ...DE_OPERATIVO_VIGENTE },
       include: INCLUIR_TRAMO,
     });
   }
