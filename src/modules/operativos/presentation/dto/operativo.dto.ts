@@ -755,6 +755,15 @@ export class PersonaDelLoteDto {
   @IsNotEmpty({ message: 'Indique la hora de fin del turno de cada persona.' })
   @IsString({ message: 'La hora de fin del turno no es válida.' })
   horaFin: string;
+
+  /**
+   * PATRULLA 5/6 (2026-10-31): la persona que esta REEMPLAZA en su código. El código se conserva
+   * (misma área) en lugar de retirarse y crear otro. Solo lo lee el lote de la patrulla.
+   */
+  @IsPositive({ message: 'La persona a reemplazar no es válida.' })
+  @IsInt({ message: 'La persona a reemplazar no es válida.' })
+  @IsOptional()
+  reemplazaA?: number;
 }
 
 /**

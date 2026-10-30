@@ -297,6 +297,19 @@ export interface ResultadoBaja {
   ordenesEmitidas: number;
 }
 
+/** Lo que devuelve el retiro de un registro por zonas COMPLETO (2026-10-31). */
+export interface ResultadoBajaDeRegistro {
+  /** Cuántos códigos salieron del cuadro (borrados + desactivados). */
+  retirados: number;
+  eliminados: number;
+  /** Los que quedaron con baja lógica por tener órdenes emitidas (PV-10). */
+  desactivados: number;
+  /** Todos los códigos retirados, por número. */
+  identificadores: string[];
+  /** Los que quedaron desactivados, para decirlo. */
+  identificadoresDesactivados: string[];
+}
+
 /** Roles que ven la jornada completa. Los demás ven lo suyo (PER-02). */
 const VEN_TODO: RolDepartamental[] = [
   RolDepartamental.DIRECTOR,
@@ -2702,6 +2715,156 @@ export class OperativosService {
     };
   }
 
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * RETIRA UN REGISTRO POR ZONAS O UNA PATRULLA 5/6 COMPLETOS. 2026-10-31.
+   *
+   * En el registro por zonas del formulario 8 el operativo es UNO aunque tenga varios códigos:
+   * «Eliminar» actúa sobre todos. Antes la celda combinada borraba solo el primero.
+   *
+   * Las mismas reglas que `retirar`, código por código, y TODO O NADA:
+   *   · solo el rol que lo registró (403) y con el cuadro abierto (RN-58); la ventana la pone
+   *     `VentanaCargaGuard`;
+   *   · un código con un adicional VIGENTE detiene el retiro entero (409), nombrándolo: primero
+   *     el adicional;
+   *   · PV-10 por código: sin órdenes emitidas ni adicionales se borra; si no, baja lógica.
+   * Una transacción con su traza por código. Sin `version` por código, como `editarPorZonas`: si
+   * otro cambió un código en medio, 409 y no se retira ninguno.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async retirarRegistro(
+    grupoRegistro: string,
+    autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
+  ): Promise<ResultadoBajaDeRegistro> {
+    const miembros = (
+      await this.repositorio.buscarPorGrupoRegistro(grupoRegistro)
+    ).sort((a, b) => a.secuencial - b.secuencial);
+    const primero = miembros[0];
+    // PATRULLA 5/6 (2026-10-31): también es UN operativo con varios códigos (uno por persona). Se
+    // reconoce como el aporte que crea operativo: `variosPorPersona` sin `cantidadPorPersona`.
+    const esPatrulla =
+      primero !== undefined &&
+      primero.formulario.esPatrulla &&
+      primero.formulario.variosPorPersona &&
+      !primero.formulario.cantidadPorPersona;
+    if (!primero || (!primero.formulario.cantidadPorZona && !esPatrulla)) {
+      throw new RecursoNoEncontradoError(
+        'El registro indicado no existe o fue retirado del cuadro.',
+        { grupoRegistro },
+      );
+    }
+    // Quién lo retira: en la patrulla, el DUEÑO del formulario, que la registró; el código que
+    // aportó el DMIT lleva su propio `creadoPorRol` y sale con ella. En el registro por zonas,
+    // quien lo registró.
+    const rolRegistrante = esPatrulla
+      ? primero.formulario.rolDueno
+      : primero.creadoPorRol;
+    if (!roles.includes(rolRegistrante)) {
+      throw new AutorizacionError(
+        CODIGOS_ERROR.FORMULARIO_NO_AUTORIZADO,
+        `Este registro lo retira ${rolRegistrante}, que lo registró.`,
+        { grupoRegistro, roles: [...roles] },
+      );
+    }
+    const autorEfectivo: Autor = {
+      usuarioId: autor.usuarioId,
+      rol: rolRegistrante,
+    };
+    await this.cuadros.exigirEscritura(primero.cuadro.fecha);
+
+    const bajas = await Promise.all(
+      miembros.map(async (operativo) => {
+        const [ordenes, adicionales] = await Promise.all([
+          this.repositorio.contarOrdenesEmitidas(operativo.id),
+          this.repositorio.contarAdicionales(operativo.id),
+        ]);
+        return { operativo, ordenes, adicionales };
+      }),
+    );
+    const conAdicional = bajas.find((baja) => baja.adicionales.activos > 0);
+    if (conAdicional) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.OPERATIVO_CON_ADICIONALES,
+        `Del código ${conAdicional.operativo.identificador} nació un operativo adicional que sigue vigente. Retire primero el adicional.`,
+        {
+          grupoRegistro,
+          operativoId: conAdicional.operativo.id,
+          adicionalesVigentes: conAdicional.adicionales.activos,
+        },
+      );
+    }
+
+    const resultado: ResultadoBajaDeRegistro = {
+      retirados: 0,
+      eliminados: 0,
+      desactivados: 0,
+      identificadores: [],
+      identificadoresDesactivados: [],
+    };
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      for (const { operativo, ordenes, adicionales } of bajas) {
+        // PV-10: `fk_operativo_origen` es RESTRICT, así que un adicional ya retirado también obliga
+        // a la baja lógica, igual que una orden emitida.
+        const sePuedeBorrar = ordenes === 0 && adicionales.total === 0;
+        await this.auditoria.registrar(
+          {
+            entidad: 't_operativo',
+            entidadId: operativo.id,
+            operativoId: operativo.id,
+            accion: AccionAuditoria.ELIMINAR,
+            cambios: [
+              {
+                campo: sePuedeBorrar ? 'oper_id' : 'oper_activo',
+                valorAnterior: operativo.identificador,
+                valorNuevo: sePuedeBorrar ? undefined : 'false',
+              },
+            ],
+            usuario: autorEfectivo.usuarioId,
+            rol: autorEfectivo.rol,
+          },
+          cliente,
+        );
+        const hecho = sePuedeBorrar
+          ? await this.repositorio.eliminar(
+              operativo.id,
+              operativo.version,
+              cliente,
+            )
+          : (await this.repositorio.desactivar(
+              operativo.id,
+              operativo.version,
+              autorEfectivo,
+              cliente,
+            )) !== null;
+        if (!hecho) {
+          throw new ConflictoConcurrenciaError(
+            `El operativo ${operativo.identificador} fue modificado por otra persona. Vuelva a abrir el registro.`,
+            { operativoId: operativo.id, grupoRegistro },
+          );
+        }
+        resultado.retirados += 1;
+        resultado.identificadores.push(operativo.identificador);
+        if (sePuedeBorrar) {
+          resultado.eliminados += 1;
+        } else {
+          resultado.desactivados += 1;
+          resultado.identificadoresDesactivados.push(operativo.identificador);
+        }
+      }
+    });
+
+    // Evento `OperativoRetirado`, después de confirmar (regla 6).
+    this.logger.warn('Registro por zonas retirado del cuadro', {
+      grupoRegistro,
+      fecha: comoFecha(primero.cuadro.fecha),
+      eliminados: resultado.eliminados,
+      desactivados: resultado.desactivados,
+    });
+
+    return resultado;
+  }
+
   // ─────────────────────────── Personal ───────────────────────────
 
   /**
@@ -3487,6 +3650,8 @@ export class OperativosService {
         funcionarioId: number;
         horaInicio: string;
         horaFin: string;
+        /** Patrulla: a quién reemplaza en su código (lo conserva). */
+        reemplazaA?: number;
       }[];
       confirmarLiberacion?: boolean;
     },
@@ -3788,6 +3953,8 @@ export class OperativosService {
    *     órdenes ni adicionales se borra; con órdenes, baja lógica; con adicionales vivos, rechazo.
    *     Antes, quitarla dejaba el código vivo y vacío.
    *   · CAMBIO: turno distinto → el turno de la persona y la ventana de su código.
+   *   · REEMPLAZO (2026-10-31): persona nueva con `reemplazaA` → toma el código de quien sale, que
+   *     se CONSERVA (misma área, composición y elegibilidad), como `reemplazarPersonal`.
    *
    * Mismas validaciones que asignar, retirar y cambiar turno, TODAS antes de escribir. El primer
    * rechazo detiene el lote con `detalles.funcionarioId` y no se escribe nada.
@@ -3800,6 +3967,8 @@ export class OperativosService {
         funcionarioId: number;
         horaInicio: string;
         horaFin: string;
+        /** Patrulla: a quién reemplaza en su código (lo conserva). */
+        reemplazaA?: number;
       }[];
       confirmarLiberacion?: boolean;
     },
@@ -3839,7 +4008,7 @@ export class OperativosService {
     const mismoTurno = (una: RangoHorario, otra: RangoHorario) =>
       una.horaInicio === otra.horaInicio && una.horaFin === otra.horaFin;
 
-    const bajas = miembros.filter(
+    const salen = miembros.filter(
       (miembro) => !finales.has(miembro.persona.funcionarioId),
     );
     const cambios = miembros.filter((miembro) => {
@@ -3849,11 +4018,54 @@ export class OperativosService {
     const conCodigo = new Set(
       miembros.map((miembro) => miembro.persona.funcionarioId),
     );
+
+    // REEMPLAZOS (2026-10-31): con `reemplazaA`, la persona nueva toma el CÓDIGO de quien sale
+    // —misma área, como `reemplazarPersonal`— en lugar de retirarlo y numerar otro.
+    const reemplazos: {
+      miembro: (typeof miembros)[number];
+      entranteId: number;
+      rango: RangoHorario;
+    }[] = [];
+    for (const persona of datos.personal) {
+      if (persona.reemplazaA === undefined) continue;
+      const miembro = salen.find(
+        (saliente) => saliente.persona.funcionarioId === persona.reemplazaA,
+      );
+      if (
+        !miembro ||
+        conCodigo.has(persona.funcionarioId) ||
+        reemplazos.some((reemplazo) => reemplazo.miembro === miembro)
+      ) {
+        throw new ValidacionError(
+          'La persona a reemplazar ya no está en la patrulla o no sale de ella. Vuelva a abrir la patrulla.',
+          { operativoId, funcionarioId: persona.funcionarioId },
+        );
+      }
+      reemplazos.push({
+        miembro,
+        entranteId: persona.funcionarioId,
+        rango: finales.get(persona.funcionarioId) as RangoHorario,
+      });
+    }
+    const reemplazados = new Set(
+      reemplazos.map((reemplazo) => reemplazo.miembro),
+    );
+    const entrantes = new Set(
+      reemplazos.map((reemplazo) => reemplazo.entranteId),
+    );
+    const bajas = salen.filter((miembro) => !reemplazados.has(miembro));
     const altas = datos.personal.filter(
-      (persona) => !conCodigo.has(persona.funcionarioId),
+      (persona) =>
+        !conCodigo.has(persona.funcionarioId) &&
+        !entrantes.has(persona.funcionarioId),
     );
 
-    if (bajas.length === 0 && cambios.length === 0 && altas.length === 0) {
+    if (
+      bajas.length === 0 &&
+      cambios.length === 0 &&
+      altas.length === 0 &&
+      reemplazos.length === 0
+    ) {
       return {
         ...operativo,
         identificadoresDelRegistro: miembros.map(
@@ -3879,6 +4091,9 @@ export class OperativosService {
     };
     bajas.forEach((miembro) => exigirSuyo(miembro, 'el retiro'));
     cambios.forEach((miembro) => exigirSuyo(miembro, 'el cambio de horario'));
+    reemplazos.forEach(({ miembro }) =>
+      exigirSuyo(miembro, 'el cambio de persona'),
+    );
 
     // BAJAS con la regla de «Eliminar»: un adicional vigente la impide; órdenes → baja lógica.
     const retiros = await Promise.all(
@@ -3943,8 +4158,51 @@ export class OperativosService {
       porCrear.push({ funcionario, rango });
     }
 
-    // VAL-12 a VAL-17 de cada alta y cada cambio. El cambio excluye su propio código.
+    // REEMPLAZOS: la persona nueva es de la MISMA área que el código (lo exige conservarlo) y pasa
+    // la composición del código como si el puesto estuviera libre, igual que `reemplazarPersonal`.
+    for (const { miembro, entranteId } of reemplazos) {
+      const nuevo = await this.funcionarios.obtener(entranteId);
+      const areaDelCodigo = miembro.persona.funcionario.area;
+      if (nuevo.area !== areaDelCodigo) {
+        throw new ReglaNegocioError(
+          CODIGOS_ERROR.AREA_NO_ADMITIDA,
+          `El código ${miembro.codigo.identificador} es del área ${areaDelCodigo}; la persona nueva debe ser de esa misma área.`,
+          {
+            operativoId: miembro.codigo.id,
+            funcionarioId: entranteId,
+            areaEsperada: areaDelCodigo,
+            areaRecibida: nuevo.area,
+          },
+        );
+      }
+      const veredicto = verificarComposicion(
+        {
+          funcionarioId: nuevo.id,
+          nombre: `${nuevo.apellidos} ${nuevo.nombres}`,
+          area: nuevo.area,
+          activo: nuevo.activo,
+        },
+        comoFormularioParaComposicion(miembro.codigo),
+        comoAsignacionesExistentes({ ...miembro.codigo, personal: [] }),
+        autor.rol,
+      );
+      if (!veredicto.admitida) {
+        throw new ReglaNegocioError(
+          veredicto.codigo ?? CODIGOS_ERROR.AREA_NO_ADMITIDA,
+          veredicto.motivo ??
+            'Esta persona no puede asignarse a este operativo.',
+          { operativoId: miembro.codigo.id, funcionarioId: entranteId },
+        );
+      }
+    }
+
+    // VAL-12 a VAL-17 de cada alta, cada cambio y cada reemplazo. Excluyen su propio código.
     const porVerificar = [
+      ...reemplazos.map((reemplazo) => ({
+        funcionarioId: reemplazo.entranteId,
+        rango: reemplazo.rango,
+        excluir: reemplazo.miembro.codigo.id,
+      })),
       ...porCrear.map((alta) => ({
         funcionarioId: alta.funcionario.id,
         rango: alta.rango,
@@ -3974,14 +4232,22 @@ export class OperativosService {
     }
 
     // RN-66: un código de una persona TOMA su ventana del turno. Con transporte, se confirma.
+    // Un reemplazo que trae otro turno mueve la ventana de su código como un cambio de horario.
+    const reemplazosConOtroTurno = reemplazos.filter(
+      (reemplazo) => !mismoTurno(turnoDe(reemplazo.miembro), reemplazo.rango),
+    );
+    const mueven = [
+      ...cambios,
+      ...reemplazosConOtroTurno.map((reemplazo) => reemplazo.miembro),
+    ];
     const conTransporte = new Map<number, boolean>();
-    for (const miembro of cambios) {
+    for (const miembro of mueven) {
       conTransporte.set(
         miembro.codigo.id,
         await this.repositorio.tieneTransporteAsignado(miembro.codigo.id),
       );
     }
-    const identificadoresConTransporte = cambios
+    const identificadoresConTransporte = mueven
       .filter((miembro) => conTransporte.get(miembro.codigo.id))
       .map((miembro) => miembro.codigo.identificador);
     if (
@@ -4050,6 +4316,69 @@ export class OperativosService {
               },
             );
           }
+        }
+
+        // REEMPLAZOS: sale una persona y entra otra en el MISMO código, con su responsabilidad.
+        for (const { miembro, entranteId, rango } of reemplazos) {
+          await this.personal.eliminar(
+            miembro.codigo.id,
+            miembro.persona.funcionarioId,
+            cliente,
+          );
+          await this.auditoria.registrar(
+            {
+              entidad: 't_asignacion_personal',
+              entidadId: miembro.persona.id,
+              operativoId: miembro.codigo.id,
+              accion: AccionAuditoria.ELIMINAR,
+              usuario: autor.usuarioId,
+              rol: autor.rol,
+            },
+            cliente,
+          );
+          const fila = await this.personal.crear(
+            {
+              operativoId: miembro.codigo.id,
+              funcionarioId: entranteId,
+              asignadoPorRol: autor.rol,
+              esResponsable: miembro.persona.esResponsable,
+              horaInicio: rango.horaInicio,
+              horaFin: rango.horaFin,
+            },
+            cliente,
+          );
+          await this.auditoria.registrar(
+            {
+              entidad: 't_asignacion_personal',
+              entidadId: fila.id,
+              operativoId: miembro.codigo.id,
+              accion: AccionAuditoria.CREAR,
+              usuario: autor.usuarioId,
+              rol: autor.rol,
+            },
+            cliente,
+          );
+          if (!mismoTurno(turnoDe(miembro), rango)) {
+            await this.repositorio.actualizarVentana(
+              miembro.codigo.id,
+              {
+                horaInicio: rango.horaInicio,
+                horaFin: rango.horaFin,
+                esNocturno: rango.esNocturno(franja),
+                cruzaMedianoche: rango.cruzaMedianoche,
+                duracionHoras: rango.duracionHoras,
+              },
+              { rol: autor.rol, usuarioId: autor.usuarioId },
+              cliente,
+            );
+            await this.liberarTransportePorCambio(
+              cliente,
+              miembro.codigo,
+              conTransporte.get(miembro.codigo.id) ?? false,
+              autor,
+            );
+          }
+          await this.recalcularEn(miembro.codigo.id, cliente);
         }
 
         for (const miembro of cambios) {

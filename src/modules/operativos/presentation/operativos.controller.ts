@@ -59,6 +59,7 @@ import { ValidacionError } from '../../../common/errors/errores-dominio';
 import {
   OperativosService,
   type Autor,
+  type ResultadoBajaDeRegistro,
 } from '../application/operativos.service';
 import {
   ActualizarOperativoDto,
@@ -290,6 +291,26 @@ export class OperativosController {
       usuario.roles,
     );
     return this.aRespuestas(operativos);
+  }
+
+  /**
+   * Retira el registro por zonas COMPLETO (2026-10-31): todos sus códigos en una transacción,
+   * cada uno con PV-10 (borrado, o baja lógica si tiene órdenes emitidas). Mismo permiso, propiedad,
+   * ventana y cuadro que el retiro de un operativo. La patrulla 5/6 sigue retirándose por código.
+   */
+  @Delete('registro/:grupoRegistro')
+  @RequierePermiso('operativos:retirar')
+  @HttpCode(HttpStatus.OK)
+  async retirarRegistro(
+    @Param('grupoRegistro', new ParseUUIDPipe({ version: '4' }))
+    grupoRegistro: string,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ResultadoBajaDeRegistro> {
+    return this.operativos.retirarRegistro(
+      grupoRegistro,
+      comoAutor(usuario),
+      usuario.roles,
+    );
   }
 
   @Get(':id')

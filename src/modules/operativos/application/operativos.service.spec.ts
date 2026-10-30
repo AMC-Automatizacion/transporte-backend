@@ -3214,6 +3214,172 @@ describe('OperativosService · el lote de una patrulla (Form 5/6, 2026-10-29)', 
       servicio.guardarPersonal(700, { personal: [] }, AUTOR),
     ).rejects.toBeInstanceOf(ValidacionError);
   });
+
+  /*
+    REEMPLAZO (2026-10-31): «Cambiar por…» del cajón «Editar patrulla». La persona nueva toma el
+    código de quien sale, que se CONSERVA: ni se retira ni se numera otro.
+  */
+  describe('reemplazo con `reemplazaA`', () => {
+    const DUENO = { usuarioId: 1, rol: RolDepartamental.DMIP_INSPECCIONES };
+    const ROLES_DUENO = [RolDepartamental.DMIP_INSPECCIONES];
+    const entra = (area = AreaPersonal.GENERAL) => ({
+      existente: IG(),
+      grupo: [IG(), IN()],
+      funcionario: { id: 300, area },
+      formulario: { rolDueno: RolDepartamental.DMIP_INSPECCIONES },
+    });
+    const CAMBIO = {
+      personal: [
+        {
+          funcionarioId: 300,
+          horaInicio: '08:00',
+          horaFin: '12:00',
+          reemplazaA: 100,
+        },
+        SUYA,
+      ],
+    };
+
+    it('conserva el código: sale la persona y entra otra en el MISMO operativo', async () => {
+      const { servicio, eliminarAsignacion, crearAsignacion, crear, eliminar } =
+        armar(entra());
+
+      await servicio.guardarPersonal(700, CAMBIO, DUENO, ROLES_DUENO);
+
+      expect(eliminarAsignacion).toHaveBeenCalledWith(700, 100, CLIENTE);
+      expect(crearAsignacion).toHaveBeenCalledWith(
+        expect.objectContaining({ operativoId: 700, funcionarioId: 300 }),
+        CLIENTE,
+      );
+      // Ni se retira el código ni se crea otro.
+      expect(eliminar).not.toHaveBeenCalled();
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    it('la persona nueva debe ser de la misma área del código', async () => {
+      const { servicio, crearAsignacion } = armar(entra(AreaPersonal.TECNICO));
+
+      await expect(
+        servicio.guardarPersonal(700, CAMBIO, DUENO, ROLES_DUENO),
+      ).rejects.toThrow(/misma área/);
+      expect(crearAsignacion).not.toHaveBeenCalled();
+    });
+
+    it('reemplazar a alguien que no está en la patrulla se rechaza sin escribir', async () => {
+      const { servicio, crearAsignacion, eliminar } = armar(entra());
+
+      await expect(
+        servicio.guardarPersonal(
+          700,
+          {
+            personal: [
+              DEL_DUENO,
+              SUYA,
+              {
+                funcionarioId: 300,
+                horaInicio: '08:00',
+                horaFin: '12:00',
+                reemplazaA: 999,
+              },
+            ],
+          },
+          DUENO,
+          ROLES_DUENO,
+        ),
+      ).rejects.toBeInstanceOf(ValidacionError);
+      expect(crearAsignacion).not.toHaveBeenCalled();
+      expect(eliminar).not.toHaveBeenCalled();
+    });
+  });
+
+  /*
+    RETIRO DE LA PATRULLA COMPLETA (2026-10-31): la patrulla es UN operativo. «Eliminar» retira
+    todos sus códigos con `DELETE /operativos/registro/:grupo`, el mismo del registro por zonas.
+  */
+  describe('retiro de la patrulla completa', () => {
+    const DUENO = { usuarioId: 1, rol: RolDepartamental.DMIP_INSPECCIONES };
+    const enPatrulla = (operativo: OperativoCompleto): OperativoCompleto =>
+      ({
+        ...operativo,
+        formulario: {
+          ...operativo.formulario,
+          esPatrulla: true,
+          rolDueno: RolDepartamental.DMIP_INSPECCIONES,
+        },
+      }) as OperativoCompleto;
+    const IT = () =>
+      codigo(
+        702,
+        'ITNECU-001-05-AGO-2026',
+        conPersonal(300, AreaPersonal.TECNICO),
+        RolDepartamental.DMIP_INSPECCIONES,
+      );
+
+    it('retira los dos códigos (IGNECU-001 e ITNECU-001) en una transacción', async () => {
+      const { servicio, eliminar, desactivar } = armar({
+        grupo: [enPatrulla(IG()), enPatrulla(IT())],
+      });
+
+      const resultado = await servicio.retirarRegistro('lote-1', DUENO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(eliminar).toHaveBeenCalledTimes(2);
+      expect(desactivar).not.toHaveBeenCalled();
+      expect(resultado).toMatchObject({
+        retirados: 2,
+        eliminados: 2,
+        desactivados: 0,
+      });
+    });
+
+    it('un código con órdenes queda desactivado y el otro se borra', async () => {
+      const { servicio, eliminar, desactivar, contarOrdenesEmitidas } = armar({
+        grupo: [enPatrulla(IG()), enPatrulla(IT())],
+      });
+      contarOrdenesEmitidas.mockImplementation((id: number) =>
+        Promise.resolve(id === 700 ? 1 : 0),
+      );
+
+      const resultado = await servicio.retirarRegistro('lote-1', DUENO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(eliminar).toHaveBeenCalledWith(702, expect.anything(), CLIENTE);
+      expect(desactivar).toHaveBeenCalledWith(
+        700,
+        expect.anything(),
+        expect.anything(),
+        CLIENTE,
+      );
+      expect(resultado.identificadoresDesactivados).toEqual([
+        'IGNECU-001-05-AGO-2026',
+      ]);
+    });
+
+    it('el registrante retira también el código que aportó el DMIT', async () => {
+      const { servicio, eliminar } = armar({
+        grupo: [enPatrulla(IN()), enPatrulla(IG())],
+      });
+
+      await servicio.retirarRegistro('lote-1', DUENO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(eliminar).toHaveBeenCalledTimes(2);
+    });
+
+    it('el DMIT, que solo aporta, no retira la patrulla', async () => {
+      const { servicio, eliminar } = armar({
+        grupo: [enPatrulla(IN()), enPatrulla(IG())],
+      });
+
+      await expect(
+        servicio.retirarRegistro('lote-1', DMIT, ROLES_DMIT),
+      ).rejects.toThrow(/lo registró/);
+      expect(eliminar).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('OperativosService · las alertas se recalculan en cada cambio', () => {
@@ -5582,6 +5748,142 @@ describe('OperativosService · registro por zonas del formulario 8 (2026-10-28)'
       await expect(
         servicio.editarPatrulla(GRUPO, { zonalesIds: [1] }, AUTOR),
       ).rejects.toThrow(/edítelo desde sus zonas/);
+    });
+  });
+
+  /*
+    RETIRO DEL REGISTRO COMPLETO (2026-10-31). SALAZAR SOTO: 11 códigos en 2 zonas (4 + 7). El
+    operativo es UNO: «Eliminar» retira los 11, todo o nada, con PV-10 por código.
+  */
+  describe('retiro del registro completo', () => {
+    const GRUPO = '7a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const miembro = (id: number, secuencial: number, zonalId: number) =>
+      operativoGuardado({
+        id,
+        secuencial,
+        identificador: `IG-0${String(secuencial).padStart(2, '0')}-05-AGO-2026`,
+        grupoRegistro: GRUPO,
+        zonales: [{ zonalId, orden: 1, zonal: { id: zonalId } }],
+        formulario: {
+          ...FORMULARIO,
+          ...POR_ZONAS,
+          variosPorPersona: true,
+          cantidadPorZona: true,
+        },
+      } as unknown as Partial<OperativoCompleto>);
+    // Llegan desordenados: el resultado los nombra por número.
+    const SALAZAR = [
+      ...[5, 6, 7, 8, 9, 10, 11].map((n) => miembro(n, n, 2)),
+      ...[1, 2, 3, 4].map((n) => miembro(n, n, 1)),
+    ];
+
+    it('retira los 11 códigos en una sola transacción', async () => {
+      const { servicio, eliminar, desactivar, registrar } = armar({
+        grupo: SALAZAR,
+      });
+
+      const resultado = await servicio.retirarRegistro(GRUPO, AUTOR);
+
+      expect(eliminar).toHaveBeenCalledTimes(11);
+      expect(desactivar).not.toHaveBeenCalled();
+      expect(registrar).toHaveBeenCalledTimes(11);
+      expect(resultado).toMatchObject({
+        retirados: 11,
+        eliminados: 11,
+        desactivados: 0,
+      });
+      expect(resultado.identificadores[0]).toBe('IG-001-05-AGO-2026');
+      expect(resultado.identificadores[10]).toBe('IG-011-05-AGO-2026');
+    });
+
+    it('un código con órdenes emitidas queda desactivado y los demás se borran (PV-10)', async () => {
+      const { servicio, eliminar, desactivar, contarOrdenesEmitidas } = armar({
+        grupo: SALAZAR,
+      });
+      contarOrdenesEmitidas.mockImplementation((id: number) =>
+        Promise.resolve(id === 4 ? 1 : 0),
+      );
+
+      const resultado = await servicio.retirarRegistro(GRUPO, AUTOR);
+
+      expect(eliminar).toHaveBeenCalledTimes(10);
+      expect(desactivar).toHaveBeenCalledTimes(1);
+      expect(desactivar).toHaveBeenCalledWith(
+        4,
+        expect.anything(),
+        expect.anything(),
+        CLIENTE,
+      );
+      expect(resultado).toMatchObject({
+        retirados: 11,
+        eliminados: 10,
+        desactivados: 1,
+        identificadoresDesactivados: ['IG-004-05-AGO-2026'],
+      });
+    });
+
+    it('un adicional vigente en cualquier código detiene el retiro entero (409) sin tocar nada', async () => {
+      const { servicio, eliminar, desactivar, contarAdicionales } = armar({
+        grupo: SALAZAR,
+      });
+      contarAdicionales.mockImplementation((id: number) =>
+        Promise.resolve(
+          id === 9 ? { activos: 1, total: 1 } : { activos: 0, total: 0 },
+        ),
+      );
+
+      await expect(servicio.retirarRegistro(GRUPO, AUTOR)).rejects.toThrow(
+        /IG-009-05-AGO-2026.*Retire primero el adicional/,
+      );
+      expect(eliminar).not.toHaveBeenCalled();
+      expect(desactivar).not.toHaveBeenCalled();
+    });
+
+    it('si un código cambió en medio, falla todo (la transacción se deshace)', async () => {
+      const { servicio, eliminar } = armar({ grupo: SALAZAR });
+      eliminar.mockImplementation((id: number) => Promise.resolve(id !== 7));
+
+      await expect(
+        servicio.retirarRegistro(GRUPO, AUTOR),
+      ).rejects.toBeInstanceOf(ConflictoConcurrenciaError);
+    });
+
+    it('un rol que no lo registró no lo retira', async () => {
+      const { servicio, eliminar } = armar({ grupo: SALAZAR });
+
+      await expect(
+        servicio.retirarRegistro(GRUPO, AUTOR, [
+          RolDepartamental.DMIT_INSTRUCTOR,
+        ]),
+      ).rejects.toThrow(/lo registró/);
+      expect(eliminar).not.toHaveBeenCalled();
+    });
+
+    it('con el cuadro cerrado no se retira nada', async () => {
+      const { servicio, eliminar, exigirEscritura } = armar({
+        grupo: SALAZAR,
+      });
+      exigirEscritura.mockRejectedValue(new Error('Cuadro cerrado'));
+
+      await expect(servicio.retirarRegistro(GRUPO, AUTOR)).rejects.toThrow(
+        'Cuadro cerrado',
+      );
+      expect(eliminar).not.toHaveBeenCalled();
+    });
+
+    it('un registro que no es por zonas no se retira por aquí (404)', async () => {
+      const patrulla = [
+        operativoGuardado({
+          id: 1,
+          grupoRegistro: GRUPO,
+        } as Partial<OperativoCompleto>),
+      ];
+      const { servicio, eliminar } = armar({ grupo: patrulla });
+
+      await expect(servicio.retirarRegistro(GRUPO, AUTOR)).rejects.toThrow(
+        /no existe o fue retirado/,
+      );
+      expect(eliminar).not.toHaveBeenCalled();
     });
   });
 });
