@@ -88,6 +88,8 @@ export interface FilaMatrizDto {
     funcionarioId: number;
     nombre: string;
     telefono: string | null;
+    /** El cargo ACTUAL del Maestro (`func_cargo`, 2026-10-30), como en Mis operativos; `null` sin cargo. */
+    cargo: string | null;
     esResponsable: boolean;
     /**
      * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
@@ -224,6 +226,7 @@ function aFilaMatriz(
       funcionarioId: fila.funcionarioId,
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
       telefono: fila.funcionario.telefono,
+      cargo: fila.funcionario.cargo?.trim() || null,
       esResponsable: fila.esResponsable,
       horaInicio: fila.horaInicio ?? operativo.horaInicio,
       horaFin: fila.horaFin ?? operativo.horaFin,

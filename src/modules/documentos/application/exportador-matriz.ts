@@ -56,6 +56,11 @@ import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
 import { comoHoraInstitucional } from './reglas-matriz';
 import { esLoteDeRegistro } from '../../operativos/domain/registro-operativo';
 import {
+  resumenDeZonas,
+  zonasDelBloque,
+  type ZonaDelBloque,
+} from './bloques-de-zona';
+import {
   imprimirFilete,
   imprimirMembrete,
   TINTA,
@@ -904,7 +909,61 @@ type BloqueMedido = {
   celdasPorCodigo: (string | null)[][];
   fusionadas: Set<number>;
   grupos: GrupoPersona[];
+  /** Registro por zonas con más de una zona (2026-10-30): sus zonas; si no, `null`. */
+  zonas: ZonaDelBloque[] | null;
 };
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL REGISTRO POR ZONAS, EN DOS NIVELES. 2026-10-30, igual que la pantalla.
+ *
+ * Zonal, punto, tipo e instituciones se fusionan POR ZONA (una celda por zona, en su primera fila;
+ * el zonal con su rango y «Zona principal»), cada identificador lleva «Z1 ·» delante y un filete
+ * marcado separa una zona de la siguiente. Lo demás no cambia: lo que repite en todo el registro
+ * —horario, conductor, placa, notas— se fusiona para todo el bloque, y el conductor suma
+ * «Prioridad: <zona principal>». La persona suma su cargo y «16 controles · 2 zonas».
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+const COLUMNAS_DE_ZONA: readonly number[] = [4, 5, 6, 7];
+const COLUMNA_CONDUCTOR = 8;
+
+/** Las zonas del bloque ordenado, o `null` si no se pinta en dos niveles. */
+function zonasDe(ordenados: OperativoDeMatriz[]): ZonaDelBloque[] | null {
+  return zonasDelBloque(
+    ordenados.map((operativo) => ({
+      identificador: operativo.identificador,
+      zonaId: operativo.zonales[0]?.zonalId ?? null,
+      esPrincipal: esZonaPrincipal(operativo),
+    })),
+  );
+}
+
+/** El texto de una celda de zona: el zonal lleva debajo su rango y, si es la principal, la marca. */
+function textoDeZona(
+  zona: ZonaDelBloque,
+  posicion: number,
+  celdas: (string | null)[],
+): string {
+  const valor = celdas[posicion] ?? '—';
+  if (posicion !== 4) return valor;
+  return [valor, zona.rango, zona.esPrincipal ? 'Zona principal' : null]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** El identificador de la fila: con la marca de su zona delante («Z1 · IG-001-…»). */
+function identificadorDeFila(
+  operativo: OperativoDeMatriz,
+  indice: number,
+  zonas: ZonaDelBloque[] | null,
+): string {
+  const zona = zonas?.find(
+    (z) => indice >= z.inicio && indice < z.inicio + z.cantidad,
+  );
+  return zona
+    ? `${zona.marca} · ${operativo.identificador}`
+    : operativo.identificador;
+}
 
 /**
  * Mide un bloque de lote: una fila por código, el nombre/teléfono por persona, y cada columna
@@ -918,11 +977,33 @@ function medirBloque(
   documento.font('Helvetica').fontSize(6.5);
 
   const ordenados = ordenarBloque(bloque);
+  const zonas = zonasDe(ordenados);
   const celdasPorCodigo = ordenados.map((operativo) =>
     celdasCompartidas(operativo),
   );
   const fusionadas = columnasFusionadas(ordenados.map(clavesDeFusion));
   const grupos = gruposDePersona(ordenados);
+  if (zonas) {
+    // Las columnas de zona van por zona, no fusionadas para todo el bloque ni por fila.
+    for (const posicion of COLUMNAS_DE_ZONA) fusionadas.delete(posicion);
+    // El transporte es uno: debajo del conductor, la zona que manda.
+    const principal = celdasPorCodigo[0][4];
+    if (fusionadas.has(COLUMNA_CONDUCTOR) && principal) {
+      celdasPorCodigo[0][COLUMNA_CONDUCTOR] =
+        `${celdasPorCodigo[0][COLUMNA_CONDUCTOR]}\nPrioridad: ${principal}`;
+    }
+    // Una sola persona: su cargo y «16 controles · 2 zonas» bajo el nombre.
+    const funcionario = ordenados[0].personal[0]?.funcionario;
+    for (const grupo of grupos) {
+      grupo.etiqueta = [
+        grupo.etiqueta,
+        funcionario?.cargo?.trim() || null,
+        resumenDeZonas(zonas),
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+  }
   const anchoPersonal = COLUMNAS[COLUMNA_PERSONAL].ancho - 6;
   const anchoTelefono = COLUMNAS[COLUMNA_TELEFONO].ancho - 6;
 
@@ -933,10 +1014,11 @@ function medirBloque(
     COLUMNAS.forEach((columna, posicion) => {
       if (posicion === COLUMNA_PERSONAL || posicion === COLUMNA_TELEFONO)
         return;
+      if (zonas && COLUMNAS_DE_ZONA.includes(posicion)) return; // por zona: se mide abajo
       if (posicion !== 0 && fusionadas.has(posicion)) return; // fusionada: no cuenta por fila
       const texto =
         posicion === 0
-          ? operativo.identificador
+          ? identificadorDeFila(operativo, indice, zonas)
           : celdasPorCodigo[indice][posicion];
       if (texto === null) return;
       const necesita =
@@ -961,6 +1043,24 @@ function medirBloque(
     if (necesita > actual) alturas[grupo.inicio] += necesita - actual;
   }
 
+  // 2b. Cada zona debe caber sus celdas (el zonal con su rango) en las filas que abarca.
+  for (const zona of zonas ?? []) {
+    let necesita = 0;
+    for (const posicion of COLUMNAS_DE_ZONA) {
+      const texto = textoDeZona(zona, posicion, celdasPorCodigo[zona.inicio]);
+      necesita = Math.max(
+        necesita,
+        documento.heightOfString(texto, {
+          width: COLUMNAS[posicion].ancho - 6,
+        }) + RELLENO_VERTICAL,
+      );
+    }
+    let actual = 0;
+    for (let k = 0; k < zona.cantidad; k += 1)
+      actual += alturas[zona.inicio + k];
+    if (necesita > actual) alturas[zona.inicio] += necesita - actual;
+  }
+
   // 3. Las columnas FUSIONADAS abarcan todo el bloque: su celda (la del primer código) debe caber.
   let altoFusionadas = ALTO_FILA;
   for (const posicion of fusionadas) {
@@ -981,6 +1081,7 @@ function medirBloque(
     celdasPorCodigo,
     fusionadas,
     grupos,
+    zonas,
   };
 }
 
@@ -990,8 +1091,15 @@ function imprimirBloque(
   bloque: OperativoDeMatriz[],
   bandaGris: boolean,
 ): void {
-  const { alto, alturas, ordenados, celdasPorCodigo, fusionadas, grupos } =
-    medirBloque(documento, bloque);
+  const {
+    alto,
+    alturas,
+    ordenados,
+    celdasPorCodigo,
+    fusionadas,
+    grupos,
+    zonas,
+  } = medirBloque(documento, bloque);
   const y = documento.y;
   let x = MARGEN;
 
@@ -1021,15 +1129,21 @@ function imprimirBloque(
   // POR FILA: el identificador y las columnas generales que NO se fusionan (su dato difiere).
   let yFila = y;
   ordenados.forEach((operativo, indice) => {
-    documento.text(operativo.identificador, inicioDe[0] + 3, yFila + 5, {
-      width: COLUMNAS[0].ancho - 6,
-    });
+    documento.text(
+      identificadorDeFila(operativo, indice, zonas),
+      inicioDe[0] + 3,
+      yFila + 5,
+      {
+        width: COLUMNAS[0].ancho - 6,
+      },
+    );
     COLUMNAS.forEach((columna, posicion) => {
       if (
         posicion === 0 ||
         posicion === COLUMNA_PERSONAL ||
         posicion === COLUMNA_TELEFONO ||
-        fusionadas.has(posicion)
+        fusionadas.has(posicion) ||
+        (zonas && COLUMNAS_DE_ZONA.includes(posicion))
       ) {
         return;
       }
@@ -1063,6 +1177,31 @@ function imprimirBloque(
         width: COLUMNAS[COLUMNA_TELEFONO].ancho - 6,
       },
     );
+  }
+
+  // POR ZONA (registro por zonas): zonal, punto, tipo e instituciones una vez por zona, y un filete
+  // marcado entre una zona y la siguiente, bajo el identificador y las columnas de zona.
+  for (const zona of zonas ?? []) {
+    let yZona = y;
+    for (let k = 0; k < zona.inicio; k += 1) yZona += alturas[k];
+    for (const posicion of COLUMNAS_DE_ZONA) {
+      documento.text(
+        textoDeZona(zona, posicion, celdasPorCodigo[zona.inicio]),
+        inicioDe[posicion] + 3,
+        yZona + 5,
+        { width: COLUMNAS[posicion].ancho - 6 },
+      );
+    }
+    if (zona.inicio > 0) {
+      for (const posicion of [0, ...COLUMNAS_DE_ZONA]) {
+        documento
+          .moveTo(inicioDe[posicion], yZona)
+          .lineTo(inicioDe[posicion] + COLUMNAS[posicion].ancho, yZona)
+          .strokeColor(TINTA.filete)
+          .lineWidth(0.9)
+          .stroke();
+      }
+    }
   }
 
   // Filete de cierre del bloque entero.
