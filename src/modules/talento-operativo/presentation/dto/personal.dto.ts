@@ -47,7 +47,10 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-import type { PersonaElegible } from '../../application/personal-elegible.service';
+import type {
+  OperativoDelDia,
+  PersonaElegible,
+} from '../../application/personal-elegible.service';
 import type {
   NivelEquidad,
   NivelFatiga,
@@ -376,6 +379,11 @@ export interface PersonaElegibleResponseDto {
   desviacionCarga?: number;
   nivelEquidad?: NivelEquidad;
   sugerido?: boolean;
+  /**
+   * Sus operativos de ese día, sin el registro que se edita (2026-10-31): la pantalla dice
+   * «Ocupado» o «Se cruza». RN-48: de un formulario ajeno, solo el horario (`ajeno: true`).
+   */
+  operativosDelDia?: OperativoDelDia[];
 }
 
 export interface DisponibilidadResponseDto {
@@ -497,6 +505,7 @@ export function aPersonaElegibleResponse(
     desviacionCarga: persona.desviacionCarga,
     nivelEquidad: persona.nivelEquidad,
     sugerido: persona.sugerido,
+    operativosDelDia: persona.operativosDelDia,
   };
 }
 

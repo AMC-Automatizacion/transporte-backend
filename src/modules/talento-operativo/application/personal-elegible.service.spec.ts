@@ -17,6 +17,7 @@ import {
 import type { FormulariosService } from '../../configuracion/application/formularios.service';
 import type { DisponibilidadService } from './disponibilidad.service';
 import type { ElegibilidadService } from './elegibilidad.service';
+import type { OcupacionDelDia } from '../infrastructure/elegibilidad.repository';
 import type { FuncionariosService } from './funcionarios.service';
 import {
   marcarSugeridos,
@@ -78,6 +79,10 @@ const armar = (
       funcionarioId: number;
       veredicto: { elegible: boolean; motivo?: string };
     }[];
+    /** Dónde está cada persona ese día (2026-10-31). */
+    ocupacion?: OcupacionDelDia[];
+    /** Ids de los formularios que quien consulta puede ver (RN-48). */
+    visibles?: number[];
   } = {},
 ) => {
   const {
@@ -89,7 +94,10 @@ const armar = (
     cargas = new Map(),
     margen = 0.25,
     veredictos = [],
+    ocupacion = [],
+    visibles = [],
   } = opciones;
+  const ocupacionDelDia = jest.fn().mockResolvedValue(ocupacion);
 
   const listarPorAreas = jest.fn().mockResolvedValue(candidatos);
   const calcularCargas = jest.fn().mockResolvedValue(cargas);
@@ -102,6 +110,9 @@ const armar = (
 
   const servicio = new PersonalElegibleService(
     {
+      obtenerPermitidos: jest
+        .fn()
+        .mockResolvedValue(visibles.map((id) => ({ formulario: { id } }))),
       obtenerDefinicion: jest.fn().mockResolvedValue({
         id: 8,
         codigo: 'INSP',
@@ -120,10 +131,11 @@ const armar = (
       margenEquidad,
       umbralesCargaOperativos,
       verificarVarios,
+      ocupacionDelDia,
     } as unknown as ElegibilidadService,
   );
 
-  return { servicio, listarPorAreas, calcularCargas };
+  return { servicio, listarPorAreas, calcularCargas, ocupacionDelDia };
 };
 
 const CONSULTA = {
@@ -216,6 +228,7 @@ describe('PersonalElegibleService', () => {
       'id',
       'motivo',
       'nombres',
+      'operativosDelDia',
       'zonalId',
     ]);
     expect(JSON.stringify(primero)).not.toContain('98 514');
@@ -674,5 +687,81 @@ describe('marcarSugeridos', () => {
       motivo: null,
     };
     expect(marcarSugeridos([sinCarga])).toEqual([sinCarga]);
+  });
+});
+
+/*
+  DÓNDE MÁS ESTÁ ESE DÍA (2026-10-31): `operativosDelDia` en cada persona, de UNA consulta para toda
+  la lista, sin el registro que se edita. RN-48: de un formulario ajeno, solo el horario.
+*/
+describe('PersonalElegibleService · operativos del día', () => {
+  const fila = (
+    funcionarioId: number,
+    identificador: string,
+    formularioId: number,
+    horaInicio: string,
+    horaFin: string,
+  ): OcupacionDelDia => ({
+    funcionarioId,
+    identificador,
+    formularioId,
+    formularioNumero: formularioId,
+    formularioCodigo: formularioId === 1 ? 'OCF' : 'PMO',
+    horaInicio,
+    horaFin,
+    zonal: 'Zonal Calderón',
+    punto: 'Estación Río Coca',
+  });
+
+  it('cada persona trae sus operativos del día, de una sola consulta y sin el registro que se edita', async () => {
+    const { servicio, ocupacionDelDia } = armar({
+      ocupacion: [fila(1, 'OCF-001-31-OCT-2026', 1, '08:00', '16:30')],
+      visibles: [1],
+    });
+
+    const lista = await servicio.consultar({
+      ...CONSULTA,
+      roles: [RolDepartamental.DMIP_INSPECCIONES],
+      excluirRegistro: 'registro-en-edicion',
+    });
+
+    expect(ocupacionDelDia).toHaveBeenCalledTimes(1);
+    expect(ocupacionDelDia).toHaveBeenCalledWith(
+      [1, 2, 3],
+      CONSULTA.desde,
+      'registro-en-edicion',
+    );
+    expect(lista.find((persona) => persona.id === 1)?.operativosDelDia).toEqual(
+      [
+        {
+          ajeno: false,
+          identificador: 'OCF-001-31-OCT-2026',
+          formulario: { numero: 1, codigo: 'OCF' },
+          horaInicio: '08:00',
+          horaFin: '16:30',
+          zonal: 'Zonal Calderón',
+          punto: 'Estación Río Coca',
+        },
+      ],
+    );
+    expect(lista.find((persona) => persona.id === 2)?.operativosDelDia).toEqual(
+      [],
+    );
+  });
+
+  it('RN-48: de un formulario que el rol no ve, solo el horario', async () => {
+    const { servicio } = armar({
+      ocupacion: [fila(1, 'OCPMO-002-31-OCT-2026', 2, '18:00', '22:00')],
+      visibles: [1],
+    });
+
+    const lista = await servicio.consultar({
+      ...CONSULTA,
+      roles: [RolDepartamental.DMIP_INSPECCIONES],
+    });
+
+    expect(lista.find((persona) => persona.id === 1)?.operativosDelDia).toEqual(
+      [{ ajeno: true, horaInicio: '18:00', horaFin: '22:00' }],
+    );
   });
 });

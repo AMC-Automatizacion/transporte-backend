@@ -46,6 +46,23 @@ export interface AsignacionDelDia {
   horas: number;
 }
 
+/**
+ * Un operativo del día de una persona, para DECIRLO al asignar (2026-10-31): «Ocupado» o «Se cruza»
+ * junto a su tarjeta. Lo mismo que `AsignacionDelDia` más lo que se nombra en el globito.
+ */
+export interface OcupacionDelDia {
+  funcionarioId: number;
+  identificador: string;
+  formularioId: number;
+  formularioNumero: number;
+  formularioCodigo: string;
+  /** La ventana de la persona en ese operativo: la propia si la tiene, o la del operativo. */
+  horaInicio: string;
+  horaFin: string;
+  zonal: string | null;
+  punto: string | null;
+}
+
 /** Un operativo que el conductor condujo (al menos un tramo suyo). RN-25. */
 export interface SalidaDeConductor {
   conductorId: number;
@@ -271,6 +288,79 @@ export class ElegibilidadRepository extends RepositorioPrisma {
         horas,
       };
     });
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DÓNDE ESTÁ CADA PERSONA ESE DÍA (2026-10-31), para la lista de elegibles. Una sola consulta
+   * para todo el grupo, como `asignacionesDelDia`, con lo que se nombra en la tarjeta: código,
+   * formulario, horario, zonal y punto. La ventana es la PROPIA de la persona si la tiene (RN-28).
+   *
+   * `excluirRegistro`: el registro que se edita (operativo suelto, patrulla 5/6 o registro por
+   * zonas del 8): sus códigos no cuentan, para que nadie aparezca cruzado consigo mismo.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async ocupacionDelDia(
+    funcionarioIds: number[],
+    fecha: Date,
+    excluirRegistro?: string,
+  ): Promise<OcupacionDelDia[]> {
+    if (funcionarioIds.length === 0) return [];
+
+    const filas = await this.prisma.asignacionPersonal.findMany({
+      where: {
+        funcionarioId: { in: funcionarioIds },
+        operativo: {
+          activo: true,
+          cuadro: { fecha },
+          grupoRegistro: excluirRegistro ? { not: excluirRegistro } : undefined,
+        },
+      },
+      select: {
+        funcionarioId: true,
+        horaInicio: true,
+        horaFin: true,
+        operativo: {
+          select: {
+            identificador: true,
+            horaInicio: true,
+            horaFin: true,
+            puntoLibre: true,
+            puntoEncuentro: { select: { nombre: true } },
+            zonales: {
+              orderBy: { orden: 'asc' },
+              take: 1,
+              select: { zonal: { select: { nombre: true } } },
+            },
+            grupoRegistro: true,
+            formulario: {
+              select: {
+                id: true,
+                numero: true,
+                codigo: true,
+                cantidadPorZona: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { operativo: { horaInicio: 'asc' } },
+    });
+
+    return unaVezPorRegistro(filas).map((fila) => ({
+      funcionarioId: fila.funcionarioId,
+      identificador: fila.operativo.identificador,
+      formularioId: fila.operativo.formulario.id,
+      formularioNumero: fila.operativo.formulario.numero,
+      formularioCodigo: fila.operativo.formulario.codigo,
+      horaInicio: fila.horaInicio ?? fila.operativo.horaInicio,
+      horaFin: fila.horaFin ?? fila.operativo.horaFin,
+      zonal: fila.operativo.zonales[0]?.zonal.nombre ?? null,
+      punto:
+        fila.operativo.puntoEncuentro?.nombre ??
+        fila.operativo.puntoLibre ??
+        null,
+    }));
   }
 
   /**

@@ -104,7 +104,29 @@ export interface PersonaElegible {
   nivelEquidad?: NivelEquidad;
   /** Elegible por DEBAJO de su cuota justa, propuesto para equilibrar (no obliga: decide el operador). */
   sugerido?: boolean;
+  /**
+   * DÓNDE MÁS ESTÁ ESE DÍA (2026-10-31): sus operativos de la fecha, sin el registro que se edita.
+   * La pantalla dice «Ocupado» o «Se cruza» antes de agregarla; RN-28 la sigue decidiendo el
+   * servidor al guardar. Vacío = libre.
+   */
+  operativosDelDia?: OperativoDelDia[];
 }
+
+/**
+ * Un operativo del día de la persona. RN-48: de un formulario que quien consulta no puede ver
+ * solo viaja el horario, con `ajeno: true`; ni el código, ni la zonal, ni el punto.
+ */
+export type OperativoDelDia =
+  | {
+      ajeno: false;
+      identificador: string;
+      formulario: { numero: number; codigo: string };
+      horaInicio: string;
+      horaFin: string;
+      zonal: string | null;
+      punto: string | null;
+    }
+  | { ajeno: true; horaInicio: string; horaFin: string };
 
 /**
  * Lo que se dice de una ausencia: que la hay, no cuál es. Ver la nota de arriba.
@@ -153,6 +175,12 @@ export interface ConsultaElegibles {
    * siendo el de entonces: sin roles, no se acota.
    */
   roles?: readonly RolDepartamental[];
+  /**
+   * El registro (`grupoRegistro`) que se edita (2026-10-31): sus códigos no cuentan en
+   * `operativosDelDia`, así nadie aparece cruzado consigo mismo (operativo suelto, patrulla o
+   * registro por zonas).
+   */
+  excluirRegistro?: string;
 }
 
 @Injectable()
@@ -272,7 +300,8 @@ export class PersonalElegibleService {
 
     // ÍNDICE DE CARGA / FATIGA (advisory) y sugerencia. Se hace igual en las dos ramas —con y sin
     // horario—: el índice no depende del rango. No altera `elegible`; solo enriquece y ordena.
-    return this.enriquecerConCarga(base, consulta.desde);
+    const conCarga = await this.enriquecerConCarga(base, consulta.desde);
+    return this.conOcupacion(conCarga, consulta);
   }
 
   /**
@@ -286,6 +315,64 @@ export class PersonalElegibleService {
    *  · EQUIDAD (reparto): se calcula AL FINAL, sobre todo el lote, porque necesita la CUOTA JUSTA
    *    —la media del grupo de elegibles—; solo aquí se tiene el grupo completo. Ver `equilibrar`.
    */
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DÓNDE MÁS ESTÁ CADA PERSONA ESE DÍA (2026-10-31). Dos consultas para toda la lista —la
+   * ocupación del grupo y los formularios que quien consulta puede ver—, nunca una por persona.
+   *
+   * RN-48: de un operativo de un formulario que el rol no ve solo se dice el horario (`ajeno`),
+   * para que se sepa que está ocupado sin revelar qué, dónde ni con quién. Sin roles (las pruebas
+   * antiguas) no se acota.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  private async conOcupacion(
+    lista: PersonaElegible[],
+    consulta: ConsultaElegibles,
+  ): Promise<PersonaElegible[]> {
+    if (lista.length === 0) return lista;
+    const [ocupacion, permitidos] = await Promise.all([
+      this.elegibilidad.ocupacionDelDia(
+        lista.map((persona) => persona.id),
+        consulta.desde,
+        consulta.excluirRegistro,
+      ),
+      consulta.roles
+        ? this.formularios.obtenerPermitidos([...consulta.roles])
+        : Promise.resolve(null),
+    ]);
+    const visibles = permitidos
+      ? new Set(permitidos.map((permitido) => permitido.formulario.id))
+      : null;
+
+    const porPersona = new Map<number, OperativoDelDia[]>();
+    for (const fila of ocupacion) {
+      const operativo: OperativoDelDia =
+        visibles && !visibles.has(fila.formularioId)
+          ? { ajeno: true, horaInicio: fila.horaInicio, horaFin: fila.horaFin }
+          : {
+              ajeno: false,
+              identificador: fila.identificador,
+              formulario: {
+                numero: fila.formularioNumero,
+                codigo: fila.formularioCodigo,
+              },
+              horaInicio: fila.horaInicio,
+              horaFin: fila.horaFin,
+              zonal: fila.zonal,
+              punto: fila.punto,
+            };
+      porPersona.set(fila.funcionarioId, [
+        ...(porPersona.get(fila.funcionarioId) ?? []),
+        operativo,
+      ]);
+    }
+
+    return lista.map((persona) => ({
+      ...persona,
+      operativosDelDia: porPersona.get(persona.id) ?? [],
+    }));
+  }
+
   private async enriquecerConCarga(
     base: PersonaElegible[],
     fecha: Date,

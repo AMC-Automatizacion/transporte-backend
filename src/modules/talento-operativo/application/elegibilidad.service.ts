@@ -31,6 +31,7 @@ import { RangoHorario } from '../../operativos/domain/rango-horario';
 import {
   ElegibilidadRepository,
   type AsignacionDelDia,
+  type OcupacionDelDia,
 } from '../infrastructure/elegibilidad.repository';
 import {
   verificarRestriccionesDeConduccion,
@@ -531,6 +532,22 @@ export class ElegibilidadService {
    * es Media y Alta, de `CARGA_OP_MEDIA` y `CARGA_OP_ALTA` (regla 2). Lo aplica
    * `PersonalElegibleService` con `nivelPorOperativos`; los conductores no lo usan.
    */
+  /**
+   * Dónde está cada persona ese día (2026-10-31), por lote: lo que la lista de elegibles dice en
+   * «Ocupado» / «Se cruza». Sin el registro que se edita. No decide nada: RN-28 sigue al guardar.
+   */
+  ocupacionDelDia(
+    funcionarioIds: number[],
+    fecha: Date,
+    excluirRegistro?: string,
+  ): Promise<OcupacionDelDia[]> {
+    return this.repositorio.ocupacionDelDia(
+      funcionarioIds,
+      fecha,
+      excluirRegistro,
+    );
+  }
+
   async umbralesCargaOperativos(): Promise<UmbralesCargaOperativos> {
     const [media, alta] = await Promise.all([
       this.parametros.obtenerEntero('CARGA_OP_MEDIA'),

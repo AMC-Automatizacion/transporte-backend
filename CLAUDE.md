@@ -271,6 +271,14 @@ Un registro del 8 es **un solo operativo lógico**: una persona de un tipo (IG o
 
 `ActualizarTransporteDto` no cambió: la DAF sigue escribiendo dos campos. Pruebas: `test/registro-por-zonas.integracion-spec.ts` (14 correlativos, concurrencia, una sola solicitud en la DAF, dos personas rechazadas).
 
+### Ocupación del día al asignar personal (2026-10-31)
+
+`GET /personal/elegible` suma a cada persona `operativosDelDia`: sus operativos vigentes de la fecha, con `identificador`, `formulario { numero, codigo }`, horas, `zonal` (la de orden 1) y `punto`. Sale de UNA consulta para toda la lista (`ElegibilidadRepository.ocupacionDelDia`, con `unaVezPorRegistro`), no de una por persona.
+
+- **`excluirRegistro`** (UUID opcional): el `grupoRegistro` que se edita o al que se aporta. Sus códigos no cuentan, así nadie sale cruzado con su propio operativo.
+- **RN-48:** de un formulario que el rol no ve (`FormulariosService.obtenerPermitidos`) solo viajan las horas, con `ajeno: true`.
+- **Es informativo.** El cruce lo sigue decidiendo RN-28 al guardar; el frontend lo anticipa con su espejo (`seCruzan`).
+
 ### Id único del registro (2026-10-27)
 
 **Todo operativo lleva `oper_grupo_registro`, nunca nulo** (decisión del negocio). Es el id del operativo como registro: lo comparten los operativos que nacen de un mismo registro (patrulla 5/6 y Form 8, uno por persona/código), y un registro de un solo operativo y el adicional tienen el suyo. El aporte del DMIT hereda el de la patrulla.
