@@ -90,7 +90,11 @@ import {
 } from './politicas/linea-de-tiempo';
 import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
 import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
-import { registroParaDaf } from './politicas/registro-agrupado';
+import { planificarTramos } from './politicas/plan-tramos';
+import {
+  avisosDelRegistro,
+  registroParaDaf,
+} from './politicas/registro-agrupado';
 
 /** Un aviso en el carril de un conductor. */
 export interface AvisoConductor {
@@ -141,6 +145,7 @@ export class JornadaDafService {
     ]);
     const inicio = dia.parametros.inicioJornada;
     const placaDe = new Map(dia.vehiculos.map((v) => [v.id, v.placa]));
+    const vehiculoDe = new Map(dia.vehiculos.map((v) => [v.id, v]));
 
     // ── Operativos que piden transporte, con su asignación ──
     const conTransporte = operativos.filter(
@@ -177,10 +182,34 @@ export class JornadaDafService {
         zonalId: o.zonales[0]?.zonal.id ?? null,
         punto: o.puntoEncuentro?.nombre ?? null,
         /**
-         * Registro por zonas del 8 (2026-10-28): UNA solicitud por registro. Sus identificadores y
-         * las zonas que no son la principal («También atiende»). Nulo en los demás formularios.
+         * Registro agrupado (2026-10-28 el 8; 2026-11-04 la patrulla 5/6): UNA solicitud por
+         * registro. Sus identificadores, las zonas que no son la principal («También atiende»), sus
+         * personas y los avisos para la DAF (asientos y horario, calculados al leer). Nulo en los
+         * operativos sueltos.
          */
-        registro: registroParaDaf(o.registro),
+        registro: registroParaDaf(
+          o.registro,
+          o.registro
+            ? avisosDelRegistro({
+                personas: o.personal.length,
+                vehiculo:
+                  vehiculoDe.get(
+                    asignados.find((t) => t.vehiculoId !== null)?.vehiculoId ??
+                      -1,
+                  ) ?? null,
+                tramosEsperados: planificarTramos(
+                  {
+                    horaInicio: o.horaInicio,
+                    horaFin: o.horaFin,
+                    tipoTransporte: o.tipoTransporte,
+                    zonalId: o.zonales[0]?.zonal.id ?? null,
+                  },
+                  dia.parametros.duracionTramo,
+                ),
+                tramosAsignados: asignados.length > 0 ? tramos : [],
+              })
+            : [],
+        ),
         tipoTransporte: o.tipoTransporte,
         esMacrooperativo: o.esMacrooperativo,
         /**
