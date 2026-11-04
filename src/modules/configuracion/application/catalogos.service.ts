@@ -96,6 +96,13 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   cantidadPorZona: boolean;
   /** El prefijo ordinario de cada área (IG/IT en el 8). Solo en la consulta del registro. */
   prefijosPorArea: PrefijoDeArea[];
+  /**
+   * Las áreas que el formulario admite (`t_formulario_area`) y si es patrulla (2026-11-04). Con
+   * ellas el selector de personal decide si separa por área —General y Técnico juntos— y qué área
+   * le falta a la patrulla (RN-31 y RN-32), sin mirar el número del formulario.
+   */
+  areasAdmitidas: AreaPersonal[];
+  esPatrulla: boolean;
 }
 
 /** El prefijo ORDINARIO de cada área (IG, IT…): lo que el selector de tipo anuncia. 2026-10-28. */
@@ -866,6 +873,8 @@ export class CatalogosService {
       maxPersonas: formulario.maxPersonas,
       elegirUnaArea: formulario.elegirUnaArea,
       cantidadPorZona: formulario.cantidadPorZona,
+      areasAdmitidas: formulario.areas.map((fila) => fila.area),
+      esPatrulla: formulario.esPatrulla,
     };
   }
 

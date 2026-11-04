@@ -78,8 +78,20 @@ const INSP = {
   capturaLibrePunto: false,
   capturaLibreTipo: true,
   tipoTransporteDefecto: 'SOLO_INICIO',
+  esPatrulla: false,
+  areas: [
+    { formularioId: 8, area: 'GENERAL', esCompartida: false },
+    { formularioId: 8, area: 'TECNICO', esCompartida: false },
+  ],
 };
-const PMO = { ...INSP, id: 2, codigo: 'PMO', numero: 2, nombre: 'PMO' };
+const PMO = {
+  ...INSP,
+  id: 2,
+  codigo: 'PMO',
+  numero: 2,
+  nombre: 'PMO',
+  areas: [{ formularioId: 2, area: 'OPERATIVOS', esCompartida: false }],
+};
 
 interface FilaZonal {
   id: number;
@@ -520,6 +532,19 @@ describe('CatalogosService · consulta', () => {
     expect(catalogos.prefijosPorArea).toEqual([
       { area: 'GENERAL', prefijo: 'IG' },
     ]);
+  });
+
+  it('2026-11-04 · el registro recibe las áreas que admite el formulario y si es patrulla', async () => {
+    const { servicio } = armar();
+
+    // El selector de personal separa por área cuando vienen General y Técnico juntos: lo decide
+    // el catálogo, no el número del formulario.
+    const inspecciones = await servicio.obtenerCatalogos('INSP');
+    expect(inspecciones.areasAdmitidas).toEqual(['GENERAL', 'TECNICO']);
+    expect(inspecciones.esPatrulla).toBe(false);
+
+    const pmo = await servicio.obtenerCatalogos('PMO');
+    expect(pmo.areasAdmitidas).toEqual(['OPERATIVOS']);
   });
 
   it('RN-17 · pedir los puntos de una zonal que el formulario NO tiene es 404', async () => {

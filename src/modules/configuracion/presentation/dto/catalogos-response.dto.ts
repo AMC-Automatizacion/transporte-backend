@@ -116,6 +116,12 @@ export interface CatalogosFormularioResponseDto {
   cantidadPorZona: boolean;
   /** El prefijo ordinario de cada área (IG/IT en el 8): «identificador IG-» en el selector de tipo. */
   prefijosPorArea: { area: string; prefijo: string }[];
+  /**
+   * Las áreas que el formulario admite y si es patrulla (2026-11-04). Con General y Técnico juntos
+   * el registro elige el personal por área, y en la patrulla dice qué área falta (RN-31 y RN-32).
+   */
+  areasAdmitidas: string[];
+  esPatrulla: boolean;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -185,6 +191,8 @@ export function aCatalogosResponse(
     tiposControl: catalogos.tiposControl.map(aTipoControlDelimitadoResponse),
     instituciones: catalogos.instituciones.map(aInstitucionResponse),
     prefijosPorArea: catalogos.prefijosPorArea,
+    areasAdmitidas: catalogos.areasAdmitidas,
+    esPatrulla: catalogos.esPatrulla,
     capturaLibrePunto: catalogos.capturaLibrePunto,
     capturaLibreTipo: catalogos.capturaLibreTipo,
     tipoControlMultiple: catalogos.tipoControlMultiple,
@@ -275,6 +283,8 @@ export function aCatalogosAdminResponse(
     maxPersonas: catalogos.maxPersonas,
     elegirUnaArea: catalogos.elegirUnaArea,
     cantidadPorZona: catalogos.cantidadPorZona,
+    areasAdmitidas: catalogos.areasAdmitidas,
+    esPatrulla: catalogos.esPatrulla,
   };
 }
 
