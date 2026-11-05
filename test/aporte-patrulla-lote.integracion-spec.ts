@@ -189,9 +189,7 @@ describe('Aporte de personal a la patrulla por lote · integración', () => {
           ],
         },
         zonales: {
-          create: [
-            { zonaId: zona, nombre: `${PREFIJO} ${laZona.nombre}`, orden: 1 },
-          ],
+          create: [{ zonaId: zona, orden: 1 }],
         },
       },
     });

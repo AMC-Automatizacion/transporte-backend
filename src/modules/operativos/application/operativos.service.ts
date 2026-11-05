@@ -5718,7 +5718,7 @@ export class OperativosService {
       // INV-07. El punto pertenece a alguna de las zonales del operativo.
       if (!ubicacion.incluyeZonal(punto.zonalId)) {
         throw new ValidacionError(
-          `El punto ${punto.nombre} pertenece a la zonal ${punto.zonalFormulario.nombre}, que no está entre las seleccionadas.`,
+          `El punto ${punto.nombre} pertenece a la zonal ${punto.zonal.nombre}, que no está entre las seleccionadas.`,
           { puntoId: punto.id, zonalId: punto.zonalId },
         );
       }

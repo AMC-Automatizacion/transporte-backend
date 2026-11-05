@@ -97,7 +97,6 @@ interface FilaZonal {
   id: number;
   formularioId: number;
   zonaId: number;
-  nombre: string;
   activo: boolean;
   orden: number;
 }
@@ -134,21 +133,9 @@ const armar = (opciones: Opciones = {}) => {
 
   const bd = {
     zonales: [
-      { id: 11, formularioId: 8, zonaId: 1, nombre: 'DMQ', orden: 1 },
-      {
-        id: 12,
-        formularioId: 8,
-        zonaId: 2,
-        nombre: 'Zonal Eugenio Espejo',
-        orden: 2,
-      },
-      {
-        id: 21,
-        formularioId: 2,
-        zonaId: 2,
-        nombre: 'Zonal Eugenio Espejo',
-        orden: 2,
-      },
+      { id: 11, formularioId: 8, zonaId: 1, orden: 1 },
+      { id: 12, formularioId: 8, zonaId: 2, orden: 2 },
+      { id: 21, formularioId: 2, zonaId: 2, orden: 2 },
     ].map((z) => ({
       ...z,
       activo: !zonalesInactivas.includes(z.id),
@@ -181,9 +168,10 @@ const armar = (opciones: Opciones = {}) => {
 
   // Las funciones que se pasan a expect() se conservan aparte del objeto (regla unbound-method).
   const registrar = jest.fn().mockResolvedValue(undefined);
+  let siguienteZonal = 90;
   const crearZonalDeFormulario = jest.fn(
     (datos: Omit<FilaZonal, 'id' | 'activo'>) => {
-      const fila = { id: 90, activo: true, ...datos };
+      const fila = { id: siguienteZonal++, activo: true, ...datos };
       bd.zonales.push(fila);
       return Promise.resolve(fila);
     },
@@ -261,7 +249,7 @@ const armar = (opciones: Opciones = {}) => {
     Promise.resolve(
       bd.zonales
         .filter((z) => z.formularioId === formularioId && z.activo)
-        .map((z) => ({ ...conZona(z).zona, nombre: z.nombre })),
+        .map((z) => conZona(z).zona),
     ),
   );
 
@@ -278,8 +266,8 @@ const armar = (opciones: Opciones = {}) => {
       );
       return Promise.resolve(fila ? conZona({ ...fila }) : null);
     }),
-    buscarZona: jest.fn((id: number) =>
-      Promise.resolve(ZONAS.find((z) => z.id === id) ?? null),
+    buscarZonas: jest.fn((ids: number[]) =>
+      Promise.resolve(ZONAS.filter((z) => ids.includes(z.id))),
     ),
     zonasDisponibles: jest.fn((formularioId: number) =>
       Promise.resolve(
@@ -292,9 +280,13 @@ const armar = (opciones: Opciones = {}) => {
         ),
       ),
     ),
-    nombresDeZonalesDeFormulario: jest.fn((formularioId: number) =>
+    zonasYaAgregadas: jest.fn((formularioId: number, ids: number[]) =>
       Promise.resolve(
-        bd.zonales.filter((z) => z.formularioId === formularioId),
+        bd.zonales
+          .filter(
+            (z) => z.formularioId === formularioId && ids.includes(z.zonaId),
+          )
+          .map((z) => z.zonaId),
       ),
     ),
     crearZonalDeFormulario,
@@ -511,7 +503,7 @@ describe('CatalogosService · consulta', () => {
     expect(catalogos.tiposControl[0]).not.toHaveProperty('tambienEn');
   });
 
-  it('RN-18 · el registro recibe las zonales del formulario con el id de la zona y su nombre propio', async () => {
+  it('RN-18 · el registro recibe las zonales del formulario con el id y el nombre de la zona', async () => {
     const { servicio, zonalesDeFormulario } = armar();
 
     const catalogos = await servicio.obtenerCatalogos('PMO');
@@ -645,31 +637,43 @@ describe('CatalogosService · cada formulario con su configuración propia (2026
       await capturar(servicio.eliminarInstitucion('PMO', 401, 1)),
     ).toBeInstanceOf(RecursoNoEncontradoError);
     expect(
-      await capturar(servicio.actualizarZonal('PMO', 1, { nombre: 'X' }, 1)),
+      await capturar(servicio.actualizarZonal('PMO', 1, { activo: false }, 1)),
     ).toBeInstanceOf(RecursoNoEncontradoError);
   });
 
-  it('renombrar la zonal en el formulario 8 cambia SOLO su fila: la del 2 conserva su nombre', async () => {
+  it('editar la zonal en el formulario 8 cambia SOLO su estado; el nombre es el del maestro', async () => {
     const { servicio, bd, actualizarZonalDeFormulario } = armar();
 
     const zonal = await servicio.actualizarZonal(
       'INSP',
       2,
-      { nombre: 'ZONAL NORTE CENTRO' },
+      { activo: false },
       1,
     );
 
     expect(actualizarZonalDeFormulario).toHaveBeenCalledWith(
       12,
-      { nombre: 'Zonal Norte Centro', activo: undefined },
+      { activo: false },
       CLIENTE,
     );
     expect(zonal).toEqual(
-      expect.objectContaining({ id: 2, nombre: 'Zonal Norte Centro' }),
+      expect.objectContaining({
+        id: 2,
+        nombre: 'Zonal Eugenio Espejo',
+        activo: false,
+      }),
     );
-    expect(bd.zonales.find((z) => z.id === 21)?.nombre).toBe(
-      'Zonal Eugenio Espejo',
-    );
+    expect(bd.zonales.find((z) => z.id === 21)?.activo).toBe(true);
+  });
+
+  it('editar sin cambiar el estado no escribe ni audita', async () => {
+    const { servicio, actualizarZonalDeFormulario, registrar } = armar();
+
+    await servicio.actualizarZonal('INSP', 2, {}, 1);
+    await servicio.actualizarZonal('INSP', 2, { activo: true }, 1);
+
+    expect(actualizarZonalDeFormulario).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
   });
 
   it('desactivar la zonal en el 8 arrastra SOLO sus puntos del 8; el 2 queda intacto', async () => {
@@ -695,31 +699,29 @@ describe('CatalogosService · cada formulario con su configuración propia (2026
   });
 });
 
-describe('CatalogosService · alta de zonal del formulario', () => {
-  it('exige una zona de la ciudad que el formulario no tenga, y guarda el nombre en formato título', async () => {
+describe('CatalogosService · agregar zonales al formulario (2026-11-05)', () => {
+  it('agrega varias zonas en una sola transacción, con el nombre del maestro y una traza por zona', async () => {
     const { servicio, crearZonalDeFormulario, registrar } = armar();
 
-    const creada = await servicio.crearZonal(
-      'INSP',
-      { zonaId: 3, nombre: 'ZONAL LA DELICIA' },
-      7,
-    );
+    const creadas = await servicio.agregarZonales('PMO', [3, 1], 7);
 
-    expect(crearZonalDeFormulario).toHaveBeenCalledWith(
-      { formularioId: 8, zonaId: 3, nombre: 'Zonal La Delicia', orden: 3 },
-      CLIENTE,
+    // En el orden de la ciudad, cada una con el orden de su zona.
+    expect(crearZonalDeFormulario.mock.calls.map(([datos]) => datos)).toEqual([
+      { formularioId: 2, zonaId: 1, orden: 1 },
+      { formularioId: 2, zonaId: 3, orden: 3 },
+    ]);
+    expect(creadas.map((z) => [z.id, z.nombre, z.zonalFormularioId])).toEqual([
+      [1, 'DMQ', 90],
+      [3, 'Zonal La Delicia', 91],
+    ]);
+    expect(creadas[0]).toEqual(
+      expect.objectContaining({ puntos: 0, usos: 0, puedeEliminar: true }),
     );
-    expect(creada).toEqual(
-      expect.objectContaining({
-        id: 3,
-        zonalFormularioId: 90,
-        puntos: 0,
-        puedeEliminar: true,
-      }),
-    );
+    expect(registrar).toHaveBeenCalledTimes(2);
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
         entidad: 't_zonal_formulario',
+        entidadId: 91,
         accion: AccionAuditoria.CREAR,
         usuario: 7,
       }),
@@ -727,44 +729,49 @@ describe('CatalogosService · alta de zonal del formulario', () => {
     );
   });
 
-  it('una zona que el formulario ya tiene es 409, aunque cambie el nombre', async () => {
+  it('una zona que el formulario ya tiene es 409 y no agrega ninguna', async () => {
     const { servicio, crearZonalDeFormulario } = armar();
 
-    const fallo = await capturar(
-      servicio.crearZonal('INSP', { zonaId: 2, nombre: 'Zonal Norte' }, 1),
-    );
+    const fallo = await capturar(servicio.agregarZonales('INSP', [3, 2], 1));
 
     expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as Error).message).toBe(
+      'Este formulario ya tiene la zonal Zonal Eugenio Espejo.',
+    );
     expect(crearZonalDeFormulario).not.toHaveBeenCalled();
   });
 
-  it('el nombre no se repite en el formulario, pero sí en otro', async () => {
-    const { servicio } = armar();
+  it('una zona inexistente o fuera de uso es 400 y no agrega ninguna', async () => {
+    const { servicio, crearZonalDeFormulario } = armar();
 
-    expect(
-      await capturar(
-        servicio.crearZonal('INSP', { zonaId: 3, nombre: 'dmq' }, 1),
-      ),
-    ).toBeInstanceOf(ReglaNegocioError);
+    const inexistente = await capturar(
+      servicio.agregarZonales('PMO', [3, 99], 1),
+    );
+    const inactiva = await capturar(servicio.agregarZonales('PMO', [3, 4], 1));
 
-    await expect(
-      servicio.crearZonal('PMO', { zonaId: 3, nombre: 'DMQ' }, 1),
-    ).resolves.toEqual(expect.objectContaining({ id: 3 }));
+    expect(inexistente).toBeInstanceOf(ValidacionError);
+    expect(inactiva).toBeInstanceOf(ValidacionError);
+    expect((inactiva as Error).message).toContain('Zona Retirada');
+    expect(crearZonalDeFormulario).not.toHaveBeenCalled();
   });
 
-  it('una zona inexistente es 404 y una fuera de uso es 400', async () => {
+  it('una lista vacía o con repetidas es 400', async () => {
     const { servicio } = armar();
 
     expect(
-      await capturar(
-        servicio.crearZonal('INSP', { zonaId: 99, nombre: 'Zonal X' }, 1),
-      ),
-    ).toBeInstanceOf(RecursoNoEncontradoError);
-    expect(
-      await capturar(
-        servicio.crearZonal('INSP', { zonaId: 4, nombre: 'Zonal X' }, 1),
-      ),
+      await capturar(servicio.agregarZonales('PMO', [], 1)),
     ).toBeInstanceOf(ValidacionError);
+    expect(
+      await capturar(servicio.agregarZonales('PMO', [3, 3], 1)),
+    ).toBeInstanceOf(ValidacionError);
+  });
+
+  it('la misma zona se agrega a otro formulario sin chocar', async () => {
+    const { servicio } = armar();
+
+    await expect(servicio.agregarZonales('PMO', [1], 1)).resolves.toEqual([
+      expect.objectContaining({ id: 1, nombre: 'DMQ' }),
+    ]);
   });
 });
 
@@ -852,7 +859,6 @@ describe('CatalogosService · puntos y zonal vigente', () => {
       id: 13,
       formularioId: 8,
       zonaId: 3,
-      nombre: 'Zonal La Delicia',
       activo: true,
       orden: 3,
     });

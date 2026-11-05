@@ -37,7 +37,7 @@ function baseFalsa(datos: {
   zonales: ZonalFalsa[];
   /** Zonales de formulario; `null` = la tabla aún no existe (migración sin aplicar). */
   zonalesFormulario?:
-    | { id: number; formularioId: number; zonaId: number; nombre: string }[]
+    | { id: number; formularioId: number; zonaId: number }[]
     | null;
   tipos: { id: number; formularioId: number; nombre: string }[];
   instituciones: {
@@ -107,21 +107,6 @@ function baseFalsa(datos: {
         return Promise.resolve(z);
       },
     ),
-    zofoUpdate: jest.fn(
-      ({
-        where,
-        data,
-      }: {
-        where: { id: number };
-        data: { nombre: string };
-      }) => {
-        const z = (datos.zonalesFormulario ?? []).find(
-          (x) => x.id === where.id,
-        );
-        if (z) z.nombre = data.nombre;
-        return Promise.resolve(z);
-      },
-    ),
     zofoDeleteMany: jest.fn(() => Promise.resolve({ count: 0 })),
     auditoria: jest.fn(() => Promise.resolve({})),
     operativosUpdate: jest.fn(() => Promise.resolve({ count: 2 })),
@@ -137,7 +122,6 @@ function baseFalsa(datos: {
       findUnique: jest.fn(() => Promise.resolve(null)),
     },
     zonalFormulario: {
-      update: escrituras.zofoUpdate,
       deleteMany: escrituras.zofoDeleteMany,
       upsert: jest.fn(),
     },
@@ -161,15 +145,11 @@ function baseFalsa(datos: {
     fn(tx),
   );
 
-  const leerZonalesFormulario = jest.fn(() =>
-    Promise.resolve(datos.zonalesFormulario ?? []),
-  );
   const db = {
     $transaction: transaccion,
     $queryRaw: jest.fn(() =>
       Promise.resolve([{ existe: datos.zonalesFormulario !== null }]),
     ),
-    zonalFormulario: { findMany: leerZonalesFormulario },
     zonal: {
       findMany: jest.fn(() =>
         Promise.resolve(
@@ -192,7 +172,7 @@ function baseFalsa(datos: {
     usuario: { findUnique: jest.fn(() => Promise.resolve({ id: 1 })) },
   } as unknown as ClienteLimpieza;
 
-  return { db, escrituras, transaccion, leerZonalesFormulario };
+  return { db, escrituras, transaccion };
 }
 
 const PUNTO = (id: number, formularioId = 1, operativos = 0): PuntoFalso => ({
@@ -269,11 +249,9 @@ const datosDeDesarrollo = () => ({
     { id: 7, formularioId: 7, sigla: 'Migración', nombre: 'Migración' },
   ],
   zonalesFormulario: [
-    { id: 1, formularioId: 1, zonaId: 1, nombre: 'Zonal Eugenio Espejo' },
-    { id: 2, formularioId: 2, zonaId: 1, nombre: 'ZONAL EUGENIO ESPEJO' },
-  ] as
-    | { id: number; formularioId: number; zonaId: number; nombre: string }[]
-    | null,
+    { id: 1, formularioId: 1, zonaId: 1 },
+    { id: 2, formularioId: 2, zonaId: 1 },
+  ] as { id: number; formularioId: number; zonaId: number }[] | null,
 });
 
 const silencio = () => undefined;
@@ -352,29 +330,14 @@ describe('planificarLimpieza', () => {
     ]);
   });
 
-  it('pasa a formato título las zonales DE CADA FORMULARIO, sin tocar la de otro', async () => {
-    const { db } = baseFalsa(datosDeDesarrollo());
-    const plan = await planificarLimpieza(db);
+  it('sabe si la tabla de zonales de formulario ya existe (migración 20261013120000)', async () => {
+    const despues = await planificarLimpieza(baseFalsa(datosDeDesarrollo()).db);
+    const antes = await planificarLimpieza(
+      baseFalsa({ ...datosDeDesarrollo(), zonalesFormulario: null }).db,
+    );
 
-    expect(plan.zonalesTituloPendiente).toBe(false);
-    expect(plan.zonalesTitulo).toEqual([
-      {
-        id: 2,
-        formularioId: 2,
-        anterior: 'ZONAL EUGENIO ESPEJO',
-        nuevo: 'Zonal Eugenio Espejo',
-      },
-    ]);
-  });
-
-  it('antes de la migración la parte d) queda pendiente y no lee la tabla', async () => {
-    const datos = { ...datosDeDesarrollo(), zonalesFormulario: null };
-    const { db, leerZonalesFormulario } = baseFalsa(datos);
-    const plan = await planificarLimpieza(db);
-
-    expect(plan.zonalesTituloPendiente).toBe(true);
-    expect(plan.zonalesTitulo).toEqual([]);
-    expect(leerZonalesFormulario).not.toHaveBeenCalled();
+    expect(despues.sinZonalesDeFormulario).toBe(false);
+    expect(antes.sinZonalesDeFormulario).toBe(true);
   });
 });
 
@@ -409,12 +372,10 @@ describe('ejecutarLimpieza', () => {
         tipos: 1,
         instituciones: 5,
         zonalesEliminadas: 0,
-        zonalesRenombradas: 0,
       }),
     );
     expect(escrituras.zonalDelete).not.toHaveBeenCalled();
     expect(escrituras.puntoDeleteMany).not.toHaveBeenCalled();
-    expect(escrituras.zofoUpdate).not.toHaveBeenCalled();
     expect(escrituras.institucionUpdate).toHaveBeenCalledWith({
       where: { id: 6 },
       data: { sigla: 'SS' },
@@ -432,13 +393,9 @@ describe('ejecutarLimpieza', () => {
 
     expect(escrituras.zonalDelete).toHaveBeenCalledTimes(1);
     expect(escrituras.zonalDelete).toHaveBeenCalledWith({ where: { id: 212 } });
-    // Sus zonales de formulario se borran con ella; la zonal de formulario 2 pasa a título.
+    // Sus zonales de formulario se borran con ella.
     expect(escrituras.zofoDeleteMany).toHaveBeenCalledWith({
       where: { zonaId: 212 },
-    });
-    expect(escrituras.zofoUpdate).toHaveBeenCalledWith({
-      where: { id: 2 },
-      data: { nombre: 'Zonal Eugenio Espejo' },
     });
   });
 

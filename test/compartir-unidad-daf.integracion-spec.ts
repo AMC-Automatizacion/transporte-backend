@@ -110,7 +110,7 @@ describe('Compartir unidad · la DAF · integración', () => {
       })
     ).id;
     await prisma.zonalFormulario.create({
-      data: { formularioId, zonaId, nombre: 'Zonal de prueba', orden: 1 },
+      data: { formularioId, zonaId, orden: 1 },
     });
     puntoId = (
       await prisma.puntoEncuentro.create({

@@ -54,10 +54,10 @@ import {
   ActualizarPuntoDto,
   ActualizarTipoControlDto,
   ActualizarZonalDto,
+  AgregarZonalesDto,
   CrearInstitucionDto,
   CrearPuntoDto,
   CrearTipoControlDto,
-  CrearZonalDto,
 } from './dto/administrar-catalogos.dto';
 import {
   aCatalogosAdminResponse,
@@ -137,15 +137,21 @@ export class AdministracionCatalogosController {
     return (await this.catalogos.zonasDisponibles(codigo)).map(aZonalResponse);
   }
 
+  /**
+   * Agrega zonas de la ciudad al formulario, varias en una sola vez (2026-11-05). La zonal toma el
+   * nombre de «Zonas de la ciudad». `{ zonaId }` suelto sigue valiendo como un lote de una.
+   */
   @Post(':codigo/zonales')
-  async crearZonal(
+  async agregarZonales(
     @Param('codigo') codigo: string,
-    @Body() dto: CrearZonalDto,
+    @Body() dto: AgregarZonalesDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<ZonalAdminResponseDto> {
-    return aZonalAdminResponse(
-      await this.catalogos.crearZonal(codigo, dto, usuario.usuarioId),
-    );
+  ): Promise<ZonalAdminResponseDto[]> {
+    const zonaIds =
+      dto.zonaIds ?? (dto.zonaId === undefined ? [] : [dto.zonaId]);
+    return (
+      await this.catalogos.agregarZonales(codigo, zonaIds, usuario.usuarioId)
+    ).map(aZonalAdminResponse);
   }
 
   @Put(':codigo/zonales/:zonaId')

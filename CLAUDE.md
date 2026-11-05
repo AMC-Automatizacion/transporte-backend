@@ -74,9 +74,9 @@ npm run prisma:verificar        # 53 tablas, 21 enums, 44 restricciones, 14 índ
 
 ### Zonales por formulario (2026-10-13)
 
-**Cada formulario tiene su configuración propia e independiente.** Áreas, puntos, tipos de control e instituciones ya eran de un formulario. Desde el 2026-10-13 también lo son las **zonales**: `t_zonal_formulario`, con nombre y estado propios.
+**Cada formulario tiene su configuración propia e independiente.** Áreas, puntos, tipos de control e instituciones ya eran de un formulario. Desde el 2026-10-13 también lo son las **zonales**: `t_zonal_formulario`, con estado propio. Desde el 2026-11-05 **no tienen nombre propio**: el nombre es el de la zona (ver «Zonales del formulario sin nombre propio»).
 
-**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se elige al dar de alta una zonal. Desde el 2026-11-05 se administra en «Zonas de la ciudad» (ver abajo). Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
+**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se agregan zonas al formulario. Desde el 2026-11-05 se administra en «Zonas de la ciudad» (ver abajo). Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
 
 **Las rutas de administración cuelgan del formulario**: `/administracion/catalogos/:codigo/…`. Un valor de otro formulario responde **404**. Las copias entre formularios se retiraron.
 
@@ -88,7 +88,7 @@ Contrato en `docs/CONTRATO-zonal-por-formulario.md`.
 - crea una zonal de formulario por cada par (formulario, zona) en uso;
 - agrega la FK compuesta punto → zonal de su formulario.
 
-**Pendiente:** Mis operativos, la matriz, la jornada y la orden de servicio todavía muestran el nombre de la zona de la ciudad. Hoy es idéntico al del formulario.
+Mis operativos, la matriz, la jornada y la orden de servicio siempre mostraron el nombre de la zona; desde el 2026-11-05 Catálogos y el registro también.
 
 ### Zonas de la ciudad administrables (2026-11-05)
 
@@ -107,13 +107,28 @@ Contrato en `docs/CONTRATO-zonal-por-formulario.md`.
 
 Una zona nueva aparece sola en personal, flota y la matriz de traslados; en cada formulario se agrega en Catálogos. Contrato: `docs/CONTRATO-zonas-ciudad.md`.
 
+### Zonales del formulario sin nombre propio (2026-11-05)
+
+**«Zonas de la ciudad» (`t_zonal`) es la ÚNICA fuente del nombre de una zonal.** Un formulario no crea zonales: AGREGA zonas del maestro. `zofo_nombre` duplicaba el nombre y se desfasaba al renombrar: Catálogos y el registro mostraban el viejo; Mis operativos, la matriz y las órdenes, el nuevo.
+
+| Pieza | Qué fija |
+|---|---|
+| **`POST /administracion/catalogos/:codigo/zonales`** | `{ zonaIds: number[] }` (1 a 50, sin repetidas): todas o ninguna, en una transacción, con una traza CREAR por zona. Responde `ZonalAdminResponseDto[]`. Zona inexistente o inactiva: 400. Ya agregada: 409 `CATALOGO_DUPLICADO` («Este formulario ya tiene la zonal …»). `{ zonaId }` suelto sigue valiendo como lote de una. `nombre` ya no se acepta (400) |
+| **`PUT …/zonales/:zonaId`** | Solo `{ activo }`. El nombre se cambia en «Zonas de la ciudad» |
+| **Lecturas** | `comoZonal` y `zonalNombre` del punto toman `t_zonal.zona_nombre`. `ZonalResponseDto` suma `sector` (lo usa el cajón «Agregar zonales») |
+| **Migración `20261105120000_zonal_formulario_sin_nombre`** | Borra `uq_zonal_formulario_nombre` y `zofo_nombre`. **Se detiene y lista** las zonales cuyo nombre difiere del de su zona: no se pierde nada sin visto bueno. Idempotente |
+| **Reporte previo** | `node dist/scripts/reporte-nombres-zonales.js` (`npm run reporte:nombres-zonales`): las mismas diferencias, solo lectura. Correrlo en QA y producción **antes** de instalar |
+| **Limpieza** | La parte d) de `limpieza-catalogos` (formato título de `zofo_nombre`) se retiró |
+
+Al renombrar una zona, «Zonas de la ciudad» avisa en cuántos formularios se verá el nombre nuevo.
+
 ### Limpieza de datos de los catálogos (2026-10-13)
 
 `src/scripts/limpieza-catalogos.ts` corrige datos heredados de los catálogos del cuadro:
 - zonales que en realidad son puntos de encuentro;
 - tipos de control que no están en MAYÚSCULAS;
 - instituciones, con el mapa aprobado por negocio: la denominación completa donde todavía repite la sigla (`DENOMINACIONES`) y la sigla corta `SS`, `CBQ` o `FF.AA.` donde la sigla es el nombre entero (`SIGLAS_CORTAS`);
-- zonales **de cada formulario** (`t_zonal_formulario`) que no están en formato título. Antes de la migración esta parte se reporta como pendiente.
+- ~~zonales de cada formulario en formato título~~: retirada el 2026-11-05, la zonal ya no tiene nombre propio.
 
 Se compila con `src/`, así que en producción corre sin `ts-node`. **Sin `--aplicar`, solo reporta y no escribe nada.**
 

@@ -30,11 +30,11 @@ import { RepositorioPrisma } from '../../../common/persistencia/repositorio-pris
 import { PrismaService } from '../../../prisma/prisma.service';
 
 /**
- * Punto de encuentro con su zona de la ciudad y con la zonal DE SU FORMULARIO, que es la que da
- * el nombre que ve ese formulario (2026-10-13).
+ * Punto de encuentro con su zona de la ciudad, que da el nombre de su zonal: «Zonas de la ciudad»
+ * es la única fuente del nombre (2026-11-05).
  */
 export type PuntoConZonal = Prisma.PuntoEncuentroGetPayload<{
-  include: { zonal: true; zonalFormulario: true };
+  include: { zonal: true };
 }>;
 
 /** Un tipo de control pertenece a UN formulario por su `formularioId` directo. */
@@ -58,7 +58,6 @@ export interface CatalogosDelimitados {
 export type PuntoAdmin = Prisma.PuntoEncuentroGetPayload<{
   include: {
     zonal: true;
-    zonalFormulario: true;
     _count: { select: { operativos: true } };
   };
 }>;
@@ -87,11 +86,11 @@ export type ZonalDeFormulario = Prisma.ZonalFormularioGetPayload<{
 
 /**
  * La zonal del formulario con la forma que espera el registro: el id es el de la ZONA —lo que
- * guardan el operativo y la ficha de personal—, y el nombre y el estado, los del formulario.
+ * guardan el operativo y la ficha de personal—, el NOMBRE el de la zona en «Zonas de la ciudad»,
+ * la única fuente (2026-11-05), y el estado y el orden, los del formulario.
  */
 export const comoZonal = (fila: ZonalDeFormulario): Zonal => ({
   ...fila.zona,
-  nombre: fila.nombre,
   activo: fila.activo,
   orden: fila.orden,
 });
@@ -126,7 +125,7 @@ export class CatalogosRepository extends RepositorioPrisma {
     return this.prisma.zonalFormulario.findMany({
       where: { formularioId },
       include: { zona: true },
-      orderBy: [{ orden: 'asc' }, { nombre: 'asc' }],
+      orderBy: [{ orden: 'asc' }, { zona: { nombre: 'asc' } }],
     });
   }
 
@@ -140,8 +139,9 @@ export class CatalogosRepository extends RepositorioPrisma {
     });
   }
 
-  async buscarZona(zonaId: number): Promise<Zonal | null> {
-    return this.prisma.zonal.findUnique({ where: { id: zonaId } });
+  /** Las zonas de la ciudad pedidas, vigentes o no: el alta decide qué hacer con cada una. */
+  async buscarZonas(zonaIds: number[]): Promise<Zonal[]> {
+    return this.prisma.zonal.findMany({ where: { id: { in: zonaIds } } });
   }
 
   /** Las zonas de la ciudad vigentes que el formulario TODAVÍA no tiene: lo que ofrece el alta. */
@@ -152,21 +152,22 @@ export class CatalogosRepository extends RepositorioPrisma {
     });
   }
 
-  /** Para comprobar el nombre duplicado DENTRO del formulario, con la normalización aparte. */
-  async nombresDeZonalesDeFormulario(
+  /** Las zonas de la ciudad que el formulario ya tiene, de entre las pedidas. */
+  async zonasYaAgregadas(
     formularioId: number,
-  ): Promise<{ id: number; zonaId: number; nombre: string }[]> {
-    return this.prisma.zonalFormulario.findMany({
-      where: { formularioId },
-      select: { id: true, zonaId: true, nombre: true },
+    zonaIds: number[],
+  ): Promise<number[]> {
+    const filas = await this.prisma.zonalFormulario.findMany({
+      where: { formularioId, zonaId: { in: zonaIds } },
+      select: { zonaId: true },
     });
+    return filas.map((fila) => fila.zonaId);
   }
 
   async crearZonalDeFormulario(
     datos: {
       formularioId: number;
       zonaId: number;
-      nombre: string;
       orden: number;
     },
     cliente: Prisma.TransactionClient,
@@ -176,7 +177,7 @@ export class CatalogosRepository extends RepositorioPrisma {
 
   async actualizarZonalDeFormulario(
     id: number,
-    datos: { nombre?: string; activo?: boolean },
+    datos: { activo: boolean },
     cliente: Prisma.TransactionClient,
   ): Promise<ZonalFormulario> {
     return cliente.zonalFormulario.update({ where: { id }, data: datos });
@@ -285,7 +286,7 @@ export class CatalogosRepository extends RepositorioPrisma {
         puntos: { some: { activo: true } },
       },
       include: { zona: true },
-      orderBy: [{ orden: 'asc' }, { nombre: 'asc' }],
+      orderBy: [{ orden: 'asc' }, { zona: { nombre: 'asc' } }],
     });
     return filas.map(comoZonal);
   }
@@ -296,7 +297,7 @@ export class CatalogosRepository extends RepositorioPrisma {
     const [puntos, tipos, instituciones] = await Promise.all([
       this.prisma.puntoEncuentro.findMany({
         where: { activo: true, formularioId },
-        include: { zonal: true, zonalFormulario: true },
+        include: { zonal: true },
         orderBy: { nombre: 'asc' },
       }),
       this.prisma.tipoControl.findMany({
@@ -326,7 +327,6 @@ export class CatalogosRepository extends RepositorioPrisma {
         where: { formularioId },
         include: {
           zonal: true,
-          zonalFormulario: true,
           _count: { select: { operativos: true } },
         },
         orderBy: [{ activo: 'desc' }, { nombre: 'asc' }],

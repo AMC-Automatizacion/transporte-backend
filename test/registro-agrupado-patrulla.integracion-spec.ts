@@ -128,7 +128,9 @@ describe('Registro agrupado · la patrulla es UNA solicitud para la DAF · integ
     (
       (
         await request(servidor())
-          .get(`${API}/transporte/movilizacion/${FECHA}/vehiculo/${vehiculo}/json`)
+          .get(
+            `${API}/transporte/movilizacion/${FECHA}/vehiculo/${vehiculo}/json`,
+          )
           .set(como(DAF))
           .expect(200)
       ).body as { tramos: FilaRuta[] }
@@ -227,9 +229,7 @@ describe('Registro agrupado · la patrulla es UNA solicitud para la DAF · integ
           ],
         },
         zonales: {
-          create: [
-            { zonaId: zona, nombre: `${PREFIJO} ${laZona.nombre}`, orden: 1 },
-          ],
+          create: [{ zonaId: zona, orden: 1 }],
         },
       },
     });

@@ -461,16 +461,15 @@ model Zonal {
   @@map("t_zonal")
 }
 
-/// ZONAL DE UN FORMULARIO (2026-10-13). Cada formulario tiene sus propias zonales, con nombre y
-/// estado propios: renombrar o desactivar en el 1 no toca al 2. `t_zonal` sigue siendo la ZONA DE LA
-/// CIUDAD —la que usan el personal, la flota, los traslados y Transporte para reconocer el mismo
-/// sitio entre formularios—, y cada zonal de formulario corresponde a una de ellas. Una por zona y
-/// formulario; el nombre, único en el formulario.
+/// ZONAL DE UN FORMULARIO (2026-10-13): una zona de la ciudad AGREGADA a ese formulario, con su
+/// estado propio: desactivarla en el 1 no toca al 2. `t_zonal` es la ZONA DE LA CIUDAD —la que usan
+/// el personal, la flota, los traslados y Transporte para reconocer el mismo sitio entre
+/// formularios—. Una por zona y formulario. Desde el 2026-11-05 no tiene nombre propio: el nombre
+/// es el de su zona en «Zonas de la ciudad», la única fuente.
 model ZonalFormulario {
   id           Int     @id @default(autoincrement()) @map("zofo_id")
   formularioId Int     @map("form_id")
   zonaId       Int     @map("zona_id")
-  nombre       String  @map("zofo_nombre") @db.VarChar(90)
   activo       Boolean @default(true) @map("zofo_activo")
   orden        Int     @map("zofo_orden")
 
@@ -479,7 +478,6 @@ model ZonalFormulario {
   puntos     PuntoEncuentro[]
 
   @@unique([formularioId, zonaId], map: "uq_zonal_formulario_zona")
-  @@unique([formularioId, nombre], map: "uq_zonal_formulario_nombre")
   @@index([zonaId], map: "idx_zonal_formulario_zona")
   @@map("t_zonal_formulario")
 }
