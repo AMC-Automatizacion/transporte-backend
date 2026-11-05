@@ -206,7 +206,7 @@ $DC ps
 docker run --rm --entrypoint sh transporte-backend:1.1.0 -c 'cat prisma/init-db/01-extensiones.sql' \
   | docker exec -i transportedb psql -U postgres -d transportedb
 
-# 3 · Migraciones: crean las 53 tablas y cargan los catalogos institucionales
+# 3 · Migraciones: crean las 55 tablas y cargan los catalogos institucionales
 $DC run --rm transporte-app npx prisma migrate deploy
 #   esperado: "All migrations have been successfully applied."
 
