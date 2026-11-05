@@ -76,7 +76,7 @@ npm run prisma:verificar        # 53 tablas, 21 enums, 44 restricciones, 14 índ
 
 **Cada formulario tiene su configuración propia e independiente.** Áreas, puntos, tipos de control e instituciones ya eran de un formulario. Desde el 2026-10-13 también lo son las **zonales**: `t_zonal_formulario`, con nombre y estado propios.
 
-**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se elige al dar de alta una zonal. Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
+**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se elige al dar de alta una zonal. Desde el 2026-11-05 se administra en «Zonas de la ciudad» (ver abajo). Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
 
 **Las rutas de administración cuelgan del formulario**: `/administracion/catalogos/:codigo/…`. Un valor de otro formulario responde **404**. Las copias entre formularios se retiraron.
 
@@ -89,6 +89,23 @@ Contrato en `docs/CONTRATO-zonal-por-formulario.md`.
 - agrega la FK compuesta punto → zonal de su formulario.
 
 **Pendiente:** Mis operativos, la matriz, la jornada y la orden de servicio todavía muestran el nombre de la zona de la ciudad. Hoy es idéntico al del formulario.
+
+### Zonas de la ciudad administrables (2026-11-05)
+
+**`t_zonal` es la tabla maestra de las zonales y vuelve a administrarse desde la aplicación** (decisión del negocio). Del 2026-09-04 al 2026-10-13 se creaba desde Catálogos; con la zonal por formulario quedó cerrada y una zona nueva («Matriz») exigía una migración.
+
+| Pieza | Qué fija |
+|---|---|
+| **Rutas** | `GET/POST /administracion/zonas`, `PUT /administracion/zonas/:id`, `DELETE /administracion/zonas/:id` (baja lógica), `POST /administracion/zonas/:id/reactivar` y `DELETE /administracion/zonas/:id/permanente`. Permiso `catalogos:administrar`. `GET /zonales` no cambia |
+| **Piezas** | `ZonasCiudadController` / `ZonasCiudadService` / `ZonasCiudadRepository` en `configuracion`; reglas puras en `application/politicas/zona-ciudad.ts` |
+| **Alta** | Nombre en formato título (`aFormatoTitulo`), único sin tildes ni mayúsculas (409 `CATALOGO_DUPLICADO`); sector obligatorio; código derivado del nombre (`codigoDeZona`, con sufijo `_2` si ya existe) y fijo; orden = último + 1 si no viene; `esDmq` siempre falso |
+| **Desactivar** | 409 `CATALOGO_EN_USO` mientras un formulario tenga activa su zonal de esa zona («La usan los formularios 1, 4…»). Fichas y garajes la conservan |
+| **Eliminar** | Solo sin uso: operativos, tramos y registros por zonas, zonales de formulario, puntos, fichas, garajes y talleres. Los pares de la matriz de traslados se van con ella (cascada) |
+| **DMQ** | No se edita, no se desactiva ni se elimina (400) |
+| **Lista** | Cada zona con `uso`, `formulariosActivos`, `paresSinTiempo` (pares de la matriz que siguen con la regla general; el frontend avisa al cambiar el sector) y los veredictos `puedeDesactivar` / `puedeEliminar` con su motivo, la misma regla que el 409 |
+| **Migración `20261105090000_zona_ciudad_nombre_unico`** | Índice único `uq_zonal_nombre` sobre `lower(btrim(zona_nombre))`. Se detiene con mensaje si ya hubiera nombres repetidos. Las tildes las compara el servicio (no hay `unaccent`) |
+
+Una zona nueva aparece sola en personal, flota y la matriz de traslados; en cada formulario se agrega en Catálogos. Contrato: `docs/CONTRATO-zonas-ciudad.md`.
 
 ### Limpieza de datos de los catálogos (2026-10-13)
 
@@ -751,6 +768,7 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas** | **`docs/CONTRATO-personal-rediseno.md`** |
 | **Rediseño de «Catálogos del cuadro» (P-08): `puedeEliminar` en la lista, zonales de administración, copias en otros formularios, duplicados 409** | **`docs/CONTRATO-catalogos-rediseno.md`** |
 | **Ajustes de «Catálogos del cuadro» (2026-10-13): tipos en MAYÚSCULAS, zonales en formato título, DMQ editable, orden de motivos, script de limpieza** | **`docs/CONTRATO-catalogos-ajustes.md`** |
+| **Zonas de la ciudad (2026-11-05): `/administracion/zonas` (alta, edición, baja, reactivación y borrado sin uso), permiso `catalogos:administrar`, DMQ intocable, 409 `CATALOGO_EN_USO` / `CATALOGO_DUPLICADO`, índice `uq_zonal_nombre`** | **`docs/CONTRATO-zonas-ciudad.md`** |
 | **Cada formulario con su configuración propia (2026-10-13): `t_zonal_formulario`, rutas `/administracion/catalogos/:codigo/…`, 404 con formulario ajeno, copias retiradas** | **`docs/CONTRATO-zonal-por-formulario.md`** |
 | **Rediseño de «Formularios del cuadro» (P-09, 2026-10-13): sin áreas al crear/editar (solo en Catálogos), número/código/áreas → 400, duplicados 409 `FORMULARIO_DUPLICADO`, prefijo general único entre formularios, nombre en MAYÚSCULAS, `GET numero-libre`** | **`docs/CONTRATO-formularios-rediseno.md`** |
 | **«Mis operativos» por rango (P-02, 2026-10-13): `desde`/`hasta` (y `fecha` por compatibilidad), máximo `MIS_OPERATIVOS_RANGO_MAX_DIAS`, `GET /operativos/rango`, `cuadroEstado` y `admiteEdicion` por fila, orden fecha desc + identificador** | **`docs/CONTRATO-mis-operativos-rango.md`** |

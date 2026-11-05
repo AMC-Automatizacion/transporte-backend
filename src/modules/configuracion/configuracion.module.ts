@@ -32,12 +32,14 @@ import { FormulariosService } from './application/formularios.service';
 import { ParametroPoliticaService } from './application/parametro-politica.service';
 import { PermisosAdminService } from './application/permisos-admin.service';
 import { VentanaCargaService } from './application/ventana-carga.service';
+import { ZonasCiudadService } from './application/zonas-ciudad.service';
 import { CatalogosRepository } from './infrastructure/catalogos.repository';
 import { RolesAuthRepository } from './infrastructure/roles-auth.repository';
 import { JornadasLaboralesRepository } from './infrastructure/jornadas-laborales.repository';
 import { FormulariosRepository } from './infrastructure/formularios.repository';
 import { ParametroPoliticaRepository } from './infrastructure/parametro-politica.repository';
 import { VentanasRepository } from './infrastructure/ventanas.repository';
+import { ZonasCiudadRepository } from './infrastructure/zonas-ciudad.repository';
 import { AdministracionAreasController } from './presentation/administracion-areas.controller';
 import { AdministracionCatalogosController } from './presentation/administracion-catalogos.controller';
 import { AdministracionFormulariosController } from './presentation/administracion-formularios.controller';
@@ -50,6 +52,7 @@ import { PermisosController } from './presentation/permisos.controller';
 import { RolesController } from './presentation/roles.controller';
 import { VentanasController } from './presentation/ventanas.controller';
 import { ZonalesController } from './presentation/zonales.controller';
+import { ZonasCiudadController } from './presentation/zonas-ciudad.controller';
 
 @Module({
   controllers: [
@@ -65,6 +68,7 @@ import { ZonalesController } from './presentation/zonales.controller';
     AdministracionVentanasController,
     AdministracionRolesAuthController,
     JornadasLaboralesController,
+    ZonasCiudadController,
   ],
   providers: [
     ParametroPoliticaService,
@@ -87,6 +91,8 @@ import { ZonalesController } from './presentation/zonales.controller';
     RolesAuthRepository,
     JornadasLaboralesService,
     JornadasLaboralesRepository,
+    ZonasCiudadService,
+    ZonasCiudadRepository,
   ],
   exports: [
     ParametroPoliticaService,
