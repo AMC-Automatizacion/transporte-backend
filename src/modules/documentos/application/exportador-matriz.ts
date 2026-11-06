@@ -57,6 +57,7 @@ import { comoHoraInstitucional } from './reglas-matriz';
 import { esLoteDeRegistro } from '../../operativos/domain/registro-operativo';
 import {
   resumenDeZonas,
+  tieneVariasZonas,
   zonasDelBloque,
   type ZonaDelBloque,
 } from './bloques-de-zona';
@@ -909,7 +910,7 @@ type BloqueMedido = {
   celdasPorCodigo: (string | null)[][];
   fusionadas: Set<number>;
   grupos: GrupoPersona[];
-  /** Registro por zonas con más de una zona (2026-10-30): sus zonas; si no, `null`. */
+  /** Registro por zonas de varios códigos (1 o N zonas, 2026-11-06): sus zonas; si no, `null`. */
   zonas: ZonaDelBloque[] | null;
 };
 
@@ -922,13 +923,19 @@ type BloqueMedido = {
  * marcado separa una zona de la siguiente. Lo demás no cambia: lo que repite en todo el registro
  * —horario, conductor, placa, notas— se fusiona para todo el bloque, y el conductor suma
  * «Prioridad: <zona principal>». La persona suma su cargo y «16 controles · 2 zonas».
+ *
+ * CON UNA SOLA ZONA (2026-11-06) también es UN operativo: la zona abarca todos sus códigos con su
+ * rango y la persona dice «5 controles · 1 zona», sin «Z1 ·», «Zona principal» ni «Prioridad»
+ * (`tieneVariasZonas`). Un registro de UN código se imprime como una fila normal, igual que en la
+ * Matriz de la pantalla.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 const COLUMNAS_DE_ZONA: readonly number[] = [4, 5, 6, 7];
 const COLUMNA_CONDUCTOR = 8;
 
-/** Las zonas del bloque ordenado, o `null` si no se pinta en dos niveles. */
+/** Las zonas del bloque ordenado, o `null` si no se pinta por zonas (o tiene un solo código). */
 function zonasDe(ordenados: OperativoDeMatriz[]): ZonaDelBloque[] | null {
+  if (ordenados.length < 2) return null;
   return zonasDelBloque(
     ordenados.map((operativo) => ({
       identificador: operativo.identificador,
@@ -943,10 +950,15 @@ function textoDeZona(
   zona: ZonaDelBloque,
   posicion: number,
   celdas: (string | null)[],
+  varias: boolean,
 ): string {
   const valor = celdas[posicion] ?? '—';
   if (posicion !== 4) return valor;
-  return [valor, zona.rango, zona.esPrincipal ? 'Zona principal' : null]
+  return [
+    valor,
+    zona.rango,
+    varias && zona.esPrincipal ? 'Zona principal' : null,
+  ]
     .filter(Boolean)
     .join('\n');
 }
@@ -960,7 +972,7 @@ function identificadorDeFila(
   const zona = zonas?.find(
     (z) => indice >= z.inicio && indice < z.inicio + z.cantidad,
   );
-  return zona
+  return zona && zonas && tieneVariasZonas(zonas)
     ? `${zona.marca} · ${operativo.identificador}`
     : operativo.identificador;
 }
@@ -988,7 +1000,11 @@ function medirBloque(
     for (const posicion of COLUMNAS_DE_ZONA) fusionadas.delete(posicion);
     // El transporte es uno: debajo del conductor, la zona que manda.
     const principal = celdasPorCodigo[0][4];
-    if (fusionadas.has(COLUMNA_CONDUCTOR) && principal) {
+    if (
+      tieneVariasZonas(zonas) &&
+      fusionadas.has(COLUMNA_CONDUCTOR) &&
+      principal
+    ) {
       celdasPorCodigo[0][COLUMNA_CONDUCTOR] =
         `${celdasPorCodigo[0][COLUMNA_CONDUCTOR]}\nPrioridad: ${principal}`;
     }
@@ -1047,7 +1063,12 @@ function medirBloque(
   for (const zona of zonas ?? []) {
     let necesita = 0;
     for (const posicion of COLUMNAS_DE_ZONA) {
-      const texto = textoDeZona(zona, posicion, celdasPorCodigo[zona.inicio]);
+      const texto = textoDeZona(
+        zona,
+        posicion,
+        celdasPorCodigo[zona.inicio],
+        tieneVariasZonas(zonas ?? []),
+      );
       necesita = Math.max(
         necesita,
         documento.heightOfString(texto, {
@@ -1186,7 +1207,12 @@ function imprimirBloque(
     for (let k = 0; k < zona.inicio; k += 1) yZona += alturas[k];
     for (const posicion of COLUMNAS_DE_ZONA) {
       documento.text(
-        textoDeZona(zona, posicion, celdasPorCodigo[zona.inicio]),
+        textoDeZona(
+          zona,
+          posicion,
+          celdasPorCodigo[zona.inicio],
+          tieneVariasZonas(zonas ?? []),
+        ),
         inicioDe[posicion] + 3,
         yZona + 5,
         { width: COLUMNAS[posicion].ancho - 6 },
