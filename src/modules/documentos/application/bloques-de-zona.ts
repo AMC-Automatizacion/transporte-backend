@@ -18,6 +18,9 @@
  * zona (Z1, Z2…). Las filas llegan ya ordenadas por `ordenarBloque`: la principal primero y cada
  * zona con sus códigos juntos, así que una zona es un tramo CONTIGUO.
  *
+ * CON UNA SOLA ZONA (2026-11-06) también es UN operativo: la zona abarca todos sus códigos con su
+ * rango. La marca Z1, «Zona principal» y «Prioridad: …» solo van entre varias (`tieneVariasZonas`).
+ *
  * ES PURA: sin PDFKit ni base de datos.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
@@ -50,8 +53,8 @@ export const textoControles = (cantidad: number): string =>
   `${cantidad} ${cantidad === 1 ? 'control' : 'controles'}`;
 
 /**
- * Las zonas del bloque, o `null` si NO se pinta en dos niveles: no es un registro por zonas, o
- * tiene una sola zona (sigue como antes).
+ * Las zonas del bloque, o `null` si no es un registro por zonas. Desde el 2026-11-06 devuelve la
+ * zona aunque sea una sola: antes devolvía `null` y el registro de una zona salía como copias.
  */
 export function zonasDelBloque(
   filas: readonly FilaDeZona[],
@@ -71,7 +74,6 @@ export function zonasDelBloque(
       esPrincipal: fila.esPrincipal === true,
     });
   });
-  if (zonas.length < 2) return null;
   return zonas.map((zona, indice) => {
     const identificadores = filas
       .slice(zona.inicio, zona.inicio + zona.cantidad)
@@ -83,6 +85,10 @@ export function zonasDelBloque(
     };
   });
 }
+
+/** ¿Más de una zona? Solo entonces van la marca Z1/Z2, «Zona principal», «Prioridad» y el filete. */
+export const tieneVariasZonas = (zonas: readonly ZonaDelBloque[]): boolean =>
+  zonas.length > 1;
 
 /** «16 controles · 2 zonas», bajo el nombre de la persona. */
 export function resumenDeZonas(zonas: readonly ZonaDelBloque[]): string {

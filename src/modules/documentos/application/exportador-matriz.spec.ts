@@ -528,7 +528,11 @@ describe('El PDF de la matriz pinta el registro por zonas en dos niveles', () =>
     expect(texto).toContain('Prioridad: Zonal La Mariscal');
   });
 
-  it('con una sola zona sigue como antes: sin marcas ni rango', async () => {
+  /*
+    UNA SOLA ZONA TAMBIÉN ES UN OPERATIVO (2026-11-06): la zona una vez con su rango y la persona
+    con «2 controles · 1 zona», sin «Z1 ·», «Zona principal» ni «Prioridad».
+  */
+  it('con una sola zona: la zona una vez con su rango, sin marcas, «Zona principal» ni «Prioridad»', async () => {
     const texto = (
       await textoDelPdf(
         matrizCon(registro.slice(1), { variosPorPersona: true }),
@@ -537,6 +541,23 @@ describe('El PDF de la matriz pinta el registro por zonas en dos niveles', () =>
 
     expect(texto).not.toContain('Z1 ·');
     expect(texto).not.toContain('Zona principal');
+    expect(texto).not.toContain('Prioridad:');
     expect(texto).toContain('VIZCAINO TRUJILLO MAYRA ROCIO (2)');
+    expect(texto).toContain('IG-001 a IG-002 · 2 controles');
+    expect(texto).toContain('2 controles · 1 zona');
+    expect(texto.split('AMC La Mariscal').length - 1).toBe(1);
+  });
+
+  it('con un solo código se imprime como una fila normal', async () => {
+    const texto = (
+      await textoDelPdf(
+        matrizCon(registro.slice(1, 2), { variosPorPersona: true }),
+      )
+    ).replace(/\s+/g, ' ');
+
+    expect(texto).toContain('IG-001-31-OCT-2026');
+    expect(texto).not.toContain('Z1 ·');
+    expect(texto).not.toContain('1 control · 1 zona');
+    expect(texto).not.toContain('(1)');
   });
 });

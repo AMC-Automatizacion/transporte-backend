@@ -113,6 +113,42 @@ describe('DAF · el registro por zonas es UN operativo (2026-10-28)', () => {
   });
 });
 
+/*
+  UNA SOLA ZONA TAMBIÉN ES UNA SOLICITUD (2026-11-06). MARTINEZ CORDERO, Zonal Chocó Andino, IG-001
+  a IG-005: la DAF ve UN operativo con un representante, sin «También atiende», y asignar a
+  cualquiera de los cinco es asignar al representante (lo mismo vale para la hoja de ruta, que lee
+  esa misma agrupación).
+*/
+describe('DAF · el registro de UNA zona y cinco códigos es UNA solicitud (2026-11-06)', () => {
+  const CHOCO = { id: 11, nombre: 'Zonal Chocó Andino' };
+  const filas = [1, 2, 3, 4, 5].map((n) => fila(300 + n, n, CHOCO, 'g-choco'));
+  const registros = agruparRegistros(
+    filas,
+    new Map([['g-choco', { zonaId: CHOCO.id }]]),
+  );
+
+  it('un solo representante para los cinco, sin «También atiende»', () => {
+    const representantes = new Set(
+      [...registros.values()].map((r) => r.representanteId),
+    );
+    expect([...representantes]).toEqual([301]);
+    expect(registros.get(305)?.miembroIds).toHaveLength(5);
+    expect(registros.get(301)?.tambienAtiende).toEqual([]);
+    expect(registroParaDaf(registros.get(301))?.personas).toBe(1);
+  });
+
+  it('asignar a cualquiera de los cinco es asignar al representante', () => {
+    expect(aRepresentantes([302, 305], (id) => registros.get(id))).toEqual([
+      301,
+    ]);
+  });
+
+  it('sin fila en t_registro_operativo la principal es la zona del primer código', () => {
+    const sinPrincipal = agruparRegistros(filas, new Map());
+    expect(sinPrincipal.get(304)?.representanteId).toBe(301);
+  });
+});
+
 describe('DAF · la patrulla 5/6 es UN operativo (2026-11-04)', () => {
   // Patrulla 5 del 05-11: IGECU-001 e ITECU-001 de Inspecciones, e INECU-001 que aporta el DMIT.
   const codigo = (
