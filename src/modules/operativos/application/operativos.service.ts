@@ -73,11 +73,13 @@ import { ElegibilidadService } from '../../talento-operativo/application/elegibi
 import { FuncionariosService } from '../../talento-operativo/application/funcionarios.service';
 import { ClasificacionControl } from '../domain/clasificacion-control';
 import { RangoHorario } from '../domain/rango-horario';
-import { esLoteDeRegistro } from '../domain/registro-operativo';
+import {
+  esLoteDeRegistro,
+  representanteDeLote,
+} from '../domain/registro-operativo';
 import {
   indiceZonaPrincipal,
   motivoZonasInvalidas,
-  representanteDelRegistro,
   type ZonaDelRegistro,
 } from '../domain/registro-por-zonas';
 import { gruposPorZonas } from '../domain/zona-principal';
@@ -151,7 +153,7 @@ function zonalDelOperativo(operativo: {
   return operativo.zonales[0]?.zonalId ?? null;
 }
 
-/** Un operativo con su zonal a la vista, para `representanteDelRegistro`. */
+/** Un operativo con su zonal a la vista, para `representanteDeLote`. */
 function comoMiembroDelRegistro<
   T extends { zonales: readonly { zonalId: number }[] },
 >(operativo: T): T & { zonalId: number | null } {
@@ -1356,7 +1358,7 @@ export class OperativosService {
     const cambiaPrincipal =
       anterior?.zonaId !== principal.zonalId ||
       anterior?.puntoId !== principal.puntoId;
-    const representanteAnterior = representanteDelRegistro(
+    const representanteAnterior = representanteDeLote(
       miembros.map(comoMiembroDelRegistro),
       anterior?.zonaId ?? zonalDelOperativo(primero),
     );
@@ -1434,7 +1436,7 @@ export class OperativosService {
         ...mantener.map(({ miembro }) => comoMiembroDelRegistro(miembro)),
         ...creados.map(comoMiembroDelRegistro),
       ];
-      const representante = representanteDelRegistro(quedan, principal.zonalId);
+      const representante = representanteDeLote(quedan, principal.zonalId);
       if (cambiaPrincipal && conTransporte) {
         for (const operativo of miembros) {
           await this.liberarTransportePorCambio(
@@ -1442,6 +1444,7 @@ export class OperativosService {
             operativo,
             operativo.conductorId !== null,
             autorEfectivo,
+            'operativo',
           );
         }
       } else if (
@@ -2545,8 +2548,68 @@ export class OperativosService {
   /**
    * Libera el transporte de un operativo cuyo tipo, horario o zonal cambió, y deja la traza. Sus
    * tramos se borran siempre (ya no corresponden); conductor y vehículo, solo si los tenía.
+   *
+   * REGISTRO AGRUPADO (2026-11-04): la patrulla 5/6 y el 8 son UN operativo con UN conductor y UN
+   * vehículo, así que liberar un código libera TODOS los de su registro. Lo que tiene cada código
+   * se lee dentro de la transacción: en un lote que cambia varios códigos, el segundo ya encuentra
+   * libre lo que soltó el primero y no deja otra traza. `alcance: 'operativo'` es para quien ya
+   * recorre el registro él mismo (la edición por zonas).
    */
   private async liberarTransportePorCambio(
+    cliente: Prisma.TransactionClient,
+    operativo: OperativoCompleto,
+    conTransporte: boolean,
+    autor: Autor,
+    alcance: 'registro' | 'operativo' = 'registro',
+  ): Promise<void> {
+    if (alcance === 'registro' && esLoteDeRegistro(operativo)) {
+      const codigos = await this.repositorio.buscarPorGrupoRegistro(
+        operativo.grupoRegistro,
+        cliente,
+      );
+      for (const codigo of codigos.some((c) => c.id === operativo.id)
+        ? codigos
+        : [operativo, ...codigos]) {
+        await this.liberarUnCodigo(
+          cliente,
+          codigo,
+          await this.repositorio.tieneTransporteAsignado(codigo.id, cliente),
+          autor,
+        );
+      }
+      return;
+    }
+    await this.liberarUnCodigo(cliente, operativo, conTransporte, autor);
+  }
+
+  /**
+   * Si el código representante del registro está entre los que salen, sus tramos pasan al que
+   * representa al registro sin ellos (`representanteDeLote`, la misma regla de la DAF). Sin nadie
+   * que quede, no hay a quién pasarlos: salen con su código.
+   */
+  private async traspasarTramosSiSaleElRepresentante(
+    grupoRegistro: string,
+    salen: ReadonlySet<number>,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (salen.size === 0) return;
+    const codigos = (
+      await this.repositorio.buscarPorGrupoRegistro(grupoRegistro, cliente)
+    ).map(comoMiembroDelRegistro);
+    const principal = [...codigos].sort(
+      (a, b) => a.secuencial - b.secuencial || a.id - b.id,
+    )[0]?.zonalId;
+    const antes = representanteDeLote(codigos, principal ?? null);
+    if (!antes || !salen.has(antes.id)) return;
+    const despues = representanteDeLote(
+      codigos.filter((codigo) => !salen.has(codigo.id)),
+      principal ?? null,
+    );
+    if (despues)
+      await this.repositorio.moverTramos(antes.id, despues.id, cliente);
+  }
+
+  private async liberarUnCodigo(
     cliente: Prisma.TransactionClient,
     operativo: OperativoCompleto,
     conTransporte: boolean,
@@ -3131,7 +3194,7 @@ export class OperativosService {
       patrulla.cuadro.fecha,
     );
 
-    return this.crearUnOperativo(
+    const nuevo = await this.crearUnOperativo(
       cliente,
       {
         cuadroId: patrulla.cuadroId,
@@ -3172,6 +3235,34 @@ export class OperativosService {
       ],
       autor,
     );
+
+    // REGISTRO AGRUPADO (2026-11-04): la patrulla es UNA solicitud para la DAF. El código nuevo
+    // hereda el reflejo (conductor y placa) del registro ya asignado, sin tramos propios: los
+    // tramos son del representante. Como el 8 con sus identificadores nuevos. Si la placa ya no
+    // alcanza, la DAF lo ve como aviso al planificar.
+    const asignado = (
+      await this.repositorio.buscarPorGrupoRegistro(
+        patrulla.grupoRegistro,
+        cliente,
+      )
+    ).find(
+      (codigo) =>
+        codigo.id !== nuevo.id &&
+        codigo.estadoTransporte === EstadoTransporte.ASIGNADO &&
+        codigo.conductorId !== null &&
+        codigo.vehiculoId !== null,
+    );
+    if (!asignado) return nuevo;
+    await this.repositorio.actualizarTransporte(
+      nuevo.id,
+      {
+        conductorId: asignado.conductorId,
+        vehiculoId: asignado.vehiculoId,
+        estadoTransporte: EstadoTransporte.ASIGNADO,
+      },
+      cliente,
+    );
+    return this.recalcularEn(nuevo.id, cliente);
   }
 
   /**
@@ -4274,6 +4365,13 @@ export class OperativosService {
 
     const escribir = () =>
       this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+        // REGISTRO AGRUPADO (2026-11-04): los tramos son del representante. Si sale su código,
+        // pasan al que lo representa después, ANTES de retirarlo (como la edición por zonas).
+        await this.traspasarTramosSiSaleElRepresentante(
+          operativo.grupoRegistro,
+          new Set(retiros.map(({ miembro }) => miembro.codigo.id)),
+          cliente,
+        );
         for (const { miembro, ordenes, adicionales } of retiros) {
           const sePuedeBorrar = ordenes === 0 && adicionales.total === 0;
           // Antes de borrar: después de un `DELETE` la auditoría perdería el enlace.
@@ -5620,7 +5718,7 @@ export class OperativosService {
       // INV-07. El punto pertenece a alguna de las zonales del operativo.
       if (!ubicacion.incluyeZonal(punto.zonalId)) {
         throw new ValidacionError(
-          `El punto ${punto.nombre} pertenece a la zonal ${punto.zonalFormulario.nombre}, que no está entre las seleccionadas.`,
+          `El punto ${punto.nombre} pertenece a la zonal ${punto.zonal.nombre}, que no está entre las seleccionadas.`,
           { puntoId: punto.id, zonalId: punto.zonalId },
         );
       }

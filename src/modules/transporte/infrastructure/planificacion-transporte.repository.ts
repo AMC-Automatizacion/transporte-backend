@@ -33,6 +33,7 @@ import {
   agruparRegistros,
   type RegistroAgrupado,
 } from '../application/politicas/registro-agrupado';
+import { esLoteDeRegistro } from '../../operativos/domain/registro-operativo';
 
 /** Un tramo con lo necesario para pintarlo y evaluarlo. */
 export type TramoCompleto = Prisma.TramoTransporteGetPayload<{
@@ -89,8 +90,9 @@ const DE_OPERATIVO_VIGENTE = {
 } satisfies Prisma.TramoTransporteWhereInput;
 
 /**
- * Un operativo de la jornada con lo que la planificación necesita. `registro` (2026-10-28): si es
- * de un registro por zonas del 8, el registro al que pertenece; la DAF lo trata como UN operativo.
+ * Un operativo de la jornada con lo que la planificación necesita. `registro` (2026-10-28; desde el
+ * 2026-11-04 también la patrulla): si es de un registro agrupado, el registro al que pertenece; la
+ * DAF lo trata como UN operativo.
  */
 export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
   select: {
@@ -98,6 +100,7 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     identificador: true;
     secuencial: true;
     grupoRegistro: true;
+    origenId: true;
     puntoEncuentro: { select: { nombre: true } };
     horaInicio: true;
     horaFin: true;
@@ -120,6 +123,7 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
         nombre: true;
         esPatrulla: true;
         cantidadPorZona: true;
+        variosPorPersona: true;
       };
     };
     zonales: {
@@ -141,9 +145,10 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
 const SELECCION_OPERATIVO = {
   id: true,
   identificador: true,
-  // Registro por zonas del 8 (2026-10-28): para agruparlo como UN operativo.
+  // Registro agrupado (2026-10-28 el 8; 2026-11-04 la patrulla): para tratarlo como UN operativo.
   secuencial: true,
   grupoRegistro: true,
+  origenId: true,
   puntoEncuentro: { select: { nombre: true } },
   horaInicio: true,
   horaFin: true,
@@ -170,6 +175,7 @@ const SELECCION_OPERATIVO = {
       nombre: true,
       esPatrulla: true,
       cantidadPorZona: true,
+      variosPorPersona: true,
     },
   },
   zonales: {
@@ -218,9 +224,10 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   // ─────────────────────────── Operativos y tramos ───────────────────────────
 
   /**
-   * Los operativos activos de la jornada (por la fecha del cuadro). Un registro por zonas del 8
-   * (2026-10-28) llega como UNO: su representante, anotado con `registro`. Sus demás
-   * identificadores no son solicitudes de transporte propias.
+   * Los operativos activos de la jornada (por la fecha del cuadro). Un registro agrupado —la
+   * patrulla 5/6 y el registro por zonas del 8, `esLoteDeRegistro`— llega como UNO: su
+   * representante, anotado con `registro` y hablando por todo el registro (`comoRegistro`). Sus
+   * demás códigos no son solicitudes de transporte propias.
    */
   async operativosDeFecha(fecha: Date): Promise<OperativoDePlanificacion[]> {
     const filas = await this.prisma.operativo.findMany({
@@ -236,8 +243,9 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   }
 
   /**
-   * Unos operativos concretos, activos, cada uno con su `registro` si es de un registro por zonas
-   * (2026-10-28). No se colapsan: quien pregunta por un id recibe ese operativo.
+   * Unos operativos concretos, activos, cada uno con su `registro` si es de un registro agrupado.
+   * No se colapsan: quien pregunta por un id recibe ese operativo (el representante, hablando por
+   * su registro).
    */
   async operativosPorId(
     ids: readonly number[],
@@ -249,9 +257,7 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     });
     const grupos = [
       ...new Set(
-        filas
-          .filter((fila) => fila.formulario.cantidadPorZona)
-          .map((fila) => fila.grupoRegistro),
+        filas.filter(esLoteDeRegistro).map((fila) => fila.grupoRegistro),
       ),
     ];
     const miembros =
@@ -265,7 +271,7 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   }
 
   /**
-   * Anota cada fila con su registro por zonas, calculado sobre `universo` (todos los miembros de
+   * Anota cada fila con su registro agrupado, calculado sobre `universo` (todos los miembros de
    * sus registros) y la zona principal guardada. Una consulta para todas las principales.
    */
   private async anotarRegistros<T extends OperativoDePlanificacion>(
@@ -274,9 +280,7 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   ): Promise<(T & { registro: RegistroAgrupado | null })[]> {
     const grupos = [
       ...new Set(
-        universo
-          .filter((fila) => fila.formulario.cantidadPorZona)
-          .map((fila) => fila.grupoRegistro),
+        universo.filter(esLoteDeRegistro).map((fila) => fila.grupoRegistro),
       ),
     ];
     if (grupos.length === 0)
@@ -289,10 +293,12 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       universo,
       new Map(principales.map((fila) => [fila.grupoRegistro, fila])),
     );
-    return filas.map((fila) => ({
-      ...fila,
-      registro: registros.get(fila.id) ?? null,
-    }));
+    return filas.map((fila) => {
+      const registro = registros.get(fila.id) ?? null;
+      return registro && registro.representanteId === fila.id
+        ? comoRegistro(fila, registro, universo)
+        : { ...fila, registro };
+    });
   }
 
   /**
@@ -925,4 +931,36 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       ? { estado: cuadro.estado, operativos: cuadro._count.operativos }
       : null;
   }
+}
+
+/**
+ * EL REPRESENTANTE HABLA POR SU REGISTRO (2026-11-04). En la planificación lleva el personal de
+ * TODOS sus códigos (sin repetir) y el horario envolvente del registro: así los asientos, los
+ * tramos, el optimizador, compartir y la Jornada DAF miden el registro entero sin repetir la regla
+ * en cada sitio. Es nocturno si alguno de sus códigos lo es. Solo es una proyección de lectura:
+ * nada de esto se escribe.
+ */
+function comoRegistro<T extends OperativoDePlanificacion>(
+  representante: T,
+  registro: RegistroAgrupado,
+  universo: readonly OperativoDePlanificacion[],
+): T & { registro: RegistroAgrupado } {
+  const miembros = universo.filter((o) => registro.miembroIds.includes(o.id));
+  const personal = new Map<
+    number,
+    OperativoDePlanificacion['personal'][number]
+  >();
+  for (const miembro of [representante, ...miembros])
+    for (const persona of miembro.personal)
+      if (!personal.has(persona.funcionarioId))
+        personal.set(persona.funcionarioId, persona);
+  return {
+    ...representante,
+    horaInicio: registro.horario.horaInicio,
+    horaFin: registro.horario.horaFin,
+    cruzaMedianoche: registro.horario.cruzaMedianoche,
+    esNocturno: representante.esNocturno || miembros.some((m) => m.esNocturno),
+    personal: [...personal.values()],
+    registro,
+  };
 }

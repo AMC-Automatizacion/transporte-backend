@@ -34,7 +34,7 @@ import {
   AccionAuditoria,
   type AreaPersonal,
   type Institucion,
-  type Prisma,
+  Prisma,
   type PuntoEncuentro,
   type TipoControl,
   type TipoTransporte,
@@ -53,7 +53,6 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import {
-  aFormatoTitulo,
   enMayusculas,
   normalizarParaComparar,
 } from '../../../common/utilidades/texto';
@@ -71,6 +70,13 @@ import {
   type UsoDeCatalogo,
   type VeredictoEliminacion,
 } from './politicas/eliminacion-catalogo';
+
+/** «la zonal Zonal Calderón» o «las zonales Zonal Calderón y DMQ», para los mensajes del alta. */
+const listaDeNombres = (zonas: Zonal[]): string => {
+  const nombres = zonas.map((zona) => zona.nombre);
+  if (nombres.length === 1) return `la zonal ${nombres[0]}`;
+  return `las zonales ${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}`;
+};
 
 /** Catálogos de un formulario, con lo que la pantalla necesita para dibujarlos. */
 export interface CatalogosDeFormulario extends CatalogosDelimitados {
@@ -96,6 +102,13 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   cantidadPorZona: boolean;
   /** El prefijo ordinario de cada área (IG/IT en el 8). Solo en la consulta del registro. */
   prefijosPorArea: PrefijoDeArea[];
+  /**
+   * Las áreas que el formulario admite (`t_formulario_area`) y si es patrulla (2026-11-04). Con
+   * ellas el selector de personal decide si separa por área —General y Técnico juntos— y qué área
+   * le falta a la patrulla (RN-31 y RN-32), sin mirar el número del formulario.
+   */
+  areasAdmitidas: AreaPersonal[];
+  esPatrulla: boolean;
 }
 
 /** El prefijo ORDINARIO de cada área (IG, IT…): lo que el selector de tipo anuncia. 2026-10-28. */
@@ -272,113 +285,129 @@ export class CatalogosService {
 
   // ─────────────────── Administración · zonales ───────────────────
   //
-  // La zonal es DEL FORMULARIO desde el 2026-10-13: nombre y estado propios, una por zona de la
-  // ciudad. Mismo blindaje que los otros catálogos: nombre único en el formulario, baja lógica en
-  // cascada a SUS puntos, borrado solo si nunca se usó, y traza.
+  // La zonal es DEL FORMULARIO desde el 2026-10-13: una zona de la ciudad agregada a él, con su
+  // estado propio. Desde el 2026-11-05 NO tiene nombre propio: el nombre es el de la zona en «Zonas
+  // de la ciudad», la única fuente, y se renombra allí. Mismo blindaje que los otros catálogos: baja
+  // lógica en cascada a SUS puntos, borrado solo si nunca se usó, y traza.
 
   /**
-   * Alta de una zonal en el formulario. La ZONA DE LA CIUDAD es obligatoria —es la que Transporte
-   * usa para los traslados y el sector— y el formulario no puede tenerla ya. El nombre se guarda en
-   * formato título y no se repite en el formulario (sí en otros).
+   * Agrega al formulario, EN UNA SOLA VEZ, zonas de la ciudad que todavía no tiene. Todas o
+   * ninguna: una zona inexistente o fuera de uso da 400 y una que el formulario ya tiene da 409,
+   * sin escribir nada. Una traza CREAR por zona, en la misma transacción.
    */
-  async crearZonal(
+  async agregarZonales(
     codigo: string,
-    datos: { zonaId: number; nombre: string },
+    zonaIds: number[],
     usuarioId: number,
-  ): Promise<ZonalAdmin> {
+  ): Promise<ZonalAdmin[]> {
     const formulario = await this.formularios.obtenerDefinicion(codigo);
-    const zona = await this.repositorio.buscarZona(datos.zonaId);
-    if (!zona) {
-      throw new RecursoNoEncontradoError(
-        `No existe la zona de la ciudad con identificador ${datos.zonaId}.`,
-        { zonaId: datos.zonaId },
-      );
+    if (zonaIds.length === 0) {
+      throw new ValidacionError('Elija al menos una zona para agregar.');
     }
-    if (!zona.activo) {
+    if (new Set(zonaIds).size !== zonaIds.length) {
+      throw new ValidacionError('Una zona se repite en la lista.', {
+        zonaIds,
+      });
+    }
+
+    const zonas = await this.repositorio.buscarZonas(zonaIds);
+    const inexistentes = zonaIds.filter(
+      (id) => !zonas.some((zona) => zona.id === id),
+    );
+    if (inexistentes.length > 0) {
       throw new ValidacionError(
-        `La zona de la ciudad «${zona.nombre}» está fuera de uso: elija otra.`,
-        { zonaId: zona.id },
+        `No existe la zona de la ciudad con identificador ${inexistentes.join(', ')}.`,
+        { zonaIds: inexistentes },
+      );
+    }
+    const inactivas = zonas.filter((zona) => !zona.activo);
+    if (inactivas.length > 0) {
+      throw new ValidacionError(
+        `Fuera de uso en Zonas de la ciudad: ${inactivas.map((zona) => zona.nombre).join(', ')}. Reactívela allí antes de agregarla.`,
+        { zonaIds: inactivas.map((zona) => zona.id) },
       );
     }
 
-    const nombre = aFormatoTitulo(datos.nombre);
-    const existentes = await this.repositorio.nombresDeZonalesDeFormulario(
+    const yaAgregadas = await this.repositorio.zonasYaAgregadas(
       formulario.id,
+      zonaIds,
     );
-    const yaLaTiene = existentes.find((fila) => fila.zonaId === zona.id);
-    if (yaLaTiene) {
-      throw new ReglaNegocioError(
-        CODIGOS_ERROR.CATALOGO_DUPLICADO,
-        `Este formulario ya tiene la zonal de ${zona.nombre}: «${yaLaTiene.nombre}».`,
-        { zonaId: zona.id, zonalExistente: yaLaTiene.nombre },
+    if (yaAgregadas.length > 0) {
+      throw this.zonalesRepetidas(
+        zonas.filter((zona) => yaAgregadas.includes(zona.id)),
       );
     }
-    this.exigirLibre(
-      nombre,
-      existentes.map((fila) => fila.nombre),
-      () => 'Ya existe una zonal con ese nombre en este formulario.',
-    );
 
-    const creada = await this.escribirConTraza(
-      't_zonal_formulario',
-      AccionAuditoria.CREAR,
-      usuarioId,
-      (cliente) =>
-        // Toma el ORDEN de su zona: la lista sigue el orden de la ciudad en todos los formularios.
-        this.repositorio.crearZonalDeFormulario(
-          {
-            formularioId: formulario.id,
-            zonaId: zona.id,
-            nombre,
-            orden: zona.orden,
-          },
-          cliente,
-        ),
-    );
+    // En el orden de la ciudad, y cada zonal toma el ORDEN de su zona.
+    const ordenadas = [...zonas].sort((a, b) => a.orden - b.orden);
+    try {
+      const creadas = await this.repositorio.ejecutarEnTransaccion(
+        async (cliente) => {
+          const filas: ZonalFormulario[] = [];
+          for (const zona of ordenadas) {
+            const fila = await this.repositorio.crearZonalDeFormulario(
+              {
+                formularioId: formulario.id,
+                zonaId: zona.id,
+                orden: zona.orden,
+              },
+              cliente,
+            );
+            await this.auditoria.registrar(
+              {
+                entidad: 't_zonal_formulario',
+                entidadId: fila.id,
+                accion: AccionAuditoria.CREAR,
+                usuario: usuarioId,
+              },
+              cliente,
+            );
+            filas.push(fila);
+          }
+          return filas;
+        },
+      );
 
-    return {
-      ...this.comoZonalAdmin({ ...creada, zona }),
-      usos: 0,
-      puntos: 0,
-      puntosActivos: 0,
-      ...puedeEliminar({ usos: 0, puntos: 0 }),
-    };
+      return creadas.map((fila, indice) => ({
+        ...this.comoZonalAdmin({ ...fila, zona: ordenadas[indice] }),
+        usos: 0,
+        puntos: 0,
+        puntosActivos: 0,
+        ...puedeEliminar({ usos: 0, puntos: 0 }),
+      }));
+    } catch (error) {
+      // Otra petición la agregó entre la comprobación y el alta: el mismo 409.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw this.zonalesRepetidas(zonas);
+      }
+      throw error;
+    }
   }
 
+  /**
+   * Solo el ESTADO de la zonal en este formulario. El nombre se cambia en «Zonas de la ciudad» y
+   * se ve en todos los formularios; la zona tampoco cambia: la llevan los puntos y los operativos.
+   */
   async actualizarZonal(
     codigo: string,
     zonaId: number,
-    datos: { nombre?: string; activo?: boolean },
+    datos: { activo?: boolean },
     usuarioId: number,
   ): Promise<Zonal> {
     const formulario = await this.formularios.obtenerDefinicion(codigo);
     const zonal = await this.exigirZonalDe(formulario, zonaId);
-    const nombre =
-      datos.nombre === undefined ? undefined : aFormatoTitulo(datos.nombre);
-
-    // La zona de la ciudad NO cambia al actualizar: la llevan los puntos y los operativos. Solo
-    // cambian el nombre y el estado, y solo en este formulario.
-    if (nombre !== undefined && nombre !== zonal.nombre) {
-      const existentes = await this.repositorio.nombresDeZonalesDeFormulario(
-        formulario.id,
-      );
-      this.exigirLibre(
-        nombre,
-        existentes
-          .filter((fila) => fila.id !== zonal.id)
-          .map((fila) => fila.nombre),
-        () => 'Ya existe una zonal con ese nombre en este formulario.',
-      );
-    }
 
     const cambios = this.auditoria.compararCambios(
-      { zofo_nombre: zonal.nombre, zofo_activo: zonal.activo },
-      {
-        zofo_nombre: nombre ?? zonal.nombre,
-        zofo_activo: datos.activo ?? zonal.activo,
-      },
+      { zofo_activo: zonal.activo },
+      { zofo_activo: datos.activo ?? zonal.activo },
     );
-    if (cambios.length === 0) return comoZonal(zonal);
+    if (datos.activo === undefined || cambios.length === 0) {
+      return comoZonal(zonal);
+    }
+    const activo = datos.activo;
 
     const actualizada = await this.escribirConTraza(
       't_zonal_formulario',
@@ -387,7 +416,7 @@ export class CatalogosService {
       (cliente) =>
         this.repositorio.actualizarZonalDeFormulario(
           zonal.id,
-          { nombre, activo: datos.activo },
+          { activo },
           cliente,
         ),
       cambios,
@@ -420,7 +449,7 @@ export class CatalogosService {
       return {
         registro: comoZonal(zonal),
         usosHistoricos: usos,
-        mensaje: `${zonal.nombre} ya estaba fuera de uso. No se modificó nada.`,
+        mensaje: `${zonal.zona.nombre} ya estaba fuera de uso. No se modificó nada.`,
       };
     }
 
@@ -489,7 +518,7 @@ export class CatalogosService {
     return {
       registro: comoZonal({ ...desactivada, zona: zonal.zona }),
       usosHistoricos: usos,
-      mensaje: this.mensajeDeBaja(zonal.nombre, usos) + cascada,
+      mensaje: this.mensajeDeBaja(zonal.zona.nombre, usos) + cascada,
     };
   }
 
@@ -607,7 +636,7 @@ export class CatalogosService {
     // entonces sus puntos se reactivan uno a uno—. Se comprueba solo al REACTIVAR.
     if (datos.activo === true && !punto.activo && !zonal.activo) {
       throw new ValidacionError(
-        `«${punto.nombre}» pertenece a una zonal desactivada. Reactive primero la zonal «${zonal.nombre}» para poder reactivar sus puntos.`,
+        `«${punto.nombre}» pertenece a una zonal desactivada. Reactive primero la zonal «${zonal.zona.nombre}» para poder reactivar sus puntos.`,
         { puntoId: id, zonalId },
       );
     }
@@ -866,6 +895,8 @@ export class CatalogosService {
       maxPersonas: formulario.maxPersonas,
       elegirUnaArea: formulario.elegirUnaArea,
       cantidadPorZona: formulario.cantidadPorZona,
+      areasAdmitidas: formulario.areas.map((fila) => fila.area),
+      esPatrulla: formulario.esPatrulla,
     };
   }
 
@@ -873,6 +904,15 @@ export class CatalogosService {
     fila: ZonalFormulario & { zona: Zonal },
   ): Zonal & { zonalFormularioId: number } {
     return { ...comoZonal(fila), zonalFormularioId: fila.id };
+  }
+
+  /** El 409 de un alta con zonas que el formulario ya tiene, con sus nombres. */
+  private zonalesRepetidas(zonas: Zonal[]): ReglaNegocioError {
+    return new ReglaNegocioError(
+      CODIGOS_ERROR.CATALOGO_DUPLICADO,
+      `Este formulario ya tiene ${listaDeNombres(zonas)}.`,
+      { zonaIds: zonas.map((zona) => zona.id) },
+    );
   }
 
   /**
@@ -985,7 +1025,7 @@ export class CatalogosService {
     return this.eliminarPermanente(usuarioId, {
       entidad: 't_zonal_formulario',
       buscar: () => Promise.resolve(zonal),
-      denominacion: (fila: ZonalDeFormulario) => fila.nombre,
+      denominacion: (fila: ZonalDeFormulario) => fila.zona.nombre,
       uso: async () => {
         const [usos, puntos] = await Promise.all([
           this.repositorio.contarOperativosDeFormularioConZona(
@@ -1148,7 +1188,7 @@ export class CatalogosService {
       existentes
         .filter((fila) => fila.id !== excluirId)
         .map((fila) => fila.nombre),
-      (choque) => `Ya existe '${choque}' en ${zonal.nombre}.`,
+      (choque) => `Ya existe '${choque}' en ${zonal.zona.nombre}.`,
     );
   }
 
@@ -1227,7 +1267,7 @@ export class CatalogosService {
     const zonal = await this.exigirZonalDe(formulario, zonaId);
     if (!zonal.activo) {
       throw new ValidacionError(
-        `La zonal «${zonal.nombre}» está desactivada: reactívela o elija otra para el punto de encuentro.`,
+        `La zonal «${zonal.zona.nombre}» está desactivada: reactívela o elija otra para el punto de encuentro.`,
         { zonalId: zonaId },
       );
     }

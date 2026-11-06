@@ -64,3 +64,49 @@ describe('tramos de un registro por zonas (2026-10-28)', () => {
     });
   });
 });
+
+describe('tramos de una patrulla 5/6 (2026-11-04)', () => {
+  const codigo = (
+    id: number,
+    identificador: string,
+    creadoPorRol: string,
+    tramos: MiembroDeRegistro['tramos'],
+  ): MiembroDeRegistro => ({
+    id,
+    identificador,
+    secuencial: 1,
+    grupoRegistro: 'g-5',
+    zonalId: 2,
+    creadoPorRol,
+    tramos,
+  });
+
+  it('sobran los tramos de ITECU e INECU; los de IGECU son del registro', () => {
+    const sobrantes = tramosSobrantes(
+      [
+        codigo(10, 'IGECU-001', 'DMIP_INSPECCIONES', [
+          { id: 1, conductorId: 7 },
+        ]),
+        codigo(11, 'ITECU-001', 'DMIP_INSPECCIONES', [
+          { id: 2, conductorId: 8 },
+        ]),
+        codigo(20, 'INECU-001', 'DMIT_INSTRUCTOR', [
+          { id: 3, conductorId: null },
+        ]),
+      ],
+      new Map(),
+    );
+    expect(sobrantes).toEqual([
+      expect.objectContaining({
+        tramoId: 2,
+        representante: 'IGECU-001',
+        asignado: true,
+      }),
+      expect.objectContaining({
+        tramoId: 3,
+        representante: 'IGECU-001',
+        asignado: false,
+      }),
+    ]);
+  });
+});

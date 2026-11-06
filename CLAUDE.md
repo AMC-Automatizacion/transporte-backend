@@ -74,9 +74,9 @@ npm run prisma:verificar        # 53 tablas, 21 enums, 44 restricciones, 14 índ
 
 ### Zonales por formulario (2026-10-13)
 
-**Cada formulario tiene su configuración propia e independiente.** Áreas, puntos, tipos de control e instituciones ya eran de un formulario. Desde el 2026-10-13 también lo son las **zonales**: `t_zonal_formulario`, con nombre y estado propios.
+**Cada formulario tiene su configuración propia e independiente.** Áreas, puntos, tipos de control e instituciones ya eran de un formulario. Desde el 2026-10-13 también lo son las **zonales**: `t_zonal_formulario`, con estado propio. Desde el 2026-11-05 **no tienen nombre propio**: el nombre es el de la zona (ver «Zonales del formulario sin nombre propio»).
 
-**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se elige al dar de alta una zonal. Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
+**`t_zonal` queda como la ZONA DE LA CIUDAD**, sin cambios. La usan la ficha de personal, la flota, los tramos, la matriz de traslados y Transporte, que comparan `zona_id` entre formularios. No se administra desde P-08: ahí solo se agregan zonas al formulario. Desde el 2026-11-05 se administra en «Zonas de la ciudad» (ver abajo). Los puntos y `t_operativo_zonal` siguen guardando `zona_id`.
 
 **Las rutas de administración cuelgan del formulario**: `/administracion/catalogos/:codigo/…`. Un valor de otro formulario responde **404**. Las copias entre formularios se retiraron.
 
@@ -88,7 +88,53 @@ Contrato en `docs/CONTRATO-zonal-por-formulario.md`.
 - crea una zonal de formulario por cada par (formulario, zona) en uso;
 - agrega la FK compuesta punto → zonal de su formulario.
 
-**Pendiente:** Mis operativos, la matriz, la jornada y la orden de servicio todavía muestran el nombre de la zona de la ciudad. Hoy es idéntico al del formulario.
+Mis operativos, la matriz, la jornada y la orden de servicio siempre mostraron el nombre de la zona; desde el 2026-11-05 Catálogos y el registro también.
+
+### Zonas de la ciudad administrables (2026-11-05)
+
+**`t_zonal` es la tabla maestra de las zonales y vuelve a administrarse desde la aplicación** (decisión del negocio). Del 2026-09-04 al 2026-10-13 se creaba desde Catálogos; con la zonal por formulario quedó cerrada y una zona nueva («Matriz») exigía una migración.
+
+| Pieza | Qué fija |
+|---|---|
+| **Rutas** | `GET/POST /administracion/zonas`, `PUT /administracion/zonas/:id`, `DELETE /administracion/zonas/:id` (baja lógica), `POST /administracion/zonas/:id/reactivar` y `DELETE /administracion/zonas/:id/permanente`. Permiso `catalogos:administrar`. `GET /zonales` no cambia |
+| **Piezas** | `ZonasCiudadController` / `ZonasCiudadService` / `ZonasCiudadRepository` en `configuracion`; reglas puras en `application/politicas/zona-ciudad.ts` |
+| **Alta** | Nombre en formato título (`aFormatoTitulo`), único sin tildes ni mayúsculas (409 `CATALOGO_DUPLICADO`); sector obligatorio; código derivado del nombre (`codigoDeZona`, con sufijo `_2` si ya existe) y fijo; orden = último + 1 si no viene; `esDmq` siempre falso |
+| **Desactivar** | 409 `CATALOGO_EN_USO` mientras un formulario tenga activa su zonal de esa zona («La usan los formularios 1, 4…»). Fichas y garajes la conservan |
+| **Eliminar** | Solo sin uso: operativos, tramos y registros por zonas, zonales de formulario, puntos, fichas, garajes y talleres. Los pares de la matriz de traslados se van con ella (cascada) |
+| **DMQ** | No se edita, no se desactiva ni se elimina (400) |
+| **Lista** | Cada zona con `uso`, `formulariosActivos`, `paresSinTiempo` (pares de la matriz que siguen con la regla general; el frontend avisa al cambiar el sector) y los veredictos `puedeDesactivar` / `puedeEliminar` con su motivo, la misma regla que el 409 |
+| **Migración `20261105090000_zona_ciudad_nombre_unico`** | Índice único `uq_zonal_nombre` sobre `lower(btrim(zona_nombre))`. Se detiene con mensaje si ya hubiera nombres repetidos. Las tildes las compara el servicio (no hay `unaccent`) |
+
+Una zona nueva aparece sola en personal, flota y la matriz de traslados; en cada formulario se agrega en Catálogos. Contrato: `docs/CONTRATO-zonas-ciudad.md`.
+
+### Zonales del formulario sin nombre propio (2026-11-05)
+
+**«Zonas de la ciudad» (`t_zonal`) es la ÚNICA fuente del nombre de una zonal.** Un formulario no crea zonales: AGREGA zonas del maestro. `zofo_nombre` duplicaba el nombre y se desfasaba al renombrar: Catálogos y el registro mostraban el viejo; Mis operativos, la matriz y las órdenes, el nuevo.
+
+| Pieza | Qué fija |
+|---|---|
+| **`POST /administracion/catalogos/:codigo/zonales`** | `{ zonaIds: number[] }` (1 a 50, sin repetidas): todas o ninguna, en una transacción, con una traza CREAR por zona. Responde `ZonalAdminResponseDto[]`. Zona inexistente o inactiva: 400. Ya agregada: 409 `CATALOGO_DUPLICADO` («Este formulario ya tiene la zonal …»). `{ zonaId }` suelto sigue valiendo como lote de una. `nombre` ya no se acepta (400) |
+| **`PUT …/zonales/:zonaId`** | Solo `{ activo }`. El nombre se cambia en «Zonas de la ciudad» |
+| **Lecturas** | `comoZonal` y `zonalNombre` del punto toman `t_zonal.zona_nombre`. `ZonalResponseDto` suma `sector` (lo usa el cajón «Agregar zonales») |
+| **Migración `20261105120000_zonal_formulario_sin_nombre`** | Borra `uq_zonal_formulario_nombre` y `zofo_nombre`. **Se detiene y lista** las zonales cuyo nombre difiere del de su zona: no se pierde nada sin visto bueno. Idempotente |
+| **Reporte previo** | `node dist/scripts/reporte-nombres-zonales.js` (`npm run reporte:nombres-zonales`): las mismas diferencias, solo lectura. Correrlo en QA y producción **antes** de instalar |
+| **Limpieza** | La parte d) de `limpieza-catalogos` (formato título de `zofo_nombre`) se retiró |
+
+Al renombrar una zona, «Zonas de la ciudad» avisa en cuántos formularios se verá el nombre nuevo.
+
+### Eliminar una ficha de personal sin relaciones (2026-11-06)
+
+**Una ficha de personal solo se BORRA si no tiene ninguna relación con otros registros**; con alguna, se desactiva como siempre (`DELETE /administracion/personal/:id`, que no cambia, igual que `POST …/:id/reactivar`). Es para el alta equivocada que nunca se usó.
+
+| Pieza | Qué fija |
+|---|---|
+| **Regla única** | `motivoNoEliminable(relaciones)` (`talento-operativo/application/politicas/eliminacion-personal.policy.ts`, pura): `null` o el motivo nombrando lo que tiene, «Tiene 12 operativos, 3 órdenes de servicio y 5 jornadas en el historial. Desactívelo en su lugar.». La usan el listado y el 409 |
+| **Qué cuenta** | Asignaciones a operativos (cualquier fecha y estado, también retirados), órdenes de servicio, historial de jornada, turnos de cobertura y cuenta de usuario vinculada (`t_usuario.func_id`). **Las ausencias propias no impiden**: se borran con la ficha |
+| **Listado** | `GET /administracion/personal` suma `puedeEliminar` y `motivoNoEliminable` por fila (`FuncionarioDelMaestroResponseDto`). Salen de UNA consulta para todo el listado (`FuncionariosRepository.relacionesDe`, `$queryRaw` etiquetado con conteos agrupados), sin N+1. `GET /:id` no los lleva |
+| **`DELETE /administracion/personal/:id/permanente`** | Mismo permiso `personal:administrar` y mismo alcance (`exigirEnSuAlcance`, 403). En una transacción: `SELECT … FOR UPDATE` sobre la ficha (choca con el `FOR KEY SHARE` de quien inserta una fila hija), vuelve a contar, borra ausencias y ficha, y deja la traza `ELIMINAR` con los datos de la ficha (cédula, teléfono y correos como `[dato personal]`, `ausencias_borradas` sin motivo). Con relaciones: **409 `PERSONAL_CON_REGISTROS`** con el motivo y `detalles: { funcionarioId, operativos, ordenes, historial, coberturas, cuenta }` |
+| **Estado de la ficha** | Se elimina activa o inactiva: solo cuentan las relaciones |
+
+Pruebas: `test/personal-eliminar.integracion-spec.ts` (recién creada se borra con sus ausencias; un operativo retirado da 409; la cuenta, 409; el Administrador DMIT sobre personal DMIP, 403; 33 personas, una sola consulta). Contrato: `docs/CONTRATO-personal-rediseno.md` §9 y §10.
 
 ### Limpieza de datos de los catálogos (2026-10-13)
 
@@ -96,7 +142,7 @@ Contrato en `docs/CONTRATO-zonal-por-formulario.md`.
 - zonales que en realidad son puntos de encuentro;
 - tipos de control que no están en MAYÚSCULAS;
 - instituciones, con el mapa aprobado por negocio: la denominación completa donde todavía repite la sigla (`DENOMINACIONES`) y la sigla corta `SS`, `CBQ` o `FF.AA.` donde la sigla es el nombre entero (`SIGLAS_CORTAS`);
-- zonales **de cada formulario** (`t_zonal_formulario`) que no están en formato título. Antes de la migración esta parte se reporta como pendiente.
+- ~~zonales de cada formulario en formato título~~: retirada el 2026-11-05, la zonal ya no tiene nombre propio.
 
 Se compila con `src/`, así que en producción corre sin `ts-node`. **Sin `--aplicar`, solo reporta y no escribe nada.**
 
@@ -245,7 +291,7 @@ El formulario 8 lleva **una sola persona** y **un solo tipo de personal** (Inspe
 | **`form_elegir_una_area`** | Todas las personas del operativo, de una misma área. Solo el 8 |
 | **Validación** | `motivoTopeDePersonas` y `motivoAreasMezcladas` (`politicas/composicion-personal.ts`) → **400** `ValidacionError` antes de escribir: «El formulario 8 admite una sola persona por operativo.» / «… un solo tipo de personal por operativo.». En el registro, el adicional, `asignarPersonal` y el lote. `reemplazarPersonal` ya exige la misma área |
 | **Composición** | Con `elegirUnaArea`, una persona de cualquiera de las áreas deja el registro **completo** (`estadoDeComposicion`): ni la nota «falta…», ni la Jornada, ni el cierre del cuadro reclaman el otro tipo |
-| **Catálogos** | `GET /formularios/:codigo/catalogos` suma `maxPersonas`, `elegirUnaArea` y `prefijosPorArea` (el prefijo ordinario de cada área, IG/IT) |
+| **Catálogos** | `GET /formularios/:codigo/catalogos` suma `maxPersonas`, `elegirUnaArea` y `prefijosPorArea` (el prefijo ordinario de cada área, IG/IT). Desde el 2026-11-04 suma también `areasAdmitidas` (`t_formulario_area`) y `esPatrulla`: con General y Técnico admitidos, el frontend elige el personal por área, sin «Todas», y en la patrulla nombra el área que falta sin bloquear (PV-29) |
 
 El prefijo IG/IT sigue saliendo del área de la persona.
 
@@ -263,13 +309,32 @@ Un registro del 8 es **un solo operativo lógico**: una persona de un tipo (IG o
 | **Edición** | `PUT /operativos/registro/:grupoRegistro/zonas` con el estado final. Si sube la cantidad, los identificadores nuevos toman el siguiente número del día; si baja, se retiran los números más altos de esa zona; una zona quitada retira los suyos. Cambiar la principal con transporte asignado pide `confirmarLiberacion` y libera el registro. `editarPatrulla` rechaza un registro por zonas (400) |
 | **Vista previa** | `GET /operativos/proximo-identificador?fecha&formulario&area`: prefijo y siguiente número, sin reservar |
 | **Cruce de horario** | `ElegibilidadRepository.asignacionesDelDia` excluye el registro entero del operativo que se edita. `unaVezPorRegistro` cuenta el registro una vez para el cruce, la jornada máxima y la carga. Contra otros formularios, y entre dos registros distintos del 8 de la misma persona, el cruce se mantiene |
-| **DAF** | `operativosDeFecha` entrega UN operativo por registro: el **representante** (`representanteDelRegistro`, el primer identificador de la zona principal), anotado con `registro` (`transporte/application/politicas/registro-agrupado.ts`). Los tramos cuelgan solo de él. Asignar, evaluar, quitar, liberar y compartir resuelven el representante (`representantes`), y `sincronizarOperativos` copia conductor y placa a TODOS los identificadores. «Propios medios» y su reversión alcanzan al registro (`otrosDelRegistroPorZonas`). El resumen, el plan y la hoja de ruta llevan los identificadores y «También atiende» |
+| **DAF** | Es un **registro agrupado**, como la patrulla 5/6 desde el 2026-11-04 (ver «Registro agrupado para la DAF»). «Propios medios» y su reversión alcanzan al registro (`otrosDelRegistroPorZonas`). El resumen, el plan y la hoja de ruta llevan los identificadores y «También atiende» |
 | **Listados** | Las filas llevan `esZonaPrincipal` (`domain/zona-principal.ts`). El PDF de la Matriz ordena por persona, con la zona principal primero y, desde el 2026-10-30, en dos niveles: lo del operativo una vez, zonal/punto/tipo/instituciones por zona con su rango y «Zona principal», «Z1 ·» en cada código y un filete entre zonas (`documentos/application/bloques-de-zona.ts`). La Matriz suma `cargo` en `personal` |
 | **Retiro del registro completo (2026-10-31)** | `DELETE /operativos/registro/:grupoRegistro` (`retirarRegistro`, permiso `operativos:retirar`): el operativo es UNO aunque tenga varios códigos. Retira TODOS en una transacción, todo o nada, con PV-10 por código (sin órdenes ni adicionales se borra; si no, baja lógica). Solo el rol que lo registró (403), cuadro abierto, ventana por `VentanaCargaGuard`; un código con adicional vigente detiene el retiro entero (409 `OPERATIVO_CON_ADICIONALES`). Responde `{ retirados, eliminados, desactivados, identificadores, identificadoresDesactivados }`. **Desde el mismo día también la patrulla 5/6** (es UN operativo): la retira el rol dueño del formulario, que la registró, con los códigos que aportó el DMIT incluidos; el DMIT recibe 403 |
 | **Adicional** | Nace de UN código (el primero de la zona principal) y es un operativo normal de una sola zona, con prefijo IGA/ITA por área: hereda la persona y la zona principal, editables. No es un registro por zonas |
-| **Datos heredados** | `node dist/scripts/tramos-registro-agrupado.js` reporta los tramos de los identificadores que no son el representante. Con `--aplicar --usuario=<id>` borra solo los que no tienen conductor; los asignados quedan en el reporte para la DAF |
+| **Datos heredados** | El script de los registros agrupados (ver abajo) |
 
 `ActualizarTransporteDto` no cambió: la DAF sigue escribiendo dos campos. Pruebas: `test/registro-por-zonas.integracion-spec.ts` (14 correlativos, concurrencia, una sola solicitud en la DAF, dos personas rechazadas).
+
+### Registro agrupado para la DAF (2026-11-04)
+
+**Todo registro agrupado es UNA solicitud para la DAF, con UN conductor y UN vehículo**: la patrulla 5/6 (IGECU, ITECU y el INECU que aporta el DMIT) y el registro por zonas del 8. Qué es un registro agrupado lo dice `esLoteDeRegistro` (formularios `variosPorPersona`, sin el adicional), la misma regla del cuadro. No hay ramas por número de formulario.
+
+| Pieza | Qué fija |
+|---|---|
+| **Agrupación** | `agruparRegistros` (`transporte/application/politicas/registro-agrupado.ts`) agrupa por `grupoRegistro` con `esRegistroAgrupadoParaDaf`. `operativosDeFecha` entrega solo al representante, anotado con `registro` |
+| **Representante** | `representanteDeLote` (`operativos/domain/registro-operativo.ts`): entre los códigos del rol DUEÑO (el `creadoPorRol` del código más antiguo) aplica `representanteDelRegistro` (zona principal y secuencial). El código que aporta el DMIT nunca representa a la patrulla. En el 8 el representante es el de siempre. Lo usan la DAF, la edición por zonas, «Editar patrulla» (si sale el representante, sus tramos pasan al siguiente con `moverTramos`) y el script |
+| **El representante habla por el registro** | `comoRegistro` (repositorio de planificación): en la planificación lleva el personal de TODOS sus códigos (sin repetir) y el horario envolvente. Así asientos, tramos, optimizador, compartir y la Jornada DAF miden el registro entero. Es solo lectura |
+| **Asignación** | Asignar, evaluar, quitar, liberar y compartir resuelven el representante (`representantes`); `sincronizarOperativos` copia conductor y placa a TODOS los códigos, el INECU incluido. Con 2 asientos y 3 personas, 409 de asientos |
+| **Aporte posterior** | `crearAporteEn` (aporte de una persona, lote de la patrulla y «Editar operativo») copia conductor y placa de un código ASIGNADO del registro, sin tramos propios |
+| **Avisos** | `avisosDelRegistro`, calculados al leer en el resumen de los 4 pasos (`registro.avisos`): «No caben: el registro tiene N personas y la PLACA tiene M asientos.» y «El horario del registro ya no coincide con el transporte asignado.». No se guardan ni liberan la asignación |
+| **Liberación** | Cambiar tipo, horario o zonal de un código (o un turno en la patrulla) libera TODOS los códigos del registro (`liberarTransportePorCambio`, alcance `registro`); el estado de cada código se lee dentro de la transacción, sin trazas repetidas |
+| **Contrato de «Planificar el día»** | `registro` suma `personas` y `avisos` (los dos opcionales para el frontend). Los identificadores se compactan con « · » entre prefijos distintos y «,» dentro de un prefijo (`compactarIdentificadores`, back y front): «IGECU-001 · ITECU-001»; la tarjeta agrega la fecha una vez. El UUID del registro nunca se muestra |
+| **Hoja de ruta (JSON y PDF)** | Una fila por registro, tipo y hora (los tramos heredados de otros códigos no se repiten), con los identificadores compactados, la unidad del dueño («+ DMIT · Instrucción» si aportó) y `FilaHojaRuta.personal` (personas distintas; las tareas, 0 y «—» en el PDF). Columna «Personal» entre Tipo y Operativo. El conteo sale de la misma lectura en lote |
+| **Datos heredados** | `node dist/scripts/tramos-registro-agrupado.js` reporta los tramos de los códigos que no son el representante, patrullas incluidas. Con `--aplicar --usuario=<id>` borra solo los que no tienen conductor; los asignados quedan en el reporte para que la DAF los reasigne |
+
+Pruebas: `test/registro-agrupado-patrulla.integracion-spec.ts` (una solicitud, una asignación para los dos códigos, hoja de ruta con Personal 2 y 3, el aporte hereda, quitar libera los tres, 409 con 2 asientos).
 
 ### Ocupación del día al asignar personal (2026-10-31)
 
@@ -729,9 +794,10 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | Agregados, objetos de valor, eventos | `docs/FASE3-analisis-dominio.md` |
 | Contratos de API | `docs/FASE4-arquitectura-tecnica.md` §8 |
 | **«Planificar el día» (DAF, 4 pasos): resumen, candidatos, simulación, vehículos que salen, acta y hojas de ruta** | **`docs/CONTRATO-planificar-dia.md`** |
-| **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas** | **`docs/CONTRATO-personal-rediseno.md`** |
+| **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas; desde el 2026-11-06, `puedeEliminar` en el listado y `DELETE /:id/permanente` (409 `PERSONAL_CON_REGISTROS`)** | **`docs/CONTRATO-personal-rediseno.md`** |
 | **Rediseño de «Catálogos del cuadro» (P-08): `puedeEliminar` en la lista, zonales de administración, copias en otros formularios, duplicados 409** | **`docs/CONTRATO-catalogos-rediseno.md`** |
 | **Ajustes de «Catálogos del cuadro» (2026-10-13): tipos en MAYÚSCULAS, zonales en formato título, DMQ editable, orden de motivos, script de limpieza** | **`docs/CONTRATO-catalogos-ajustes.md`** |
+| **Zonas de la ciudad (2026-11-05): `/administracion/zonas` (alta, edición, baja, reactivación y borrado sin uso), permiso `catalogos:administrar`, DMQ intocable, 409 `CATALOGO_EN_USO` / `CATALOGO_DUPLICADO`, índice `uq_zonal_nombre`** | **`docs/CONTRATO-zonas-ciudad.md`** |
 | **Cada formulario con su configuración propia (2026-10-13): `t_zonal_formulario`, rutas `/administracion/catalogos/:codigo/…`, 404 con formulario ajeno, copias retiradas** | **`docs/CONTRATO-zonal-por-formulario.md`** |
 | **Rediseño de «Formularios del cuadro» (P-09, 2026-10-13): sin áreas al crear/editar (solo en Catálogos), número/código/áreas → 400, duplicados 409 `FORMULARIO_DUPLICADO`, prefijo general único entre formularios, nombre en MAYÚSCULAS, `GET numero-libre`** | **`docs/CONTRATO-formularios-rediseno.md`** |
 | **«Mis operativos» por rango (P-02, 2026-10-13): `desde`/`hasta` (y `fecha` por compatibilidad), máximo `MIS_OPERATIVOS_RANGO_MAX_DIAS`, `GET /operativos/rango`, `cuadroEstado` y `admiteEdicion` por fila, orden fecha desc + identificador** | **`docs/CONTRATO-mis-operativos-rango.md`** |

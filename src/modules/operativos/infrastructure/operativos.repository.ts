@@ -842,13 +842,16 @@ export class OperativosRepository extends RepositorioPrisma {
    * DAF le puso conductor (asignación clásica) o si alguno de sus tramos tiene conductor
    * (planificación por tramos). Es lo que obliga a CONFIRMAR antes de cambiarle el tipo.
    */
-  async tieneTransporteAsignado(id: number): Promise<boolean> {
+  async tieneTransporteAsignado(
+    id: number,
+    cliente: Prisma.TransactionClient | PrismaService = this.prisma,
+  ): Promise<boolean> {
     const [operativo, tramos] = await Promise.all([
-      this.prisma.operativo.findUnique({
+      cliente.operativo.findUnique({
         where: { id },
         select: { conductorId: true },
       }),
-      this.prisma.tramoTransporte.count({
+      cliente.tramoTransporte.count({
         where: { operativoId: id, conductorId: { not: null } },
       }),
     ]);

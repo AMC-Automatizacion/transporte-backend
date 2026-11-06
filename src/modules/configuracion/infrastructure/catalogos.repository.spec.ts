@@ -33,13 +33,12 @@ describe('CatalogosRepository · usos del tipo de control', () => {
 });
 
 describe('CatalogosRepository · zonales del formulario al registrar (2026-10-13)', () => {
-  it('viajan con el id de la ZONA de la ciudad y el nombre que les dio el formulario', async () => {
+  it('viajan con el id de la ZONA de la ciudad y el nombre de la zona en el maestro', async () => {
     const findMany = jest.fn().mockResolvedValue([
       {
         id: 12,
         formularioId: 8,
         zonaId: 2,
-        nombre: 'Zonal Norte',
         activo: true,
         orden: 2,
         zona: {
@@ -64,7 +63,7 @@ describe('CatalogosRepository · zonales del formulario al registrar (2026-10-13
       expect.objectContaining({
         id: 2,
         codigo: 'EUGENIO_ESPEJO',
-        nombre: 'Zonal Norte',
+        nombre: 'Zonal Eugenio Espejo',
       }),
     ]);
     expect(findMany).toHaveBeenCalledWith(

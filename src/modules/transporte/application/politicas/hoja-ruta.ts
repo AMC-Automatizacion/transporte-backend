@@ -28,6 +28,16 @@ export interface TramoDeRuta {
   /** Unidad que cargó el operativo, en palabras (2026-10-07); null en las tareas. */
   unidad?: string | null;
   unidadCodigo?: string | null;
+  /**
+   * Las personas distintas del operativo o de su registro agrupado (2026-11-04): 2 inspectores + 1
+   * de Instrucción = 3. Las tareas llevan 0 y el PDF imprime «—».
+   */
+  personal: number;
+  /**
+   * El registro agrupado del tramo, si lo es (2026-11-04). Un registro es UNA fila por tipo y hora:
+   * los tramos heredados de sus otros códigos no se repiten en la hoja.
+   */
+  grupoRegistro?: string | null;
 }
 
 export interface FilaHojaRuta extends TramoDeRuta {
@@ -49,12 +59,26 @@ export function nombreTipoTramo(tipo: string): string {
   return NOMBRE_TIPO[tipo] ?? tipo;
 }
 
-/** Los tramos en el orden de la jornada, numerados, con sus lugares en palabras. */
+/**
+ * Los tramos en el orden de la jornada, numerados, con sus lugares en palabras. Un registro agrupado
+ * va UNA vez por tipo y hora (2026-11-04): mientras queden tramos heredados asignados en sus otros
+ * códigos, se queda el primero.
+ */
 export function ordenarHojaRuta(
   tramos: readonly TramoDeRuta[],
   inicioJornada: string,
 ): FilaHojaRuta[] {
-  return [...tramos]
+  const vistos = new Set<string>();
+  const unaVezPorRegistro = [...tramos]
+    .sort((a, b) => a.id - b.id)
+    .filter((t) => {
+      if (!t.grupoRegistro) return true;
+      const clave = `${t.grupoRegistro}|${t.tipo}|${t.horaInicio}|${t.horaFin}`;
+      if (vistos.has(clave)) return false;
+      vistos.add(clave);
+      return true;
+    });
+  return unaVezPorRegistro
     .sort(
       (a, b) =>
         franjaDe(a.horaInicio, a.horaFin, inicioJornada).inicio -

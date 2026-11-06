@@ -29,6 +29,10 @@ import {
 import type { FuncionariosRepository } from '../infrastructure/funcionarios.repository';
 import type { RolDireccionRepository } from '../infrastructure/rol-direccion.repository';
 import { FuncionariosService } from './funcionarios.service';
+import {
+  SIN_RELACIONES,
+  type RelacionesPersonal,
+} from './politicas/eliminacion-personal.policy';
 
 const CLIENTE = { marca: 'transaccion' };
 const CEDULA = '1710034065';
@@ -72,10 +76,13 @@ const armar = (
     zonalVigente?: boolean;
     /** Si la jornada laboral enviada está activa (2026-10-23). */
     jornadaVigente?: boolean;
+    /** Relaciones de cada ficha, por id (2026-11-06). Sin entrada, ninguna. */
+    relaciones?: Record<number, Partial<RelacionesPersonal>>;
   } = {},
 ) => {
   const {
     existentes = [],
+    relaciones = {},
     asignaciones = 0,
     administra = [
       RolDepartamental.DMIP_OPERATIVOS,
@@ -109,6 +116,20 @@ const armar = (
       return Promise.resolve(filas[indice]);
     });
 
+  const relacionesDe = jest
+    .fn()
+    .mockImplementation((ids: number[]) =>
+      Promise.resolve(
+        new Map(
+          ids
+            .filter((id) => filas.some((fila) => fila.id === id))
+            .map((id) => [id, { ...SIN_RELACIONES, ...relaciones[id] }]),
+        ),
+      ),
+    );
+  const bloquear = jest.fn().mockResolvedValue(undefined);
+  const eliminar = jest.fn().mockResolvedValue(2);
+
   const registrar = jest.fn().mockResolvedValue(undefined);
   const compararCambios = jest
     .fn()
@@ -134,6 +155,9 @@ const armar = (
       contarAsignaciones: jest.fn().mockResolvedValue(asignaciones),
       existeZonalActiva: jest.fn().mockResolvedValue(zonalVigente),
       existeJornadaActiva: jest.fn().mockResolvedValue(jornadaVigente),
+      relacionesDe,
+      bloquear,
+      eliminar,
       ejecutarEnTransaccion: jest
         .fn()
         .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
@@ -146,7 +170,15 @@ const armar = (
     { registrar, compararCambios } as unknown as AuditoriaService,
   );
 
-  return { servicio, crear, actualizar, registrar };
+  return {
+    servicio,
+    crear,
+    actualizar,
+    registrar,
+    relacionesDe,
+    bloquear,
+    eliminar,
+  };
 };
 
 const NUEVO = {
@@ -473,6 +505,108 @@ describe('FuncionariosService · zonal desactivada después (2026-10-26)', () =>
       servicio.actualizar(1, { zonalId: 8 }, 6, COMO_DMIP),
     ).rejects.toThrow('La zonal seleccionada no está vigente');
     expect(actualizar).not.toHaveBeenCalled();
+  });
+});
+
+describe('FuncionariosService · eliminar una ficha sin relaciones (2026-11-06)', () => {
+  it('sin relaciones, bloquea, borra con sus ausencias y deja la traza sin datos personales', async () => {
+    const { servicio, bloquear, eliminar, registrar } = armar({
+      existentes: [funcionario()],
+    });
+
+    const resultado = await servicio.eliminar(1, 6, COMO_DMIP);
+
+    expect(resultado.ausenciasBorradas).toBe(2);
+    expect(bloquear).toHaveBeenCalledWith(1, CLIENTE);
+    expect(eliminar).toHaveBeenCalledWith(1, CLIENTE);
+    expect(registrar).toHaveBeenCalledTimes(1);
+    const [traza, cliente] = registrar.mock.calls[0] as [
+      {
+        accion: AccionAuditoria;
+        cambios: { campo: string; valorAnterior: string }[];
+      },
+      unknown,
+    ];
+    expect(cliente).toBe(CLIENTE);
+    expect(traza.accion).toBe(AccionAuditoria.ELIMINAR);
+    const valor = (campo: string) =>
+      traza.cambios.find((cambio) => cambio.campo === campo)?.valorAnterior;
+    expect(valor('func_apellidos')).toBe('BENAVIDES');
+    expect(valor('func_area')).toBe(AreaPersonal.GENERAL);
+    expect(valor('ausencias_borradas')).toBe('2');
+    expect(valor('func_cedula')).toBe('[dato personal]');
+    expect(valor('func_telefono')).toBe('[dato personal]');
+    expect(JSON.stringify(traza)).not.toContain(CEDULA);
+  });
+
+  it('con un operativo (aunque esté retirado) responde 409 y no borra nada', async () => {
+    const { servicio, eliminar, registrar } = armar({
+      existentes: [funcionario()],
+      relaciones: { 1: { operativos: 1 } },
+    });
+
+    const intento = servicio.eliminar(1, 6, COMO_DMIP);
+
+    await expect(intento).rejects.toBeInstanceOf(ReglaNegocioError);
+    await expect(intento).rejects.toMatchObject({
+      statusCode: 409,
+      code: CODIGOS_ERROR.PERSONAL_CON_REGISTROS,
+      message: 'Tiene 1 operativo. Desactívelo en su lugar.',
+      details: { funcionarioId: 1, operativos: 1, cuenta: false },
+    });
+    expect(eliminar).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it('vuelve a contar DENTRO de la transacción, después de bloquear', async () => {
+    const { servicio, bloquear, relacionesDe } = armar({
+      existentes: [funcionario()],
+    });
+
+    await servicio.eliminar(1, 6, COMO_DMIP);
+
+    expect(relacionesDe).toHaveBeenCalledWith([1], CLIENTE);
+    expect(bloquear.mock.invocationCallOrder[0]).toBeLessThan(
+      relacionesDe.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('una ficha de otra dirección responde 403', async () => {
+    const { servicio, eliminar } = armar({
+      existentes: [funcionario()],
+      administra: [RolDepartamental.DMIT_INSTRUCTOR],
+    });
+
+    await expect(
+      servicio.eliminar(1, 6, [RolDepartamental.ADMINISTRADOR_DMIT]),
+    ).rejects.toBeInstanceOf(AutorizacionError);
+    expect(eliminar).not.toHaveBeenCalled();
+  });
+
+  it('una ficha que no existe responde 404', async () => {
+    const { servicio } = armar();
+
+    await expect(servicio.eliminar(5, 6, COMO_DMIP)).rejects.toBeInstanceOf(
+      RecursoNoEncontradoError,
+    );
+  });
+
+  it('el motivo de cada ficha del listado sale de UNA consulta', async () => {
+    const { servicio, relacionesDe } = armar({
+      existentes: [
+        funcionario({ id: 1 }),
+        funcionario({ id: 2, cedula: OTRA_CEDULA }),
+      ],
+      relaciones: { 2: { cuenta: true } },
+    });
+
+    const motivos = await servicio.motivosNoEliminable([1, 2]);
+
+    expect(relacionesDe).toHaveBeenCalledTimes(1);
+    expect(motivos.get(1)).toBeNull();
+    expect(motivos.get(2)).toBe(
+      'Tiene una cuenta de usuario vinculada. Desactívelo en su lugar.',
+    );
   });
 });
 

@@ -114,7 +114,7 @@ describe('Compartir unidad · coincidencias del registro · integración', () =>
       })
     ).id;
     await prisma.zonalFormulario.create({
-      data: { formularioId, zonaId, nombre: 'Zonal de prueba', orden: 1 },
+      data: { formularioId, zonaId, orden: 1 },
     });
     puntoId = (
       await prisma.puntoEncuentro.create({
@@ -306,13 +306,21 @@ describe('Compartir unidad · coincidencias del registro · integración', () =>
         datos: {
           id: number;
           observaciones: unknown[];
-          notas: { tipo: string; texto: string; autor: string; operativoRelacionadoId: number | null }[];
+          notas: {
+            tipo: string;
+            texto: string;
+            autor: string;
+            operativoRelacionadoId: number | null;
+          }[];
         }[];
       }
     ).datos.find((operativo) => operativo.id === invitado.id);
 
     expect(fila?.observaciones).toHaveLength(1);
-    expect(fila?.notas.map((nota) => nota.tipo)).toEqual(['COMPARTIDA', 'NOTA']);
+    expect(fila?.notas.map((nota) => nota.tipo)).toEqual([
+      'COMPARTIDA',
+      'NOTA',
+    ]);
     expect(fila?.notas[0]).toMatchObject({
       texto: `Comparte con ${anfitrion.identificador}`,
       operativoRelacionadoId: anfitrion.id,

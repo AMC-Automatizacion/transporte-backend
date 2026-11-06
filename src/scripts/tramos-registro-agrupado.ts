@@ -1,9 +1,9 @@
 /**
  * Microservicio: transporte
  * Módulo: Cuadro de Colores
- * Feature: Transporte DAF · registro por zonas del formulario 8
+ * Feature: Transporte DAF · registro agrupado (patrulla 5/6 y registro por zonas del 8)
  * Archivo: tramos-registro-agrupado.ts
- * Responsabilidad: Punto de entrada del reporte (o la limpieza) de tramos de los registros por zonas.
+ * Responsabilidad: Punto de entrada del reporte (o la limpieza) de tramos de los registros agrupados.
  * Fecha: 2026-10-28
  *
  * Se compila con el resto de `src/` y corre en el contenedor sin `ts-node`:

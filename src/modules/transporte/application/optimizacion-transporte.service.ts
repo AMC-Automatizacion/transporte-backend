@@ -879,9 +879,10 @@ export class OptimizacionTransporteService {
         vehiculoId,
       });
     }
-    // Registro por zonas del 8 (2026-10-28): UN transporte para la persona, con todos sus
-    // identificadores y las zonas que atiende, en la fila de su representante.
-    const registros = new Map(
+    // Registro agrupado (2026-10-28 el 8; 2026-11-04 la patrulla 5/6): UN transporte para el
+    // registro, con todos sus identificadores, las zonas que atiende y sus personas, en UNA fila.
+    // La lectura es en lote (`operativosPorId` trae a los miembros de cada registro de una vez).
+    const operativos = new Map(
       (
         await this.repositorio.operativosPorId([
           ...new Set(
@@ -890,15 +891,23 @@ export class OptimizacionTransporteService {
               .filter((id): id is number => id !== null),
           ),
         ])
-      ).map((o) => [o.id, o.registro]),
+      ).map((o) => [o.id, o]),
     );
     const filas = ordenarHojaRuta(
       tramos
         .filter((t) => t.conductorId !== null)
         .map((t) => {
-          const registro =
-            t.operativoId === null ? null : registros.get(t.operativoId);
+          const operativo =
+            t.operativoId === null ? undefined : operativos.get(t.operativoId);
+          const registro = operativo?.registro ?? null;
           return {
+            grupoRegistro: registro?.grupoRegistro ?? null,
+            personal: registro
+              ? registro.funcionarioIds.length
+              : new Set(operativo?.personal.map((p) => p.funcionarioId)).size,
+            unidad: registro
+              ? registro.unidades.map((rol) => nombreDeUnidad(rol)).join(' + ')
+              : nombreDeUnidad(t.operativo?.creadoPorRol),
             id: t.id,
             tipo: t.tipo,
             horaInicio: t.horaInicio,
@@ -915,7 +924,6 @@ export class OptimizacionTransporteService {
             conductor: t.conductor?.nombreCompleto ?? null,
             origen: t.zonalOrigen?.nombre ?? null,
             destino: t.zonalDestino?.nombre ?? t.zonalOrigen?.nombre ?? null,
-            unidad: nombreDeUnidad(t.operativo?.creadoPorRol),
             unidadCodigo: t.operativo?.creadoPorRol ?? null,
           };
         }),
@@ -1233,6 +1241,8 @@ export function definicionHojaRuta(datos: DatosHojaRuta): TDocumentDefinitions {
     String(f.orden),
     `${f.horaInicio.replace(':', 'H')} – ${f.horaFin.replace(':', 'H')}`,
     nombreTipoTramo(f.tipo),
+    // «Personal» (2026-11-04): las personas distintas del operativo o de su registro.
+    f.tipo === 'TAREA' || f.personal === 0 ? '—' : String(f.personal),
     f.identificador ?? f.descripcion ?? '—',
     f.unidad ?? '—',
     f.lugares,
@@ -1285,12 +1295,13 @@ export function definicionHojaRuta(datos: DatosHojaRuta): TDocumentDefinitions {
     {
       table: {
         headerRows: 1,
-        widths: [18, 62, 62, '*', 80, '*', 80],
+        widths: [18, 62, 50, 40, '*', 80, '*', 80],
         body: [
           [
             'N.º',
             'Horario',
             'Tipo',
+            'Personal',
             'Operativo / tarea',
             'Unidad',
             'Sectores o lugares de movilización',
@@ -1302,9 +1313,10 @@ export function definicionHojaRuta(datos: DatosHojaRuta): TDocumentDefinitions {
                 [
                   {
                     text: 'Sin tramos asignados este día.',
-                    colSpan: 7,
+                    colSpan: 8,
                     italics: true,
                   },
+                  '',
                   '',
                   '',
                   '',

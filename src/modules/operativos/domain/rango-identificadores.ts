@@ -36,9 +36,15 @@ export function compactarIdentificadores(
     .filter((parte): parte is NonNullable<typeof parte> => parte !== null)
     .sort((a, b) => a.prefijo.localeCompare(b.prefijo) || a.numero - b.numero);
 
-  const rangos: string[] = [];
+  const rangos: { prefijo: string; texto: string }[] = [];
   let inicio = validos[0];
   let fin = validos[0];
+  const cerrar = () => {
+    rangos.push({
+      prefijo: inicio.prefijo,
+      texto: inicio === fin ? inicio.texto : `${inicio.texto} a ${fin.texto}`,
+    });
+  };
   for (const actual of validos.slice(1)) {
     if (actual.prefijo === fin.prefijo && actual.numero === fin.numero + 1) {
       fin = actual;
@@ -46,16 +52,26 @@ export function compactarIdentificadores(
     }
     if (actual.prefijo === fin.prefijo && actual.numero === fin.numero)
       continue;
-    rangos.push(
-      inicio === fin ? inicio.texto : `${inicio.texto} a ${fin.texto}`,
-    );
+    cerrar();
     inicio = actual;
     fin = actual;
   }
-  if (inicio) {
-    rangos.push(
-      inicio === fin ? inicio.texto : `${inicio.texto} a ${fin.texto}`,
-    );
-  }
-  return [...rangos, ...sueltos].join(', ');
+  if (inicio) cerrar();
+  return [unirRangos(rangos), ...sueltos].filter(Boolean).join(', ');
+}
+
+/**
+ * Los huecos de un mismo prefijo van con coma («IG-030 a IG-035, IG-037»); los prefijos distintos
+ * de un registro agrupado, con punto medio («IGECU-001 · ITECU-001», 2026-11-04).
+ */
+function unirRangos(
+  rangos: readonly { prefijo: string; texto: string }[],
+): string {
+  return rangos
+    .map((rango, indice) =>
+      indice === 0
+        ? rango.texto
+        : `${rango.prefijo === rangos[indice - 1].prefijo ? ', ' : ' · '}${rango.texto}`,
+    )
+    .join('');
 }

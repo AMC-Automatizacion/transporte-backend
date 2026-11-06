@@ -25,11 +25,10 @@
  *   c) Instituciones (mapa aprobado por negocio el 2026-10-13): la denominación completa donde
  *      todavía repite la sigla (`DENOMINACIONES`), y la sigla corta donde la sigla es el nombre
  *      entero (`SIGLAS_CORTAS`). Ninguna otra se inventa.
- *   d) Zonales DE CADA FORMULARIO (`t_zonal_formulario`, 2026-10-13) que no están en formato
- *      título. Si la migración `20261013120000_zonal_por_formulario` aún no se aplicó, esta parte
- *      se reporta como pendiente y no se lee.
- * Las partes a) y d) tocan zonales: se aplican solo con `--incluir-zonales`. Sin él se reportan
- * igual, para decidir con el reporte a la vista. La parte a) borra o fusiona ZONAS DE LA CIUDAD
+ *   d) (Retirada el 2026-11-05.) Pasaba a formato título el nombre de las zonales de cada
+ *      formulario; desde entonces no tienen nombre propio: es el de «Zonas de la ciudad».
+ * La parte a) toca zonales: se aplica solo con `--incluir-zonales`. Sin él se reporta igual,
+ * para decidir con el reporte a la vista. La parte a) borra o fusiona ZONAS DE LA CIUDAD
  * (`t_zonal`) junto con sus zonales de formulario.
  *
  * IDEMPOTENTE: lo aplicado deja de cumplir el criterio que lo seleccionó (el tipo ya está en
@@ -47,7 +46,6 @@ import {
 } from '@prisma/client';
 
 import {
-  aFormatoTitulo,
   enMayusculas,
   normalizarParaComparar,
 } from '../common/utilidades/texto';
@@ -176,10 +174,8 @@ export interface PlanLimpieza {
   tiposSaltados: CambioSaltado[];
   instituciones: CambioNombre[];
   institucionesSaltadas: CambioSaltado[];
-  zonalesTitulo: CambioNombre[];
-  zonalesTituloSaltadas: CambioSaltado[];
-  /** La tabla de zonales de formulario aún no existe (migración sin aplicar): d) queda pendiente. */
-  zonalesTituloPendiente: boolean;
+  /** La tabla de zonales de formulario aún no existe (migración 20261013120000 sin aplicar). */
+  sinZonalesDeFormulario: boolean;
 }
 
 export interface ResumenAplicado {
@@ -187,7 +183,6 @@ export interface ResumenAplicado {
   zonalesFusionadas: number;
   tipos: number;
   instituciones: number;
-  zonalesRenombradas: number;
 }
 
 /** ¿El nombre de esta zonal es el de un lugar escrito en mayúsculas, no el de una zonal? */
@@ -425,11 +420,9 @@ export async function planificarLimpieza(
     }
   }
 
-  // ── d) Zonales DE CADA FORMULARIO en formato título ──
-  const { titulo, tituloSaltadas, pendiente } = await zonalesATitulo(
-    db,
-    new Set(sospechosas.map((z) => z.id)),
-  );
+  // El reporte puede correr antes de la migración de las zonales de formulario.
+  const [tabla] = await db.$queryRaw<{ existe: boolean }[]>`
+    SELECT to_regclass('public.t_zonal_formulario') IS NOT NULL AS existe`;
 
   return {
     zonales: sospechosas,
@@ -437,62 +430,8 @@ export async function planificarLimpieza(
     tiposSaltados,
     instituciones: instPlan,
     institucionesSaltadas: instSaltadas,
-    zonalesTitulo: titulo,
-    zonalesTituloSaltadas: tituloSaltadas,
-    zonalesTituloPendiente: pendiente,
+    sinZonalesDeFormulario: !tabla?.existe,
   };
-}
-
-/**
- * La parte d): las zonales de formulario que no están en formato título, salvo las de zonas que
- * la parte a) ya resuelve. El nombre es único dentro del formulario: lo que chocaría se salta.
- * Tolera que la tabla aún no exista —el reporte puede correr antes de la migración—.
- */
-async function zonalesATitulo(
-  db: ClienteLimpieza,
-  zonasDeA: Set<number>,
-): Promise<{
-  titulo: CambioNombre[];
-  tituloSaltadas: CambioSaltado[];
-  pendiente: boolean;
-}> {
-  const [tabla] = await db.$queryRaw<{ existe: boolean }[]>`
-    SELECT to_regclass('public.t_zonal_formulario') IS NOT NULL AS existe`;
-  if (!tabla?.existe)
-    return { titulo: [], tituloSaltadas: [], pendiente: true };
-
-  const filas = await db.zonalFormulario.findMany({
-    orderBy: [{ formularioId: 'asc' }, { orden: 'asc' }],
-    select: { id: true, formularioId: true, zonaId: true, nombre: true },
-  });
-  const titulo: CambioNombre[] = [];
-  const tituloSaltadas: CambioSaltado[] = [];
-  for (const fila of filas) {
-    if (zonasDeA.has(fila.zonaId)) continue;
-    const nuevo = aFormatoTitulo(fila.nombre);
-    if (nuevo === fila.nombre) continue;
-    const cambio = {
-      id: fila.id,
-      formularioId: fila.formularioId,
-      anterior: fila.nombre,
-      nuevo,
-    };
-    const choca = filas.some(
-      (otra) =>
-        otra.id !== fila.id &&
-        otra.formularioId === fila.formularioId &&
-        normalizarParaComparar(otra.nombre) === normalizarParaComparar(nuevo),
-    );
-    if (choca) {
-      tituloSaltadas.push({
-        ...cambio,
-        motivo: 'Otra zonal del formulario ya tiene ese nombre.',
-      });
-      continue;
-    }
-    titulo.push(cambio);
-  }
-  return { titulo, tituloSaltadas, pendiente: false };
 }
 
 /** Cuántas escrituras haría el plan con estas opciones (0 = no hay nada que aplicar). */
@@ -501,8 +440,7 @@ export function cambiosPendientes(
   opciones: Pick<OpcionesLimpieza, 'incluirZonales'>,
 ): number {
   const zonales = opciones.incluirZonales
-    ? plan.zonales.filter((z) => z.accion !== 'REQUIERE_DECISION').length +
-      plan.zonalesTitulo.length
+    ? plan.zonales.filter((z) => z.accion !== 'REQUIERE_DECISION').length
     : 0;
   return zonales + plan.tipos.length + plan.instituciones.length;
 }
@@ -574,20 +512,6 @@ export function formatearReporte(
     plan.institucionesSaltadas,
     true,
   );
-  if (plan.zonalesTituloPendiente) {
-    l.push(
-      'd) Zonales de formulario a formato título: pendiente (falta aplicar la migración 20261013120000_zonal_por_formulario).',
-    );
-    l.push('');
-  } else {
-    lista(
-      'd) Zonales de formulario a formato título',
-      plan.zonalesTitulo,
-      plan.zonalesTituloSaltadas,
-      true,
-    );
-  }
-
   l.push(
     `Cambios que se aplicarían con estas opciones: ${cambiosPendientes(plan, opciones)}`,
   );
@@ -639,7 +563,6 @@ export async function aplicarPlan(
       zonalesFusionadas: 0,
       tipos: 0,
       instituciones: 0,
-      zonalesRenombradas: 0,
     };
 
     for (const tipo of plan.tipos) {
@@ -678,7 +601,7 @@ export async function aplicarPlan(
           tx,
           zonal,
           zonal.destinoZonalId,
-          !plan.zonalesTituloPendiente,
+          !plan.sinZonalesDeFormulario,
           traza,
         );
         resumen.zonalesFusionadas += 1;
@@ -689,25 +612,12 @@ export async function aplicarPlan(
       await tx.puntoEncuentro.deleteMany({ where: { zonalId: zonal.id } });
       // Sus zonales de formulario van después de sus puntos (la FK del punto las exige) y antes
       // de la zona. Los traslados de la zona caen en cascada: la destino conserva los suyos.
-      if (!plan.zonalesTituloPendiente) {
+      if (!plan.sinZonalesDeFormulario) {
         await tx.zonalFormulario.deleteMany({ where: { zonaId: zonal.id } });
       }
       await tx.zonal.delete({ where: { id: zonal.id } });
       await traza('t_zonal', zonal.id, AccionAuditoria.ELIMINAR);
       if (zonal.accion === 'ELIMINAR') resumen.zonalesEliminadas += 1;
-    }
-
-    for (const cambio of plan.zonalesTitulo) {
-      await tx.zonalFormulario.update({
-        where: { id: cambio.id },
-        data: { nombre: cambio.nuevo },
-      });
-      await traza('t_zonal_formulario', cambio.id, AccionAuditoria.ACTUALIZAR, {
-        campo: 'zofo_nombre',
-        valorAnterior: cambio.anterior,
-        valorNuevo: cambio.nuevo,
-      });
-      resumen.zonalesRenombradas += 1;
     }
 
     return resumen;
@@ -757,7 +667,7 @@ async function fusionarZonal(
   });
 
   // Cada formulario de esos operativos debe TENER la zonal destino (2026-10-13): si no la tenía,
-  // se le crea con el nombre y el orden de su zona de la ciudad.
+  // se le crea con el estado y el orden de su zona de la ciudad.
   if (conZonalesDeFormulario) {
     const zona = await tx.zonal.findUnique({ where: { id: destinoId } });
     const formularios = new Set(filas.map((f) => f.operativo.formularioId));
@@ -769,7 +679,6 @@ async function fusionarZonal(
         create: {
           formularioId,
           zonaId: destinoId,
-          nombre: zona.nombre,
           activo: zona.activo,
           orden: zona.orden,
         },
@@ -854,8 +763,7 @@ export async function ejecutarLimpieza(
   const resumen = await aplicarPlan(db, plan, opciones);
   escribir(
     `Aplicado: ${resumen.tipos} tipos, ${resumen.instituciones} instituciones, ` +
-      `${resumen.zonalesEliminadas} zonales eliminadas, ${resumen.zonalesFusionadas} fusionadas, ` +
-      `${resumen.zonalesRenombradas} renombradas.`,
+      `${resumen.zonalesEliminadas} zonales eliminadas, ${resumen.zonalesFusionadas} fusionadas.`,
   );
   return resumen;
 }

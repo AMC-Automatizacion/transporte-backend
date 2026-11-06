@@ -369,6 +369,13 @@ DATABASE_URL="$PRUEBAS" DIRECT_DATABASE_URL="$PRUEBAS" npx prisma migrate deploy
 # esos casilleros libres.
 ```
 
+> **Recrearla desde cero (5-NOV-2026).** Cuatro migraciones de datos terminan con una comprobación
+> que exige los formularios institucionales (`20260827090000`, `20260827140000`, `20260901150000`
+> y `20260902160000`), y en esta base no los hay: `migrate deploy` se detiene en ellas. Se
+> ejecuta el archivo **sin su comprobación final** y se marca con `prisma migrate resolve --applied`.
+> No se marca sin ejecutarlo: Prisma corre cada migración en una transacción y el `ALTER` previo
+> se deshace con el fallo. Después, `pg_dump --schema-only` de las dos bases debe coincidir.
+
 > ### ⚠ HAY QUE EXPORTAR LAS DOS VARIABLES, Y OMITIR LA SEGUNDA NO DA ERROR
 >
 > **Descubierto el 2026-08-31.** `migrate deploy` no abre la conexión por `DATABASE_URL`

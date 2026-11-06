@@ -1,19 +1,21 @@
 /**
  * Microservicio: transporte
  * Módulo: Cuadro de Colores
- * Feature: Transporte DAF · registro por zonas del formulario 8
+ * Feature: Transporte DAF · registro agrupado (patrulla 5/6 y registro por zonas del 8)
  * Archivo: tramos-registro-agrupado.logica.ts
- * Responsabilidad: Reportar y limpiar los tramos que quedaron en identificadores que ya no son el
- *   representante de su registro por zonas.
+ * Responsabilidad: Reportar y limpiar los tramos que quedaron en códigos que no son el
+ *   representante de su registro agrupado.
  * Fecha: 2026-10-28
  *
- * Desde el 2026-10-28 la DAF ve un registro por zonas del 8 como UN operativo: sus tramos cuelgan
- * solo del REPRESENTANTE (`representanteDelRegistro`). Los registros anteriores pudieron generar
- * tramos para cada identificador. Este paso:
- *   · reporta, por registro, los tramos de los demás identificadores;
+ * Desde el 2026-10-28 la DAF ve un registro por zonas del 8 como UN operativo, y desde el
+ * 2026-11-04 también la patrulla 5/6 (`esLoteDeRegistro`): sus tramos cuelgan solo del
+ * REPRESENTANTE (`representanteDeLote`, la misma regla de la DAF). Los registros anteriores
+ * pudieron generar tramos para cada código (cada persona de la patrulla tenía su conductor). Este
+ * paso:
+ *   · reporta, por registro, los tramos de los demás códigos;
  *   · con `--aplicar --usuario=<id>`, BORRA solo los que NO tienen conductor (no son trabajo de la
  *     DAF), con su traza en `t_auditoria` (correlación `tramos-registro-agrupado-AAAA-MM-DD`);
- *   · los que tienen conductor NO se tocan: quedan en el reporte para que la DAF los revise.
+ *   · los que tienen conductor NO se tocan: quedan en el reporte para que la DAF los reasigne.
  *
  * Idempotente: la segunda corrida no encuentra tramos sin asignar que borrar.
  */
@@ -24,7 +26,7 @@ import {
   type PrismaClient,
 } from '@prisma/client';
 
-import { representanteDelRegistro } from '../modules/operativos/domain/registro-por-zonas';
+import { representanteDeLote } from '../modules/operativos/domain/registro-operativo';
 
 export type ClienteRegistroAgrupado = Pick<
   PrismaClient,
@@ -52,6 +54,8 @@ export interface MiembroDeRegistro {
   secuencial: number;
   grupoRegistro: string;
   zonalId: number | null;
+  /** El rol que cargó el código: el del dueño manda (el aporte del DMIT no representa). */
+  creadoPorRol?: string | null;
   tramos: { id: number; conductorId: number | null }[];
 }
 
@@ -69,9 +73,13 @@ export function tramosSobrantes(
   }
   const sobrantes: TramoSobrante[] = [];
   for (const [grupo, delGrupo] of porGrupo) {
-    const representante = representanteDelRegistro(
-      delGrupo,
-      principales.get(grupo) ?? null,
+    // Sin zona principal guardada (la patrulla), la del primer código: como la DAF.
+    const primero = [...delGrupo].sort(
+      (a, b) => a.secuencial - b.secuencial || a.id - b.id,
+    )[0];
+    const representante = representanteDeLote(
+      delGrupo.map((m) => ({ ...m, creadoPorRol: m.creadoPorRol ?? null })),
+      principales.get(grupo) ?? primero.zonalId,
     );
     if (!representante) continue;
     for (const miembro of delGrupo) {
@@ -108,7 +116,7 @@ export function formatearReporte(sobrantes: readonly TramoSobrante[]): string {
   const libres = sobrantes.filter((t) => !t.asignado);
   const asignados = sobrantes.filter((t) => t.asignado);
   const lineas = [
-    'Tramos de identificadores que no representan a su registro por zonas',
+    'Tramos de códigos que no representan a su registro agrupado (patrulla 5/6 y registro por zonas del 8)',
     `· Sin conductor (se borran con --aplicar): ${libres.length}`,
     `· Con conductor (NO se tocan; revisión de la DAF): ${asignados.length}`,
     ...asignados.map(
@@ -128,13 +136,15 @@ export async function ejecutarRegistroAgrupado(
     where: {
       activo: true,
       origenId: null,
-      formulario: { cantidadPorZona: true },
+      // `esLoteDeRegistro`: formularios `variosPorPersona`, sin el adicional.
+      formulario: { variosPorPersona: true },
     },
     select: {
       id: true,
       identificador: true,
       secuencial: true,
       grupoRegistro: true,
+      creadoPorRol: true,
       zonales: { select: { zonalId: true }, orderBy: { orden: 'asc' } },
       tramos: { select: { id: true, conductorId: true } },
     },

@@ -19,6 +19,7 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:status": "prisma migrate status",
     "prisma:verificar": "ts-node -P tsconfig.json prisma/verificar-objetos.ts",
+    "reporte:nombres-zonales": "node dist/scripts/reporte-nombres-zonales.js",
     "test": "jest",
     "test:integracion": "jest --config test/jest-integracion.json --runInBand",
     "test:watch": "jest --watch",

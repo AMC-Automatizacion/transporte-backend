@@ -197,7 +197,6 @@ describe('Registro por zonas del formulario 8 · integración', () => {
         zonales: {
           create: zonas.map((zona, indice) => ({
             zonaId: zona.id,
-            nombre: `${PREFIJO} ${zona.nombre}`,
             orden: indice + 1,
           })),
         },

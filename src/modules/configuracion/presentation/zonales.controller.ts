@@ -7,11 +7,11 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
- * NACIÓ COMO LAS ONCE FILAS FIJAS: las diez del Distrito más el ámbito DMQ. DEJÓ DE SER UN
- * CATÁLOGO CERRADO EL 2026-09-04: el administrador puede sumar zonales (crear, renombrar y
- * desactivar), en `administracion-catalogos.controller.ts`. La creación de zonales no
- * estaba prevista y es una decisión de negocio tomada esa fecha; el ámbito distrital (DMQ)
- * no se administra —es único y ya existe—.
+ * NACIÓ COMO LAS ONCE FILAS FIJAS: las diez del Distrito más el ámbito DMQ. Del 2026-09-04 al
+ * 2026-10-13 el administrador creaba zonales aquí desde Catálogos; con la zonal por formulario esa
+ * alta pasó a `t_zonal_formulario` y estas filas quedaron como la ZONA DE LA CIUDAD. Desde el
+ * 2026-11-05 se administran en su propia pantalla, «Zonas de la ciudad»
+ * (`zonas-ciudad.controller.ts`). El ámbito distrital (DMQ) no se administra: es único y ya existe.
  *
  * Desde el 2026-09-02 esta lista ya no es lo que se ofrece al registrar. RN-18 decía que la
  * lista no se filtraba nunca, con fuente en entrevista: el matrizador fue explícito en que
@@ -20,9 +20,9 @@
  * ofrecerles diez caminos sin salida, porque el punto de encuentro es obligatorio y ninguno
  * admite captura libre. Para registrar se usa `CatalogosRepository.zonalesDeFormulario`.
  *
- * ESTA SIGUE ENTERA PORQUE P-08 LA NECESITA ENTERA: administrar es, sobre todo, sembrar
- * la zonal que todavía no tiene ningún punto, y esa es justo la que la otra omite. Con
- * `incluirInactivas` trae también las desactivadas, para poder reactivarlas.
+ * ESTA SIGUE ENTERA porque la leen personal, flota y la cobertura de Instrucción, que trabajan
+ * con las zonas de la ciudad y no con las de un formulario. Con `incluirInactivas` trae también
+ * las desactivadas, para mostrar la de una ficha que ya no se ofrece.
  *
  * Endpoint propio y no anidado bajo formularios porque el catálogo no depende de
  * ninguno: la pantalla lo consulta una vez y lo reutiliza.

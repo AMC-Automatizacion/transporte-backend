@@ -218,7 +218,6 @@ describe('Formularios y catálogos · integración', () => {
         data: {
           formularioId: creados.formularios[1],
           zonaId,
-          nombre: `${PREFIJO}Zonal ${indice + 1}`,
           orden: indice + 1,
         },
       });
@@ -555,7 +554,9 @@ describe('Formularios y catálogos · integración', () => {
 
       const cuerpo = baja.body as { activo: boolean; mensaje: string };
       expect(cuerpo.activo).toBe(false);
-      expect(cuerpo.mensaje).toContain('no se eliminan');
+      // Nunca se usó: el mensaje ofrece además borrarlo definitivamente (2026-10-12).
+      expect(cuerpo.mensaje).toContain('se retiró del catálogo');
+      expect(cuerpo.mensaje).toContain('puede eliminarlo definitivamente');
 
       // Sigue existiendo en la base, que es justo lo que exige RF-058.
       const enBase = await prisma.tipoControl.findUnique({ where: { id } });
@@ -601,6 +602,105 @@ describe('Formularios y catálogos · integración', () => {
         )
         .set(como(ADMINISTRADOR))
         .expect(404);
+    });
+  });
+
+  // ───────────── Agregar zonales por lote (2026-11-05) ─────────────
+
+  describe('POST /administracion/catalogos/:codigo/zonales por lote', () => {
+    /** OPER no tiene zonales: recibe las del lote. */
+    const ruta = `${API}/administracion/catalogos/${PREFIJO}OPER/zonales`;
+    let zonas: { id: number; nombre: string }[] = [];
+
+    beforeAll(async () => {
+      zonas = await prisma.zonal.findMany({
+        where: { activo: true },
+        orderBy: { orden: 'asc' },
+        take: 4,
+        select: { id: true, nombre: true },
+      });
+    });
+
+    const zonasDeOper = () =>
+      prisma.zonalFormulario.findMany({
+        where: { formularioId: creados.formularios[0] },
+        select: { id: true, zonaId: true },
+      });
+
+    it('agrega tres zonas en una sola vez, con el nombre del maestro y una traza por zona', async () => {
+      const respuesta = await request(servidor())
+        .post(ruta)
+        .set(como(ADMINISTRADOR))
+        .send({ zonaIds: [zonas[2].id, zonas[0].id, zonas[1].id] })
+        .expect(201);
+
+      const creadas = respuesta.body as { id: number; nombre: string }[];
+      expect(creadas.map((z) => [z.id, z.nombre])).toEqual(
+        zonas.slice(0, 3).map((z) => [z.id, z.nombre]),
+      );
+
+      const filas = await zonasDeOper();
+      expect(filas).toHaveLength(3);
+      const trazas = await prisma.auditoria.findMany({
+        where: {
+          entidad: 't_zonal_formulario',
+          entidadId: { in: filas.map((f) => f.id) },
+          accion: 'CREAR',
+        },
+      });
+      expect(trazas).toHaveLength(3);
+    });
+
+    it('una zona ya agregada es 409 y no agrega ninguna del lote', async () => {
+      const respuesta = await request(servidor())
+        .post(ruta)
+        .set(como(ADMINISTRADOR))
+        .send({ zonaIds: [zonas[3].id, zonas[0].id] })
+        .expect(409);
+
+      expect((respuesta.body as { codigo: string }).codigo).toBe(
+        'CATALOGO_DUPLICADO',
+      );
+      expect(await zonasDeOper()).toHaveLength(3);
+    });
+
+    it('una zona inexistente es 400 y el nombre ya no se acepta', async () => {
+      await request(servidor())
+        .post(ruta)
+        .set(como(ADMINISTRADOR))
+        .send({ zonaIds: [999999] })
+        .expect(400);
+      await request(servidor())
+        .post(ruta)
+        .set(como(ADMINISTRADOR))
+        .send({ zonaId: zonas[3].id, nombre: 'Zonal propia' })
+        .expect(400);
+      expect(await zonasDeOper()).toHaveLength(3);
+    });
+
+    it('renombrar la zona en el maestro se ve en la zonal del formulario', async () => {
+      const zona = zonas[0];
+      try {
+        await prisma.zonal.update({
+          where: { id: zona.id },
+          data: { nombre: `${zona.nombre} Renombrada` },
+        });
+
+        const respuesta = await request(servidor())
+          .get(ruta)
+          .set(como(ADMINISTRADOR))
+          .expect(200);
+
+        const zonal = (respuesta.body as { id: number; nombre: string }[]).find(
+          (z) => z.id === zona.id,
+        );
+        expect(zonal?.nombre).toBe(`${zona.nombre} Renombrada`);
+      } finally {
+        await prisma.zonal.update({
+          where: { id: zona.id },
+          data: { nombre: zona.nombre },
+        });
+      }
     });
   });
 });

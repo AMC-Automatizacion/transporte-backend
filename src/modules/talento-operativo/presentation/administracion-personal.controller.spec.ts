@@ -89,6 +89,11 @@ const armar = (
   const listar = jest.fn().mockResolvedValue([]);
   const obtener = jest.fn().mockResolvedValue({ id: 7, ...ficha });
   const exigirEnSuAlcance = jest.fn().mockResolvedValue(undefined);
+  const motivosNoEliminable = jest.fn().mockResolvedValue(new Map());
+  const eliminar = jest.fn().mockResolvedValue({
+    funcionario: { id: 7, apellidos: 'BENAVIDES', nombres: 'FERNANDO' },
+    ausenciasBorradas: 0,
+  });
 
   const controlador = new AdministracionPersonalController(
     {
@@ -96,11 +101,22 @@ const armar = (
       obtener,
       exigirEnSuAlcance,
       direccionesAlAlcance,
+      motivosNoEliminable,
+      eliminar,
     } as unknown as FuncionariosService,
     {} as unknown as DisponibilidadService,
+    {} as unknown as CoberturaTurnosService,
+    {} as unknown as CorreoInstitucionalAuthService,
   );
 
-  return { controlador, listar, obtener, exigirEnSuAlcance };
+  return {
+    controlador,
+    listar,
+    obtener,
+    exigirEnSuAlcance,
+    motivosNoEliminable,
+    eliminar,
+  };
 };
 
 /** El filtro con el que el controlador acabó llamando al servicio. */
@@ -456,4 +472,46 @@ describe('P-07 · alta: el correo institucional de origen AUTH lo toma el servid
       );
     },
   );
+});
+
+describe('P-07 · eliminar una ficha sin relaciones (2026-11-06)', () => {
+  it('el listado suma `puedeEliminar` y su motivo, de UNA llamada para todas las fichas', async () => {
+    const { controlador, listar, motivosNoEliminable } = armar();
+    listar.mockResolvedValue([
+      { id: 1, apellidos: 'A', nombres: 'A', activo: true },
+      { id: 2, apellidos: 'B', nombres: 'B', activo: false },
+    ]);
+    motivosNoEliminable.mockResolvedValue(
+      new Map([
+        [1, null],
+        [2, 'Tiene 1 operativo. Desactívelo en su lugar.'],
+      ]),
+    );
+
+    const filas = await controlador.listar(
+      usuario(RolDepartamental.ADMINISTRADOR_DMIP),
+    );
+
+    expect(motivosNoEliminable).toHaveBeenCalledTimes(1);
+    expect(motivosNoEliminable).toHaveBeenCalledWith([1, 2]);
+    expect(
+      filas.map((fila) => [fila.puedeEliminar, fila.motivoNoEliminable]),
+    ).toEqual([
+      [true, null],
+      [false, 'Tiene 1 operativo. Desactívelo en su lugar.'],
+    ]);
+  });
+
+  it('`DELETE :id/permanente` delega con el alcance de quien pide y nombra la ficha', async () => {
+    const { controlador, eliminar } = armar();
+    const quien = usuario(RolDepartamental.ADMINISTRADOR_DMIP);
+
+    const respuesta = await controlador.eliminar(7, quien);
+
+    expect(eliminar).toHaveBeenCalledWith(7, 1, quien.roles);
+    expect(respuesta).toEqual({
+      id: 7,
+      mensaje: 'Se eliminó la ficha de BENAVIDES FERNANDO.',
+    });
+  });
 });

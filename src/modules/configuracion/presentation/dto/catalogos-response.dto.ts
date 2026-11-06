@@ -19,6 +19,7 @@
 import type {
   Institucion,
   PuntoEncuentro,
+  SectorCiudad,
   TipoControl,
   Zonal,
 } from '@prisma/client';
@@ -38,6 +39,8 @@ export interface ZonalResponseDto {
   id: number;
   codigo: string;
   nombre: string;
+  /** NORTE, CENTRO, SUR o VALLE; null en el DMQ (2026-11-05). */
+  sector: SectorCiudad | null;
   esDmq: boolean;
   /**
    * Vigente o desactivada. Al registrar solo llegan las vigentes —la cascada las filtra—,
@@ -116,6 +119,12 @@ export interface CatalogosFormularioResponseDto {
   cantidadPorZona: boolean;
   /** El prefijo ordinario de cada área (IG/IT en el 8): «identificador IG-» en el selector de tipo. */
   prefijosPorArea: { area: string; prefijo: string }[];
+  /**
+   * Las áreas que el formulario admite y si es patrulla (2026-11-04). Con General y Técnico juntos
+   * el registro elige el personal por área, y en la patrulla dice qué área falta (RN-31 y RN-32).
+   */
+  areasAdmitidas: string[];
+  esPatrulla: boolean;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -123,6 +132,7 @@ export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
     id: zonal.id,
     codigo: zonal.codigo,
     nombre: zonal.nombre,
+    sector: zonal.sector,
     esDmq: zonal.esDmq,
     activo: zonal.activo,
   };
@@ -138,11 +148,11 @@ export function aPuntoResponse(punto: PuntoEncuentro): PuntoResponseDto {
   };
 }
 
-/** El nombre de la zonal es el que le dio SU formulario (2026-10-13), no el de la zona de la ciudad. */
+/** El nombre de la zonal es el de su zona en «Zonas de la ciudad», la única fuente (2026-11-05). */
 export function aPuntoConZonalResponse(punto: PuntoConZonal): PuntoResponseDto {
   return {
     ...aPuntoResponse(punto),
-    zonalNombre: punto.zonalFormulario.nombre,
+    zonalNombre: punto.zonal.nombre,
   };
 }
 
@@ -185,6 +195,8 @@ export function aCatalogosResponse(
     tiposControl: catalogos.tiposControl.map(aTipoControlDelimitadoResponse),
     instituciones: catalogos.instituciones.map(aInstitucionResponse),
     prefijosPorArea: catalogos.prefijosPorArea,
+    areasAdmitidas: catalogos.areasAdmitidas,
+    esPatrulla: catalogos.esPatrulla,
     capturaLibrePunto: catalogos.capturaLibrePunto,
     capturaLibreTipo: catalogos.capturaLibreTipo,
     tipoControlMultiple: catalogos.tipoControlMultiple,
@@ -228,7 +240,8 @@ export interface CatalogosAdminResponseDto extends Omit<
 /**
  * Una zonal DEL FORMULARIO para administrar (2026-10-13). `id` es el de su ZONA DE LA CIUDAD —el
  * que llevan sus puntos (`zonalId`) y el que usan las rutas `…/:codigo/zonales/:id`—; nombre y
- * estado son los del formulario. Los conteos son SOLO de ese formulario.
+ * sector son los de la zona (2026-11-05), el estado es el del formulario. Los conteos son SOLO de
+ * ese formulario.
  */
 export interface ZonalAdminResponseDto extends ZonalResponseDto {
   zonalFormularioId: number;
@@ -275,6 +288,8 @@ export function aCatalogosAdminResponse(
     maxPersonas: catalogos.maxPersonas,
     elegirUnaArea: catalogos.elegirUnaArea,
     cantidadPorZona: catalogos.cantidadPorZona,
+    areasAdmitidas: catalogos.areasAdmitidas,
+    esPatrulla: catalogos.esPatrulla,
   };
 }
 

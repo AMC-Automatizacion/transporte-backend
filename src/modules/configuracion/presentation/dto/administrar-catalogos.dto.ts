@@ -17,7 +17,12 @@
  */
 
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
+  IsDefined,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -25,6 +30,7 @@ import {
   IsString,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 // EL FORMULARIO VA EN LA RUTA, NO EN EL CUERPO (2026-10-13): `/administracion/catalogos/:codigo/…`.
@@ -64,41 +70,49 @@ export class ActualizarPuntoDto {
   activo?: boolean;
 }
 
+/** Cuántas zonas se agregan en una sola vez, como máximo. */
+export const MAX_ZONAS_POR_LOTE = 50;
+
 /**
- * La zonal es DEL FORMULARIO desde el 2026-10-13 (`t_zonal_formulario`). El alta pide la ZONA DE
- * LA CIUDAD a la que corresponde —obligatoria: Transporte la usa para traslados y sector— y el
- * nombre que tendrá en el formulario. Al ACTUALIZAR solo cambian el nombre y `activo`; la zona
- * queda fija, porque la llevan sus puntos y los operativos.
+ * La zonal es DEL FORMULARIO desde el 2026-10-13 (`t_zonal_formulario`): una zona de la ciudad
+ * AGREGADA a él. Desde el 2026-11-05 no tiene nombre propio —el nombre es el de «Zonas de la
+ * ciudad»— y se agregan varias en una sola vez (`zonaIds`). `zonaId` suelto sigue valiendo por
+ * compatibilidad, como un lote de una; si llegan los dos, manda `zonaIds`. `nombre` ya no se acepta.
  */
-export class CrearZonalDto {
+export class AgregarZonalesDto {
+  @IsPositive({
+    each: true,
+    message: 'Cada zona de la ciudad se indica por su identificador.',
+  })
+  @IsInt({
+    each: true,
+    message: 'Cada zona de la ciudad se indica por su identificador.',
+  })
+  @ArrayUnique({ message: 'Una zona se repite en la lista.' })
+  @ArrayMaxSize(MAX_ZONAS_POR_LOTE, {
+    message: `Agregue como máximo ${MAX_ZONAS_POR_LOTE} zonas a la vez.`,
+  })
+  @ArrayNotEmpty({ message: 'Elija al menos una zona para agregar.' })
+  @IsArray({ message: 'Las zonas se indican como una lista.' })
+  @ValidateIf((dto: AgregarZonalesDto) => dto.zonaId === undefined)
+  zonaIds?: number[];
+
   @IsPositive({
     message: 'La zona de la ciudad se indica por su identificador.',
   })
   @IsInt({ message: 'La zona de la ciudad se indica por su identificador.' })
-  @IsNotEmpty({ message: 'Indique la zona de la ciudad de la zonal.' })
-  zonaId: number;
-
-  @MaxLength(90, {
-    message: 'El nombre de la zonal no puede superar los 90 caracteres.',
-  })
-  @MinLength(3, { message: 'El nombre de la zonal es demasiado corto.' })
-  @IsString({ message: 'El nombre de la zonal debe ser texto.' })
-  @IsNotEmpty({ message: 'Indique el nombre de la zonal.' })
-  nombre: string;
+  @IsOptional()
+  zonaId?: number;
 }
 
+/**
+ * Solo el estado de la zonal EN ESTE FORMULARIO. El nombre se cambia en «Zonas de la ciudad»; la
+ * zona queda fija, porque la llevan sus puntos y los operativos.
+ */
 export class ActualizarZonalDto {
-  @MaxLength(90, {
-    message: 'El nombre de la zonal no puede superar los 90 caracteres.',
-  })
-  @MinLength(3, { message: 'El nombre de la zonal es demasiado corto.' })
-  @IsString({ message: 'El nombre de la zonal debe ser texto.' })
-  @IsOptional()
-  nombre?: string;
-
   @IsBoolean({ message: 'El estado de la zonal es verdadero o falso.' })
-  @IsOptional()
-  activo?: boolean;
+  @IsDefined({ message: 'Indique si la zonal queda activa o desactivada.' })
+  activo: boolean;
 }
 
 export class CrearTipoControlDto {
