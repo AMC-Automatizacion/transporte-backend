@@ -32,6 +32,7 @@ import type {
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+import type { RelacionesPersonal } from '../application/politicas/eliminacion-personal.policy';
 
 /** Campos que la administración puede modificar de un funcionario. */
 export interface CambiosFuncionario {
@@ -191,4 +192,90 @@ export class FuncionariosRepository extends RepositorioPrisma {
   async contarAsignaciones(funcionarioId: number): Promise<number> {
     return this.prisma.asignacionPersonal.count({ where: { funcionarioId } });
   }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * LAS RELACIONES DE VARIAS FICHAS EN UNA SOLA CONSULTA (2026-11-06).
+   *
+   * Alimenta `puedeEliminar` del listado y la verificación del borrado. Es UNA sentencia para
+   * todo el maestro, con un conteo agrupado por tabla, no una por persona. No se usa `_count`
+   * de Prisma porque la cuenta de usuario es una relación 1:1 y Prisma la traería en una
+   * segunda consulta.
+   *
+   * Plantilla etiquetada de `$queryRaw`: los ids viajan como parámetro, nunca concatenados.
+   * Un id que no existe simplemente no vuelve.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async relacionesDe(
+    ids: readonly number[],
+    cliente: Prisma.TransactionClient = this.prisma,
+  ): Promise<Map<number, RelacionesPersonal>> {
+    if (ids.length === 0) return new Map();
+
+    const filas = await cliente.$queryRaw<FilaRelaciones[]>`
+      SELECT f.func_id AS id,
+             COALESCE(a.total, 0)::int AS operativos,
+             COALESCE(o.total, 0)::int AS ordenes,
+             COALESCE(h.total, 0)::int AS historial,
+             COALESCE(c.total, 0)::int AS coberturas,
+             (u.func_id IS NOT NULL) AS cuenta
+        FROM t_funcionario f
+        LEFT JOIN (SELECT func_id, COUNT(DISTINCT oper_id) AS total
+                     FROM t_asignacion_personal
+                    WHERE func_id = ANY(${[...ids]}::int[])
+                    GROUP BY func_id) a ON a.func_id = f.func_id
+        LEFT JOIN (SELECT func_id, COUNT(*) AS total
+                     FROM t_orden_servicio
+                    WHERE func_id = ANY(${[...ids]}::int[])
+                    GROUP BY func_id) o ON o.func_id = f.func_id
+        LEFT JOIN (SELECT func_id, COUNT(*) AS total
+                     FROM t_historial_jornada
+                    WHERE func_id = ANY(${[...ids]}::int[])
+                    GROUP BY func_id) h ON h.func_id = f.func_id
+        LEFT JOIN (SELECT cotu_funcionario_id AS func_id, COUNT(*) AS total
+                     FROM t_cobertura_turno
+                    WHERE cotu_funcionario_id = ANY(${[...ids]}::int[])
+                    GROUP BY cotu_funcionario_id) c ON c.func_id = f.func_id
+        LEFT JOIN (SELECT DISTINCT func_id
+                     FROM t_usuario
+                    WHERE func_id = ANY(${[...ids]}::int[])) u ON u.func_id = f.func_id
+       WHERE f.func_id = ANY(${[...ids]}::int[])
+    `;
+
+    return new Map(filas.map(({ id, ...relaciones }) => [id, relaciones]));
+  }
+
+  /**
+   * Bloquea la ficha hasta el final de la transacción (`FOR UPDATE`).
+   *
+   * Quien inserta una fila hija (una asignación, un día de historial, un turno) toma `FOR KEY
+   * SHARE` sobre la ficha, que choca con este bloqueo. Así, entre volver a contar las relaciones
+   * y borrar no puede colarse ninguna: o esperó a que terminemos, o ya la contamos.
+   */
+  async bloquear(id: number, cliente: Prisma.TransactionClient): Promise<void> {
+    await cliente.$queryRaw`
+      SELECT func_id FROM t_funcionario WHERE func_id = ${id} FOR UPDATE
+    `;
+  }
+
+  /**
+   * Borra la ficha y sus ausencias, dentro de la transacción de quien llama. Devuelve cuántas
+   * ausencias se borraron, para la traza. Las ausencias se borran explícitamente aunque la FK
+   * sea CASCADE: así el conteo es exacto y no depende de la regla de la base.
+   */
+  async eliminar(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    const ausencias = await cliente.disponibilidad.deleteMany({
+      where: { funcionarioId: id },
+    });
+    await cliente.funcionario.delete({ where: { id } });
+    return ausencias.count;
+  }
+}
+
+/** Una fila de `relacionesDe`, tal como la devuelve PostgreSQL. */
+interface FilaRelaciones extends RelacionesPersonal {
+  id: number;
 }

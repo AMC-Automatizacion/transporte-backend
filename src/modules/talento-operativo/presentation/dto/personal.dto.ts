@@ -339,6 +339,17 @@ export interface FuncionarioResponseDto {
 }
 
 /**
+ * Una fila del LISTADO del maestro (2026-11-06): la ficha más el veredicto de «Eliminar». Sale de
+ * una sola consulta para todo el listado. Con `puedeEliminar = false`, `motivoNoEliminable` dice
+ * qué tiene («Tiene 1 operativo. Desactívelo en su lugar.»), el mismo texto del 409
+ * `PERSONAL_CON_REGISTROS`. La ficha suelta y las escrituras no lo llevan.
+ */
+export interface FuncionarioDelMaestroResponseDto extends FuncionarioResponseDto {
+  puedeEliminar: boolean;
+  motivoNoEliminable: string | null;
+}
+
+/**
  * Lo que ve quien arma el cuadro. Sin cédula y sin teléfono, a propósito.
  *
  * PV-37, RESUELTO EL 2026-08-11: llegan **todos** los candidatos del formulario, con
@@ -480,6 +491,17 @@ export function aFuncionarioResponse(
     zonalId: funcionario.zonalId,
     denominacion: funcionario.denominacion,
     activo: funcionario.activo,
+  };
+}
+
+export function aFuncionarioDelMaestroResponse(
+  funcionario: Funcionario,
+  motivoNoEliminable: string | null,
+): FuncionarioDelMaestroResponseDto {
+  return {
+    ...aFuncionarioResponse(funcionario),
+    puedeEliminar: motivoNoEliminable === null,
+    motivoNoEliminable,
   };
 }
 

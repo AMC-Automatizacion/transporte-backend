@@ -122,6 +122,20 @@ Una zona nueva aparece sola en personal, flota y la matriz de traslados; en cada
 
 Al renombrar una zona, «Zonas de la ciudad» avisa en cuántos formularios se verá el nombre nuevo.
 
+### Eliminar una ficha de personal sin relaciones (2026-11-06)
+
+**Una ficha de personal solo se BORRA si no tiene ninguna relación con otros registros**; con alguna, se desactiva como siempre (`DELETE /administracion/personal/:id`, que no cambia, igual que `POST …/:id/reactivar`). Es para el alta equivocada que nunca se usó.
+
+| Pieza | Qué fija |
+|---|---|
+| **Regla única** | `motivoNoEliminable(relaciones)` (`talento-operativo/application/politicas/eliminacion-personal.policy.ts`, pura): `null` o el motivo nombrando lo que tiene, «Tiene 12 operativos, 3 órdenes de servicio y 5 jornadas en el historial. Desactívelo en su lugar.». La usan el listado y el 409 |
+| **Qué cuenta** | Asignaciones a operativos (cualquier fecha y estado, también retirados), órdenes de servicio, historial de jornada, turnos de cobertura y cuenta de usuario vinculada (`t_usuario.func_id`). **Las ausencias propias no impiden**: se borran con la ficha |
+| **Listado** | `GET /administracion/personal` suma `puedeEliminar` y `motivoNoEliminable` por fila (`FuncionarioDelMaestroResponseDto`). Salen de UNA consulta para todo el listado (`FuncionariosRepository.relacionesDe`, `$queryRaw` etiquetado con conteos agrupados), sin N+1. `GET /:id` no los lleva |
+| **`DELETE /administracion/personal/:id/permanente`** | Mismo permiso `personal:administrar` y mismo alcance (`exigirEnSuAlcance`, 403). En una transacción: `SELECT … FOR UPDATE` sobre la ficha (choca con el `FOR KEY SHARE` de quien inserta una fila hija), vuelve a contar, borra ausencias y ficha, y deja la traza `ELIMINAR` con los datos de la ficha (cédula, teléfono y correos como `[dato personal]`, `ausencias_borradas` sin motivo). Con relaciones: **409 `PERSONAL_CON_REGISTROS`** con el motivo y `detalles: { funcionarioId, operativos, ordenes, historial, coberturas, cuenta }` |
+| **Estado de la ficha** | Se elimina activa o inactiva: solo cuentan las relaciones |
+
+Pruebas: `test/personal-eliminar.integracion-spec.ts` (recién creada se borra con sus ausencias; un operativo retirado da 409; la cuenta, 409; el Administrador DMIT sobre personal DMIP, 403; 33 personas, una sola consulta). Contrato: `docs/CONTRATO-personal-rediseno.md` §9 y §10.
+
 ### Limpieza de datos de los catálogos (2026-10-13)
 
 `src/scripts/limpieza-catalogos.ts` corrige datos heredados de los catálogos del cuadro:
@@ -780,7 +794,7 @@ perderías el rastro de qué se acordó con el Product Owner y qué se supuso.
 | Agregados, objetos de valor, eventos | `docs/FASE3-analisis-dominio.md` |
 | Contratos de API | `docs/FASE4-arquitectura-tecnica.md` §8 |
 | **«Planificar el día» (DAF, 4 pasos): resumen, candidatos, simulación, vehículos que salen, acta y hojas de ruta** | **`docs/CONTRATO-planificar-dia.md`** |
-| **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas** | **`docs/CONTRATO-personal-rediseno.md`** |
+| **Rediseño de «Personal y disponibilidad» (P-07): alta desde Auth con correo del servidor, 409 de cédula/solape/ausencia pasada, ausencias del maestro, operativos de una persona, situaciones nuevas; desde el 2026-11-06, `puedeEliminar` en el listado y `DELETE /:id/permanente` (409 `PERSONAL_CON_REGISTROS`)** | **`docs/CONTRATO-personal-rediseno.md`** |
 | **Rediseño de «Catálogos del cuadro» (P-08): `puedeEliminar` en la lista, zonales de administración, copias en otros formularios, duplicados 409** | **`docs/CONTRATO-catalogos-rediseno.md`** |
 | **Ajustes de «Catálogos del cuadro» (2026-10-13): tipos en MAYÚSCULAS, zonales en formato título, DMQ editable, orden de motivos, script de limpieza** | **`docs/CONTRATO-catalogos-ajustes.md`** |
 | **Zonas de la ciudad (2026-11-05): `/administracion/zonas` (alta, edición, baja, reactivación y borrado sin uso), permiso `catalogos:administrar`, DMQ intocable, 409 `CATALOGO_EN_USO` / `CATALOGO_DUPLICADO`, índice `uq_zonal_nombre`** | **`docs/CONTRATO-zonas-ciudad.md`** |

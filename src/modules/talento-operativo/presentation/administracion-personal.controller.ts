@@ -65,6 +65,10 @@
  * mensual: quien sale hoy puede reingresar el mes que viene con su historial intacto.
  * `fk_asignacion_funcionario` es RESTRICT, de modo que la base tampoco lo permitiría.
  *
+ * LA EXCEPCIÓN, DESDE EL 2026-11-06: `DELETE :id/permanente` borra la ficha que no tiene
+ * NINGUNA relación (operativos, órdenes, historial, turnos de cobertura ni cuenta), como el
+ * `/permanente` de Catálogos. Con alguna, 409 `PERSONAL_CON_REGISTROS` y se desactiva.
+ *
  * SIN `VentanaCargaGuard`: la ventana gobierna la jornada del cuadro, no la
  * administración del sistema. Mismo criterio que en M-06, M-07 y M-08.
  */
@@ -124,10 +128,12 @@ import {
   RangoFechasDto,
   aAusenciaDelMaestroResponse,
   aDisponibilidadResponse,
+  aFuncionarioDelMaestroResponse,
   aFuncionarioResponse,
   aOperativoDeLaPersonaResponse,
   type AusenciaDelMaestroResponseDto,
   type DisponibilidadResponseDto,
+  type FuncionarioDelMaestroResponseDto,
   type FuncionarioResponseDto,
   type OperativoDeLaPersonaResponseDto,
 } from './dto/personal.dto';
@@ -303,7 +309,7 @@ export class AdministracionPersonalController {
     @Query('direccion') direccion?: string,
     @Query('area') area?: string,
     @Query('incluirInactivos') incluirInactivos?: string,
-  ): Promise<FuncionarioResponseDto[]> {
+  ): Promise<FuncionarioDelMaestroResponseDto[]> {
     /*
      * ═══════════════════════════════════════════════════════════════════════════════
      * DESAPARECIÓ EL `esAdministrador`, Y CON ÉL EL ÚLTIMO ROL ESCRITO EN ESTE MÉTODO.
@@ -332,7 +338,17 @@ export class AdministracionPersonalController {
       incluirInactivos: incluirInactivos === 'true',
     });
 
-    return personal.map(aFuncionarioResponse);
+    // «Eliminar» de cada fila (2026-11-06): una sola consulta para todo el listado.
+    const motivos = await this.funcionarios.motivosNoEliminable(
+      personal.map((funcionario) => funcionario.id),
+    );
+
+    return personal.map((funcionario) =>
+      aFuncionarioDelMaestroResponse(
+        funcionario,
+        motivos.get(funcionario.id) ?? null,
+      ),
+    );
   }
 
   /**
@@ -525,6 +541,30 @@ export class AdministracionPersonalController {
       activo: baja.funcionario.activo,
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
+    };
+  }
+
+  /**
+   * Borrado definitivo, como el `/permanente` de Catálogos (2026-11-06). Solo de una ficha sin
+   * ninguna relación; sus ausencias se van con ella. Con alguna, 409 `PERSONAL_CON_REGISTROS`
+   * con el motivo y los conteos. Mismo alcance por dirección que la baja (403).
+   *
+   * Declarado con dos segmentos, no choca con `DELETE :id` (la baja).
+   */
+  @Delete(':id/permanente')
+  @HttpCode(HttpStatus.OK)
+  async eliminar(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ id: number; mensaje: string }> {
+    const { funcionario } = await this.funcionarios.eliminar(
+      id,
+      usuario.usuarioId,
+      usuario.roles,
+    );
+    return {
+      id,
+      mensaje: `Se eliminó la ficha de ${funcionario.apellidos} ${funcionario.nombres}.`,
     };
   }
 

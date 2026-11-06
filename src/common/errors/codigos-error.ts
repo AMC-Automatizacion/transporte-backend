@@ -206,6 +206,13 @@ export const CODIGOS_ERROR = {
    * que liberar esa asignación en «Planificar el día».
    */
   RECURSO_CON_ASIGNACION: 'RECURSO_CON_ASIGNACION',
+  /**
+   * 409 · Maestro de personal (2026-11-06) · se intentó ELIMINAR una ficha que tiene operativos,
+   * órdenes de servicio, historial de jornada, turnos de cobertura o una cuenta vinculada. Se
+   * desactiva en su lugar. El motivo y los conteos van en `detalles`. Ver
+   * `talento-operativo/application/politicas/eliminacion-personal.policy.ts`.
+   */
+  PERSONAL_CON_REGISTROS: 'PERSONAL_CON_REGISTROS',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

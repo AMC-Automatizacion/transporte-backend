@@ -16,7 +16,9 @@
  *   2. EL TELÉFONO NO SALE en la consulta de personal elegible. RN-34 dice que vive
  *      solo aquí; quien arma el cuadro elige personas, no las llama.
  *   3. LA BAJA ES LÓGICA, siempre. `fk_asignacion_funcionario` es RESTRICT: borrar a
- *      quien ya salió en un operativo fallaría en la base, y con razón.
+ *      quien ya salió en un operativo fallaría en la base, y con razón. Desde el
+ *      2026-11-06 hay además un borrado FÍSICO, `eliminar`, solo para la ficha sin
+ *      ninguna relación (un alta equivocada). Ver `politicas/eliminacion-personal.policy.ts`.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
@@ -47,6 +49,10 @@ import {
   FuncionariosRepository,
 } from '../infrastructure/funcionarios.repository';
 import { RolDireccionRepository } from '../infrastructure/rol-direccion.repository';
+import {
+  SIN_RELACIONES,
+  motivoNoEliminable,
+} from './politicas/eliminacion-personal.policy';
 import {
   tieneFormatoCedula,
   esCorreoValido,
@@ -524,6 +530,112 @@ export class FuncionariosService {
         },
       ],
     );
+  }
+
+  // ─────────────────────────── Eliminación ───────────────────────────
+
+  /**
+   * El motivo por el que cada ficha NO se puede eliminar (`null` = se puede), en UNA consulta
+   * para todas (2026-11-06). Lo usa el listado para apagar «Eliminar» con la misma regla que
+   * `eliminar` aplica al escribir.
+   */
+  async motivosNoEliminable(
+    ids: readonly number[],
+  ): Promise<Map<number, string | null>> {
+    const relaciones = await this.repositorio.relacionesDe([...new Set(ids)]);
+    return new Map(
+      ids.map((id) => [
+        id,
+        motivoNoEliminable(relaciones.get(id) ?? SIN_RELACIONES),
+      ]),
+    );
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * BORRADO FÍSICO DE UNA FICHA SIN RELACIONES (2026-11-06).
+   *
+   * La baja sigue siendo lógica (`desactivar`). Esto es para la ficha que nunca se usó: sin
+   * operativos, órdenes, historial, turnos de cobertura ni cuenta vinculada
+   * (`politicas/eliminacion-personal.policy.ts`). Sus ausencias se borran con ella.
+   *
+   * En una transacción: bloquea la ficha, VUELVE a contar (entre el listado y el clic pudo
+   * recibir un operativo), borra y deja la traza con los datos de la ficha. La cédula, el
+   * teléfono y los correos no se copian a la traza (`CAMPOS_PERSONALES`), ni el motivo de las
+   * ausencias: solo cuántas se borraron.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async eliminar(
+    id: number,
+    usuarioId: number,
+    roles: readonly RolDepartamental[],
+  ): Promise<{ funcionario: Funcionario; ausenciasBorradas: number }> {
+    const funcionario = await this.obtener(id);
+
+    await this.exigirEnSuAlcance(funcionario.direccion, roles, {
+      funcionarioId: id,
+    });
+
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.bloquear(id, cliente);
+
+      const relaciones =
+        (await this.repositorio.relacionesDe([id], cliente)).get(id) ??
+        SIN_RELACIONES;
+      const motivo = motivoNoEliminable(relaciones);
+      if (motivo) {
+        throw new ReglaNegocioError(
+          CODIGOS_ERROR.PERSONAL_CON_REGISTROS,
+          motivo,
+          { funcionarioId: id, ...relaciones },
+        );
+      }
+
+      const ausenciasBorradas = await this.repositorio.eliminar(id, cliente);
+
+      await this.auditoria.registrar(
+        {
+          entidad: 't_funcionario',
+          entidadId: id,
+          accion: AccionAuditoria.ELIMINAR,
+          usuario: usuarioId,
+          cambios: this.trazaDeFichaBorrada(funcionario, ausenciasBorradas),
+        },
+        cliente,
+      );
+
+      return { funcionario, ausenciasBorradas };
+    });
+  }
+
+  /** Los datos de la ficha borrada, campo a campo, con los personales ocultos. */
+  private trazaDeFichaBorrada(
+    funcionario: Funcionario,
+    ausenciasBorradas: number,
+  ): CambioCampo[] {
+    const campos: [string, string | number | boolean | null][] = [
+      ['func_cedula', funcionario.cedula],
+      ['func_apellidos', funcionario.apellidos],
+      ['func_nombres', funcionario.nombres],
+      ['func_telefono', funcionario.telefono],
+      ['func_correo', funcionario.correoInstitucional],
+      ['func_correo_personal', funcionario.correoPersonal],
+      ['func_cargo', funcionario.cargo],
+      ['func_area', funcionario.area],
+      ['func_direccion', funcionario.direccion],
+      ['jorl_id', funcionario.jornadaLaboralId],
+      ['func_zonal_id', funcionario.zonalId],
+      ['func_activo', funcionario.activo],
+      ['ausencias_borradas', ausenciasBorradas],
+    ];
+    return campos
+      .filter(([, valor]) => valor !== null && valor !== '')
+      .map(([campo, valor]) => ({
+        campo,
+        valorAnterior: CAMPOS_PERSONALES.includes(campo)
+          ? VALOR_OCULTO
+          : String(valor),
+      }));
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────
