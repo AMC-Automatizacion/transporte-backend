@@ -15,7 +15,6 @@ import {
   AccionAuditoria,
   AreaPersonal,
   RolDepartamental,
-  TipoContrato,
   type Funcionario,
 } from '@prisma/client';
 
@@ -44,7 +43,7 @@ const funcionario = (parcial: Partial<Funcionario> = {}): Funcionario =>
     telefono: '098 514 4231',
     cargo: 'Inspector',
     area: AreaPersonal.GENERAL,
-    tipoContrato: TipoContrato.NOMBRAMIENTO,
+    jornadaLaboralId: 1,
     direccion: RolDepartamental.DMIP_INSPECCIONES,
     // Personal DMIP: la zonal es opcional (2026-09-21); aquí va una válida (ver `exigirZonalVigente`).
     zonalId: 1,
@@ -71,6 +70,8 @@ const armar = (
     administra?: RolDepartamental[];
     /** Si la zonal enviada está vigente en el catálogo (2026-09-21). */
     zonalVigente?: boolean;
+    /** Si la jornada laboral enviada está activa (2026-10-23). */
+    jornadaVigente?: boolean;
   } = {},
 ) => {
   const {
@@ -81,6 +82,7 @@ const armar = (
       RolDepartamental.DMIP_INSPECCIONES,
     ],
     zonalVigente = true,
+    jornadaVigente = true,
   } = opciones;
   const filas = [...existentes];
 
@@ -131,6 +133,7 @@ const armar = (
       actualizar,
       contarAsignaciones: jest.fn().mockResolvedValue(asignaciones),
       existeZonalActiva: jest.fn().mockResolvedValue(zonalVigente),
+      existeJornadaActiva: jest.fn().mockResolvedValue(jornadaVigente),
       ejecutarEnTransaccion: jest
         .fn()
         .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
@@ -153,7 +156,7 @@ const NUEVO = {
   telefono: '098 514 4231',
   cargo: 'Inspector',
   area: AreaPersonal.GENERAL,
-  tipoContrato: TipoContrato.NOMBRAMIENTO,
+  jornadaLaboralId: 1,
   // Área DMIP: la zonal es opcional (2026-09-21); aquí va una válida.
   zonalId: 1,
 };
@@ -436,6 +439,40 @@ describe('FuncionariosService · zonal en la ficha (2026-09-21)', () => {
     expect(fallo).toBeInstanceOf(ValidacionError);
     expect((fallo as ValidacionError).message).toContain('vigente');
     expect(crear).not.toHaveBeenCalled();
+  });
+});
+
+describe('FuncionariosService · zonal desactivada después (2026-10-26)', () => {
+  it('al editar otro campo conserva la zonal que ya tenía, aunque se haya desactivado', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [funcionario({ zonalId: 7 })],
+      zonalVigente: false,
+    });
+
+    await servicio.actualizar(
+      1,
+      { cargo: 'Inspector Técnico', zonalId: 7 },
+      6,
+      COMO_DMIP,
+    );
+
+    expect(actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ cargo: 'Inspector Técnico', zonalId: 7 }),
+      CLIENTE,
+    );
+  });
+
+  it('cambiarla por una que no está vigente sí se rechaza, sin escribir', async () => {
+    const { servicio, actualizar } = armar({
+      existentes: [funcionario({ zonalId: 7 })],
+      zonalVigente: false,
+    });
+
+    await expect(
+      servicio.actualizar(1, { zonalId: 8 }, 6, COMO_DMIP),
+    ).rejects.toThrow('La zonal seleccionada no está vigente');
+    expect(actualizar).not.toHaveBeenCalled();
   });
 });
 
@@ -857,5 +894,31 @@ describe('FuncionariosService · qué áreas alcanza cada administrador', () => 
     ]);
 
     expect(areas).toEqual([AreaPersonal.INSTRUCCION]);
+  });
+});
+
+/**
+ * JORNADA LABORAL (2026-10-23): reemplaza al tipo de contrato. Una jornada desactivada no se asigna
+ * a nadie más, pero quien ya la tenía la conserva.
+ */
+describe('FuncionariosService · jornada laboral', () => {
+  it('rechaza una jornada que no está vigente, sin escribir nada', async () => {
+    const { servicio, crear } = armar({ jornadaVigente: false });
+
+    await expect(servicio.crear(NUEVO, 6, COMO_DMIP)).rejects.toThrow(
+      'La jornada laboral seleccionada no está vigente',
+    );
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('con la jornada vigente, la guarda en la ficha', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.crear({ ...NUEVO, jornadaLaboralId: 2 }, 6, COMO_DMIP);
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ jornadaLaboralId: 2 }),
+      expect.anything(),
+    );
   });
 });

@@ -31,6 +31,7 @@ import { RangoHorario } from '../../operativos/domain/rango-horario';
 import {
   ElegibilidadRepository,
   type AsignacionDelDia,
+  type OcupacionDelDia,
 } from '../infrastructure/elegibilidad.repository';
 import {
   verificarRestriccionesDeConduccion,
@@ -45,7 +46,11 @@ import {
 } from './politicas/descanso-personal.policy';
 import {
   calcularFatiga,
+  clasificarEquidad,
+  cuotaJustaDe,
+  type NivelEquidad,
   type NivelFatiga,
+  type UmbralesCargaOperativos,
   type UmbralesFatiga,
 } from './politicas/indice-fatiga.policy';
 import { esFinDeSemana } from './reglas-historial';
@@ -96,6 +101,16 @@ export interface IndiceCarga {
   factores: string[];
   /** Cuántos operativos tiene asignados la persona en el período de equidad (semana/mes). */
   operativos: number;
+}
+
+/**
+ * La carga de un conductor con su señal de EQUIDAD frente a la cuota justa de los que reparten
+ * (2026-10-30). Sin nadie que reparta, la equidad no viaja.
+ */
+export interface RepartoDeConductor extends IndiceCarga {
+  cuotaJusta?: number;
+  desviacionCarga?: number;
+  nivelEquidad?: NivelEquidad;
 }
 
 @Injectable()
@@ -185,6 +200,11 @@ export class ElegibilidadService {
    * depende del horario, así que la lista de elegibles del registro —que se pide SIN horario— puede
    * enriquecerse igual. NO decide `elegible`: solo puntúa la carga y la sitúa en el semáforo, para
    * que la pantalla la muestre y sugiera a quién asignar. Ver `indice-fatiga.policy.ts`.
+   *
+   * SALIDAS PESADAS DEL ÍNDICE (2026-10-30): se cuentan en el MISMO período que las horas (el de
+   * equidad) y solo hasta la fecha del registro —una salida de un sábado que aún no llega no suma—.
+   * Es un conteo propio del índice: RN-25 sigue usando `antecedentes.salidasPesadas`, que es del
+   * período de cómputo (mensual) y no cambia.
    */
   async calcularCargas(
     funcionarioIds: number[],
@@ -199,6 +219,7 @@ export class ElegibilidadService {
       diasDescansoPatrulla,
       horasPeriodoMapa,
       operativosMapa,
+      salidasDelIndice,
     ] = await Promise.all([
       this.reunirAntecedentes(funcionarioIds, { fecha }),
       this.umbralesFatiga(),
@@ -214,6 +235,12 @@ export class ElegibilidadService {
         funcionarioIds,
         equidad.desde,
         equidad.hasta,
+      ),
+      // Salidas pesadas del período de equidad, hasta la fecha del registro (no las futuras).
+      this.repositorio.salidasPesadasEnPeriodo(
+        funcionarioIds,
+        equidad.desde,
+        equidad.hasta < fecha ? equidad.hasta : fecha,
       ),
     ]);
 
@@ -239,7 +266,7 @@ export class ElegibilidadService {
         {
           horasDia,
           horasPeriodo,
-          salidasPesadas: persona.salidasPesadas,
+          salidasPesadas: salidasDelIndice.get(id) ?? 0,
           patrullaReciente,
         },
         umbrales,
@@ -328,10 +355,14 @@ export class ElegibilidadService {
    * ADVISORY, para el desplegable de asignación de la DAF. Lo consume `transporte` (regla 1: la
    * fatiga se calcula aquí y se publica; `transporte` no la reimplementa).
    *
-   * Por lote y sin N+1: dos consultas para todo el desplegable (horas del día y salidas del
-   * período), no una por conductor. Reutiliza la MISMA política y los MISMOS umbrales que el
-   * personal. La patrulla reciente NO entra en el índice del conductor: la regla RN-44 ya la
-   * bloquea al asignar, y aquí solo se pondera la carga (horas del día y salidas pesadas).
+   * Por lote y sin N+1: tres consultas para todo el desplegable (horas del día, salidas del
+   * período de cómputo y carga del período de equidad), no una por conductor. Reutiliza la MISMA
+   * política y los MISMOS umbrales que el personal. La patrulla reciente NO entra en el índice del
+   * conductor: la regla RN-44 ya la bloquea al asignar, y aquí solo se pondera la carga.
+   *
+   * REPARTO DE CARGA (2026-10-30). Desde esta fecha el conductor acumula, como el personal, las
+   * horas del PERÍODO DE EQUIDAD (`PERIODO_EQUIDAD`) en días distintos al de hoy, y cuenta sus
+   * operativos del período: es lo que la DAF ve en «Ver reparto de carga».
    */
   async calcularCargasConductores(
     conductorIds: number[],
@@ -339,13 +370,21 @@ export class ElegibilidadService {
   ): Promise<Map<number, IndiceCarga>> {
     if (conductorIds.length === 0) return new Map();
 
-    const periodo = await this.periodoDeComputo(fecha);
-    const [horas, salidas, umbrales] = await Promise.all([
+    const [periodo, equidad] = await Promise.all([
+      this.periodoDeComputo(fecha),
+      this.periodoDeEquidad(fecha),
+    ]);
+    const [horas, salidas, cargaPeriodo, umbrales] = await Promise.all([
       this.repositorio.horasConducidasDelDiaDeVarios(conductorIds, fecha),
       this.repositorio.salidasDeConductoresEnPeriodo(
         conductorIds,
         periodo.desde,
         periodo.hasta,
+      ),
+      this.repositorio.cargaDeConductoresEnPeriodo(
+        conductorIds,
+        equidad.desde,
+        equidad.hasta,
       ),
       this.umbralesFatiga(),
     ]);
@@ -362,11 +401,13 @@ export class ElegibilidadService {
 
     const resultado = new Map<number, IndiceCarga>();
     for (const conductorId of conductorIds) {
+      const horasDia = horas.get(conductorId) ?? 0;
+      const delPeriodo = cargaPeriodo.get(conductorId);
       const { indice, nivel, factores } = calcularFatiga(
         {
-          horasDia: horas.get(conductorId) ?? 0,
-          // La acumulación por período de equidad es del personal; el conductor no la usa aún.
-          horasPeriodo: 0,
+          horasDia,
+          // Horas del período en días DISTINTOS al de hoy (las de hoy ya están en `horasDia`).
+          horasPeriodo: Math.max(0, (delPeriodo?.horas ?? 0) - horasDia),
           salidasPesadas: salidasPesadasPorConductor.get(conductorId) ?? 0,
           patrullaReciente: false,
         },
@@ -376,9 +417,49 @@ export class ElegibilidadService {
         indiceCarga: indice,
         nivelFatiga: nivel,
         factores,
-        // El conteo de operativos es del personal (se muestra en su reparto); el conductor mide su
-        // carga por horas de conducción, así que aquí no aplica y va en cero.
-        operativos: 0,
+        // Operativos distintos que condujo en el período de equidad (se muestra en su reparto).
+        operativos: delPeriodo?.operativos ?? 0,
+      });
+    }
+    return resultado;
+  }
+
+  /**
+   * REPARTO DE CARGA DE LOS CONDUCTORES (2026-10-30). ADVISORY, para el cajón de candidatos de la
+   * DAF. Es la misma lectura que el personal en el registro: FATIGA (`calcularCargasConductores`)
+   * y EQUIDAD frente a la CUOTA JUSTA, la media de los conductores que pueden tomar el operativo
+   * (`idsQueReparten`). Como en el personal, a quien no puede tomarlo se le informa su nivel, pero
+   * su carga no entra en la cuota. No decide nada: la DAF elige.
+   */
+  async repartoDeConductores(
+    conductorIds: number[],
+    fecha: Date,
+    idsQueReparten: readonly number[],
+  ): Promise<Map<number, RepartoDeConductor>> {
+    if (conductorIds.length === 0) return new Map();
+
+    const [cargas, margen] = await Promise.all([
+      this.calcularCargasConductores(conductorIds, fecha),
+      this.margenEquidad(),
+    ]);
+    const cuota = cuotaJustaDe(
+      idsQueReparten
+        .map((id) => cargas.get(id)?.indiceCarga)
+        .filter((indice): indice is number => indice !== undefined),
+    );
+
+    const resultado = new Map<number, RepartoDeConductor>();
+    for (const [id, carga] of cargas) {
+      if (cuota === null) {
+        resultado.set(id, carga);
+        continue;
+      }
+      const equidad = clasificarEquidad(carga.indiceCarga, cuota, margen);
+      resultado.set(id, {
+        ...carga,
+        cuotaJusta: equidad.cuotaJusta,
+        desviacionCarga: equidad.desviacion,
+        nivelEquidad: equidad.nivel,
       });
     }
     return resultado;
@@ -395,8 +476,6 @@ export class ElegibilidadService {
       diurnoFin,
       nocturnoInicio,
       nocturnoFin,
-      nombramientoInicio,
-      nombramientoFin,
     ] = await Promise.all([
       this.parametros.obtenerEntero('DIAS_DESCANSO_PATRULLA'),
       this.parametros.obtenerEntero('TOPE_SALIDAS_PESADAS'),
@@ -405,8 +484,6 @@ export class ElegibilidadService {
       this.parametros.obtenerTexto('HORA_TURNO_DIURNO_FIN'),
       this.parametros.obtenerTexto('HORA_TURNO_NOCTURNO_INICIO'),
       this.parametros.obtenerTexto('HORA_TURNO_NOCTURNO_FIN'),
-      this.parametros.obtenerTexto('HORA_NOMBRAMIENTO_INICIO'),
-      this.parametros.obtenerTexto('HORA_NOMBRAMIENTO_FIN'),
     ]);
 
     return {
@@ -416,8 +493,6 @@ export class ElegibilidadService {
       // Ventanas de los turnos de la cobertura de Instrucción (RN de cobertura).
       ventanaDiurna: { inicio: diurnoInicio, fin: diurnoFin },
       ventanaNocturna: { inicio: nocturnoInicio, fin: nocturnoFin },
-      // Jornada del personal de nombramiento (RN-26): fuera de ella no se asigna.
-      ventanaNombramiento: { inicio: nombramientoInicio, fin: nombramientoFin },
     };
   }
 
@@ -450,6 +525,35 @@ export class ElegibilidadService {
       pesoSalidasPesadas,
       pesoPatrullaReciente,
     };
+  }
+
+  /**
+   * NIVEL DE CARGA DEL PERSONAL POR OPERATIVOS (2026-10-30): desde cuántos operativos del período
+   * es Media y Alta, de `CARGA_OP_MEDIA` y `CARGA_OP_ALTA` (regla 2). Lo aplica
+   * `PersonalElegibleService` con `nivelPorOperativos`; los conductores no lo usan.
+   */
+  /**
+   * Dónde está cada persona ese día (2026-10-31), por lote: lo que la lista de elegibles dice en
+   * «Ocupado» / «Se cruza». Sin el registro que se edita. No decide nada: RN-28 sigue al guardar.
+   */
+  ocupacionDelDia(
+    funcionarioIds: number[],
+    fecha: Date,
+    excluirRegistro?: string,
+  ): Promise<OcupacionDelDia[]> {
+    return this.repositorio.ocupacionDelDia(
+      funcionarioIds,
+      fecha,
+      excluirRegistro,
+    );
+  }
+
+  async umbralesCargaOperativos(): Promise<UmbralesCargaOperativos> {
+    const [media, alta] = await Promise.all([
+      this.parametros.obtenerEntero('CARGA_OP_MEDIA'),
+      this.parametros.obtenerEntero('CARGA_OP_ALTA'),
+    ]);
+    return { media, alta };
   }
 
   /**
@@ -526,7 +630,8 @@ export class ElegibilidadService {
         persona.id,
         {
           nombre: `${persona.apellidos} ${persona.nombres}`,
-          tipoContrato: persona.tipoContrato,
+          // La jornada laboral (2026-10-23): sus días y su ventana, o nula si no tiene.
+          jornada: persona.jornadaLaboral,
           area: persona.area,
           ausencia: ausencias.get(persona.id),
           turnoCobertura: turnos.get(persona.id),

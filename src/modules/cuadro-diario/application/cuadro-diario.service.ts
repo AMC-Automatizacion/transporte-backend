@@ -422,6 +422,11 @@ export class CuadroDiarioService {
           cliente,
         );
 
+        // El historial del día se rehace al volver a cerrarlo (2026-10-30): mientras está abierto,
+        // lo que ya se consolidó no debe contar (una salida de sábado que aún no ocurrió, o las
+        // horas de un operativo que se retire).
+        await this.historial.descartarJornada(fecha, cliente);
+
         await this.auditoria.registrar(
           {
             entidad: 't_cuadro_diario',

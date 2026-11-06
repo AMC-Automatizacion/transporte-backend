@@ -54,6 +54,7 @@ import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario
 import { OperativosService } from '../application/operativos.service';
 import {
   aOperativoResponse,
+  composicionDelRegistro,
   CrearAdicionalDto,
   type OperativoResponseDto,
 } from './dto/operativo.dto';
@@ -106,15 +107,19 @@ export class AdicionalesController {
     @Body() dto: CrearAdicionalDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<OperativoResponseDto> {
-    return aOperativoResponse(
-      await this.operativos.registrarAdicional(
-        id,
-        dto,
-        { usuarioId: usuario.usuarioId, rol: usuario.rol },
-        usuario.roles,
-        // Para volver a preguntar a Inspección por los trámites elegidos (2026-10-07).
-        usuario.tokenAuth,
-      ),
+    const adicional = await this.operativos.registrarAdicional(
+      id,
+      dto,
+      { usuarioId: usuario.usuarioId, rol: usuario.rol },
+      usuario.roles,
+      // Para volver a preguntar a Inspección por los trámites elegidos (2026-10-07).
+      usuario.tokenAuth,
     );
+    // La composición del registro, como en el resto de respuestas (2026-10-22).
+    const [registro] = await this.operativos.personalDelRegistro([adicional]);
+    return {
+      ...aOperativoResponse(adicional),
+      composicion: composicionDelRegistro(adicional, registro),
+    };
   }
 }

@@ -29,6 +29,10 @@ import {
   mesesDelRango,
   soloPublicados,
 } from '../application/politicas/publicacion-turnos';
+import {
+  agruparRegistros,
+  type RegistroAgrupado,
+} from '../application/politicas/registro-agrupado';
 
 /** Un tramo con lo necesario para pintarlo y evaluarlo. */
 export type TramoCompleto = Prisma.TramoTransporteGetPayload<{
@@ -84,11 +88,17 @@ const DE_OPERATIVO_VIGENTE = {
   OR: [{ operativoId: null }, { operativo: { activo: true } }],
 } satisfies Prisma.TramoTransporteWhereInput;
 
-/** Un operativo de la jornada con lo que la planificación necesita. */
+/**
+ * Un operativo de la jornada con lo que la planificación necesita. `registro` (2026-10-28): si es
+ * de un registro por zonas del 8, el registro al que pertenece; la DAF lo trata como UN operativo.
+ */
 export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
   select: {
     id: true;
     identificador: true;
+    secuencial: true;
+    grupoRegistro: true;
+    puntoEncuentro: { select: { nombre: true } };
     horaInicio: true;
     horaFin: true;
     cruzaMedianoche: true;
@@ -104,7 +114,14 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     justificacionExclusivo: true;
     compartirCon: { select: { id: true; identificador: true } };
     puntoEncuentroId: true;
-    formulario: { select: { numero: true; nombre: true; esPatrulla: true } };
+    formulario: {
+      select: {
+        numero: true;
+        nombre: true;
+        esPatrulla: true;
+        cantidadPorZona: true;
+      };
+    };
     zonales: {
       select: {
         orden: true;
@@ -119,11 +136,15 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
       };
     };
   };
-}>;
+}> & { registro?: RegistroAgrupado | null };
 
 const SELECCION_OPERATIVO = {
   id: true,
   identificador: true,
+  // Registro por zonas del 8 (2026-10-28): para agruparlo como UN operativo.
+  secuencial: true,
+  grupoRegistro: true,
+  puntoEncuentro: { select: { nombre: true } },
   horaInicio: true,
   horaFin: true,
   cruzaMedianoche: true,
@@ -143,7 +164,14 @@ const SELECCION_OPERATIVO = {
   compartirCon: { select: { id: true, identificador: true } },
   // «Completo» (2026-10-20): la unidad que lo acompaña no se mueve de su punto.
   puntoEncuentroId: true,
-  formulario: { select: { numero: true, nombre: true, esPatrulla: true } },
+  formulario: {
+    select: {
+      numero: true,
+      nombre: true,
+      esPatrulla: true,
+      cantidadPorZona: true,
+    },
+  },
   zonales: {
     select: {
       orden: true,
@@ -189,24 +217,82 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
 
   // ─────────────────────────── Operativos y tramos ───────────────────────────
 
-  /** Los operativos activos de la jornada (por la fecha del cuadro). */
+  /**
+   * Los operativos activos de la jornada (por la fecha del cuadro). Un registro por zonas del 8
+   * (2026-10-28) llega como UNO: su representante, anotado con `registro`. Sus demás
+   * identificadores no son solicitudes de transporte propias.
+   */
   async operativosDeFecha(fecha: Date): Promise<OperativoDePlanificacion[]> {
-    return this.prisma.operativo.findMany({
+    const filas = await this.prisma.operativo.findMany({
       where: { activo: true, cuadro: { fecha } },
       select: SELECCION_OPERATIVO,
       orderBy: [{ horaInicio: 'asc' }, { identificador: 'asc' }],
     });
+    return (await this.anotarRegistros(filas, filas)).filter(
+      (operativo) =>
+        !operativo.registro ||
+        operativo.registro.representanteId === operativo.id,
+    );
   }
 
-  /** Unos operativos concretos, activos. */
+  /**
+   * Unos operativos concretos, activos, cada uno con su `registro` si es de un registro por zonas
+   * (2026-10-28). No se colapsan: quien pregunta por un id recibe ese operativo.
+   */
   async operativosPorId(
     ids: readonly number[],
   ): Promise<(OperativoDePlanificacion & { cuadro: { fecha: Date } })[]> {
     if (ids.length === 0) return [];
-    return this.prisma.operativo.findMany({
+    const filas = await this.prisma.operativo.findMany({
       where: { id: { in: [...ids] }, activo: true },
       select: { ...SELECCION_OPERATIVO, cuadro: { select: { fecha: true } } },
     });
+    const grupos = [
+      ...new Set(
+        filas
+          .filter((fila) => fila.formulario.cantidadPorZona)
+          .map((fila) => fila.grupoRegistro),
+      ),
+    ];
+    const miembros =
+      grupos.length === 0
+        ? []
+        : await this.prisma.operativo.findMany({
+            where: { grupoRegistro: { in: grupos }, activo: true },
+            select: SELECCION_OPERATIVO,
+          });
+    return this.anotarRegistros(filas, miembros);
+  }
+
+  /**
+   * Anota cada fila con su registro por zonas, calculado sobre `universo` (todos los miembros de
+   * sus registros) y la zona principal guardada. Una consulta para todas las principales.
+   */
+  private async anotarRegistros<T extends OperativoDePlanificacion>(
+    filas: T[],
+    universo: readonly OperativoDePlanificacion[],
+  ): Promise<(T & { registro: RegistroAgrupado | null })[]> {
+    const grupos = [
+      ...new Set(
+        universo
+          .filter((fila) => fila.formulario.cantidadPorZona)
+          .map((fila) => fila.grupoRegistro),
+      ),
+    ];
+    if (grupos.length === 0)
+      return filas.map((fila) => ({ ...fila, registro: null }));
+    const principales = await this.prisma.registroOperativo.findMany({
+      where: { grupoRegistro: { in: grupos } },
+      select: { grupoRegistro: true, zonaId: true },
+    });
+    const registros = agruparRegistros(
+      universo,
+      new Map(principales.map((fila) => [fila.grupoRegistro, fila])),
+    );
+    return filas.map((fila) => ({
+      ...fila,
+      registro: registros.get(fila.id) ?? null,
+    }));
   }
 
   /**
@@ -471,7 +557,13 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       cedula: string;
       nombreCompleto: string;
       sector: string | null;
-      tipoContrato: string | null;
+      /** Su jornada laboral (2026-10-23), que reemplaza al tipo de contrato; nula si no tiene. */
+      jornadaLaboral: {
+        nombre: string;
+        dias: number[];
+        horaInicio: string | null;
+        horaFin: string | null;
+      } | null;
       parqueaderoAutorizado: boolean;
       actaParqueaderoNumero: string | null;
       actaParqueaderoDesde: Date | null;
@@ -489,7 +581,9 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
         cedula: true,
         nombreCompleto: true,
         sector: true,
-        tipoContrato: true,
+        jornadaLaboral: {
+          select: { nombre: true, dias: true, horaInicio: true, horaFin: true },
+        },
         parqueaderoAutorizado: true,
         actaParqueaderoNumero: true,
         actaParqueaderoDesde: true,
@@ -789,13 +883,17 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     });
   }
 
-  /** Los tramos de un vehículo en una fecha (para la hoja de ruta). */
+  /**
+   * Los tramos de un vehículo en una fecha (para la hoja de ruta). Los de un operativo RETIRADO
+   * no salen (2026-10-30): con la baja lógica (tenía orden de servicio) sus tramos siguen en la
+   * tabla, y la hoja de ruta los imprimía como si fueran a ejecutarse.
+   */
   async tramosDeVehiculo(
     vehiculoId: number,
     fecha: Date,
   ): Promise<TramoCompleto[]> {
     return this.prisma.tramoTransporte.findMany({
-      where: { vehiculoId, fecha },
+      where: { vehiculoId, fecha, ...DE_OPERATIVO_VIGENTE },
       include: INCLUIR_TRAMO,
     });
   }

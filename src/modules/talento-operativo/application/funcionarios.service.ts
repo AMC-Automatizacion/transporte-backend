@@ -26,7 +26,6 @@ import {
   type AreaPersonal,
   type Funcionario,
   type RolDepartamental,
-  type TipoContrato,
 } from '@prisma/client';
 
 import {
@@ -65,7 +64,8 @@ export interface DatosFuncionario {
   correoPersonal?: string | null;
   cargo?: string | null;
   area: AreaPersonal;
-  tipoContrato: TipoContrato;
+  /** La jornada laboral (2026-10-23). Ver `exigirJornadaVigente`. */
+  jornadaLaboralId?: number | null;
   /**
    * Zonal de trabajo. OPCIONAL en la ficha (2026-09-21); se ofrece al personal DMIP
    * (OPERATIVOS/GENERAL/TECNICO). Para INSTRUCCION la fija la matriz de cobertura del DMIT (no
@@ -289,6 +289,7 @@ export class FuncionariosService {
     await this.exigirEnSuAlcance(direccion, roles);
 
     await this.exigirZonalVigente(limpio.zonalId);
+    await this.exigirJornadaVigente(limpio.jornadaLaboralId);
 
     // Caso 1 del plan. La base lo respalda con `uq_funcionario_cedula`; comprobarlo
     // antes permite decir de quién se trata en lugar de devolver un error del motor.
@@ -386,7 +387,19 @@ export class FuncionariosService {
       propuesto.correoPersonal,
     );
 
-    await this.exigirZonalVigente(propuesto.zonalId);
+    /*
+      LA ZONAL SOLO SE COMPRUEBA SI CAMBIA (2026-10-26), como el teléfono y la jornada. Una ficha
+      cuya zonal se desactivó después en el catálogo no se podía editar en NADA: el formulario
+      devuelve la zonal que ya tenía y esta comprobación la rechazaba aunque nadie la tocara.
+      La conserva; elegir otra (o una desactivada) sí se comprueba.
+    */
+    if (propuesto.zonalId !== actual.zonalId) {
+      await this.exigirZonalVigente(propuesto.zonalId);
+    }
+    // Solo si la cambia: quien ya tenía una jornada luego desactivada la conserva.
+    if (propuesto.jornadaLaboralId !== actual.jornadaLaboralId) {
+      await this.exigirJornadaVigente(propuesto.jornadaLaboralId);
+    }
 
     if (propuesto.cedula !== actual.cedula) {
       const otro = await this.repositorio.buscarPorCedula(propuesto.cedula);
@@ -598,7 +611,11 @@ export class FuncionariosService {
           : cambios.correoPersonal,
       cargo: cambios.cargo === undefined ? actual.cargo : cambios.cargo,
       area,
-      tipoContrato: cambios.tipoContrato ?? actual.tipoContrato,
+      // `=== undefined`: `null` retira la jornada (la persona deja de ser convocable).
+      jornadaLaboralId:
+        cambios.jornadaLaboralId === undefined
+          ? actual.jornadaLaboralId
+          : cambios.jornadaLaboralId,
       // `=== undefined` (no `??`): al editar una ficha de INSTRUCCION la ficha no envía zonal, y
       // se conserva la que fijó la matriz de cobertura, no se pisa con null.
       zonalId: cambios.zonalId === undefined ? actual.zonalId : cambios.zonalId,
@@ -648,7 +665,7 @@ export class FuncionariosService {
       func_telefono: funcionario.telefono,
       func_cargo: funcionario.cargo,
       func_area: funcionario.area,
-      func_tipo_contrato: funcionario.tipoContrato,
+      jorl_id: funcionario.jornadaLaboralId ?? null,
       func_direccion: funcionario.direccion,
       func_zonal_id: funcionario.zonalId,
       func_activo: funcionario.activo,
@@ -671,6 +688,24 @@ export class FuncionariosService {
       throw new ValidacionError(
         'La zonal seleccionada no está vigente. Vuelva a elegirla en la lista.',
         { zonalId },
+      );
+    }
+  }
+
+  /**
+   * La jornada laboral (2026-10-23) existe y está ACTIVA. Una desactivada deja de ofrecerse: no se
+   * asigna a nadie más, aunque quien ya la tenía la conserva.
+   */
+  private async exigirJornadaVigente(
+    jornadaLaboralId: number | null | undefined,
+  ): Promise<void> {
+    if (
+      jornadaLaboralId != null &&
+      !(await this.repositorio.existeJornadaActiva(jornadaLaboralId))
+    ) {
+      throw new ValidacionError(
+        'La jornada laboral seleccionada no está vigente. Vuelva a elegirla en la lista.',
+        { jornadaLaboralId },
       );
     }
   }

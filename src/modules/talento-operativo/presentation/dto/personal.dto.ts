@@ -31,7 +31,6 @@ import {
   DenominacionInstruccion,
   EstadoDisponibilidad,
   RolDepartamental,
-  TipoContrato,
   type Disponibilidad,
   type Funcionario,
 } from '@prisma/client';
@@ -48,7 +47,10 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-import type { PersonaElegible } from '../../application/personal-elegible.service';
+import type {
+  OperativoDelDia,
+  PersonaElegible,
+} from '../../application/personal-elegible.service';
 import type {
   NivelEquidad,
   NivelFatiga,
@@ -128,14 +130,16 @@ export class CrearFuncionarioDto {
   @IsNotEmpty({ message: 'Indique el área del funcionario.' })
   area: AreaPersonal;
 
-  @IsEnum(TipoContrato, {
-    message: `El tipo de contrato admite estos valores: ${Object.values(TipoContrato).join(', ')}.`,
-  })
-  @IsNotEmpty({
+  /**
+   * La JORNADA LABORAL (2026-10-23), del catálogo de «Ventanas y parámetros». Reemplaza al tipo de
+   * contrato: de ella depende en qué días y horas se puede convocar a la persona.
+   */
+  @IsInt({
     message:
-      'Indique el tipo de contrato. De él depende si la persona puede salir de noche o en fin de semana.',
+      'Indique la jornada laboral. De ella depende en qué días y horas se puede convocar a la persona.',
   })
-  tipoContrato: TipoContrato;
+  @IsPositive({ message: 'La jornada laboral seleccionada no es válida.' })
+  jornadaLaboralId: number;
 
   /**
    * Zonal de trabajo. OPCIONAL; se ofrece al personal DMIP (OPERATIVOS/GENERAL/TECNICO). Para
@@ -233,9 +237,11 @@ export class ActualizarFuncionarioDto {
   @IsOptional()
   area?: AreaPersonal;
 
-  @IsEnum(TipoContrato, { message: 'El tipo de contrato indicado no existe.' })
+  /** La jornada laboral (2026-10-23). `null` la retira: la persona deja de ser convocable. */
+  @IsInt({ message: 'La jornada laboral seleccionada no es válida.' })
+  @IsPositive({ message: 'La jornada laboral seleccionada no es válida.' })
   @IsOptional()
-  tipoContrato?: TipoContrato;
+  jornadaLaboralId?: number | null;
 
   /* La dirección tampoco se recibe al editar: cambia con el área. Ver el alta. */
 
@@ -323,7 +329,8 @@ export interface FuncionarioResponseDto {
   correoPersonal: string | null;
   cargo: string | null;
   area: AreaPersonal;
-  tipoContrato: TipoContrato;
+  /** La jornada laboral (2026-10-23), o `null` si aún no tiene: entonces no se la convoca. */
+  jornadaLaboralId: number | null;
   direccion: RolDepartamental;
   /** Zona y denominación de Instrucción (nulos para el resto del personal). */
   zonalId: number | null;
@@ -358,15 +365,25 @@ export interface PersonaElegibleResponseDto {
    * 2) EQUIDAD (reparto): `cuotaJusta` (media del grupo), `desviacionCarga` (carga − cuota) y
    *    `nivelEquidad` (DEBAJO/EQUILIBRADO/ENCIMA). ¿Carga más o menos que su parte justa?
    *
-   * `sugerido` marca a los elegibles por DEBAJO de su cuota: candidatos a recibir más para repartir.
+   * 3) CARGA POR OPERATIVOS (2026-10-30): `nivelCarga`, por los operativos del período
+   *    (`CARGA_OP_MEDIA` / `CARGA_OP_ALTA`). Es lo que pinta la etiqueta Carga Baja/Media/Alta.
+   *
+   * `sugerido` marca a los elegibles con el MENOR número de operativos del grupo, si ese nivel no
+   * es Alta (2026-10-30; antes, los que estaban por debajo de la cuota).
    */
   indiceCarga?: number;
   nivelFatiga?: NivelFatiga;
+  nivelCarga?: NivelFatiga;
   operativosAsignados?: number;
   cuotaJusta?: number;
   desviacionCarga?: number;
   nivelEquidad?: NivelEquidad;
   sugerido?: boolean;
+  /**
+   * Sus operativos de ese día, sin el registro que se edita (2026-10-31): la pantalla dice
+   * «Ocupado» o «Se cruza». RN-48: de un formulario ajeno, solo el horario (`ajeno: true`).
+   */
+  operativosDelDia?: OperativoDelDia[];
 }
 
 export interface DisponibilidadResponseDto {
@@ -458,7 +475,7 @@ export function aFuncionarioResponse(
     correoPersonal: funcionario.correoPersonal,
     cargo: funcionario.cargo,
     area: funcionario.area,
-    tipoContrato: funcionario.tipoContrato,
+    jornadaLaboralId: funcionario.jornadaLaboralId,
     direccion: funcionario.direccion,
     zonalId: funcionario.zonalId,
     denominacion: funcionario.denominacion,
@@ -482,11 +499,13 @@ export function aPersonaElegibleResponse(
     // (cuando no se calcularon) queda idéntico al anterior.
     indiceCarga: persona.indiceCarga,
     nivelFatiga: persona.nivelFatiga,
+    nivelCarga: persona.nivelCarga,
     operativosAsignados: persona.operativosAsignados,
     cuotaJusta: persona.cuotaJusta,
     desviacionCarga: persona.desviacionCarga,
     nivelEquidad: persona.nivelEquidad,
     sugerido: persona.sugerido,
+    operativosDelDia: persona.operativosDelDia,
   };
 }
 

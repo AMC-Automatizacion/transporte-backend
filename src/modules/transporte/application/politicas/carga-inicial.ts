@@ -15,7 +15,8 @@
  * validador para la vista previa y para la aplicación.
  *
  * FORMATOS (fila de cabecera, sin importar tildes ni mayúsculas; el orden de columnas es libre):
- *   · conductores: CEDULA, NOMBRES, TELEFONO, SECTOR, CONTRATO, PARQUEADERO (SI/NO), ACTA,
+ *   · conductores: CEDULA, NOMBRES, TELEFONO, SECTOR, JORNADA (nombre de una jornada laboral
+ *                  activa, 2026-10-23; antes CONTRATO), PARQUEADERO (SI/NO), ACTA,
  *                  ACTA_DESDE, ACTA_HASTA, PATRON
  *   · vehiculos:   PLACA, TIPO, ASIENTOS, KILOMETRAJE, MATRICULA_VENCE, SOAT_VENCE
  *   · garajes:     NOMBRE, ZONAL (vacía = garaje sin zonal, como la Matriz; es válido y no avisa)
@@ -44,7 +45,7 @@ export const FORMATO_ESPERADO: Record<TipoCarga, string[]> = {
     'NOMBRES',
     'TELEFONO',
     'SECTOR',
-    'CONTRATO',
+    'JORNADA',
     'PARQUEADERO',
     'ACTA',
     'ACTA_DESDE',
@@ -87,13 +88,14 @@ export interface PreviaCarga {
   formatoEsperado: string[];
 }
 
-/** Lo que la validación necesita saber del sistema (para nombrar zonales). */
+/** Lo que la validación necesita saber del sistema (para nombrar zonales y jornadas). */
 export interface ContextoCarga {
   zonales: readonly { id: number; nombre: string }[];
+  /** Jornadas laborales ACTIVAS (2026-10-23): la columna JORNADA nombra una de ellas. */
+  jornadas: readonly { id: number; nombre: string }[];
 }
 
 const SECTORES = ['NORTE', 'SUR', 'CENTRO', 'VALLE'];
-const CONTRATOS = ['NOMBRAMIENTO', 'OCASIONAL'];
 const PATRON_ROTACION = /^[DNELA]{2,14}$/;
 const LARGO_PLACA = 10;
 
@@ -173,9 +175,17 @@ export function validarDatos(
     const sector = normalizarTexto(texto(crudos.sector));
     if (sector && !SECTORES.includes(sector))
       errores.push(`El sector admite ${SECTORES.join(', ')}.`);
-    const contrato = normalizarTexto(texto(crudos.tipoContrato));
-    if (contrato && !CONTRATOS.includes(contrato))
-      errores.push('El contrato admite NOMBRAMIENTO u OCASIONAL.');
+    // La jornada laboral (2026-10-23), por su nombre, sin tildes ni mayúsculas. Vacía = sin jornada.
+    const nombreJornada = normalizarTexto(texto(crudos.jornadaLaboral));
+    const jornada = nombreJornada
+      ? contexto.jornadas.find(
+          (j) => normalizarTexto(j.nombre) === nombreJornada,
+        )
+      : undefined;
+    if (nombreJornada && !jornada)
+      errores.push(
+        `La jornada no existe o está inactiva. Use una de: ${contexto.jornadas.map((j) => j.nombre).join(', ')}.`,
+      );
     const parqueaderoTexto = normalizarTexto(
       texto(crudos.parqueaderoAutorizado),
     );
@@ -224,7 +234,7 @@ export function validarDatos(
         nombreCompleto,
         telefono: telefono || null,
         sector: sector || null,
-        tipoContrato: contrato || null,
+        jornadaLaboralId: jornada?.id ?? null,
         parqueaderoAutorizado: parqueadero,
         actaParqueaderoNumero: acta || null,
         actaParqueaderoDesde: desde || null,
@@ -309,7 +319,7 @@ const COLUMNAS: Record<Exclude<TipoCarga, 'turnos'>, Record<string, string>> = {
     NOMBRES: 'nombreCompleto',
     TELEFONO: 'telefono',
     SECTOR: 'sector',
-    CONTRATO: 'tipoContrato',
+    JORNADA: 'jornadaLaboral',
     PARQUEADERO: 'parqueaderoAutorizado',
     ACTA: 'actaParqueaderoNumero',
     ACTA_DESDE: 'actaParqueaderoDesde',

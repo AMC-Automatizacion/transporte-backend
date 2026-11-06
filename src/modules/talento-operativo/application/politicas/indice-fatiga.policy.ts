@@ -164,6 +164,38 @@ export interface Equidad {
  * calculada y el margen ya resuelto (de `EQUIDAD_MARGEN`, regla 2), nunca una constante.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
+/** Desde cuántos operativos del período la carga del personal es Media y Alta (`CARGA_OP_*`). */
+export interface UmbralesCargaOperativos {
+  media: number;
+  alta: number;
+}
+
+/**
+ * NIVEL DE CARGA DEL PERSONAL POR OPERATIVOS (2026-10-30). La etiqueta Carga Baja/Media/Alta del
+ * personal se mide por los OPERATIVOS que ya tiene en el período de equidad, no por el índice de
+ * horas: así siempre coincide con «N op. esta semana». Con los valores sembrados: 0–1 Baja, 2 Media,
+ * 3 o más Alta. Se compara primero con Alta: en el borde gana el nivel más alto, como en la fatiga.
+ * El índice de horas (`calcularFatiga`) no cambia: lo usan los conductores y el desempate.
+ */
+export function nivelPorOperativos(
+  operativos: number,
+  umbrales: UmbralesCargaOperativos,
+): NivelFatiga {
+  if (operativos >= umbrales.alta) return 'ROJO';
+  if (operativos >= umbrales.media) return 'AMBAR';
+  return 'VERDE';
+}
+
+/**
+ * CUOTA JUSTA de un grupo: la MEDIA de sus cargas. Sin cargas no hay parte que repartir (`null`).
+ * Una sola definición para el personal (`PersonalElegibleService`) y los conductores
+ * (`ElegibilidadService.repartoDeConductores`, 2026-10-30).
+ */
+export function cuotaJustaDe(cargas: readonly number[]): number | null {
+  if (cargas.length === 0) return null;
+  return cargas.reduce((suma, carga) => suma + carga, 0) / cargas.length;
+}
+
 export function clasificarEquidad(
   carga: number,
   cuotaJusta: number,

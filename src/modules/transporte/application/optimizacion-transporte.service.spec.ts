@@ -57,7 +57,12 @@ const conductorFila = (
 ) => ({
   id,
   nombreCompleto: `CONDUCTOR ${id}`,
-  tipoContrato: 'OCASIONAL',
+  jornadaLaboral: {
+    nombre: 'Lunes a Domingo 24/7',
+    dias: [1, 2, 3, 4, 5, 6, 7],
+    horaInicio: null,
+    horaFin: null,
+  },
   vehiculoHabitualId: null,
   sector: 'NORTE',
   parqueaderoAutorizado: false,
@@ -73,7 +78,7 @@ const dia = (cambios: Partial<DatosDelDia> = {}): DatosDelDia =>
       inicioJornada: INICIO,
       duracionTramo: { dejar: 60, retirar: 60 },
       huecoMinimoMin: 60,
-      ventanaNombramiento: franjaDe('08:00', '16:30', INICIO),
+      toleranciaFinConductorMin: 30,
       ventanasTurno: {
         DIA: franjaDe('06:00', '18:00', INICIO),
         NOCHE: franjaDe('18:00', '06:00', INICIO),

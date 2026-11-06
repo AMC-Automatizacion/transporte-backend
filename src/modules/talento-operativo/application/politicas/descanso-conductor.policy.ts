@@ -19,7 +19,7 @@
  * ya las aplica SOBRE CADA TRAMO y con traslados, cosa que aquí no era posible:
  *
  *   · ausencia (RN-30)            → `CONDUCTOR_AUSENTE`
- *   · nombramiento (RN-26, RN-33) → `NOMBRAMIENTO_FUERA_DE_HORARIO`
+ *   · jornada laboral (RN-26, RN-33; antes «nombramiento») → `SIN_JORNADA` / `JORNADA_FUERA_DE_HORARIO`
  *   · solapamiento (VAL-21)       → `SOLAPAMIENTO`
  *   · jornada (VAL-22)            → `JORNADA_MAXIMA`, medida como lapso del primer al último
  *                                    tramo (decisión D8 del 2026-10-14)

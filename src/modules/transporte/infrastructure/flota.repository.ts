@@ -28,7 +28,6 @@ import {
   type Disponibilidad,
   type Prisma,
   type SectorCiudad,
-  type TipoContrato,
   type TipoUbicacionVehiculo,
   type UbicacionFlota,
   type Vehiculo,
@@ -77,7 +76,8 @@ export interface DatosConductor {
   /** Los tres del 2026-08-31. Opcionales: la flota se carga a mano y se completa despues. */
   sector?: SectorCiudad | null;
   parqueaderoAutorizado?: boolean;
-  tipoContrato?: TipoContrato | null;
+  /** La jornada laboral (2026-10-23), que reemplaza al tipo de contrato. */
+  jornadaLaboralId?: number | null;
   /** Acta de parqueadero (Art. 8, 2026-10-06): sin acta vigente no se declara DOMICILIO. */
   actaParqueaderoNumero?: string | null;
   actaParqueaderoDesde?: Date | null;
@@ -94,7 +94,8 @@ export interface CambiosConductor {
   activo?: boolean;
   sector?: SectorCiudad | null;
   parqueaderoAutorizado?: boolean;
-  tipoContrato?: TipoContrato | null;
+  /** La jornada laboral (2026-10-23), que reemplaza al tipo de contrato. */
+  jornadaLaboralId?: number | null;
   actaParqueaderoNumero?: string | null;
   actaParqueaderoDesde?: Date | null;
   actaParqueaderoHasta?: Date | null;
@@ -250,6 +251,24 @@ export class FlotaRepository extends RepositorioPrisma {
     return this.prisma.vehiculo.findMany({
       where: soloActivos ? { activo: true } : {},
       orderBy: [{ activo: 'desc' }, { placa: 'asc' }],
+    });
+  }
+
+  /** Existe una jornada laboral ACTIVA con ese id (2026-10-23). Para validar la del conductor. */
+  async existeJornadaActiva(jornadaLaboralId: number): Promise<boolean> {
+    const jornada = await this.prisma.jornadaLaboral.findFirst({
+      where: { id: jornadaLaboralId, activo: true },
+      select: { id: true },
+    });
+    return jornada !== null;
+  }
+
+  /** Las jornadas laborales activas, por nombre: la carga inicial nombra la del conductor. */
+  async jornadasActivas(): Promise<{ id: number; nombre: string }[]> {
+    return this.prisma.jornadaLaboral.findMany({
+      where: { activo: true },
+      select: { id: true, nombre: true },
+      orderBy: { nombre: 'asc' },
     });
   }
 
@@ -649,7 +668,7 @@ export class FlotaRepository extends RepositorioPrisma {
           activo: true,
           vehiculoHabitualId: true,
           vehiculoHabitual: { select: { activo: true } },
-          tipoContrato: true,
+          jornadaLaboralId: true,
           patronRotacion: true,
         },
       }),

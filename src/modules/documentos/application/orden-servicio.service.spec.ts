@@ -8,7 +8,11 @@
  * Fecha: 2026-08-06
  */
 
-import { AccionAuditoria, RolDepartamental } from '@prisma/client';
+import {
+  AccionAuditoria,
+  AreaPersonal,
+  RolDepartamental,
+} from '@prisma/client';
 
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
@@ -62,13 +66,19 @@ const DATOS_GENERALES_LLENOS = {
   siglasUnidad: 'DMI',
 };
 
-const persona = (funcionarioId: number, apellidos: string) => ({
+const persona = (
+  funcionarioId: number,
+  apellidos: string,
+  // El ÁREA elige el formato de su orden (2026-10-27). Por omisión, Unidad de Operativos.
+  area: AreaPersonal = AreaPersonal.OPERATIVOS,
+) => ({
   funcionarioId,
   esResponsable: false,
   funcionario: {
     id: funcionarioId,
     apellidos,
     nombres: 'NOMBRE',
+    area,
     cargo: null,
     // La dependencia del destinatario se DERIVA de la dirección (2026-10-02): toda ficha la tiene.
     direccion: RolDepartamental.DMIP_OPERATIVOS,
@@ -137,8 +147,10 @@ const armar = (
       elaboradoPor?: string;
       siglasUnidad?: string;
     } | null;
-    /** Borradores del Director que devuelve el repositorio al guardar su plantilla. */
+    /** Borradores del formato que devuelve el repositorio al guardarlo. */
     borradores?: unknown[];
+    /** Departamentos SIN formato configurado (2026-10-27): su personal no recibe orden. */
+    sinFormato?: RolDepartamental[];
   } = {},
 ) => {
   const {
@@ -156,6 +168,7 @@ const armar = (
     legada = false,
     datosGenerales = null,
     borradores = [],
+    sinFormato = [],
   } = opciones;
 
   /** Lo que el servicio pidió guardar, con tipo, para poder afirmar sobre ello. */
@@ -185,8 +198,8 @@ const armar = (
   const actualizarEditables = jest.fn().mockResolvedValue(undefined);
   const actualizarFirmante = jest.fn().mockResolvedValue(undefined);
   const obtenerConfigCuadro = jest.fn().mockResolvedValue(configCuadro);
-  // Plantilla por Director (2026-10-05): los borradores de ESE Director al guardar su plantilla.
-  const borradoresDeDirector = jest.fn().mockResolvedValue(borradores);
+  // Formato por departamento (2026-10-27): los borradores de ESE formato al guardarlo.
+  const borradoresDePlantilla = jest.fn().mockResolvedValue(borradores);
   const registrar = jest.fn().mockResolvedValue(undefined);
   const log = jest.fn();
   // Ficha del Director en sesión para la sugerencia del firmante (2026-10-05).
@@ -220,18 +233,33 @@ const armar = (
           siglasUnidad: datosGenerales?.siglasUnidad ?? '',
         }),
   };
-  // PLANTILLA POR DIRECTOR (2026-10-05). La del Director en sesión (id 77, versión 1) trae los
-  // apartados de omisión (null) y los datos generales armados arriba. Cada orden se resuelve con SU
-  // versión del historial: aquí cualquier versión pedida devuelve esos mismos datos, y la BASE también
-  // (para no repetir el par plantilla/versión en cada fixture); las pruebas de propiedad y de
-  // resolución por versión fijan datos distintos con `versionesDePlantilla`.
-  const plantillaDeDirector = jest.fn().mockResolvedValue({
-    id: 77,
-    directorId: DIRECTOR.usuarioId,
+  // FORMATO POR DEPARTAMENTO (2026-10-27). Cada uno (Operativos 77, Instrucción 78, Inspecciones 79;
+  // versión 1) trae los apartados de omisión (null) y los datos generales armados arriba, salvo los de
+  // `sinFormato`. Cada orden se resuelve con SU versión del historial: aquí cualquier versión pedida
+  // devuelve esos mismos datos, y la BASE también (para no repetir el par plantilla/versión en cada
+  // fixture); las pruebas de propiedad y de resolución por versión fijan datos distintos con
+  // `versionesDePlantilla`.
+  const formatoMock = (departamento: RolDepartamental) => ({
+    id: ID_DE_FORMATO[departamento] ?? 99,
+    directorId: null,
+    departamento,
     version: 1,
     apartados: null,
     datosGenerales: datosGeneralesMock,
   });
+  const plantillaDeDepartamento = jest.fn((departamento: RolDepartamental) =>
+    Promise.resolve(
+      sinFormato.includes(departamento) ? null : formatoMock(departamento),
+    ),
+  );
+  const plantillasDeDepartamentos = jest.fn(
+    (departamentos: readonly RolDepartamental[]) =>
+      Promise.resolve(
+        departamentos
+          .filter((departamento) => !sinFormato.includes(departamento))
+          .map(formatoMock),
+      ),
+  );
   const plantillaBase = jest.fn().mockResolvedValue({
     id: 6,
     directorId: null,
@@ -239,7 +267,7 @@ const armar = (
     apartados: null,
     datosGenerales: datosGeneralesMock,
   });
-  const crearPlantillaDirector = jest.fn();
+  const crearPlantillaDepartamento = jest.fn();
   const guardarNuevaVersion = jest.fn().mockResolvedValue(2);
   const versionesDePlantilla = jest.fn(
     (pares: { plantillaId: number; version: number }[]) =>
@@ -251,10 +279,6 @@ const armar = (
         })),
       ),
   );
-  const usuarioParaPlantilla = jest.fn().mockResolvedValue({
-    nombre: 'CARRERA LUIS',
-    funcionario: null,
-  });
   const nombresDeUsuarios = jest
     .fn()
     .mockResolvedValue(new Map([[DIRECTOR.usuarioId, 'CARRERA LUIS']]));
@@ -285,13 +309,13 @@ const armar = (
       actualizarEditables,
       actualizarFirmante,
       obtenerConfigCuadro,
-      borradoresDeDirector,
-      plantillaDeDirector,
+      borradoresDePlantilla,
+      plantillaDeDepartamento,
+      plantillasDeDepartamentos,
       plantillaBase,
-      crearPlantillaDirector,
+      crearPlantillaDepartamento,
       guardarNuevaVersion,
       versionesDePlantilla,
-      usuarioParaPlantilla,
       nombresDeUsuarios,
       actualizarVersionPlantilla,
       crear,
@@ -325,13 +349,13 @@ const armar = (
     actualizarEditables,
     actualizarFirmante,
     obtenerConfigCuadro,
-    borradoresDeDirector,
-    plantillaDeDirector,
+    borradoresDePlantilla,
+    plantillaDeDepartamento,
+    plantillasDeDepartamentos,
     plantillaBase,
-    crearPlantillaDirector,
+    crearPlantillaDepartamento,
     guardarNuevaVersion,
     versionesDePlantilla,
-    usuarioParaPlantilla,
     nombresDeUsuarios,
     actualizarVersionPlantilla,
     listarDeOperativo,
@@ -340,6 +364,13 @@ const armar = (
     log,
     fichaFirmante,
   };
+};
+
+/** El id de cada formato en el arnés (2026-10-27): Operativos conserva el 77 de antes. */
+const ID_DE_FORMATO: Partial<Record<RolDepartamental, number>> = {
+  [RolDepartamental.DMIP_OPERATIVOS]: 77,
+  [RolDepartamental.DMIT_INSTRUCTOR]: 78,
+  [RolDepartamental.DMIP_INSPECCIONES]: 79,
 };
 
 const capturar = async (promesa: Promise<unknown>): Promise<unknown> =>
@@ -475,6 +506,71 @@ describe('OrdenServicioService · emisión', () => {
   });
 });
 
+/*
+  UNA ORDEN POR PERSONA, CON EL FORMATO DE SU ÁREA (2026-10-27).
+*/
+describe('Emisión · una orden por persona y el formato de su área', () => {
+  it('un operativo con 2 personas genera 2 órdenes, una por cada una', async () => {
+    const { servicio, emitidas } = armar({
+      operativoActual: operativo({
+        personal: [persona(101, 'BENAVIDES'), persona(102, 'CAMPAÑA')],
+      }),
+    });
+
+    await servicio.emitir(500, DIRECTOR);
+
+    expect(emitidas.map((orden) => orden.funcionarioId)).toEqual([101, 102]);
+  });
+
+  it('una patrulla mixta usa un formato distinto por persona, según su área', async () => {
+    const { servicio, emitidas } = armar({
+      operativoActual: operativo({
+        personal: [
+          persona(101, 'BENAVIDES', AreaPersonal.GENERAL),
+          persona(102, 'CAMPAÑA', AreaPersonal.TECNICO),
+          persona(103, 'DIAZ', AreaPersonal.INSTRUCCION),
+        ],
+      }),
+    });
+
+    await servicio.emitir(500, DIRECTOR);
+
+    // Inspector General y Técnico → Inspecciones (79); Instrucción → DMIT (78).
+    expect(
+      emitidas.map((orden) => [orden.funcionarioId, orden.plantillaId]),
+    ).toEqual([
+      [101, 79],
+      [102, 79],
+      [103, 78],
+    ]);
+  });
+
+  it('un área sin formato no recibe orden y se avisa; las demás del operativo sí se emiten', async () => {
+    const { servicio, emitidas } = armar({
+      sinFormato: [RolDepartamental.DMIT_INSTRUCTOR],
+      operativoActual: operativo({
+        personal: [
+          persona(101, 'BENAVIDES', AreaPersonal.GENERAL),
+          persona(103, 'DIAZ', AreaPersonal.INSTRUCCION),
+        ],
+      }),
+    });
+
+    const { sinFormato } = await servicio.emitir(500, DIRECTOR);
+
+    expect(emitidas.map((orden) => orden.funcionarioId)).toEqual([101]);
+    expect(sinFormato).toEqual([
+      {
+        funcionarioId: 103,
+        funcionario: 'DIAZ NOMBRE',
+        area: AreaPersonal.INSTRUCCION,
+        mensaje:
+          'No hay formato de orden para DMIT · Instrucción. Configúrelo en Editar plantilla.',
+      },
+    ]);
+  });
+});
+
 describe('INV-25 · la reemisión (caso 7 del plan)', () => {
   it('anula la anterior antes de escribir la nueva', async () => {
     const { servicio, anularVigentes, crear } = armar({
@@ -544,6 +640,9 @@ describe('F21 · solo la Dirección emite', () => {
 
     expect(fallo).toBeInstanceOf(AutorizacionError);
     expect((fallo as AutorizacionError).statusCode).toBe(403);
+    expect((fallo as AutorizacionError).message).toBe(
+      'Solo la Dirección emite órdenes de servicio.',
+    );
     expect(crear).not.toHaveBeenCalled();
     expect(anularVigentes).not.toHaveBeenCalled();
   });
@@ -914,6 +1013,7 @@ describe('Tabla de control desde la plantilla (2026-10-08)', () => {
     const { servicio, guardarNuevaVersion } = armar();
 
     const devuelto = await servicio.guardarPlantilla(
+      RolDepartamental.DMIP_OPERATIVOS,
       [],
       { ...DATOS_GENERALES_LLENOS, accion: '  ', siglasUnidad: ' dmi ' },
       DIRECTOR.usuarioId,
@@ -930,22 +1030,15 @@ describe('Tabla de control desde la plantilla (2026-10-08)', () => {
     );
   });
 
-  it('la plantilla de un Director nuevo nace con «Elaborado por» y las siglas del parámetro', async () => {
-    const { servicio, plantillaDeDirector, crearPlantillaDirector } = armar({
+  it('un formato sin configurar se propone con «Elaborado por» y las siglas del parámetro', async () => {
+    const { servicio } = armar({
       siglasUnidad: 'dmi',
+      sinFormato: [RolDepartamental.DMIP_OPERATIVOS],
     });
-    plantillaDeDirector.mockResolvedValueOnce(null);
-    crearPlantillaDirector.mockImplementation(
-      (datos: { datosGenerales: unknown }) =>
-        Promise.resolve({
-          id: 90,
-          version: 1,
-          apartados: null,
-          datosGenerales: datos.datosGenerales,
-        }),
-    );
 
-    const plantilla = await servicio.plantillaDelDirector(DIRECTOR.usuarioId);
+    const plantilla = await servicio.formatoDe(
+      RolDepartamental.DMIP_OPERATIVOS,
+    );
 
     expect(plantilla.datosGenerales).toEqual(
       expect.objectContaining({
@@ -1039,6 +1132,7 @@ describe('F · el firmante de la plantilla promueve los borradores al guardarla'
       });
 
     await servicio.guardarPlantilla(
+      RolDepartamental.DMIP_OPERATIVOS,
       [],
       DATOS_GENERALES_LLENOS,
       DIRECTOR.usuarioId,
@@ -1067,6 +1161,7 @@ describe('F · el firmante de la plantilla promueve los borradores al guardarla'
     });
 
     await servicio.guardarPlantilla(
+      RolDepartamental.DMIP_OPERATIVOS,
       [],
       DATOS_GENERALES_LLENOS,
       DIRECTOR.usuarioId,
@@ -1116,6 +1211,7 @@ describe('OrdenServicioService · previsualizar la plantilla', () => {
     const { servicio } = armar();
 
     const pdf = await servicio.previsualizarPlantilla(
+      RolDepartamental.DMIP_OPERATIVOS,
       [
         {
           id: 'a',
@@ -1126,7 +1222,6 @@ describe('OrdenServicioService · previsualizar la plantilla', () => {
         { id: 'b', titulo: 'CUARTO', tipo: 'operativos', contenido: '' },
       ],
       undefined,
-      DIRECTOR.usuarioId,
     );
 
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
@@ -1134,9 +1229,10 @@ describe('OrdenServicioService · previsualizar la plantilla', () => {
   });
 
   it('acepta los datos generales EN BORRADOR del body, firmante incluido, y genera la vista previa genérica (D17)', async () => {
-    const { servicio, plantillaDeDirector } = armar();
+    const { servicio, plantillaDeDepartamento } = armar();
 
     const pdf = await servicio.previsualizarPlantilla(
+      RolDepartamental.DMIP_OPERATIVOS,
       [
         {
           id: 'a',
@@ -1155,121 +1251,95 @@ describe('OrdenServicioService · previsualizar la plantilla', () => {
         firmanteCargo: 'Funcionario Directivo 9',
         firmanteDependencia: 'Dirección Metropolitana de Inspección',
       },
-      DIRECTOR.usuarioId,
     );
 
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-    // Con el borrador del body no hace falta leer la plantilla guardada.
-    expect(plantillaDeDirector).not.toHaveBeenCalled();
+    // Con el borrador del body no hace falta leer el formato guardado.
+    expect(plantillaDeDepartamento).not.toHaveBeenCalled();
   });
 
-  it('sin borrador en el body usa los datos generales de la plantilla DEL DIRECTOR EN SESIÓN', async () => {
-    const { servicio, plantillaDeDirector } = armar();
+  it('sin borrador en el body usa los datos generales del FORMATO elegido', async () => {
+    const { servicio, plantillaDeDepartamento } = armar();
 
     await servicio.previsualizarPlantilla(
+      RolDepartamental.DMIT_INSTRUCTOR,
       [{ id: 'a', titulo: 'PRIMERO', tipo: 'texto', contenido: 'Texto.' }],
       undefined,
-      DIRECTOR.usuarioId,
     );
 
-    expect(plantillaDeDirector).toHaveBeenCalledWith(DIRECTOR.usuarioId);
+    expect(plantillaDeDepartamento).toHaveBeenCalledWith(
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
   });
 });
 
-describe('Plantilla por Director (2026-10-05)', () => {
-  it('cada Director obtiene SOLO su plantilla: se busca por su id', async () => {
-    const { servicio, plantillaDeDirector } = armar();
-    plantillaDeDirector.mockImplementation((id: number) =>
-      Promise.resolve({
-        id: id === 14 ? 1 : 2,
-        directorId: id,
-        version: 1,
-        apartados: null,
-        datosGenerales: { firmante: id === 14 ? 'LIDER' : 'MARIA GABRIELA' },
-      }),
-    );
-
-    const deLider = await servicio.plantillaDelDirector(14);
-    const deMaria = await servicio.plantillaDelDirector(20);
-
-    expect(deLider.directorId).toBe(14);
-    expect(deLider.datosGenerales.firmante).toBe('LIDER');
-    expect(deMaria.directorId).toBe(20);
-    expect(deMaria.datosGenerales.firmante).toBe('MARIA GABRIELA');
-    expect(plantillaDeDirector).toHaveBeenNthCalledWith(1, 14);
-    expect(plantillaDeDirector).toHaveBeenNthCalledWith(2, 20);
-  });
-
-  it('un Director SIN plantilla la recibe creada desde la BASE, con el firmante prellenado y el memorando vacío', async () => {
-    const {
-      servicio,
-      plantillaDeDirector,
-      crearPlantillaDirector,
-      usuarioParaPlantilla,
-      registrar,
-    } = armar();
-    plantillaDeDirector.mockResolvedValueOnce(null);
-    usuarioParaPlantilla.mockResolvedValueOnce({
-      nombre: 'Sosa María Gabriela',
-      funcionario: {
-        cargo: 'Funcionario Directivo 9',
-        direccion: RolDepartamental.DMIT_INSTRUCTOR,
-      },
-    });
-    crearPlantillaDirector.mockImplementation(
-      (datos: { directorId: number; datosGenerales: unknown }) =>
+describe('Formato por departamento (2026-10-27)', () => {
+  it('cada departamento obtiene SU formato: se busca por el departamento', async () => {
+    const { servicio, plantillaDeDepartamento } = armar();
+    plantillaDeDepartamento.mockImplementation(
+      (departamento: RolDepartamental) =>
         Promise.resolve({
-          id: 30,
-          directorId: datos.directorId,
+          id: departamento === RolDepartamental.DMIT_INSTRUCTOR ? 78 : 79,
+          directorId: null,
+          departamento,
           version: 1,
           apartados: null,
-          datosGenerales: datos.datosGenerales,
+          datosGenerales: {
+            firmante:
+              departamento === RolDepartamental.DMIT_INSTRUCTOR
+                ? 'DMIT'
+                : 'DMIP',
+          },
         }),
     );
 
-    const plantilla = await servicio.plantillaDelDirector(30);
+    const instruccion = await servicio.formatoDe(
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+    const inspecciones = await servicio.formatoDe(
+      RolDepartamental.DMIP_INSPECCIONES,
+    );
 
-    expect(crearPlantillaDirector).toHaveBeenCalledWith(
-      expect.objectContaining({ directorId: 30, usuarioId: 30 }),
-      CLIENTE,
-    );
-    expect(plantilla.version).toBe(1);
-    expect(plantilla.datosGenerales.firmante).toBe('Sosa María Gabriela');
-    expect(plantilla.datosGenerales.firmanteCargo).toBe(
-      'Funcionario Directivo 9',
-    );
-    expect(plantilla.datosGenerales.firmanteDependencia).not.toBe('');
-    expect(plantilla.datosGenerales.direccionResponsable).toBe(
-      'Dirección Metropolitana de Inspección',
-    );
-    expect(plantilla.datosGenerales.designado).toBe(
-      'Sosa María Gabriela (Funcionario Directivo 9)',
-    );
-    expect(plantilla.datosGenerales.numeroMemorando).toBe('');
-    expect(plantilla.datosGenerales.fechaMemorando).toBe('');
-    // La creación se audita dentro de la misma transacción.
-    expect(registrar).toHaveBeenCalledWith(
-      expect.objectContaining({
-        entidad: 't_plantilla_orden',
-        accion: AccionAuditoria.CREAR,
-        usuario: 30,
-      }),
-      CLIENTE,
-    );
+    expect(instruccion.id).toBe(78);
+    expect(instruccion.datosGenerales.firmante).toBe('DMIT');
+    expect(inspecciones.id).toBe(79);
+    expect(inspecciones.datosGenerales.firmante).toBe('DMIP');
   });
 
-  it('una plantilla guardada SIN los campos nuevos no falla: lo ausente queda vacío (faltante), sin respaldos', async () => {
-    const { servicio, plantillaDeDirector } = armar();
-    plantillaDeDirector.mockResolvedValueOnce({
+  it('los tres formatos salen en orden, y uno sin configurar llega propuesto (sin id, versión 0)', async () => {
+    const { servicio, crearPlantillaDepartamento } = armar({
+      sinFormato: [RolDepartamental.DMIP_INSPECCIONES],
+    });
+
+    const formatos = await servicio.formatos();
+
+    expect(formatos.map((formato) => formato.departamento)).toEqual([
+      RolDepartamental.DMIT_INSTRUCTOR,
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIP_INSPECCIONES,
+    ]);
+    expect(formatos.map((formato) => formato.id)).toEqual([78, 77, null]);
+    expect(formatos[2].version).toBe(0);
+    expect(formatos[2].datosGenerales.direccionResponsable).toBe(
+      'Dirección Metropolitana de Inspección',
+    );
+    // Proponerlo no lo guarda: se crea al primer «Guardar».
+    expect(crearPlantillaDepartamento).not.toHaveBeenCalled();
+  });
+
+  it('un formato guardado SIN los campos nuevos no falla: lo ausente queda vacío (faltante), sin respaldos', async () => {
+    const { servicio, plantillaDeDepartamento } = armar();
+    plantillaDeDepartamento.mockResolvedValueOnce({
       id: 77,
-      directorId: DIRECTOR.usuarioId,
+      directorId: null,
+      departamento: RolDepartamental.DMIP_OPERATIVOS,
       version: 1,
       apartados: null,
       datosGenerales: { numeroMemorando: 'MEMO-1' },
     });
 
-    const { datosGenerales } = await servicio.plantillaDelDirector(
-      DIRECTOR.usuarioId,
+    const { datosGenerales } = await servicio.formatoDe(
+      RolDepartamental.DMIP_OPERATIVOS,
     );
 
     expect(datosGenerales).toEqual({
@@ -1287,11 +1357,11 @@ describe('Plantilla por Director (2026-10-05)', () => {
     });
   });
 
-  it('guardar incrementa la versión, la audita y regenera SOLO los borradores de ESE Director', async () => {
+  it('editar el formato de Instrucción no cambia los otros dos: una versión de ESE formato y sus borradores', async () => {
     const {
       servicio,
       guardarNuevaVersion,
-      borradoresDeDirector,
+      borradoresDePlantilla,
       registrar,
       crear,
       anularVigentes,
@@ -1304,41 +1374,122 @@ describe('Plantilla por Director (2026-10-05)', () => {
         tipo: 'texto',
         contenido: 'Nuevo texto.',
       },
-    ] as unknown as Parameters<typeof servicio.guardarPlantilla>[0];
+    ] as unknown as Parameters<typeof servicio.guardarPlantilla>[1];
 
     const devuelto = await servicio.guardarPlantilla(
+      RolDepartamental.DMIT_INSTRUCTOR,
       apartados,
       DATOS_GENERALES_LLENOS,
       DIRECTOR.usuarioId,
     );
 
-    // Nueva versión de SU plantilla (id 77), con apartados + datos generales, dentro de la transacción.
+    // UNA versión nueva, solo del formato de Instrucción (78), dentro de la transacción.
+    expect(guardarNuevaVersion).toHaveBeenCalledTimes(1);
     expect(guardarNuevaVersion).toHaveBeenCalledWith(
-      77,
+      78,
       apartados,
       DATOS_GENERALES_LLENOS,
       DIRECTOR.usuarioId,
       CLIENTE,
     );
     expect(devuelto.version).toBe(2);
-    expect(devuelto.directorId).toBe(DIRECTOR.usuarioId);
+    expect(devuelto.departamento).toBe(RolDepartamental.DMIT_INSTRUCTOR);
     expect(devuelto.datosGenerales).toEqual(DATOS_GENERALES_LLENOS);
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
         entidad: 't_plantilla_orden',
-        entidadId: 77,
+        entidadId: 78,
         accion: AccionAuditoria.ACTUALIZAR,
         usuario: DIRECTOR.usuarioId,
       }),
       CLIENTE,
     );
-    // Solo los borradores del Director que guarda; nada se reemite ni se anula.
-    expect(borradoresDeDirector).toHaveBeenCalledWith(
-      DIRECTOR.usuarioId,
-      CLIENTE,
-    );
+    // Solo los borradores de ESE formato; nada se reemite ni se anula.
+    expect(borradoresDePlantilla).toHaveBeenCalledTimes(1);
+    expect(borradoresDePlantilla).toHaveBeenCalledWith(78, CLIENTE);
     expect(crear).not.toHaveBeenCalled();
     expect(anularVigentes).not.toHaveBeenCalled();
+  });
+
+  it('las órdenes vigentes no cambian al editar: solo los borradores pasan a la versión nueva', async () => {
+    const { servicio, actualizarVersionPlantilla, asignarNumero } = armar({
+      borradores: [
+        {
+          id: 7,
+          codigo: 'OS-ICNECU-001-101-1',
+          firmante: { nombre: 'X', cargo: 'C', dependencia: 'D' },
+          editables: null,
+          numeroSecuencial: null,
+          numeroAnio: null,
+          emitidaEn: new Date('2026-07-31T12:00:00Z'),
+          funcionario: {
+            nombres: 'NOMBRE',
+            apellidos: 'BENAVIDES',
+            cargo: null,
+            direccion: RolDepartamental.DMIP_OPERATIVOS,
+          },
+          operativo: { cuadro: { fecha: JORNADA } },
+        },
+      ],
+    });
+
+    await servicio.guardarPlantilla(
+      RolDepartamental.DMIP_OPERATIVOS,
+      [],
+      {},
+      DIRECTOR.usuarioId,
+    );
+
+    // Solo el borrador que devolvió el repositorio (vigente y SIN número) se mueve de versión; una
+    // orden numerada nunca llega aquí (`borradoresDePlantilla` filtra numeroSecuencial null).
+    expect(actualizarVersionPlantilla).toHaveBeenCalledTimes(1);
+    expect(actualizarVersionPlantilla).toHaveBeenCalledWith(7, 77, 2, CLIENTE);
+    // Con datos vacíos sigue en borrador: no consume número.
+    expect(asignarNumero).not.toHaveBeenCalled();
+  });
+
+  it('el primer «Guardar» de un formato sin configurar lo crea en su versión 1 y lo audita', async () => {
+    const {
+      servicio,
+      crearPlantillaDepartamento,
+      guardarNuevaVersion,
+      borradoresDePlantilla,
+      registrar,
+    } = armar({ sinFormato: [RolDepartamental.DMIP_INSPECCIONES] });
+    crearPlantillaDepartamento.mockResolvedValue({
+      id: 90,
+      directorId: null,
+      departamento: RolDepartamental.DMIP_INSPECCIONES,
+      version: 1,
+      apartados: [],
+      datosGenerales: DATOS_GENERALES_LLENOS,
+    });
+
+    const devuelto = await servicio.guardarPlantilla(
+      RolDepartamental.DMIP_INSPECCIONES,
+      [],
+      DATOS_GENERALES_LLENOS,
+      DIRECTOR.usuarioId,
+    );
+
+    expect(crearPlantillaDepartamento).toHaveBeenCalledWith(
+      expect.objectContaining({
+        departamento: RolDepartamental.DMIP_INSPECCIONES,
+        usuarioId: DIRECTOR.usuarioId,
+      }),
+      CLIENTE,
+    );
+    expect(devuelto).toEqual(expect.objectContaining({ id: 90, version: 1 }));
+    expect(guardarNuevaVersion).not.toHaveBeenCalled();
+    expect(borradoresDePlantilla).not.toHaveBeenCalled();
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_plantilla_orden',
+        entidadId: 90,
+        accion: AccionAuditoria.CREAR,
+      }),
+      CLIENTE,
+    );
   });
 
   it('con datos generales completos, una orden nueva nace Vigente y numera', async () => {
@@ -1451,7 +1602,7 @@ describe('Propiedad de la orden (2026-10-05)', () => {
       servicio,
       buscarPorCodigo,
       versionesDePlantilla,
-      plantillaDeDirector,
+      plantillaDeDepartamento,
     } = armar();
     buscarPorCodigo.mockResolvedValueOnce({
       ...ordenDe(14),
@@ -1476,8 +1627,8 @@ describe('Propiedad de la orden (2026-10-05)', () => {
       undefined,
     );
     expect(datos.firmante.nombre).toBe('Mgs. LIDER DE LA GUERRA');
-    // Nunca se consulta la plantilla de quien la abre.
-    expect(plantillaDeDirector).not.toHaveBeenCalled();
+    // Nunca se consulta el formato vigente: la orden se resuelve con SU versión.
+    expect(plantillaDeDepartamento).not.toHaveBeenCalled();
   });
 });
 
@@ -1596,6 +1747,7 @@ describe('OrdenServicioService · la vista previa no usa la fecha de hoy (2026-1
     const espia = jest.spyOn(exportador, 'exportarOrdenMemorando');
 
     await servicio.previsualizarPlantilla(
+      RolDepartamental.DMIP_OPERATIVOS,
       [
         {
           id: 'a',
@@ -1605,7 +1757,6 @@ describe('OrdenServicioService · la vista previa no usa la fecha de hoy (2026-1
         },
       ],
       undefined,
-      DIRECTOR.usuarioId,
     );
 
     const datos = espia.mock.calls[0][0];

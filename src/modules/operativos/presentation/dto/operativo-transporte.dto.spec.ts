@@ -80,3 +80,16 @@ describe('Transporte requerido · DTO (2026-10-07)', () => {
     ).not.toContain('confirmarLiberacion');
   });
 });
+
+describe('Vehículo de otra institución · DTO (2026-10-23)', () => {
+  it.each([
+    ['CrearOperativoDto', CrearOperativoDto],
+    ['CrearAdicionalDto', CrearAdicionalDto],
+    ['ActualizarOperativoDto', ActualizarOperativoDto],
+    ['EditarPatrullaDto', EditarPatrullaDto],
+  ] as const)('%s admite OTRA_INSTITUCION', async (_nombre, clase) => {
+    expect(
+      await propiedadesConError(clase, { tipoTransporte: 'OTRA_INSTITUCION' }),
+    ).not.toContain('tipoTransporte');
+  });
+});

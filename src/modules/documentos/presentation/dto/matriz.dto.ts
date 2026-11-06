@@ -17,7 +17,11 @@
  * que ve el departamento en su propia pantalla.
  */
 
-import type { EstadoCuadro, EstadoTransporte } from '@prisma/client';
+import type {
+  EstadoCuadro,
+  EstadoTransporte,
+  TipoTransporte,
+} from '@prisma/client';
 import { PoliticaVehiculo } from '@prisma/client';
 
 import {
@@ -27,15 +31,22 @@ import {
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
 import type { MatrizCompuesta } from '../../application/matriz-consolidada.service';
 import { textoDeTipoControl } from '../../application/tipo-control-texto';
+import { celdasDeOtraInstitucion } from '../../application/transporte-otra-institucion';
 import type { OperativoDeMatriz } from '../../infrastructure/matriz.repository';
+import { esLoteDeRegistro } from '../../../operativos/domain/registro-operativo';
+import { esZonaPrincipal } from '../../../operativos/domain/zona-principal';
 import { comoHoraInstitucional } from '../../application/reglas-matriz';
 
 /** Una fila de la matriz: las nueve columnas más observaciones. */
 export interface FilaMatrizDto {
   id: number;
   identificador: string;
-  /** Lote del registro-patrulla (Form 5/6): agrupa los N en la matriz. Nulo en el resto. */
-  grupoRegistro: string | null;
+  /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
+  grupoRegistro: string;
+  /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
+  esLote: boolean;
+  /** Registro por zonas del 8 (2026-10-28): de la zona principal. `null` en los demás. */
+  esZonaPrincipal: boolean | null;
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
    * DE QUÉ OPERATIVO NACE, SI ES UN ADICIONAL. Agregado el 2026-08-20.
@@ -77,6 +88,8 @@ export interface FilaMatrizDto {
     funcionarioId: number;
     nombre: string;
     telefono: string | null;
+    /** El cargo ACTUAL del Maestro (`func_cargo`, 2026-10-30), como en Mis operativos; `null` sin cargo. */
+    cargo: string | null;
     esResponsable: boolean;
     /**
      * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
@@ -100,6 +113,8 @@ export interface FilaMatrizDto {
    */
   notas: NotaOperativo[];
   estadoTransporte: EstadoTransporte;
+  /** Transporte pedido (2026-10-23): con OTRA_INSTITUCION el distintivo no dice «Pendiente». */
+  tipoTransporte: TipoTransporte;
   esNocturno: boolean;
   /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
   alertas: Alerta[];
@@ -184,17 +199,24 @@ export function aMatrizResponse(matriz: MatrizCompuesta): MatrizResponseDto {
         (prefijo) => prefijo.esAdicional,
       ),
       totalOperativos: seccion.operativos.length,
-      filas: seccion.operativos.map(aFilaMatriz),
+      filas: seccion.operativos.map((operativo) =>
+        aFilaMatriz(operativo, seccion.formulario),
+      ),
       evidencia: seccion.evidencia,
     })),
   };
 }
 
-function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
+function aFilaMatriz(
+  operativo: OperativoDeMatriz,
+  formulario: { variosPorPersona: boolean },
+): FilaMatrizDto {
   return {
     id: operativo.id,
     identificador: operativo.identificador,
     grupoRegistro: operativo.grupoRegistro,
+    esLote: esLoteDeRegistro({ origenId: operativo.origenId, formulario }),
+    esZonaPrincipal: esZonaPrincipal(operativo),
     // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
     // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
     esAdicional: operativo.origenId !== null,
@@ -204,6 +226,7 @@ function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
       funcionarioId: fila.funcionarioId,
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
       telefono: fila.funcionario.telefono,
+      cargo: fila.funcionario.cargo?.trim() || null,
       esResponsable: fila.esResponsable,
       horaInicio: fila.horaInicio ?? operativo.horaInicio,
       horaFin: fila.horaFin ?? operativo.horaFin,
@@ -218,16 +241,20 @@ function aFilaMatriz(operativo: OperativoDeMatriz): FilaMatrizDto {
     // RN-41 y RN-42. Un formulario `NO_APLICA` opera por PROPIOS MEDIOS: no lleva conductor ni
     // placa por definición. Se dice con palabras, como en P-02: «Propios medios» / «No se activa»,
     // en vez de dejar la celda en blanco. Solo cuando no hay conductor/placa asignados.
+    // Vehículo de otra institución (2026-10-23): «Otra institución» / «No se activa», como propios medios.
     conductor:
       operativo.conductor?.nombreCompleto ??
+      celdasDeOtraInstitucion(operativo)?.conductor ??
       (operativo.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
         ? 'Propios medios'
         : null),
     placa:
       operativo.vehiculo?.placa ??
+      celdasDeOtraInstitucion(operativo)?.placa ??
       (operativo.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
         ? 'No se activa'
         : null),
+    tipoTransporte: operativo.tipoTransporte,
     observaciones: operativo.observaciones.map((nota) => nota.texto),
     notas: notasDeOperativo(operativo, operativo.autores ?? {}),
     estadoTransporte: operativo.estadoTransporte,

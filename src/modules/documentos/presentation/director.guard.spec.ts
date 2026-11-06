@@ -16,6 +16,7 @@ import type { ExecutionContext } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { RolDepartamental } from '@prisma/client';
 
+import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import { AutorizacionError } from '../../../common/errors/errores-dominio';
 import { DirectorGuard } from './director.guard';
 import { OrdenesServicioController } from './ordenes-servicio.controller';
@@ -47,6 +48,9 @@ describe('DirectorGuard', () => {
     }
     expect(fallo).toBeInstanceOf(AutorizacionError);
     expect((fallo as AutorizacionError).statusCode).toBe(403);
+    expect((fallo as AutorizacionError).message).toBe(
+      'Solo la Dirección emite órdenes de servicio.',
+    );
   });
 
   it('sin usuario en la petición también rechaza', () => {
@@ -69,11 +73,17 @@ describe('OrdenesServicioController · dónde se exige el rol DIRECTOR', () => {
     'memorando',
     'datosMemorando',
     'memorandoEditado',
+    'listarPlantillas',
     'obtenerPlantilla',
     'guardarPlantilla',
     'previsualizarPlantilla',
-  ] as const)('«%s» exige el rol DIRECTOR', (metodo) => {
-    expect(guardasDe(metodo)).toContain(DirectorGuard);
+  ] as const)('«%s» exige el rol DIRECTOR, ANTES que el permiso', (metodo) => {
+    const guardas = guardasDe(metodo);
+    expect(guardas).toContain(DirectorGuard);
+    // 2026-10-27: el rol va primero, así todo rol que no emite recibe el mismo mensaje.
+    expect(guardas.indexOf(DirectorGuard)).toBeLessThan(
+      guardas.indexOf(PermisosGuard),
+    );
   });
 
   it.each(['consultarPropias', 'descargar'] as const)(

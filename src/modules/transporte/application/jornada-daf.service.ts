@@ -42,7 +42,9 @@ import {
 } from '../../../common/errors/errores-dominio';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
+import { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
 import type { Autor } from '../../operativos/application/operativos.service';
+import { pideVehiculoDaf } from '../../operativos/domain/tipo-transporte';
 import { JornadaDafRepository } from '../infrastructure/jornada-daf.repository';
 import {
   PlanificacionTransporteRepository,
@@ -62,6 +64,7 @@ import type {
 import {
   ordenarCandidatos,
   type Candidato,
+  type CandidatoConCarga,
   type EntradaCandidato,
 } from './politicas/candidatos';
 import {
@@ -85,6 +88,9 @@ import {
   seSolapan,
   type Franja,
 } from './politicas/linea-de-tiempo';
+import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
+import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
+import { registroParaDaf } from './politicas/registro-agrupado';
 
 /** Un aviso en el carril de un conductor. */
 export interface AvisoConductor {
@@ -107,6 +113,7 @@ export class JornadaDafService {
     private readonly repositorio: PlanificacionTransporteRepository,
     private readonly jornada: JornadaDafRepository,
     private readonly auditoria: AuditoriaService,
+    private readonly elegibilidad: ElegibilidadService,
   ) {}
 
   // ─────────────────────────── Resumen ───────────────────────────
@@ -138,9 +145,13 @@ export class JornadaDafService {
     // ── Operativos que piden transporte, con su asignación ──
     const conTransporte = operativos.filter(
       (o) =>
-        o.tipoTransporte !== TipoTransporte.PROPIOS_MEDIOS &&
+        pideVehiculoDaf(o.tipoTransporte) &&
         o.estadoTransporte !== EstadoTransporte.PROPIOS_MEDIOS,
     );
+    // Vehículo de otra institución (2026-10-23): no pide vehículo, y se cuenta aparte de propios medios.
+    const otraInstitucion = operativos.filter(
+      (o) => o.tipoTransporte === TipoTransporte.OTRA_INSTITUCION,
+    ).length;
     const tramosDe = new Map<number, TramoCompleto[]>();
     for (const t of dia.tramosHoy) {
       if (t.operativoId === null) continue;
@@ -164,6 +175,12 @@ export class JornadaDafService {
         horaFin: o.horaFin,
         zonal: o.zonales[0]?.zonal.nombre ?? null,
         zonalId: o.zonales[0]?.zonal.id ?? null,
+        punto: o.puntoEncuentro?.nombre ?? null,
+        /**
+         * Registro por zonas del 8 (2026-10-28): UNA solicitud por registro. Sus identificadores y
+         * las zonas que no son la principal («También atiende»). Nulo en los demás formularios.
+         */
+        registro: registroParaDaf(o.registro),
         tipoTransporte: o.tipoTransporte,
         esMacrooperativo: o.esMacrooperativo,
         /**
@@ -321,7 +338,9 @@ export class JornadaDafService {
         operativos: conTransporte.length,
         cubiertos,
         sinConductor: conTransporte.length - cubiertos,
-        propiosMedios: operativos.length - conTransporte.length,
+        propiosMedios:
+          operativos.length - conTransporte.length - otraInstitucion,
+        otraInstitucion,
         conductoresEnUso: enUso.length,
         libresEnUso: enUso.filter((c) => c.turno === 'LIBRE').length,
         vehiculosDisponibles: confirmada
@@ -535,6 +554,27 @@ export class JornadaDafService {
     });
 
     const actual = [...actuales][0];
+    const ordenados = ordenarCandidatos(entradas) satisfies Candidato[];
+    // REPARTO DE CARGA (2026-10-30): fatiga y equidad de cada conductor, por lote. La cuota justa
+    // es la de quienes PUEDEN tomar el operativo (como «elegibles» en el personal).
+    const reparto = await this.elegibilidad.repartoDeConductores(
+      ordenados.map((c) => c.conductorId),
+      fecha,
+      ordenados.filter((c) => c.asignable).map((c) => c.conductorId),
+    );
+    const candidatos: CandidatoConCarga[] = ordenados.map((candidato) => {
+      const carga = reparto.get(candidato.conductorId);
+      if (!carga) return candidato;
+      return {
+        ...candidato,
+        indiceCarga: carga.indiceCarga,
+        nivelFatiga: carga.nivelFatiga,
+        operativosAsignados: carga.operativos,
+        cuotaJusta: carga.cuotaJusta,
+        desviacionCarga: carga.desviacionCarga,
+        nivelEquidad: carga.nivelEquidad,
+      };
+    });
     return {
       operativo: {
         id: operativo.id,
@@ -562,7 +602,7 @@ export class JornadaDafService {
                 '',
             }
           : null,
-      candidatos: ordenarCandidatos(entradas) satisfies Candidato[],
+      candidatos,
     };
   }
 
@@ -575,8 +615,8 @@ export class JornadaDafService {
    * `datosDelDia` ya carga en lote (una sola lectura para toda la flota). No escribe nada.
    *
    * VENTANA DEL CONDUCTOR (límite duro): la jornada 05H00 → 05H00, salvo que esté ausente o de LIBRE
-   * sin activar (ninguna) o sea de NOMBRAMIENTO (su ventana de lunes a viernes; ninguna el fin de
-   * semana). VENTANA DEL TURNO (D9): la de su turno DIA/NOCHE/ECU_NOCHE; un LIBRE activado, un
+   * sin activar (ninguna), no tenga jornada laboral o ese día no sea de su jornada (ninguna), o su
+   * jornada tenga horario (esa ventana, con la tolerancia del conductor; 2026-10-23). VENTANA DEL TURNO (D9): la de su turno DIA/NOCHE/ECU_NOCHE; un LIBRE activado, un
    * ADMINISTRATIVO o quien no tiene mes publicado no la tienen (D5): sus huecos son horas extra.
    *
    * VENTANA DEL VEHÍCULO: la jornada entera, salvo que esté en taller ese día (ninguna). No tiene
@@ -638,7 +678,7 @@ export class JornadaDafService {
     }
 
     const jornada = franjaDe(inicio, inicio, inicio);
-    const esFinDeSemana = [0, 6].includes(fecha.getUTCDay());
+    const diaSemana = diaIsoDe(fecha);
     const comun = {
       traslado: dia.asignacion.traslado,
       tablaTraslados: dia.asignacion.tablaTraslados,
@@ -670,13 +710,11 @@ export class JornadaDafService {
         const puede =
           !dia.ausentes.has(c.id) &&
           !(turno === 'LIBRE' && !dia.activados.has(c.id));
-        const ventana = !puede
-          ? null
-          : c.tipoContrato === 'NOMBRAMIENTO'
-            ? esFinDeSemana
-              ? null
-              : dia.parametros.ventanaNombramiento
-            : jornada;
+        const suJornada = jornadaDelConductorEnDia(c, dia.parametros);
+        const ventana =
+          !puede || !suJornada || !suJornada.dias.includes(diaSemana)
+            ? null
+            : (suJornada.ventana ?? jornada);
         const ventanaTurno =
           turno === 'DIA' || turno === 'NOCHE' || turno === 'ECU_NOCHE'
             ? dia.parametros.ventanasTurno[turno]

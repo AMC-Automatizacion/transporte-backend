@@ -27,7 +27,6 @@ import {
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
 } from '@prisma/client';
 import type { Server } from 'node:http';
 import cookieParser from 'cookie-parser';
@@ -39,6 +38,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const ADMINISTRADOR = '6';
 const INSPECCIONES = '2';
@@ -96,6 +96,7 @@ describe('Personal y disponibilidad · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
 
     await limpiar();
 
@@ -144,7 +145,7 @@ describe('Personal y disponibilidad · integración', () => {
     telefono: '098 514 4231',
     cargo: 'Inspector',
     area: AreaPersonal.GENERAL,
-    tipoContrato: TipoContrato.NOMBRAMIENTO,
+    jornadaLaboralId: JORNADAS.lv,
     // Área DMIP: la zonal es opcional (2026-09-21); se envía una válida (zona 1 existe en pruebas).
     zonalId: 1,
     // La dirección la deriva el servidor del `area` desde el 2026-08-27; el alta ya no la
@@ -188,12 +189,12 @@ describe('Personal y disponibilidad · integración', () => {
         .expect(400);
     });
 
-    it('exige el tipo de contrato, del que depende RN-26', async () => {
-      const { tipoContrato, ...sinContrato } = nuevaFicha(
+    it('exige la jornada laboral, de la que depende RN-26 (2026-10-23)', async () => {
+      const { jornadaLaboralId, ...sinContrato } = nuevaFicha(
         CEDULA_DOS,
         `${PREFIJO}_SIN`,
       );
-      expect(tipoContrato).toBeDefined();
+      expect(jornadaLaboralId).toBeDefined();
 
       const respuesta = await request(servidor())
         .post(`${API}/administracion/personal`)
@@ -202,7 +203,7 @@ describe('Personal y disponibilidad · integración', () => {
         .expect(400);
 
       expect((respuesta.body as { mensaje: string }).mensaje).toContain(
-        'tipo de contrato',
+        'jornada laboral',
       );
     });
 
@@ -245,7 +246,7 @@ describe('Personal y disponibilidad · integración', () => {
             nombres: 'PERSONA',
             telefono: '098 514 4232',
             area: AreaPersonal.GENERAL,
-            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            jornadaLaboralId: JORNADAS.lv,
             direccion: RolDepartamental.DMIP_INSPECCIONES,
           },
           {
@@ -254,7 +255,7 @@ describe('Personal y disponibilidad · integración', () => {
             nombres: 'PERSONA',
             telefono: '098 514 4233',
             area: AreaPersonal.OPERATIVOS,
-            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            jornadaLaboralId: JORNADAS.lv,
             direccion: RolDepartamental.DMIP_OPERATIVOS,
           },
         ],
@@ -626,7 +627,7 @@ describe('Personal y disponibilidad · integración', () => {
             nombres: 'PERSONA',
             telefono: '098 514 4234',
             area: AreaPersonal.INSTRUCCION,
-            tipoContrato: TipoContrato.NOMBRAMIENTO,
+            jornadaLaboralId: JORNADAS.lv,
             direccion: RolDepartamental.DMIT_INSTRUCTOR,
           },
         ],
@@ -666,7 +667,7 @@ describe('Personal y disponibilidad · integración', () => {
           apellidos: `${PREFIJO}_ALTA_DMIT`,
           nombres: 'PERSONA',
           area: AreaPersonal.INSTRUCCION,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
         })
         .expect(201);
 
@@ -684,7 +685,7 @@ describe('Personal y disponibilidad · integración', () => {
           apellidos: `${PREFIJO}_FUERA_DE_ALCANCE`,
           nombres: 'PERSONA',
           area: AreaPersonal.GENERAL,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
         })
         .expect(403);
     });
@@ -698,7 +699,7 @@ describe('Personal y disponibilidad · integración', () => {
           apellidos: `${PREFIJO}_ALTA_DAF`,
           nombres: 'PERSONA',
           area: AreaPersonal.INSTRUCCION,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
         })
         .expect(403);
     });

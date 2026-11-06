@@ -20,7 +20,10 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import type { RolDepartamental } from '@prisma/client';
+
 import type { DatoAislado } from '../../domain/dato-aislado';
+import { nombreDeFormato } from '../../domain/formato-orden';
 import { esDatoAisladoValido } from '../../domain/dato-aislado';
 import type { OrdenConOperativo } from '../../infrastructure/orden-servicio.repository';
 import {
@@ -70,6 +73,11 @@ export interface OrdenServicioResponseDto {
   esPropia: boolean;
   /** Versión de la plantilla con la que se resuelve. */
   plantillaVersion: number | null;
+  /**
+   * El FORMATO con que se generó (2026-10-27): el departamento de su plantilla y su nombre
+   * («DMIT · Instrucción»). `null` en una orden de antes de los formatos (plantilla por Director).
+   */
+  formato: { departamento: RolDepartamental; nombre: string } | null;
 }
 
 /** Lo que la respuesta necesita del contexto: quién consulta y el nombre de los Directores. */
@@ -108,6 +116,12 @@ export function aOrdenServicioResponse(
         : null,
     esPropia: orden.directorId === contexto.usuarioId,
     plantillaVersion: orden.plantillaVersion,
+    formato: orden.plantilla?.departamento
+      ? {
+          departamento: orden.plantilla.departamento,
+          nombre: nombreDeFormato(orden.plantilla.departamento),
+        }
+      : null,
   };
 }
 

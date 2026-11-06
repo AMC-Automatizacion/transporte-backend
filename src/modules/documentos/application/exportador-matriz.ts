@@ -40,6 +40,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import { esZonaPrincipal } from '../../operativos/domain/zona-principal';
 import PDFDocument from 'pdfkit';
 
 import type {
@@ -51,7 +52,14 @@ import { notasDeOperativo } from '../../../common/notas/notas-operativo';
 import { NOMBRE_ROL } from '../../../common/roles/catalogo-roles';
 import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
 import { textoDeTipoControl } from './tipo-control-texto';
+import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
 import { comoHoraInstitucional } from './reglas-matriz';
+import { esLoteDeRegistro } from '../../operativos/domain/registro-operativo';
+import {
+  resumenDeZonas,
+  zonasDelBloque,
+  type ZonaDelBloque,
+} from './bloques-de-zona';
 import {
   imprimirFilete,
   imprimirMembrete,
@@ -249,9 +257,17 @@ function imprimirSeccion(
     (identificador por código, personal por persona con «(n)», el resto fusionado) y raya
     gris/blanco POR BLOQUE, no por código suelto. El PDF tiene que salir igual: se agrupan aquí
     y la cebra alterna por índice de BLOQUE. Un operativo sin lote es su propio bloque de uno.
+
+    Desde el 2026-10-27 todo operativo tiene id de registro: qué es lote lo dice
+    `esLoteDeRegistro` (formularios `variosPorPersona`, sin el adicional), no que el id exista.
     ═══════════════════════════════════════════════════════════════════════════════
   */
-  const bloques = agruparPorLote(seccion.operativos);
+  const esLote = (operativo: OperativoDeMatriz): boolean =>
+    esLoteDeRegistro({
+      origenId: operativo.origenId,
+      formulario: seccion.formulario,
+    });
+  const bloques = agruparPorLote(seccion.operativos, esLote);
 
   /*
     ALTURA VARIABLE DESDE EL 2026-08-27. Un operativo ya no ocupa una fila: ocupa una por
@@ -264,7 +280,8 @@ function imprimirSeccion(
     (bloques.length === 0
       ? ALTO_FILA
       : bloques.reduce(
-          (suma, bloque) => suma + altoDeBloque(documento, bloque),
+          (suma, bloque) =>
+            suma + altoDeBloque(documento, bloque, esLote(bloque[0])),
           0,
         ));
 
@@ -283,7 +300,10 @@ function imprimirSeccion(
   let bandaImpresa = false;
 
   bloques.forEach((bloque, indiceBloque) => {
-    exigirEspacio(documento, altoDeBloque(documento, bloque) + ALTO_FILA);
+    exigirEspacio(
+      documento,
+      altoDeBloque(documento, bloque, esLote(bloque[0])) + ALTO_FILA,
+    );
 
     // La banda se imprime UNA vez, justo antes del primer adicional de la sección.
     if (bloque[0].origenId !== null && !bandaImpresa) {
@@ -294,7 +314,7 @@ function imprimirSeccion(
     // CEBRA POR BLOQUE: par = gris, como `bandaGris = indiceGrupo % 2 === 0` de la pantalla.
     const bandaGris = indiceBloque % 2 === 0;
 
-    if (bloque[0].grupoRegistro) {
+    if (esLote(bloque[0])) {
       imprimirBloque(documento, bloque, bandaGris);
     } else {
       imprimirFila(documento, bloque[0], bandaGris);
@@ -311,13 +331,14 @@ function imprimirSeccion(
  */
 function agruparPorLote(
   operativos: OperativoDeMatriz[],
+  esLote: (operativo: OperativoDeMatriz) => boolean,
 ): OperativoDeMatriz[][] {
   const bloques: OperativoDeMatriz[][] = [];
   const indicePorLote = new Map<string, number>();
 
   for (const operativo of operativos) {
-    const lote = operativo.grupoRegistro;
-    if (lote) {
+    if (esLote(operativo)) {
+      const lote = operativo.grupoRegistro;
       const existente = indicePorLote.get(lote);
       if (existente !== undefined) {
         bloques[existente].push(operativo);
@@ -335,8 +356,9 @@ function agruparPorLote(
 function altoDeBloque(
   documento: PDFKit.PDFDocument,
   bloque: OperativoDeMatriz[],
+  esLote: boolean,
 ): number {
-  return bloque[0].grupoRegistro
+  return esLote
     ? medirBloque(documento, bloque).alto
     : medirFila(documento, bloque[0]).alto;
 }
@@ -636,8 +658,12 @@ function celdasCompartidas(operativo: OperativoDeMatriz): (string | null)[] {
     textoDeTipoControl(operativo, '—'),
     operativo.instituciones.map((fila) => fila.institucion.sigla).join(', ') ||
       '—',
-    operativo.conductor?.nombreCompleto ?? pendiente(operativo),
-    operativo.vehiculo?.placa ?? pendiente(operativo),
+    operativo.conductor?.nombreCompleto ??
+      celdasDeOtraInstitucion(operativo)?.conductor ??
+      pendiente(operativo),
+    operativo.vehiculo?.placa ??
+      celdasDeOtraInstitucion(operativo)?.placa ??
+      pendiente(operativo),
     observacionesDelPdf(operativo),
   ];
 }
@@ -767,8 +793,39 @@ type GrupoPersona = {
 
 /** Ordena los códigos del bloque por identificador, como la pantalla, para que el `rowSpan` calce. */
 function ordenarBloque(bloque: OperativoDeMatriz[]): OperativoDeMatriz[] {
-  return [...bloque].sort((una, otra) =>
-    una.identificador.localeCompare(otra.identificador),
+  // Por número (IG-002 antes que IG-010) y, encima, POR PERSONA en el orden de su primer código:
+  // dos personas intercaladas (A, B, A) partirían su bloque y repetirían el nombre (2026-10-28,
+  // la misma corrección que la Matriz en pantalla).
+  const porNumero = [...bloque].sort((una, otra) =>
+    una.identificador.localeCompare(otra.identificador, 'es', {
+      numeric: true,
+    }),
+  );
+  const personaDe = (operativo: OperativoDeMatriz) =>
+    operativo.personal[0]?.funcionarioId ?? -operativo.id;
+  const zonaDe = (operativo: OperativoDeMatriz) =>
+    `${personaDe(operativo)}|${operativo.zonales[0]?.zonalId ?? ''}`;
+  const primeraPersona = new Map<number, number>();
+  const primeraZona = new Map<string, number>();
+  porNumero.forEach((operativo, indice) => {
+    if (!primeraPersona.has(personaDe(operativo)))
+      primeraPersona.set(personaDe(operativo), indice);
+    if (!primeraZona.has(zonaDe(operativo)))
+      primeraZona.set(zonaDe(operativo), indice);
+  });
+  const posicion = new Map(porNumero.map((operativo, i) => [operativo.id, i]));
+  // REGISTRO POR ZONAS (2026-10-28): dentro de la persona, la zona principal primero y cada zona
+  // con sus identificadores juntos. En los demás formularios `esZonaPrincipal` es nulo y no cuenta.
+  const principal = (operativo: OperativoDeMatriz) =>
+    esZonaPrincipal(operativo) === true ? 0 : 1;
+  return porNumero.sort(
+    (una, otra) =>
+      (primeraPersona.get(personaDe(una)) ?? 0) -
+        (primeraPersona.get(personaDe(otra)) ?? 0) ||
+      principal(una) - principal(otra) ||
+      (primeraZona.get(zonaDe(una)) ?? 0) -
+        (primeraZona.get(zonaDe(otra)) ?? 0) ||
+      (posicion.get(una.id) ?? 0) - (posicion.get(otra.id) ?? 0),
   );
 }
 
@@ -852,7 +909,61 @@ type BloqueMedido = {
   celdasPorCodigo: (string | null)[][];
   fusionadas: Set<number>;
   grupos: GrupoPersona[];
+  /** Registro por zonas con más de una zona (2026-10-30): sus zonas; si no, `null`. */
+  zonas: ZonaDelBloque[] | null;
 };
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * EL REGISTRO POR ZONAS, EN DOS NIVELES. 2026-10-30, igual que la pantalla.
+ *
+ * Zonal, punto, tipo e instituciones se fusionan POR ZONA (una celda por zona, en su primera fila;
+ * el zonal con su rango y «Zona principal»), cada identificador lleva «Z1 ·» delante y un filete
+ * marcado separa una zona de la siguiente. Lo demás no cambia: lo que repite en todo el registro
+ * —horario, conductor, placa, notas— se fusiona para todo el bloque, y el conductor suma
+ * «Prioridad: <zona principal>». La persona suma su cargo y «16 controles · 2 zonas».
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+const COLUMNAS_DE_ZONA: readonly number[] = [4, 5, 6, 7];
+const COLUMNA_CONDUCTOR = 8;
+
+/** Las zonas del bloque ordenado, o `null` si no se pinta en dos niveles. */
+function zonasDe(ordenados: OperativoDeMatriz[]): ZonaDelBloque[] | null {
+  return zonasDelBloque(
+    ordenados.map((operativo) => ({
+      identificador: operativo.identificador,
+      zonaId: operativo.zonales[0]?.zonalId ?? null,
+      esPrincipal: esZonaPrincipal(operativo),
+    })),
+  );
+}
+
+/** El texto de una celda de zona: el zonal lleva debajo su rango y, si es la principal, la marca. */
+function textoDeZona(
+  zona: ZonaDelBloque,
+  posicion: number,
+  celdas: (string | null)[],
+): string {
+  const valor = celdas[posicion] ?? '—';
+  if (posicion !== 4) return valor;
+  return [valor, zona.rango, zona.esPrincipal ? 'Zona principal' : null]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** El identificador de la fila: con la marca de su zona delante («Z1 · IG-001-…»). */
+function identificadorDeFila(
+  operativo: OperativoDeMatriz,
+  indice: number,
+  zonas: ZonaDelBloque[] | null,
+): string {
+  const zona = zonas?.find(
+    (z) => indice >= z.inicio && indice < z.inicio + z.cantidad,
+  );
+  return zona
+    ? `${zona.marca} · ${operativo.identificador}`
+    : operativo.identificador;
+}
 
 /**
  * Mide un bloque de lote: una fila por código, el nombre/teléfono por persona, y cada columna
@@ -866,11 +977,33 @@ function medirBloque(
   documento.font('Helvetica').fontSize(6.5);
 
   const ordenados = ordenarBloque(bloque);
+  const zonas = zonasDe(ordenados);
   const celdasPorCodigo = ordenados.map((operativo) =>
     celdasCompartidas(operativo),
   );
   const fusionadas = columnasFusionadas(ordenados.map(clavesDeFusion));
   const grupos = gruposDePersona(ordenados);
+  if (zonas) {
+    // Las columnas de zona van por zona, no fusionadas para todo el bloque ni por fila.
+    for (const posicion of COLUMNAS_DE_ZONA) fusionadas.delete(posicion);
+    // El transporte es uno: debajo del conductor, la zona que manda.
+    const principal = celdasPorCodigo[0][4];
+    if (fusionadas.has(COLUMNA_CONDUCTOR) && principal) {
+      celdasPorCodigo[0][COLUMNA_CONDUCTOR] =
+        `${celdasPorCodigo[0][COLUMNA_CONDUCTOR]}\nPrioridad: ${principal}`;
+    }
+    // Una sola persona: su cargo y «16 controles · 2 zonas» bajo el nombre.
+    const funcionario = ordenados[0].personal[0]?.funcionario;
+    for (const grupo of grupos) {
+      grupo.etiqueta = [
+        grupo.etiqueta,
+        funcionario?.cargo?.trim() || null,
+        resumenDeZonas(zonas),
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+  }
   const anchoPersonal = COLUMNAS[COLUMNA_PERSONAL].ancho - 6;
   const anchoTelefono = COLUMNAS[COLUMNA_TELEFONO].ancho - 6;
 
@@ -881,10 +1014,11 @@ function medirBloque(
     COLUMNAS.forEach((columna, posicion) => {
       if (posicion === COLUMNA_PERSONAL || posicion === COLUMNA_TELEFONO)
         return;
+      if (zonas && COLUMNAS_DE_ZONA.includes(posicion)) return; // por zona: se mide abajo
       if (posicion !== 0 && fusionadas.has(posicion)) return; // fusionada: no cuenta por fila
       const texto =
         posicion === 0
-          ? operativo.identificador
+          ? identificadorDeFila(operativo, indice, zonas)
           : celdasPorCodigo[indice][posicion];
       if (texto === null) return;
       const necesita =
@@ -909,6 +1043,24 @@ function medirBloque(
     if (necesita > actual) alturas[grupo.inicio] += necesita - actual;
   }
 
+  // 2b. Cada zona debe caber sus celdas (el zonal con su rango) en las filas que abarca.
+  for (const zona of zonas ?? []) {
+    let necesita = 0;
+    for (const posicion of COLUMNAS_DE_ZONA) {
+      const texto = textoDeZona(zona, posicion, celdasPorCodigo[zona.inicio]);
+      necesita = Math.max(
+        necesita,
+        documento.heightOfString(texto, {
+          width: COLUMNAS[posicion].ancho - 6,
+        }) + RELLENO_VERTICAL,
+      );
+    }
+    let actual = 0;
+    for (let k = 0; k < zona.cantidad; k += 1)
+      actual += alturas[zona.inicio + k];
+    if (necesita > actual) alturas[zona.inicio] += necesita - actual;
+  }
+
   // 3. Las columnas FUSIONADAS abarcan todo el bloque: su celda (la del primer código) debe caber.
   let altoFusionadas = ALTO_FILA;
   for (const posicion of fusionadas) {
@@ -929,6 +1081,7 @@ function medirBloque(
     celdasPorCodigo,
     fusionadas,
     grupos,
+    zonas,
   };
 }
 
@@ -938,8 +1091,15 @@ function imprimirBloque(
   bloque: OperativoDeMatriz[],
   bandaGris: boolean,
 ): void {
-  const { alto, alturas, ordenados, celdasPorCodigo, fusionadas, grupos } =
-    medirBloque(documento, bloque);
+  const {
+    alto,
+    alturas,
+    ordenados,
+    celdasPorCodigo,
+    fusionadas,
+    grupos,
+    zonas,
+  } = medirBloque(documento, bloque);
   const y = documento.y;
   let x = MARGEN;
 
@@ -969,15 +1129,21 @@ function imprimirBloque(
   // POR FILA: el identificador y las columnas generales que NO se fusionan (su dato difiere).
   let yFila = y;
   ordenados.forEach((operativo, indice) => {
-    documento.text(operativo.identificador, inicioDe[0] + 3, yFila + 5, {
-      width: COLUMNAS[0].ancho - 6,
-    });
+    documento.text(
+      identificadorDeFila(operativo, indice, zonas),
+      inicioDe[0] + 3,
+      yFila + 5,
+      {
+        width: COLUMNAS[0].ancho - 6,
+      },
+    );
     COLUMNAS.forEach((columna, posicion) => {
       if (
         posicion === 0 ||
         posicion === COLUMNA_PERSONAL ||
         posicion === COLUMNA_TELEFONO ||
-        fusionadas.has(posicion)
+        fusionadas.has(posicion) ||
+        (zonas && COLUMNAS_DE_ZONA.includes(posicion))
       ) {
         return;
       }
@@ -1011,6 +1177,31 @@ function imprimirBloque(
         width: COLUMNAS[COLUMNA_TELEFONO].ancho - 6,
       },
     );
+  }
+
+  // POR ZONA (registro por zonas): zonal, punto, tipo e instituciones una vez por zona, y un filete
+  // marcado entre una zona y la siguiente, bajo el identificador y las columnas de zona.
+  for (const zona of zonas ?? []) {
+    let yZona = y;
+    for (let k = 0; k < zona.inicio; k += 1) yZona += alturas[k];
+    for (const posicion of COLUMNAS_DE_ZONA) {
+      documento.text(
+        textoDeZona(zona, posicion, celdasPorCodigo[zona.inicio]),
+        inicioDe[posicion] + 3,
+        yZona + 5,
+        { width: COLUMNAS[posicion].ancho - 6 },
+      );
+    }
+    if (zona.inicio > 0) {
+      for (const posicion of [0, ...COLUMNAS_DE_ZONA]) {
+        documento
+          .moveTo(inicioDe[posicion], yZona)
+          .lineTo(inicioDe[posicion] + COLUMNAS[posicion].ancho, yZona)
+          .strokeColor(TINTA.filete)
+          .lineWidth(0.9)
+          .stroke();
+      }
+    }
   }
 
   // Filete de cierre del bloque entero.

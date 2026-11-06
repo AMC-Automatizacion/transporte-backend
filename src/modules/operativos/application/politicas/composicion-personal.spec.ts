@@ -11,7 +11,12 @@
 import { AreaPersonal, RolDepartamental } from '@prisma/client';
 
 import {
+  areasPorInformar,
+  claveDeRegistro,
   estadoDeComposicion,
+  motivoAreasMezcladas,
+  motivoTopeDePersonas,
+  personalPorRegistro,
   verificarComposicion,
   type AsignacionExistente,
   type FormularioParaComposicion,
@@ -299,5 +304,157 @@ describe('RN-31 y RN-32 · la composición se informa, no bloquea', () => {
 
     expect(veredicto.admitida).toBe(true);
     expect(estadoDeComposicion(FORMULARIO, []).completa).toBe(false);
+  });
+});
+
+/**
+ * LA COMPOSICIÓN SE MIDE POR REGISTRO (2026-10-22). Los formularios de «un operativo por
+ * persona» parten un registro en varios operativos de una persona: medidos uno por uno, cada
+ * código reclamaba las áreas de sus compañeros.
+ */
+describe('RN-31 y RN-32 · por registro', () => {
+  const INSPECCIONES: FormularioParaComposicion = {
+    ...FORMULARIO,
+    nombre: 'INSPECCIONES TÉCNICAS Y GENERALES',
+    esPatrulla: false,
+    areas: [
+      { area: AreaPersonal.GENERAL, esCompartida: false },
+      { area: AreaPersonal.TECNICO, esCompartida: false },
+    ],
+  };
+
+  const FIJOS: FormularioParaComposicion = {
+    ...FORMULARIO,
+    nombre: 'OPERATIVOS DE CONTROL FIJOS',
+    esPatrulla: false,
+    areas: [{ area: AreaPersonal.OPERATIVOS, esCompartida: false }],
+  };
+
+  it('junta el personal de los operativos del mismo registro', () => {
+    const porRegistro = personalPorRegistro([
+      {
+        id: 1,
+        grupoRegistro: 'P1',
+        personal: [asignada(1, AreaPersonal.GENERAL)],
+      },
+      {
+        id: 2,
+        grupoRegistro: 'P1',
+        personal: [asignada(2, AreaPersonal.TECNICO)],
+      },
+      {
+        id: 3,
+        grupoRegistro: null,
+        personal: [asignada(3, AreaPersonal.GENERAL)],
+      },
+    ]);
+
+    expect(porRegistro.get('P1')?.map((fila) => fila.area)).toEqual([
+      AreaPersonal.GENERAL,
+      AreaPersonal.TECNICO,
+    ]);
+    // Sin registro, el operativo es su propio registro: no se mezcla con nadie.
+    expect(
+      porRegistro.get(claveDeRegistro({ id: 3, grupoRegistro: null })),
+    ).toHaveLength(1);
+  });
+
+  it('informa solo lo que no tiene ningún operativo del registro', () => {
+    expect(
+      areasPorInformar(FORMULARIO, [
+        asignada(1, AreaPersonal.GENERAL),
+        asignada(2, AreaPersonal.INSTRUCCION, COMPARTIDO),
+      ]),
+    ).toEqual([AreaPersonal.TECNICO]);
+  });
+
+  it('la patrulla completa no informa nada', () => {
+    expect(
+      areasPorInformar(FORMULARIO, [
+        asignada(1, AreaPersonal.GENERAL),
+        asignada(2, AreaPersonal.TECNICO),
+        asignada(3, AreaPersonal.INSTRUCCION, COMPARTIDO),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('un formulario de dos áreas que no es patrulla también informa la que falta', () => {
+    expect(
+      areasPorInformar(INSPECCIONES, [asignada(1, AreaPersonal.GENERAL)]),
+    ).toEqual([AreaPersonal.TECNICO]);
+  });
+
+  it('un registro todavía vacío informa todas las áreas del formulario', () => {
+    expect(areasPorInformar(INSPECCIONES, [])).toEqual([
+      AreaPersonal.GENERAL,
+      AreaPersonal.TECNICO,
+    ]);
+  });
+
+  it('un formulario de una sola área nunca informa composición', () => {
+    expect(areasPorInformar(FIJOS, [])).toEqual([]);
+  });
+});
+
+describe('2026-10-28 · el 8: una persona y un solo tipo de personal', () => {
+  /** El 8 tal como queda: tope 1 y un solo tipo (General o Técnico). */
+  const FORM_8: FormularioParaComposicion = {
+    ...FORMULARIO,
+    nombre: 'INSPECCIONES TÉCNICAS Y GENERALES',
+    numero: 8,
+    esPatrulla: false,
+    areas: [
+      { area: AreaPersonal.GENERAL, esCompartida: false },
+      { area: AreaPersonal.TECNICO, esCompartida: false },
+    ],
+    maxPersonas: 1,
+    elegirUnaArea: true,
+  };
+
+  it('una persona cabe; dos se rechazan con el número del formulario', () => {
+    expect(motivoTopeDePersonas(1, FORM_8)).toBeUndefined();
+    expect(motivoTopeDePersonas(2, FORM_8)).toBe(
+      'El formulario 8 admite una sola persona por operativo.',
+    );
+  });
+
+  it('un tope mayor que 1 se redacta con el número de personas', () => {
+    expect(motivoTopeDePersonas(4, { ...FORM_8, maxPersonas: 3 })).toBe(
+      'El formulario 8 admite hasta 3 personas por operativo.',
+    );
+  });
+
+  it('las áreas mezcladas se rechazan; una sola, no', () => {
+    expect(
+      motivoAreasMezcladas(
+        [AreaPersonal.TECNICO, AreaPersonal.TECNICO],
+        FORM_8,
+      ),
+    ).toBeUndefined();
+    expect(
+      motivoAreasMezcladas(
+        [AreaPersonal.GENERAL, AreaPersonal.TECNICO],
+        FORM_8,
+      ),
+    ).toBe('El formulario 8 admite un solo tipo de personal por operativo.');
+  });
+
+  it('los demás formularios no tienen tope ni piden una sola área', () => {
+    expect(motivoTopeDePersonas(40, FORMULARIO)).toBeUndefined();
+    expect(
+      motivoAreasMezcladas(
+        [AreaPersonal.GENERAL, AreaPersonal.TECNICO, AreaPersonal.INSTRUCCION],
+        FORMULARIO,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('con un solo tipo ya está completo: no reclama el otro (ni al cerrar el cuadro)', () => {
+    expect(
+      areasPorInformar(FORM_8, [asignada(1, AreaPersonal.TECNICO)]),
+    ).toEqual([]);
+    expect(
+      estadoDeComposicion(FORM_8, [asignada(1, AreaPersonal.GENERAL)]).completa,
+    ).toBe(true);
   });
 });

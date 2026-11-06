@@ -97,7 +97,13 @@ import {
 } from './politicas/linea-de-tiempo';
 import { nombreDeUnidad } from './politicas/nombre-unidad';
 import { planificarTramos } from './politicas/plan-tramos';
+import {
+  aRepresentantes,
+  registroParaDaf,
+} from './politicas/registro-agrupado';
 import { claveTraslado, type Lugar } from './politicas/traslados';
+import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
+import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
 
 const NOMBRE_TIPO: Record<TipoTramo, string> = {
   DEJAR: 'dejar',
@@ -400,10 +406,10 @@ export class PlanificacionTransporteService {
       inicioJornada: dia.parametros.inicioJornada,
       /**
        * Franjas para DIBUJAR la línea de tiempo (Fase 4), en minutos sobre la línea que empieza en
-       * `inicioJornada`: el límite del nombramiento de conductores y la ventana de cada turno. Son
-       * los mismos parámetros que evalúa la política (regla 2); el navegador no los recalcula.
+       * `inicioJornada`: la ventana de cada turno. El límite de la jornada laboral va por conductor
+       * (`conductores[].jornada`, 2026-10-23). Son los mismos parámetros que evalúa la política
+       * (regla 2); el navegador no los recalcula.
        */
-      ventanaNombramiento: enLinea(dia.parametros.ventanaNombramiento),
       ventanasTurno: {
         DIA: enLinea(dia.parametros.ventanasTurno.DIA),
         NOCHE: enLinea(dia.parametros.ventanasTurno.NOCHE),
@@ -423,6 +429,9 @@ export class PlanificacionTransporteService {
         departamento: nombreDeUnidad(o.creadoPorRol),
         departamentoCodigo: o.creadoPorRol,
         zonal: o.zonales[0]?.zonal ?? null,
+        punto: o.puntoEncuentro?.nombre ?? null,
+        // Registro por zonas del 8 (2026-10-28): un solo operativo con todos sus identificadores.
+        registro: registroParaDaf(o.registro),
         funcionarios: o.personal.map((p) => ({
           id: p.funcionarioId,
           nombre: `${p.funcionario.apellidos} ${p.funcionario.nombres}`,
@@ -439,7 +448,17 @@ export class PlanificacionTransporteService {
         id: c.id,
         nombre: c.nombreCompleto,
         sector: c.sector,
-        tipoContrato: c.tipoContrato,
+        // Su jornada laboral (2026-10-23): nombre y, si tiene horario, su límite sobre la línea.
+        jornada: (() => {
+          const suJornada = jornadaDelConductorEnDia(c, dia.parametros);
+          return suJornada
+            ? {
+                nombre: suJornada.nombre,
+                dias: [...suJornada.dias],
+                ventana: suJornada.ventana ? enLinea(suJornada.ventana) : null,
+              }
+            : null;
+        })(),
         parqueaderoAutorizado: c.parqueaderoAutorizado,
         actaVigente: actaVigente(c, fecha),
         turno: dia.turnos.get(c.id) ?? null,
@@ -492,6 +511,8 @@ export class PlanificacionTransporteService {
     existentes: TramoCompleto[];
     bloque: { tramos: TramoEvaluado[]; idsTramos: number[] };
   }> {
+    // Un registro por zonas se evalúa por su representante (2026-10-28).
+    operativoIds = await this.representantes(operativoIds);
     const [dia, operativos, existentes] = await Promise.all([
       this.datosDelDia(fecha),
       this.exigirOperativosDe(fecha, operativoIds),
@@ -711,6 +732,12 @@ export class PlanificacionTransporteService {
     if (datos.operativoIds.length === 0) {
       throw new ValidacionError('Indique al menos un operativo.', {});
     }
+    // REGISTRO POR ZONAS (2026-10-28): asignar a cualquier identificador del registro es asignar a
+    // su representante, que lleva los tramos del registro entero.
+    datos = {
+      ...datos,
+      operativoIds: await this.representantes(datos.operativoIds),
+    };
     // Los tramos que falten se generan primero (mismo plan que «generar»).
     await this.asegurarTramos(datos.fecha, datos.operativoIds, autor);
 
@@ -1333,6 +1360,8 @@ export class PlanificacionTransporteService {
    * ocupado. Una escritura, con su traza por tramo; después se sincroniza el operativo.
    */
   async liberarOperativo(operativoId: number, autor: Autor): Promise<number> {
+    // Quitar la asignación de un identificador del registro por zonas la quita a todo el registro.
+    [operativoId] = await this.representantes([operativoId]);
     const asignados = (
       await this.repositorio.tramosDeOperativos([operativoId])
     ).filter((t) => t.conductorId !== null);
@@ -1385,6 +1414,7 @@ export class PlanificacionTransporteService {
     operativoId: number,
     autor: Autor,
   ): Promise<{ generados: number }> {
+    [operativoId] = await this.representantes([operativoId]);
     const [operativo] = await this.repositorio.operativosPorId([operativoId]);
     if (!operativo) {
       throw new RecursoNoEncontradoError(
@@ -1522,18 +1552,27 @@ export class PlanificacionTransporteService {
     operativoIds: readonly number[],
     autor: Autor,
   ): Promise<void> {
+    // REGISTRO POR ZONAS (2026-10-28): los tramos son del representante, y su reflejo llega a TODOS
+    // los identificadores del registro (orden de servicio, matriz, alertas y `ck_operativo_transporte`).
+    operativoIds = await this.representantes(operativoIds);
     const [operativos, tramos, parametros] = await Promise.all([
       this.repositorio.operativosPorId(operativoIds),
       this.repositorio.tramosDeOperativos(operativoIds),
       this.parametros.leer(),
     ]);
-    for (const operativo of operativos) {
-      if (operativo.estadoTransporte === EstadoTransporte.PROPIOS_MEDIOS)
-        continue;
+    const otrosIds = operativos.flatMap(
+      (operativo) =>
+        operativo.registro?.miembroIds.filter((id) => id !== operativo.id) ??
+        [],
+    );
+    const otros = new Map(
+      (await this.repositorio.operativosPorId(otrosIds)).map((o) => [o.id, o]),
+    );
+    for (const representante of operativos) {
       const primero = tramos
         .filter(
           (t) =>
-            t.operativoId === operativo.id &&
+            t.operativoId === representante.id &&
             t.conductorId !== null &&
             t.vehiculoId !== null,
         )
@@ -1542,25 +1581,53 @@ export class PlanificacionTransporteService {
             franjaDe(a.horaInicio, a.horaFin, parametros.inicioJornada).inicio -
             franjaDe(b.horaInicio, b.horaFin, parametros.inicioJornada).inicio,
         )[0];
-      if (primero) {
-        if (
-          operativo.conductorId !== primero.conductorId ||
-          operativo.vehiculoId !== primero.vehiculoId ||
-          operativo.estadoTransporte !== EstadoTransporte.ASIGNADO
-        ) {
-          await this.operativos.asignarTransporte(
-            operativo.id,
-            {
-              conductorId: primero.conductorId as number,
-              vehiculoId: primero.vehiculoId as number,
-            },
-            autor,
-          );
-        }
-      } else if (operativo.estadoTransporte === EstadoTransporte.ASIGNADO) {
-        await this.operativos.desasignarTransporte(operativo.id, autor);
+      const destino = primero
+        ? {
+            conductorId: primero.conductorId as number,
+            vehiculoId: primero.vehiculoId as number,
+          }
+        : null;
+      const miembros = [
+        representante,
+        ...(representante.registro?.miembroIds ?? [])
+          .map((id) => otros.get(id))
+          .filter((o): o is NonNullable<typeof o> => o !== undefined),
+      ];
+      for (const operativo of miembros) {
+        await this.reflejarTransporte(operativo, destino, autor);
       }
     }
+  }
+
+  /** El reflejo de UN operativo: conductor y placa del primer tramo asignado, o pendiente. */
+  private async reflejarTransporte(
+    operativo: OperativoDePlanificacion,
+    destino: { conductorId: number; vehiculoId: number } | null,
+    autor: Autor,
+  ): Promise<void> {
+    if (operativo.estadoTransporte === EstadoTransporte.PROPIOS_MEDIOS) return;
+    if (destino) {
+      if (
+        operativo.conductorId !== destino.conductorId ||
+        operativo.vehiculoId !== destino.vehiculoId ||
+        operativo.estadoTransporte !== EstadoTransporte.ASIGNADO
+      ) {
+        await this.operativos.asignarTransporte(operativo.id, destino, autor);
+      }
+    } else if (operativo.estadoTransporte === EstadoTransporte.ASIGNADO) {
+      await this.operativos.desasignarTransporte(operativo.id, autor);
+    }
+  }
+
+  /**
+   * REGISTRO POR ZONAS (2026-10-28): el representante de cada id —el propio id si no es de un
+   * registro por zonas—, sin repetir. La DAF asigna, evalúa y quita sobre el representante.
+   */
+  private async representantes(ids: readonly number[]): Promise<number[]> {
+    if (ids.length === 0) return [];
+    const operativos = await this.repositorio.operativosPorId(ids);
+    const registros = new Map(operativos.map((o) => [o.id, o.registro]));
+    return aRepresentantes(ids, (id) => registros.get(id));
   }
 
   // ─────────────────────────── Compartir unidad (2026-10-19) ───────────────────────────
@@ -1592,6 +1659,14 @@ export class PlanificacionTransporteService {
     tramosPropios: TramoPropio[];
     aviso: string | null;
   }> {
+    const [invitadoId, anfitrionId] = await Promise.all([
+      this.representantes([datos.operativoId]),
+      this.representantes([datos.anfitrionOperativoId]),
+    ]);
+    datos = {
+      operativoId: invitadoId[0],
+      anfitrionOperativoId: anfitrionId[0],
+    };
     if (datos.operativoId === datos.anfitrionOperativoId) {
       throw new ValidacionError(
         'Un operativo no comparte unidad consigo mismo.',
@@ -1994,6 +2069,7 @@ export class PlanificacionTransporteService {
     solicitado: OperativoLiberado | null;
     anfitriones: AnfitrionCompartible[];
   }> {
+    [operativoId] = await this.representantes([operativoId]);
     const [invitado] = await this.repositorio.operativosPorId([operativoId]);
     if (!invitado) {
       throw new RecursoNoEncontradoError(
@@ -2889,8 +2965,7 @@ export class PlanificacionTransporteService {
     const evaluado: ConductorEvaluado = {
       id: conductor.id,
       nombre: conductor.nombreCompleto,
-      tipoContrato:
-        (conductor.tipoContrato as ConductorEvaluado['tipoContrato']) ?? null,
+      jornada: jornadaDelConductorEnDia(conductor, dia.parametros),
       turno,
       activado: dia.activados.has(conductor.id),
       ausente: dia.ausentes.has(conductor.id),
@@ -2912,8 +2987,7 @@ export class PlanificacionTransporteService {
       },
       this.agendaDe(suyosHoy, dia.parametros.inicioJornada),
       {
-        esFinDeSemana: [0, 6].includes(fecha.getUTCDay()),
-        ventanaNombramiento: dia.parametros.ventanaNombramiento,
+        diaSemana: diaIsoDe(fecha),
         ventanaTurno,
       },
       dia.asignacion,

@@ -10,7 +10,7 @@
 
 import { TipoParametro, type ParametroPolitica } from '@prisma/client';
 
-import { motivoDeRechazo } from './reglas-parametro';
+import { motivoDeRechazo, opcionesDe } from './reglas-parametro';
 
 const parametro = (parcial: Partial<ParametroPolitica>): ParametroPolitica =>
   ({
@@ -108,6 +108,30 @@ describe('motivoDeRechazo', () => {
       expect(motivoDeRechazo(periodo, 'MENSUALMENTE')).toContain(
         'SEMANAL, QUINCENAL, MENSUAL',
       );
+    });
+
+    it('el período de equidad también es una lista cerrada (2026-10-24)', () => {
+      const equidad = parametro({
+        clave: 'PERIODO_EQUIDAD',
+        tipo: TipoParametro.TEXTO,
+      });
+      expect(motivoDeRechazo(equidad, 'QUINCENAL')).toBeUndefined();
+      expect(motivoDeRechazo(equidad, 'ANUAL')).toContain('período de equidad');
+    });
+
+    it('las listas exponen sus opciones; un valor libre, null', () => {
+      expect(opcionesDe('PERIODO_EQUIDAD')).toEqual([
+        'SEMANAL',
+        'QUINCENAL',
+        'MENSUAL',
+      ]);
+      expect(opcionesDe('DAF_PERMITE_NOCHE_A_DIA')).toEqual([
+        'SI',
+        'NO',
+        'SIN_CONFIGURAR',
+      ]);
+      expect(opcionesDe('DAF_MIN_CONDUCTORES_DIA')).toBeNull();
+      expect(opcionesDe('JORNADA_MAXIMA_HORAS')).toBeNull();
     });
 
     // `HORA_LIMITE_CUADRO` es hoy la única hora con dominio propio: el cierre de cada

@@ -29,14 +29,13 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import {
+  pideVehiculoDaf,
+  type TipoTransporteValor,
+} from '../../../operativos/domain/tipo-transporte';
 import { aHora, aMinutos, MINUTOS_DIA } from './linea-de-tiempo';
 
-export type TipoTransportePlan =
-  | 'COMPLETO'
-  | 'SOLO_INICIO'
-  | 'SOLO_FIN'
-  | 'INICIO_Y_FIN'
-  | 'PROPIOS_MEDIOS';
+export type TipoTransportePlan = TipoTransporteValor;
 
 export type TipoTramoPlan = 'DEJAR' | 'RETIRAR' | 'COMPLETO';
 
@@ -68,7 +67,9 @@ export function planificarTramos(
   operativo: OperativoAPlanificar,
   duraciones: DuracionesTramo,
 ): TramoPlanificado[] {
-  if (operativo.tipoTransporte === 'PROPIOS_MEDIOS') return [];
+  // Propios medios y vehículo de otra institución: la DAF no pone vehículo. Va ANTES del `switch`,
+  // que cae en COMPLETO por omisión.
+  if (!pideVehiculoDaf(operativo.tipoTransporte)) return [];
 
   const inicio = aMinutos(operativo.horaInicio);
   let fin = aMinutos(operativo.horaFin);

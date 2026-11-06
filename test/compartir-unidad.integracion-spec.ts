@@ -24,7 +24,6 @@ import {
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
   TipoTransporte,
 } from '@prisma/client';
 import type { Server } from 'node:http';
@@ -37,6 +36,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const OPERATIVOS = '1';
 const INSPECCIONES = '2';
@@ -83,6 +83,7 @@ describe('Compartir unidad · coincidencias del registro · integración', () =>
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
     await limpiar();
 
     zonaId = (await prisma.zonal.findFirstOrThrow({ where: { activo: true } }))
@@ -137,7 +138,7 @@ describe('Compartir unidad · coincidencias del registro · integración', () =>
           apellidos: `${PREFIJO}_PERSONA`,
           nombres: 'UNO',
           area: AreaPersonal.GENERAL,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
           direccion: RolDepartamental.DMIP_OPERATIVOS,
         },
       })

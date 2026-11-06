@@ -31,6 +31,7 @@ import { Injectable } from '@nestjs/common';
 import type { CuadroDiario, Prisma } from '@prisma/client';
 
 import { autoresPorIds } from '../../../common/notas/autores';
+import { zonasPrincipalesDe } from '../../operativos/infrastructure/registro-principal';
 import {
   firmantesDeNotas,
   type MapaDeAutores,
@@ -56,7 +57,11 @@ export type OperativoDeMatriz = Prisma.OperativoGetPayload<{
     origen: { select: { identificador: true } };
     compartirCon: { select: { id: true; identificador: true } };
   };
-}> & { autores?: MapaDeAutores };
+}> & {
+  autores?: MapaDeAutores;
+  /** Zona principal de su registro por zonas (Form 8, 2026-10-28). Nula en los demás. */
+  zonaPrincipalId?: number | null;
+};
 
 /** Formulario con sus prefijos, para la cabecera de cada sección. */
 export type FormularioDeMatriz = Prisma.FormularioGetPayload<{
@@ -159,6 +164,11 @@ export class MatrizRepository {
       this.prisma,
       firmantesDeNotas(operativos),
     );
-    return operativos.map((operativo) => ({ ...operativo, autores }));
+    const principales = await zonasPrincipalesDe(this.prisma, operativos);
+    return operativos.map((operativo) => ({
+      ...operativo,
+      autores,
+      zonaPrincipalId: principales.get(operativo.grupoRegistro) ?? null,
+    }));
   }
 }

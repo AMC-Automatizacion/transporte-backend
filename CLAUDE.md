@@ -121,7 +121,7 @@ docker exec transporte-app node dist/scripts/limpieza-catalogos.js --aplicar --i
 
 - **`PATCH /transporte/operativos/:id` delega en la asignación por tramos** (`asignarBloque`): mismas reglas que «Planificar el día». `ActualizarTransporteDto` sigue con dos campos (regla 3). `/desasignar` vacía los tramos del operativo.
 - **El macrooperativo (vehículo exclusivo) solo existe en `COMPLETO` (2026-10-19).** `macroSegunTipo` lo deja en `false` con cualquier otro tipo, en el alta, la edición y la herencia del adicional, sin error (como ya hacía con `PROPIOS_MEDIOS`). No se migraron datos: rige al crear y al editar.
-- **RN-44 (patrulla consecutiva) y RN-25 (tope de salidas pesadas) siguen en `talento-operativo`** y llegan a la política de tramos como veredictos (`ElegibilidadService.evaluadorDeConduccion`, por lote). El solapamiento, el nombramiento, la ausencia y la jornada (lapso del primer al último tramo, D8) los mide la política de tramos (`transporte/application/politicas/asignacion-conductor.policy.ts`), con traslados.
+- **RN-44 (patrulla consecutiva) y RN-25 (tope de salidas pesadas) siguen en `talento-operativo`** y llegan a la política de tramos como veredictos (`ElegibilidadService.evaluadorDeConduccion`, por lote). El solapamiento, la jornada laboral (antes el nombramiento), la ausencia y la jornada (lapso del primer al último tramo, D8) los mide la política de tramos (`transporte/application/politicas/asignacion-conductor.policy.ts`), con traslados.
 - **El adicional hereda conductor y vehículo del original POR TRAMOS**: después de confirmar el alta, `transporte` crea sus tramos ya asignados (el conductor del tramo del original del mismo tipo, o su reflejo), validados con las mismas reglas que `asignarBloque` y sin mirar la ventana (regla 9). Si no es viable, nace PENDIENTE con el motivo en la traza. `operativos` lo pide por el puerto `RegistroHerenciaTransporte`, en el que `transporte` se inscribe al iniciar, sin dependencia circular.
 - **Cambiar el horario o la zonal** de un operativo con transporte asignado exige `confirmarLiberacion` (409 `CAMBIO_CON_TRANSPORTE`; si solo cambia el tipo, sigue `CAMBIO_TIPO_CON_TRANSPORTE`). Sus tramos se borran y transporte los regenera.
 - **Horas libres**: `GET /transporte/huecos/:fecha` y `GET /transporte/conductores/:id/huecos-libres` (`politicas/huecos-libres.ts`, no se guardan). Parámetro `DAF_HUECO_MINIMO_MIN`.
@@ -171,6 +171,133 @@ Contrato: `docs/CONTRATO-flota-y-garajes.md` §9.
 - **Matriz validada del DMQ (2026-10-21):** migración de datos `20261021090000_matriz_traslados_dmq`. Carga como valor propio los 90 pares (simétricos, sin diagonal) que entregó la DAF, por `zona_codigo`. Inserta lo que falta y actualiza solo los pares de Chocó Andino que siguen en el 90 de la siembra; lo editado a mano no se toca. Deja una fila resumen en `t_auditoria` (`carga_matriz_dmq`, usuario 0, rol `DAF`). Revisión previa de solo lectura en `COMANDOS-PREPRODUCCION.md`.
 
 Límites conocidos (I6–I9) y consumidores en el contrato: `docs/CONTRATO-traslados.md`.
+
+### Jornada laboral (2026-10-23)
+
+El **tipo de contrato** (Nombramiento / Ocasional) **se dio de baja** y lo reemplaza la **jornada laboral**, que deciden personal y conductores por igual (RN-26, RN-33).
+
+| Pieza | Qué fija |
+|---|---|
+| **Catálogo** | `t_jornada_laboral`: nombre único, `jorl_dias` (1 = lunes … 7 = domingo) y una ventana `jorl_hora_inicio`/`fin` **opcional** (sin ella, cualquier hora de esos días). Se administra en «Ventanas y parámetros › Jornadas laborales» (`/administracion/jornadas-laborales`: leer pide sesión; escribir, `jornadas:administrar`, de ADMINISTRADOR y ADMINISTRADOR_DMIP). No se borra: se desactiva y quien la tiene la conserva |
+| **Siembra** | Migración `20261023100000`: «Lunes a Viernes 8 horas» (1–5, 08:00–16:00) y «Lunes a Domingo 24/7» (1–7, sin horario). **Nadie queda con jornada**: el administrador la asigna a cada uno |
+| **Sin jornada no se convoca** | Personal: `JORNADA_NO_ADMITE_TURNO` («no tiene jornada laboral asignada…»). Conductor: duro `SIN_JORNADA` |
+| **Una sola regla** | `admiteJornada` (`talento-operativo/domain/jornada-laboral.ts`, pura): día fuera → `DIA_FUERA_DE_JORNADA`; horario fuera de la ventana → `FUERA_DE_HORARIO`. La usan `reglaJornadaLaboral` (personal, con la excepción de Instrucción con turno de cobertura) y `asignacion-conductor.policy.ts` (`JORNADA_FUERA_DE_HORARIO`) |
+| **Conductor** | Su ventana lleva `MINUTOS_TOLERANCIA_FIN_CONDUCTOR` (30): la L-V le llega hasta las 16:30, como el nombramiento de antes (`politicas/jornada-conductor.ts`) |
+| **Lo demás no cambia** | La 24/7 sigue sujeta a ausencias, cruce de horario y reglas de descanso (RN-24, RN-25, jornada máxima) |
+| **Se retiró** | `e_tipo_contrato`, `func_tipo_contrato`, `cond_tipo_contrato`, `HORA_NOMBRAMIENTO_INICIO/FIN` y `HORA_NOMBRAMIENTO_CONDUCTOR_FIN`. La migración es irreversible: respaldar antes |
+| **Pruebas de integración** | Las fichas toman la jornada con `test/jornadas-de-prueba.ts` (`cargarJornadas` en `beforeAll`; `JORNADAS.lv` = lo que era nombramiento, `JORNADAS.total` = ocasional) |
+
+### Ventanas y parámetros: guardado único y valor de siembra (2026-10-24)
+
+La pantalla pasó a pestañas y guarda los parámetros **todos juntos**.
+
+| Pieza | Qué fija |
+|---|---|
+| **`PUT /parametros`** | Cuerpo `{ cambios: [{ clave, valor }] }` (1 a 60), mismo permiso `parametros:administrar` y `exigirAlcance` por clave (403). `ParametroPoliticaService.actualizarVarios` valida TODOS antes de escribir: clave inexistente → 404; repetida o no admisible → 400 `VALIDACION` con `detalles.errores: [{ clave, motivo }]` y **no guarda ninguno**. Si pasan, una transacción con su traza por clave; lo que no cambia no se escribe. `PUT /parametros/:clave` sigue, con la misma validación |
+| **Respuesta** | Suma `valorSiembra`, `opciones` (listas: períodos y SI/NO/SIN_CONFIGURAR, de `opcionesDe` en `reglas-parametro.ts`) y `modificadoPorNombre` (una consulta con `autoresPorIds`) |
+| **Migración `20261024090000`** | Aditiva e idempotente: `para_valor_siembra` con el valor de la migración que creó cada clave (NULL si no se conoce), y los mensajes de ventana con una hora escrita a mano pasan al sugerido con `{apertura}`/`{cierre}` (traza en `t_auditoria`, usuario 0, correlación `migracion-20261024090000`) |
+| **Corrección** | `PERIODO_EQUIDAD` aceptaba cualquier texto: ahora SEMANAL, QUINCENAL o MENSUAL |
+| **Un parámetro nuevo** | Su INSERT trae `para_valor_siembra`; sin entrada en el catálogo del frontend cae en «Otros» |
+
+### Vehículo de otra institución (2026-10-23)
+
+Sexta opción de «Transporte requerido»: el personal va en el vehículo de otra institución (por ejemplo GIR) y **la DAF no asigna vehículo**. Es **solo el tipo**, como «Propios medios»: no se guarda cuál institución lo presta (se decidió que era redundante con «Instituciones»; si hace falta, va en las observaciones).
+
+| Pieza | Qué fija |
+|---|---|
+| **Enumerado** | `OTRA_INSTITUCION` en `e_tipo_transporte` (migración `20261023090000`, sin transacción) |
+| **Una sola regla** | `pideVehiculoDaf` / `TIPOS_SIN_VEHICULO_DAF` (`operativos/domain/tipo-transporte.ts`). Tramos, alertas ALV-02/03/04, Jornada DAF (cuenta aparte en `otraInstitucion`), coincidencias, compartir y demanda de flota preguntan ahí. **No vuelva a comparar con `'PROPIOS_MEDIOS'` suelto**: el `switch` de `plan-tramos.ts` cae en COMPLETO por omisión y un tipo olvidado generaría tramos |
+| **Estado** | `estadoTransporte` sigue PENDIENTE, como con el tipo PROPIOS_MEDIOS. Matriz, Jornada y PDF dicen «Otra institución» en el conductor y «No se activa» en la placa (`documentos/application/transporte-otra-institucion.ts`), y la Jornada y la Matriz llevan `tipoTransporte` para el distintivo |
+| **Bandeja clásica** | `listarPendientesDeTransporte` excluye solo `OTRA_INSTITUCION`; con PROPIOS_MEDIOS sigue como antes |
+
+### Órdenes de servicio: solo la Dirección y un formato por departamento (2026-10-27)
+
+| Pieza | Qué fija |
+|---|---|
+| **Quién emite** | `ROLES_QUE_EMITEN_ORDENES` (`documentos/domain/formato-orden.ts`), hoy solo `DIRECTOR`. Lo leen `DirectorGuard` y `emitir`. En las rutas de la Dirección `DirectorGuard` va ANTES que `PermisosGuard`: todo otro rol recibe 403 `ROL_NO_AUTORIZADO` «Solo la Dirección emite órdenes de servicio.». `mias` y `documento` solo exigen sesión |
+| **Una orden por persona** | Una por cada `t_asignacion_personal` del operativo (ya era así; la patrulla tiene un operativo por persona) |
+| **Formato por área** | `formatoDelArea` (`ROL_DEL_AREA`): INSTRUCCION → DMIT_INSTRUCTOR, OPERATIVOS → DMIP_OPERATIVOS, GENERAL/TECNICO → DMIP_INSPECCIONES. Se elige por el área de la persona, no por el formulario. Sin formato, la persona no recibe orden y va en `sinFormato` con «No hay formato de orden para <departamento>. Configúrelo en Editar plantilla.»; las demás se emiten |
+| **Contrato** | `POST /operativos/:id/ordenes-servicio` → `{ ordenes, sinFormato }`. Cada orden suma `formato: { departamento, nombre } | null`. Plantillas: `GET /plantillas-orden` (los tres) y `GET`/`PUT /plantilla-orden/:departamento`, `POST /plantilla-orden/:departamento/previsualizar` (`DepartamentoFormatoPipe`: otro valor → 400). Se retiraron `GET`/`PUT /plantilla-orden` sin departamento |
+| **Plantillas** | `t_plantilla_orden.plor_departamento` (único parcial `uq_plantilla_departamento`). Guardar un formato sube SU versión y regenera SUS borradores (de cualquier Director); los otros dos y las vigentes no cambian. El primer «Guardar» de un formato sin configurar lo crea en la versión 1. Las plantillas por Director y la base quedan sin uso |
+| **Migración `20261027120000`** | Idempotente. Crea los tres formatos copiando la plantilla actual (la de Director más reciente; si no, la base) y pasa los BORRADORES al formato de su área. Las vigentes no se tocan |
+
+### Personal por lote (2026-10-28)
+
+**`PUT /operativos/:id/personal/lote`** (`OperativosService.guardarPersonal`) recibe el **conjunto final** de personas con su turno. Aplica altas, bajas y cambios de horario en **una transacción: todo o nada**.
+
+| Pieza | Qué fija |
+|---|---|
+| **Validaciones** | Las de asignar, retirar y cambiar turno, todas antes de escribir: participación, cuadro escribible, RF-063 (el compartido solo toca lo suyo), composición de cada alta sobre lo que queda tras las bajas, elegibilidad de cada alta y cada cambio, y 409 `CAMBIO_CON_TRANSPORTE` sin `confirmarLiberacion`. La ventana la pone `VentanaCargaGuard` |
+| **Rechazo** | El primero detiene el lote con `detalles.funcionarioId` y no se escribe nada |
+| **Ventana (RN-66)** | Se re-deriva si un turno cambia o un alta no cabe; quitar a alguien no la encoge |
+| **Quién lo usa** | El cajón de aporte (Mis operativos, Registro) y el de la Jornada, con «Guardar cambios», en todas sus variantes |
+| **Patrulla 5/6 (2026-10-29)** | Con `variosPorPersona` sin `cantidadPorPersona`, el conjunto es el de TODO el registro (`guardarPersonalDePatrulla`): una persona nueva crea su código por prefijo de área (`crearAporteEn`, en la misma transacción), una quitada retira su código con la regla de «Eliminar» (borrado, o baja lógica con órdenes) y un turno cambiado ajusta la ventana de su código. La respuesta suma `identificadoresDelRegistro`. Integración: `test/aporte-patrulla-lote.integracion-spec.ts`. **Reemplazo (2026-10-31):** una persona con `reemplazaA` (el `funcionarioId` de quien sale) toma su código, que se CONSERVA —misma área, composición y elegibilidad, como `reemplazarPersonal`—, en la misma transacción; un `reemplazaA` que no sale del registro es 400. Lo usa «Editar patrulla» (`CajonEditarPatrulla`) |
+
+Los tres endpoints de una persona siguen. Contrato: `docs/CONTRATO-personal-por-lote.md`.
+
+### Una persona y un tipo de personal por operativo (2026-10-28)
+
+El formulario 8 lleva **una sola persona** y **un solo tipo de personal** (Inspector General o Técnico). No es un `if` con el número: son dos columnas de `t_formulario`, que se editan en la administración de formularios (migración `20261028120000_una_persona_y_un_tipo_por_operativo`).
+
+| Pieza | Qué fija |
+|---|---|
+| **`form_max_personas`** | Tope por operativo; `NULL` = sin tope. El 8 lleva 1 (`ck_formulario_max_personas`: ≥ 1) |
+| **`form_elegir_una_area`** | Todas las personas del operativo, de una misma área. Solo el 8 |
+| **Validación** | `motivoTopeDePersonas` y `motivoAreasMezcladas` (`politicas/composicion-personal.ts`) → **400** `ValidacionError` antes de escribir: «El formulario 8 admite una sola persona por operativo.» / «… un solo tipo de personal por operativo.». En el registro, el adicional, `asignarPersonal` y el lote. `reemplazarPersonal` ya exige la misma área |
+| **Composición** | Con `elegirUnaArea`, una persona de cualquiera de las áreas deja el registro **completo** (`estadoDeComposicion`): ni la nota «falta…», ni la Jornada, ni el cierre del cuadro reclaman el otro tipo |
+| **Catálogos** | `GET /formularios/:codigo/catalogos` suma `maxPersonas`, `elegirUnaArea` y `prefijosPorArea` (el prefijo ordinario de cada área, IG/IT) |
+
+El prefijo IG/IT sigue saliendo del área de la persona.
+
+### Registro por zonas del formulario 8 (2026-10-28)
+
+Un registro del 8 es **un solo operativo lógico**: una persona de un tipo (IG o IT) que atiende una o más zonales en el mismo horario. Cada zona lleva su zonal, su punto, sus instituciones, su tipo de control y su **cantidad** de identificadores. Persona, horario, transporte y observaciones son comunes. Todos los identificadores comparten `oper_grupo_registro`.
+
+| Pieza | Qué fija |
+|---|---|
+| **Configuración** | `form_cantidad_por_zona` (solo el 8), junto a `form_max_personas` y `form_elegir_una_area`. Llega en catálogos y en la administración de formularios |
+| **Migración `20261028150000_registro_por_zonas`** | La columna y `t_registro_operativo` (`rope_grupo_registro` PK, zona y punto principales). Rellena los registros del 8 que ya existían con la zonal de orden 1 y el punto del primer identificador. Idempotente |
+| **Alta** | `POST /operativos/por-zonas` (`RegistrarPorZonasDto`, mismas guardas que el registro). Más de una persona da 400 «El formulario 8 admite una sola persona por operativo.». Cada zona se valida con `exigirCatalogosDelFormulario`. La numeración es correlativa zona por zona, en la serie común IG/IT del formulario |
+| **Zona principal** | `indiceZonaPrincipal` (`operativos/domain/registro-por-zonas.ts`): la zonal del Maestro si está entre las elegidas y, si no, la Zona 1. Se guarda en `t_registro_operativo` |
+| **Concurrencia** | `bloquearSerie` (`pg_advisory_xact_lock(cuadro, formulario)`, plantilla etiquetada) antes de leer el máximo secuencial, en TODOS los registros. Dos registros simultáneos no duplican números; el reintento por P2002 sigue como red |
+| **Edición** | `PUT /operativos/registro/:grupoRegistro/zonas` con el estado final. Si sube la cantidad, los identificadores nuevos toman el siguiente número del día; si baja, se retiran los números más altos de esa zona; una zona quitada retira los suyos. Cambiar la principal con transporte asignado pide `confirmarLiberacion` y libera el registro. `editarPatrulla` rechaza un registro por zonas (400) |
+| **Vista previa** | `GET /operativos/proximo-identificador?fecha&formulario&area`: prefijo y siguiente número, sin reservar |
+| **Cruce de horario** | `ElegibilidadRepository.asignacionesDelDia` excluye el registro entero del operativo que se edita. `unaVezPorRegistro` cuenta el registro una vez para el cruce, la jornada máxima y la carga. Contra otros formularios, y entre dos registros distintos del 8 de la misma persona, el cruce se mantiene |
+| **DAF** | `operativosDeFecha` entrega UN operativo por registro: el **representante** (`representanteDelRegistro`, el primer identificador de la zona principal), anotado con `registro` (`transporte/application/politicas/registro-agrupado.ts`). Los tramos cuelgan solo de él. Asignar, evaluar, quitar, liberar y compartir resuelven el representante (`representantes`), y `sincronizarOperativos` copia conductor y placa a TODOS los identificadores. «Propios medios» y su reversión alcanzan al registro (`otrosDelRegistroPorZonas`). El resumen, el plan y la hoja de ruta llevan los identificadores y «También atiende» |
+| **Listados** | Las filas llevan `esZonaPrincipal` (`domain/zona-principal.ts`). El PDF de la Matriz ordena por persona, con la zona principal primero y, desde el 2026-10-30, en dos niveles: lo del operativo una vez, zonal/punto/tipo/instituciones por zona con su rango y «Zona principal», «Z1 ·» en cada código y un filete entre zonas (`documentos/application/bloques-de-zona.ts`). La Matriz suma `cargo` en `personal` |
+| **Retiro del registro completo (2026-10-31)** | `DELETE /operativos/registro/:grupoRegistro` (`retirarRegistro`, permiso `operativos:retirar`): el operativo es UNO aunque tenga varios códigos. Retira TODOS en una transacción, todo o nada, con PV-10 por código (sin órdenes ni adicionales se borra; si no, baja lógica). Solo el rol que lo registró (403), cuadro abierto, ventana por `VentanaCargaGuard`; un código con adicional vigente detiene el retiro entero (409 `OPERATIVO_CON_ADICIONALES`). Responde `{ retirados, eliminados, desactivados, identificadores, identificadoresDesactivados }`. **Desde el mismo día también la patrulla 5/6** (es UN operativo): la retira el rol dueño del formulario, que la registró, con los códigos que aportó el DMIT incluidos; el DMIT recibe 403 |
+| **Adicional** | Nace de UN código (el primero de la zona principal) y es un operativo normal de una sola zona, con prefijo IGA/ITA por área: hereda la persona y la zona principal, editables. No es un registro por zonas |
+| **Datos heredados** | `node dist/scripts/tramos-registro-agrupado.js` reporta los tramos de los identificadores que no son el representante. Con `--aplicar --usuario=<id>` borra solo los que no tienen conductor; los asignados quedan en el reporte para la DAF |
+
+`ActualizarTransporteDto` no cambió: la DAF sigue escribiendo dos campos. Pruebas: `test/registro-por-zonas.integracion-spec.ts` (14 correlativos, concurrencia, una sola solicitud en la DAF, dos personas rechazadas).
+
+### Ocupación del día al asignar personal (2026-10-31)
+
+`GET /personal/elegible` suma a cada persona `operativosDelDia`: sus operativos vigentes de la fecha, con `identificador`, `formulario { numero, codigo }`, horas, `zonal` (la de orden 1) y `punto`. Sale de UNA consulta para toda la lista (`ElegibilidadRepository.ocupacionDelDia`, con `unaVezPorRegistro`), no de una por persona.
+
+- **`excluirRegistro`** (UUID opcional): el `grupoRegistro` que se edita o al que se aporta. Sus códigos no cuentan, así nadie sale cruzado con su propio operativo.
+- **RN-48:** de un formulario que el rol no ve (`FormulariosService.obtenerPermitidos`) solo viajan las horas, con `ajeno: true`.
+- **Es informativo.** El cruce lo sigue decidiendo RN-28 al guardar; el frontend lo anticipa con su espejo (`seCruzan`).
+
+### Id único del registro (2026-10-27)
+
+**Todo operativo lleva `oper_grupo_registro`, nunca nulo** (decisión del negocio). Es el id del operativo como registro: lo comparten los operativos que nacen de un mismo registro (patrulla 5/6 y Form 8, uno por persona/código), y un registro de un solo operativo y el adicional tienen el suyo. El aporte del DMIT hereda el de la patrulla.
+
+| Pieza | Qué fija |
+|---|---|
+| **Alta** | `registrar` genera un `randomUUID()` por registro, en todos los formularios; `registrarAdicional`, uno propio (no el del padre) |
+| **Migración `20261027090000`** | Rellena los NULL con `gen_random_uuid()` (uno por operativo), deja la columna `NOT NULL DEFAULT gen_random_uuid()` y crea `idx_operativo_grupo_registro`. Idempotente |
+| **Agrupar ≠ tener id** | «Nulo = suelto» ya no existe. Qué se agrupa lo decide `esLoteDeRegistro` (`operativos/domain/registro-operativo.ts`): formularios `variosPorPersona`, sin el adicional. Las respuestas de operativos, Jornada y Matriz llevan `esLote`, y el PDF de la Matriz agrupa con la misma regla. **No vuelva a preguntar `if (grupoRegistro)`** para decidir si es lote |
+| **Patrulla** | `PATCH /operativos/patrulla/:grupoRegistro` con el id de un operativo que no es lote responde 404, como una patrulla inexistente |
+
+### Composición del registro (RN-31 y RN-32, 2026-10-22)
+
+**La composición se mide POR REGISTRO (`grupoRegistro`), no por operativo.** Los formularios de «un operativo por persona» (5, 6 y 8) parten un registro en varios operativos de una persona; medidos uno por uno, cada código reclamaba las áreas de sus compañeros y la Jornada avisaba «N operativos esperan personal» sobre patrullas completas. Reglas puras en `operativos/application/politicas/composicion-personal.ts` (`personalPorRegistro`, `claveDeRegistro`, `areasPorInformar`).
+
+- **Quien APORTA** (el DMIT en el 4 y el 6) sigue recibiendo `areasPendientesDelRol`, medido sobre todo el registro: es el aviso de arriba y el «Falta …» de Acciones. El frontend lo cuenta una vez por registro.
+- **Quien REGISTRA** (ESCRITURA) ya no recibe pendientes: recibe `composicionPorInformar` en la Jornada y `composicion.areasPendientes` en los operativos, y la pantalla lo pinta como nota informativa en Observaciones. Decide él si agrega a esa persona. Solo en formularios de varias áreas, **incluido el 8**, que no es patrulla (decisión del negocio).
+- **El cierre del cuadro también mide el aporte compartido POR REGISTRO (2026-10-27).** En la patrulla el aporte del DMIT es su propio operativo (INECU) del mismo registro; medido por operativo, IGNECU/ITNECU bloqueaban el cierre con «falta DMIT_INSTRUCTOR» con la patrulla completa. Regla pura `faltantesDeAporte` (`cuadro-diario/domain/aporte-compartido.ts`), con `esLoteDeRegistro`; un formulario de un operativo (el 4) se sigue midiendo por operativo.
+- **Mis operativos y el panel:** `OperativosService.personalDelRegistro` trae el personal de todo el registro en una consulta (`personalDeRegistros`), también el del operativo que aportó otro departamento, y el controlador arma `composicion` con `composicionDelRegistro` en cada respuesta.
 
 ### Alineación con `SIGOC_Logica_de_Negocio_Transporte_DAF.md` (2026-10-15)
 
@@ -497,7 +624,7 @@ se cerró así; lo que sigue es el estado, no historia.
    | Dónde | Qué reglas |
    |---|---|
    | `talento-operativo` | Todas las del **personal**, y **RN-44** (patrulla consecutiva) y **RN-25** (tope de salidas pesadas) del **conductor**. Transporte consume las dos del conductor por `ElegibilidadService.evaluadorDeConduccion`, como veredictos por lote. |
-   | La política de tramos de `transporte` (`transporte/application/politicas/asignacion-conductor.policy.ts`), **desde el 2026-10-14** | Cuatro del **conductor**: la ausencia, el nombramiento (RN-26/33), el solapamiento (VAL-21) y la jornada (VAL-22). |
+   | La política de tramos de `transporte` (`transporte/application/politicas/asignacion-conductor.policy.ts`), **desde el 2026-10-14** | Cuatro del **conductor**: la ausencia, la jornada laboral (RN-26/33; antes el nombramiento), el solapamiento (VAL-21) y la jornada (VAL-22). |
 
    - **La jornada del conductor (VAL-22) se mide como el lapso del primer al último tramo** (D8),
      con `DAF_MAX_JORNADA_HORAS`.
@@ -581,7 +708,7 @@ Doce puntos siguen sin definición del negocio. Están en `docs/IMPLEMENTATION_G
 Los más frecuentes:
 
 - Matriz de correspondencia zonal ↔ punto de encuentro
-- Base de personal con teléfono y tipo de contrato
+- Base de personal con teléfono y jornada laboral (antes, tipo de contrato)
 - Catálogo de conductores y vehículos
 - Momento de verificación del condicionante nocturno
 - Contradicción del formulario 9: condicionante nocturno y a la vez vehículo no habilitado

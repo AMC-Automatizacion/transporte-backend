@@ -13,6 +13,8 @@
 import { Injectable } from '@nestjs/common';
 import type { ParametroPolitica, Prisma } from '@prisma/client';
 
+import { autoresPorIds } from '../../../common/notas/autores';
+import type { MapaDeAutores } from '../../../common/notas/notas-operativo';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 
@@ -28,6 +30,11 @@ export class ParametroPoliticaRepository extends RepositorioPrisma {
 
   async buscarPorClave(clave: string): Promise<ParametroPolitica | null> {
     return this.prisma.parametroPolitica.findUnique({ where: { clave } });
+  }
+
+  /** Nombre de cada cuenta que modificó un parámetro («Última modificación»), en una consulta. */
+  async nombresDeUsuarios(ids: number[]): Promise<MapaDeAutores> {
+    return autoresPorIds(this.prisma, ids);
   }
 
   async actualizarValor(

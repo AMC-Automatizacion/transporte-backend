@@ -58,8 +58,13 @@ import {
 
 import { PaginacionDto } from '../../../../common/dto/paginacion.dto';
 import { notasDeOperativo } from '../../../../common/notas/notas-operativo';
+import { NOMBRE_ROL } from '../../../../common/roles/catalogo-roles';
 import type { Alerta } from '../../application/politicas/alertas-operativo';
-import { estadoDeComposicion } from '../../application/politicas/composicion-personal';
+import {
+  areasPorInformar,
+  type AsignacionExistente,
+} from '../../application/politicas/composicion-personal';
+import { esLoteDeRegistro } from '../../domain/registro-operativo';
 import type { OperativoCompleto } from '../../infrastructure/operativos.repository';
 
 /** RN-07. Horas en punto o y media. Mismo patrón que `ck_operativo_hora_inicio`. */
@@ -321,11 +326,12 @@ export class CrearOperativoDto {
   observaciones?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -490,11 +496,12 @@ export class CrearAdicionalDto {
   observaciones?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -603,11 +610,12 @@ export class ActualizarOperativoDto {
   observacionesNuevas?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -730,6 +738,52 @@ export class ActualizarTurnoPersonalDto {
   confirmarLiberacion?: boolean;
 }
 
+/** Una persona del lote, con su turno completo (2026-10-28). */
+export class PersonaDelLoteDto {
+  @IsPositive({ message: 'La persona seleccionada no es válida.' })
+  @IsInt({ message: 'La persona seleccionada no es válida.' })
+  funcionarioId: number;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_INICIO })
+  @IsNotEmpty({
+    message: 'Indique la hora de inicio del turno de cada persona.',
+  })
+  @IsString({ message: 'La hora de inicio del turno no es válida.' })
+  horaInicio: string;
+
+  @Matches(PATRON_HORA, { message: MENSAJE_HORA_FIN })
+  @IsNotEmpty({ message: 'Indique la hora de fin del turno de cada persona.' })
+  @IsString({ message: 'La hora de fin del turno no es válida.' })
+  horaFin: string;
+
+  /**
+   * PATRULLA 5/6 (2026-10-31): la persona que esta REEMPLAZA en su código. El código se conserva
+   * (misma área) en lugar de retirarse y crear otro. Solo lo lee el lote de la patrulla.
+   */
+  @IsPositive({ message: 'La persona a reemplazar no es válida.' })
+  @IsInt({ message: 'La persona a reemplazar no es válida.' })
+  @IsOptional()
+  reemplazaA?: number;
+}
+
+/**
+ * GUARDAR EL PERSONAL POR LOTE (2026-10-28). El CONJUNTO FINAL de personas del operativo, cada una
+ * con su turno; el servidor aplica altas, bajas y cambios de horario en una sola transacción. Una
+ * lista vacía retira a todo el personal que el rol puede retirar.
+ */
+export class GuardarPersonalLoteDto {
+  @ValidateNested({ each: true })
+  @Type(() => PersonaDelLoteDto)
+  @ArrayMaxSize(200, { message: 'No se pueden enviar más de 200 personas.' })
+  @IsArray({ message: 'El personal se indica como una lista.' })
+  personal: PersonaDelLoteDto[];
+
+  /** Como en el cambio de turno: confirma liberar el transporte si la ventana cambia. */
+  @IsBoolean({ message: 'Indique si confirma liberar el transporte asignado.' })
+  @IsOptional()
+  confirmarLiberacion?: boolean;
+}
+
 /**
  * Editar los campos GENERALES de toda una patrulla (Form 5/6). 2026-09-18.
  *
@@ -805,11 +859,12 @@ export class EditarPatrullaDto {
   observacionesNuevas?: string[];
   /**
    * Transporte que se PIDE a la DAF (2026-10-06): COMPLETO (por defecto), SOLO_INICIO, SOLO_FIN,
-   * INICIO_Y_FIN o PROPIOS_MEDIOS. No es conductor ni vehículo: RN-40 sigue intacta.
+   * INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION (2026-10-23). No es conductor ni vehículo: RN-40
+   * sigue intacta.
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN o PROPIOS_MEDIOS.',
+      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -1045,6 +1100,11 @@ export interface PersonaAsignadaDto {
   nombre: string;
   area: string;
   telefono: string | null;
+  /**
+   * El cargo ACTUAL del Maestro de personal (`func_cargo`, 2026-10-27): se lee en cada respuesta,
+   * no se copia al operativo. Vacío llega como `null`. No es dato reservado.
+   */
+  cargo: string | null;
   esResponsable: boolean;
   /** RF-063. Qué departamento la asignó, para el cupo compartido. */
   asignadoPorRol: string;
@@ -1118,8 +1178,20 @@ export interface OperativoResponseDto {
   id: number;
   identificador: string;
   secuencial: number;
-  /** Lote del registro-patrulla (Form 5/6): agrupa los N en las listas. Nulo en el resto. */
-  grupoRegistro: string | null;
+  /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
+  grupoRegistro: string;
+  /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
+  esLote: boolean;
+  /**
+   * Registro por zonas del 8 (2026-10-28): si es de la zona principal (va primero en el bloque de
+   * la persona). `null` en los demás formularios. Lo completa el controlador.
+   */
+  esZonaPrincipal?: boolean | null;
+  /**
+   * Solo en el lote de una patrulla (2026-10-29): los identificadores de todo su registro tras
+   * guardar, para el aviso «Personal guardado: … en la patrulla X · Y».
+   */
+  identificadoresDelRegistro?: string[];
   cuadroFecha: string;
   /** Estado del cuadro de la fila (2026-10-13): con un rango, cada fila puede ser de otro. */
   cuadroEstado: EstadoCuadro;
@@ -1147,7 +1219,13 @@ export interface OperativoResponseDto {
   tipoLibre: string | null;
   instituciones: { id: number; sigla: string; nombre: string }[];
   personal: PersonaAsignadaDto[];
-  /** RN-31 y RN-32. Se informa, no bloquea. Ver PV-29. */
+  /**
+   * RN-31 y RN-32. Se informa, no bloquea. Ver PV-29.
+   *
+   * DESDE EL 2026-10-22 ES DEL REGISTRO (`grupoRegistro`), no del operativo, y solo en
+   * formularios de varias áreas: `areasPendientes` son las que ningún operativo del registro
+   * tiene. Es una nota informativa; quien registra decide si agrega a esa persona.
+   */
   composicion: {
     esPatrulla: boolean;
     completa: boolean;
@@ -1175,6 +1253,11 @@ export interface OperativoResponseDto {
   notas: NotaOperativoDto[];
   creadoPorRol: string;
   creadoPor: number;
+  /**
+   * Nombre de quien registró el operativo (2026-10-27): el «Registrado por» del detalle. Si su
+   * cuenta ya no existe, el departamento en palabras. Solo el nombre: nada más de su cuenta.
+   */
+  registradoPor: string;
   modificadoPorRol: string;
   modificadoPor: number;
   version: number;
@@ -1233,6 +1316,7 @@ export function aOperativoResponse(
     identificador: operativo.identificador,
     secuencial: operativo.secuencial,
     grupoRegistro: operativo.grupoRegistro,
+    esLote: esLoteDeRegistro(operativo),
     cuadroFecha: operativo.cuadro.fecha.toISOString().slice(0, 10),
     cuadroEstado: operativo.cuadro.estado,
     // Se deriva de `origenId` y no de `origen`, que es la relación cargada: los dos dicen
@@ -1302,6 +1386,7 @@ export function aOperativoResponse(
       area: fila.funcionario.area,
       // RN-34. Del maestro, siempre. Nunca de la petición.
       telefono: fila.funcionario.telefono,
+      cargo: fila.funcionario.cargo?.trim() || null,
       esResponsable: fila.esResponsable,
       asignadoPorRol: fila.asignadoPorRol,
       // Ventana efectiva: la propia si la tiene, o la del operativo (2026-09-08).
@@ -1318,7 +1403,9 @@ export function aOperativoResponse(
           }
         : null,
     })),
-    composicion: composicionDe(operativo),
+    // Con el personal del propio operativo. Las respuestas que pinta una pantalla la
+    // reemplazan por la del registro completo (`OperativosService.composicionDelListado`).
+    composicion: composicionDelRegistro(operativo, personalDe(operativo)),
     estadoTransporte: operativo.estadoTransporte,
     tipoTransporte: operativo.tipoTransporte,
     esMacrooperativo: operativo.esMacrooperativo,
@@ -1339,6 +1426,9 @@ export function aOperativoResponse(
     notas: notasDelOperativo(operativo),
     creadoPorRol: operativo.creadoPorRol,
     creadoPor: operativo.creadoPor,
+    registradoPor:
+      operativo.autores?.[operativo.creadoPor] ??
+      NOMBRE_ROL[operativo.creadoPorRol],
     modificadoPorRol: operativo.modificadoPorRol,
     modificadoPor: operativo.modificadoPor,
     version: operativo.version,
@@ -1346,35 +1436,46 @@ export function aOperativoResponse(
   };
 }
 
-/** RN-31 y RN-32. Qué áreas le faltan al operativo, sin impedir nada. */
-function composicionDe(
+/** El personal del operativo, como lo lee la regla de composición. */
+function personalDe(operativo: OperativoCompleto): AsignacionExistente[] {
+  return operativo.personal.map((fila) => ({
+    funcionarioId: fila.funcionarioId,
+    area: fila.funcionario.area,
+    asignadoPorRol: fila.asignadoPorRol,
+  }));
+}
+
+/**
+ * RN-31 y RN-32. Qué áreas le faltan al REGISTRO del operativo, sin impedir nada.
+ *
+ * `asignadasDelRegistro` es el personal de todos los operativos de su `grupoRegistro`
+ * (o el suyo, si no tiene). `areasPendientes` sale de `areasPorInformar`: la misma regla
+ * que pinta la Jornada en Observaciones (2026-10-22).
+ */
+export function composicionDelRegistro(
   operativo: OperativoCompleto,
+  asignadasDelRegistro: readonly AsignacionExistente[],
 ): OperativoResponseDto['composicion'] {
-  const estado = estadoDeComposicion(
-    {
-      nombre: operativo.formulario.nombre,
-      rolDueno: operativo.formulario.rolDueno,
-      roles: operativo.formulario.roles.map((fila) => ({
-        rol: fila.rol,
-        acceso: fila.acceso,
-        cupo: fila.cupo,
-      })),
-      esPatrulla: operativo.formulario.esPatrulla,
-      areas: operativo.formulario.areas.map((fila) => ({
-        area: fila.area,
-        esCompartida: fila.esCompartida,
-      })),
-    },
-    operativo.personal.map((fila) => ({
-      funcionarioId: fila.funcionarioId,
-      area: fila.funcionario.area,
-      asignadoPorRol: fila.asignadoPorRol,
+  const formulario = {
+    nombre: operativo.formulario.nombre,
+    rolDueno: operativo.formulario.rolDueno,
+    roles: operativo.formulario.roles.map((fila) => ({
+      rol: fila.rol,
+      acceso: fila.acceso,
+      cupo: fila.cupo,
     })),
-  );
+    esPatrulla: operativo.formulario.esPatrulla,
+    areas: operativo.formulario.areas.map((fila) => ({
+      area: fila.area,
+      esCompartida: fila.esCompartida,
+    })),
+    elegirUnaArea: operativo.formulario.elegirUnaArea,
+  };
+  const areasPendientes = areasPorInformar(formulario, asignadasDelRegistro);
 
   return {
-    esPatrulla: estado.esPatrulla,
-    completa: estado.completa,
-    areasPendientes: estado.areasPendientes,
+    esPatrulla: formulario.esPatrulla,
+    completa: areasPendientes.length === 0,
+    areasPendientes,
   };
 }

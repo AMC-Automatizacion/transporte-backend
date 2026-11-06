@@ -88,6 +88,12 @@ const RESTRICCIONES_ESPERADAS = [
   // vehículo exclusivo (macrooperativo).
   'ck_operativo_compartir_no_propio',
   'ck_operativo_compartir_o_exclusivo',
+  // 2026-10-23. Jornada laboral: de uno a siete días entre 1 y 7, la ventana entera o ninguna, horas
+  // HH:MM en :00/:30 e inicio distinto de fin.
+  'ck_jornada_dias',
+  'ck_jornada_horas_par',
+  'ck_jornada_hora_formato',
+  'ck_jornada_hora_distinta',
 ];
 
 /**
@@ -163,7 +169,8 @@ const INDICES_PARCIALES_ESPERADOS = [
 // -cuándo y con qué huella de tramos se emitió la hoja de ruta de cada conductor-.
 // 53 desde el 2026-10-13: t_zonal_formulario -cada formulario con sus propias zonales; t_zonal
 // queda como la zona de la ciudad-.
-const TABLAS_ESPERADAS = 53;
+// 54 desde el 2026-10-23: t_jornada_laboral, la jornada que reemplaza al tipo de contrato.
+const TABLAS_ESPERADAS = 55;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.
@@ -172,7 +179,8 @@ const TABLAS_ESPERADAS = 53;
 // 20 desde el 2026-10-06: e_tipo_transporte, e_tipo_tramo, e_turno_conductor y
 // e_tipo_ubicacion_vehiculo.
 // 21 desde el 2026-10-06 (Fase 5): e_estado_mantenimiento.
-const ENUMERADOS_ESPERADOS = 21;
+// 20 desde el 2026-10-23: se dio de baja e_tipo_contrato (la jornada laboral lo reemplaza).
+const ENUMERADOS_ESPERADOS = 20;
 
 async function verificar(): Promise<void> {
   const fallos: string[] = [];
@@ -219,19 +227,17 @@ async function verificar(): Promise<void> {
   }
 
   if (fallos.length > 0) {
-    /* eslint-disable no-console */
     console.error('\nVERIFICACIÓN FALLIDA\n');
     fallos.forEach((fallo) => console.error(`  · ${fallo}`));
     console.error(
       '\nRevise la última migración: pudo regenerar una tabla y perder estos objetos.',
     );
     console.error('Ver prisma/README.md.\n');
-    /* eslint-enable no-console */
+
     process.exitCode = 1;
     return;
   }
 
-  /* eslint-disable-next-line no-console */
   console.log(
     `Verificación correcta: ${totalTablas} tablas, ${totalEnumerados} enumerados, ` +
       `${RESTRICCIONES_ESPERADAS.length} restricciones y ${INDICES_PARCIALES_ESPERADOS.length} índices parciales.`,
@@ -240,7 +246,6 @@ async function verificar(): Promise<void> {
 
 verificar()
   .catch((error: unknown) => {
-    /* eslint-disable-next-line no-console */
     console.error('No se pudo verificar la base:', error);
     process.exitCode = 1;
   })

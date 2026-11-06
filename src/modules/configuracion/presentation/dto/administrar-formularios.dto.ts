@@ -160,6 +160,27 @@ export class CrearFormularioDto {
   })
   @IsOptional()
   cantidadPorPersona?: boolean;
+
+  /** Tope de personas por operativo (2026-10-28). `null` lo quita (sin tope). */
+  @Max(200, { message: 'El máximo de personas por operativo va del 1 al 200.' })
+  @Min(1, { message: 'El máximo de personas por operativo va del 1 al 200.' })
+  @IsInt({ message: 'El máximo de personas por operativo es un entero.' })
+  @ValidateIf((_objeto, valor) => valor !== null && valor !== undefined)
+  maxPersonas?: number | null;
+
+  @IsBoolean({
+    message:
+      'La opción de elegir un solo tipo de personal es verdadera o falsa.',
+  })
+  @IsOptional()
+  elegirUnaArea?: boolean;
+
+  /** Registro por zonas (2026-10-28): cada zona con su cantidad y un transporte común. */
+  @IsBoolean({
+    message: 'La opción de cantidad por zona es verdadera o falsa.',
+  })
+  @IsOptional()
+  cantidadPorZona?: boolean;
 }
 
 /**
@@ -271,6 +292,27 @@ export class ActualizarFormularioDto {
   })
   @IsOptional()
   cantidadPorPersona?: boolean;
+
+  /** Tope de personas por operativo (2026-10-28). `null` lo quita (sin tope). */
+  @Max(200, { message: 'El máximo de personas por operativo va del 1 al 200.' })
+  @Min(1, { message: 'El máximo de personas por operativo va del 1 al 200.' })
+  @IsInt({ message: 'El máximo de personas por operativo es un entero.' })
+  @ValidateIf((_objeto, valor) => valor !== null && valor !== undefined)
+  maxPersonas?: number | null;
+
+  @IsBoolean({
+    message:
+      'La opción de elegir un solo tipo de personal es verdadera o falsa.',
+  })
+  @IsOptional()
+  elegirUnaArea?: boolean;
+
+  /** Registro por zonas (2026-10-28): cada zona con su cantidad y un transporte común. */
+  @IsBoolean({
+    message: 'La opción de cantidad por zona es verdadera o falsa.',
+  })
+  @IsOptional()
+  cantidadPorZona?: boolean;
 
   @IsBoolean({ message: 'El estado del formulario es verdadero o falso.' })
   @IsOptional()

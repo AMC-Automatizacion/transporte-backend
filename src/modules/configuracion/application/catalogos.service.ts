@@ -32,6 +32,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
+  type AreaPersonal,
   type Institucion,
   type Prisma,
   type PuntoEncuentro,
@@ -87,6 +88,20 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   puntoManual: boolean;
   /** Tipo de transporte que toma el operativo si el registro no lo indica (2026-10-07). */
   tipoTransportePorDefecto: TipoTransporte;
+  /** Tope de personas por operativo; `null` sin tope (2026-10-28). El 8 lleva 1. */
+  maxPersonas: number | null;
+  /** Si el registro elige primero UN tipo de personal y todos son de esa área (2026-10-28). */
+  elegirUnaArea: boolean;
+  /** Registro por zonas (2026-10-28): una persona, varias zonas con su cantidad, un transporte. */
+  cantidadPorZona: boolean;
+  /** El prefijo ordinario de cada área (IG/IT en el 8). Solo en la consulta del registro. */
+  prefijosPorArea: PrefijoDeArea[];
+}
+
+/** El prefijo ORDINARIO de cada área (IG, IT…): lo que el selector de tipo anuncia. 2026-10-28. */
+export interface PrefijoDeArea {
+  area: AreaPersonal;
+  prefijo: string;
 }
 
 /** Resultado de una baja lógica, con el motivo que se le muestra al administrador. */
@@ -106,7 +121,7 @@ export interface DatosDeAdministracion extends VeredictoEliminacion {
 
 export interface CatalogosAdminDeFormulario extends Omit<
   CatalogosDeFormulario,
-  'puntos' | 'tiposControl' | 'instituciones'
+  'puntos' | 'tiposControl' | 'instituciones' | 'prefijosPorArea'
 > {
   puntos: (PuntoConZonal & DatosDeAdministracion)[];
   tiposControl: (TipoControl & DatosDeAdministracion)[];
@@ -183,15 +198,22 @@ export class CatalogosService {
     const formulario = await this.formularios.obtenerDefinicion(codigo);
 
     // Cada formulario maneja sus zonales, no las de la ciudad. Ver `zonalesDeFormulario`.
-    const [delimitados, zonales] = await Promise.all([
+    const [delimitados, zonales, prefijos] = await Promise.all([
       this.repositorio.catalogosDeFormulario(formulario.id),
       this.repositorio.zonalesDeFormulario(formulario.id),
+      this.formularios.obtenerPrefijos(formulario.id),
     ]);
 
     return {
       ...delimitados,
       zonales,
       ...this.banderas(formulario),
+      // Los ordinarios con área: el selector «Tipo de personal» anuncia «identificador IG-».
+      prefijosPorArea: prefijos.flatMap((fila) =>
+        fila.areaAplica && !fila.esAdicional
+          ? [{ area: fila.areaAplica, prefijo: fila.prefijo }]
+          : [],
+      ),
     };
   }
 
@@ -841,6 +863,9 @@ export class CatalogosService {
       cantidadPorPersona: formulario.cantidadPorPersona,
       puntoManual: formulario.puntoManual,
       tipoTransportePorDefecto: formulario.tipoTransporteDefecto,
+      maxPersonas: formulario.maxPersonas,
+      elegirUnaArea: formulario.elegirUnaArea,
+      cantidadPorZona: formulario.cantidadPorZona,
     };
   }
 

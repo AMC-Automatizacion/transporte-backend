@@ -20,7 +20,11 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { AccionAuditoria, type ParametroPolitica } from '@prisma/client';
+import {
+  AccionAuditoria,
+  type ParametroPolitica,
+  type Prisma,
+} from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
@@ -28,8 +32,21 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
+import type { MapaDeAutores } from '../../../common/notas/notas-operativo';
 import { ParametroPoliticaRepository } from '../infrastructure/parametro-politica.repository';
 import { motivoDeRechazo } from './reglas-parametro';
+
+/** Un cambio del guardado múltiple. */
+export interface CambioParametro {
+  clave: string;
+  valor: string;
+}
+
+/** Por qué no se admite el valor de una clave (va en `detalles.errores` del 400). */
+export interface ErrorDeParametro {
+  clave: string;
+  motivo: string;
+}
 
 @Injectable()
 export class ParametroPoliticaService {
@@ -145,33 +162,7 @@ export class ParametroPoliticaService {
     }
 
     const actualizado = await this.repositorio.ejecutarEnTransaccion(
-      async (cliente) => {
-        const resultado = await this.repositorio.actualizarValor(
-          clave,
-          limpio,
-          usuarioId,
-          cliente,
-        );
-
-        await this.auditoria.registrar(
-          {
-            entidad: 't_parametro_politica',
-            entidadId: parametro.id,
-            accion: AccionAuditoria.ACTUALIZAR,
-            cambios: [
-              {
-                campo: 'para_valor',
-                valorAnterior: parametro.valor,
-                valorNuevo: limpio,
-              },
-            ],
-            usuario: usuarioId,
-          },
-          cliente,
-        );
-
-        return resultado;
-      },
+      (cliente) => this.escribir(parametro, limpio, usuarioId, cliente),
     );
 
     this.invalidarCache();
@@ -182,6 +173,132 @@ export class ParametroPoliticaService {
     });
 
     return actualizado;
+  }
+
+  /**
+   * Guarda VARIOS parámetros a la vez (2026-10-24, «Guardar cambios» de la pantalla).
+   *
+   * TODOS O NINGUNO. Primero se validan todos —que existan, que no se repitan y que el valor sea
+   * admisible— y, si uno falla, no se escribe nada: el 400 lleva `detalles.errores` con la clave
+   * y el motivo de cada uno, para que la pantalla lo diga bajo su fila. Si todos pasan, se
+   * escriben en UNA transacción con su traza por clave (DA-09), igual que el guardado de uno.
+   * Un valor que no cambia no se escribe ni se audita.
+   *
+   * @returns la lista completa, ya con los valores nuevos.
+   */
+  async actualizarVarios(
+    cambios: readonly CambioParametro[],
+    usuarioId: number,
+  ): Promise<ParametroPolitica[]> {
+    const porClave = new Map(
+      (await this.repositorio.listar()).map((fila) => [fila.clave, fila]),
+    );
+
+    const inexistentes = cambios
+      .map((cambio) => cambio.clave)
+      .filter((clave) => !porClave.has(clave));
+    if (inexistentes.length > 0) {
+      throw new RecursoNoEncontradoError(
+        `No existe un parámetro de política con la clave ${inexistentes.join(', ')}.`,
+        { claves: inexistentes },
+      );
+    }
+
+    const errores: ErrorDeParametro[] = [];
+    const vistas = new Set<string>();
+    const porEscribir: { parametro: ParametroPolitica; valor: string }[] = [];
+    for (const cambio of cambios) {
+      if (vistas.has(cambio.clave)) {
+        errores.push({
+          clave: cambio.clave,
+          motivo: `El parámetro ${cambio.clave} viene repetido en los cambios.`,
+        });
+        continue;
+      }
+      vistas.add(cambio.clave);
+      const parametro = porClave.get(cambio.clave) as ParametroPolitica;
+      const limpio = cambio.valor.trim();
+      const motivo = motivoDeRechazo(parametro, limpio);
+      if (motivo) errores.push({ clave: cambio.clave, motivo });
+      else if (limpio !== parametro.valor) {
+        porEscribir.push({ parametro, valor: limpio });
+      }
+    }
+
+    if (errores.length > 0) {
+      throw new ValidacionError(
+        errores.length === 1
+          ? `${errores[0].motivo} No se guardó ningún cambio.`
+          : `Revise ${errores.length} valores: no se guardó ningún cambio.`,
+        { errores },
+      );
+    }
+
+    if (porEscribir.length > 0) {
+      await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+        for (const { parametro, valor } of porEscribir) {
+          await this.escribir(parametro, valor, usuarioId, cliente);
+        }
+      });
+      this.invalidarCache();
+      this.logger.log('Parámetros de política modificados', {
+        cambios: porEscribir.map(({ parametro, valor }) => ({
+          clave: parametro.clave,
+          valorAnterior: parametro.valor,
+          valorNuevo: valor,
+        })),
+      });
+    }
+
+    return this.repositorio.listar();
+  }
+
+  /** El nombre de quien modificó cada parámetro, en UNA consulta. */
+  async nombresDeModificadores(
+    parametros: readonly ParametroPolitica[],
+  ): Promise<MapaDeAutores> {
+    const ids = [
+      ...new Set(
+        parametros
+          .map((parametro) => parametro.modificadoPor)
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+    return this.repositorio.nombresDeUsuarios(ids);
+  }
+
+  /** El valor nuevo y su traza, dentro de la transacción de quien llama. */
+  private async escribir(
+    parametro: ParametroPolitica,
+    valor: string,
+    usuarioId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<ParametroPolitica> {
+    const resultado = await this.repositorio.actualizarValor(
+      parametro.clave,
+      valor,
+      usuarioId,
+      cliente,
+    );
+
+    await this.auditoria.registrar(
+      {
+        entidad: 't_parametro_politica',
+        entidadId: parametro.id,
+        accion: AccionAuditoria.ACTUALIZAR,
+        cambios: [
+          {
+            campo: 'para_valor',
+            valorAnterior: parametro.valor,
+            valorNuevo: valor,
+          },
+        ],
+        usuario: usuarioId,
+      },
+      cliente,
+    );
+
+    return resultado;
   }
 
   /** Descarta la caché. La siguiente lectura vuelve a la base. */

@@ -124,6 +124,22 @@ export class HistorialJornadaRepository extends RepositorioPrisma {
     return count;
   }
 
+  /**
+   * REABRIR UN CUADRO BORRA SU HISTORIAL (2026-10-30). Mientras el cuadro está abierto sus
+   * operativos pueden cambiar; la proyección de ese día se reescribe entera al volver a cerrarlo
+   * (`consolidarJornada`). Antes quedaba la del cierre anterior y contaba, p. ej., una salida de
+   * sábado que aún no ocurrió o las horas de un operativo ya retirado.
+   */
+  async retirarJornada(
+    fecha: Date,
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    const { count } = await cliente.historialJornada.deleteMany({
+      where: { fecha },
+    });
+    return count;
+  }
+
   // ─────────────────── Consultas de las políticas ───────────────────
 
   /** RN-24. Última jornada en la que la persona salió en patrulla. */

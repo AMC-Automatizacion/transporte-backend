@@ -43,7 +43,7 @@ const PARAMETROS: ParametrosPlanificacion = {
   inicioJornada: '05:00',
   duracionTramo: { dejar: 30, retirar: 30 },
   huecoMinimoMin: 60,
-  ventanaNombramiento: franjaDe('08:00', '16:30', '05:00'),
+  toleranciaFinConductorMin: 30,
   ventanasTurno: {
     DIA: franjaDe('06:00', '18:00', '05:00'),
     NOCHE: franjaDe('18:00', '06:00', '05:00'),
@@ -143,7 +143,12 @@ const CONDUCTOR = {
   id: 7,
   nombreCompleto: 'PÉREZ JUAN',
   sector: 'SUR',
-  tipoContrato: null,
+  jornadaLaboral: {
+    nombre: 'Lunes a Domingo 24/7',
+    dias: [1, 2, 3, 4, 5, 6, 7],
+    horaInicio: null,
+    horaFin: null,
+  },
   parqueaderoAutorizado: false,
   actaParqueaderoNumero: null,
   actaParqueaderoDesde: null,
@@ -763,10 +768,14 @@ describe('Plan del día · escala de la línea y nombres de unidad (2026-10-07)'
   it('las ventanas viajan en minutos DESDE el inicio de la jornada, no desde las 00H00', async () => {
     const { servicio } = armar();
     const plan = await servicio.planDelDia(FECHA);
-    // DIA 06:00–18:00 con inicio 05:00 → {60, 780}; nombramiento 08:00–16:30 → {180, 690}.
+    // DIA 06:00–18:00 con inicio 05:00 → {60, 780}. La jornada 24/7 del conductor no tiene límite.
     expect(plan.ventanasTurno.DIA).toEqual({ inicio: 60, fin: 780 });
     expect(plan.ventanasTurno.NOCHE).toEqual({ inicio: 780, fin: 1500 });
-    expect(plan.ventanaNombramiento).toEqual({ inicio: 180, fin: 690 });
+    expect(plan.conductores[0].jornada).toEqual({
+      nombre: 'Lunes a Domingo 24/7',
+      dias: [1, 2, 3, 4, 5, 6, 7],
+      ventana: null,
+    });
   });
 
   it('el departamento se nombra en palabras y conserva su código', async () => {
@@ -2313,5 +2322,66 @@ describe('El «completo» deja y retira en su punto, en cualquier orden (caso 21
         .find((e) => e.conductorId === 7)
         ?.motivos.map((m) => m.codigo),
     ).toContain('SOLAPAMIENTO');
+  });
+});
+
+describe('DAF · el registro por zonas del 8 es UN operativo (2026-10-28)', () => {
+  // Un registro de 3 identificadores: 1 es el representante (zona principal); 2 y 3, los demás.
+  const registro = {
+    grupoRegistro: 'g-8',
+    representanteId: 1,
+    miembroIds: [1, 2, 3],
+    identificadores: ['IG-030', 'IG-031', 'IG-043'],
+    tambienAtiende: [{ zonal: 'Calderón', punto: 'AMC Calderón' }],
+  };
+  const delRegistro = () => [
+    operativo(1, '08:00', '16:30', { registro }),
+    operativo(2, '08:00', '16:30', { registro }),
+    operativo(3, '08:00', '16:30', { registro }),
+  ];
+
+  it('asignar a un identificador cualquiera asigna los tramos del representante y alcanza a los tres', async () => {
+    const { servicio, repositorio, operativosServicio } = armar({
+      operativos: delRegistro(),
+      tramos: [tramo(10, 1, '08:00', '16:30')],
+    });
+
+    await servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [3], conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+
+    expect(repositorio.asignarTramos).toHaveBeenCalledWith(
+      [10],
+      7,
+      80,
+      expect.anything(),
+    );
+    // Ningún tramo propio para los demás identificadores.
+    expect(repositorio.crearTramos).not.toHaveBeenCalled();
+    const reflejados = (
+      operativosServicio.asignarTransporte.mock.calls as [number][]
+    ).map(([id]) => id);
+    expect(reflejados.sort()).toEqual([1, 2, 3]);
+  });
+
+  it('quitar la asignación del registro la quita a todos sus identificadores', async () => {
+    const asignado = { conductorId: 7, vehiculoId: 80 };
+    const operativos = delRegistro().map((o) => ({
+      ...o,
+      ...asignado,
+      estadoTransporte: EstadoTransporte.ASIGNADO,
+    }));
+    const { servicio, operativosServicio } = armar({
+      operativos,
+      tramos: [tramo(10, 1, '08:00', '16:30', asignado)],
+    });
+
+    await servicio.liberarOperativo(2, AUTOR);
+
+    const liberados = (
+      operativosServicio.desasignarTransporte.mock.calls as [number][]
+    ).map(([id]) => id);
+    expect(liberados.sort()).toEqual([1, 2, 3]);
   });
 });

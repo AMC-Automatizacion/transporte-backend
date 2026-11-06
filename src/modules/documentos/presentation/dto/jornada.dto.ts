@@ -33,6 +33,7 @@ import type {
   AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
+  TipoTransporte,
 } from '@prisma/client';
 import { PoliticaVehiculo } from '@prisma/client';
 
@@ -42,8 +43,18 @@ import {
   type NotaOperativo,
 } from '../../../../common/notas/notas-operativo';
 import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
-import { estadoDeComposicion } from '../../../operativos/application/politicas/composicion-personal';
+import {
+  areasPorInformar,
+  claveDeRegistro,
+  estadoDeComposicion,
+  personalPorRegistro,
+  type AsignacionExistente,
+  type FormularioParaComposicion,
+} from '../../../operativos/application/politicas/composicion-personal';
+import { esLoteDeRegistro } from '../../../operativos/domain/registro-operativo';
+import { esZonaPrincipal } from '../../../operativos/domain/zona-principal';
 import { textoDeTipoControl } from '../../application/tipo-control-texto';
+import { celdasDeOtraInstitucion } from '../../application/transporte-otra-institucion';
 import type {
   AccesoSeccion,
   JornadaCompuesta,
@@ -56,8 +67,15 @@ import { comoHoraInstitucional } from '../../application/reglas-matriz';
 export interface FilaJornadaDto {
   id: number;
   identificador: string;
-  /** Lote del registro-patrulla (Form 5/6): agrupa los N en la jornada. Nulo en el resto. */
-  grupoRegistro: string | null;
+  /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
+  grupoRegistro: string;
+  /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
+  esLote: boolean;
+  /**
+   * Registro por zonas del 8 (2026-10-28): si es de la zona principal, que va primero en el bloque
+   * de la persona. `null` en los demás formularios.
+   */
+  esZonaPrincipal: boolean | null;
   esAdicional: boolean;
   /** Identificador del operativo del que nace. Nulo en un operativo ordinario. */
   origen: string | null;
@@ -98,6 +116,11 @@ export interface FilaJornadaDto {
     funcionarioId: number;
     nombre: string;
     telefono: string | null;
+    /**
+     * El cargo ACTUAL del Maestro (`func_cargo`, 2026-10-27), leído en cada respuesta; vacío llega
+     * como `null`. Viaja en esta misma lista, así que las secciones de solo lectura tampoco lo publican.
+     */
+    cargo: string | null;
     esResponsable: boolean;
     /**
      * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
@@ -121,6 +144,8 @@ export interface FilaJornadaDto {
    */
   notas: NotaOperativo[];
   estadoTransporte: EstadoTransporte;
+  /** Transporte pedido (2026-10-23): con OTRA_INSTITUCION el distintivo no dice «Pendiente». */
+  tipoTransporte: TipoTransporte;
   esNocturno: boolean;
   /**
    * ═══════════════════════════════════════════════════════════════════════════════
@@ -141,6 +166,16 @@ export interface FilaJornadaDto {
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   areasPendientesDelRol: AreaPersonal[];
+  /**
+   * LO QUE SE INFORMA A QUIEN REGISTRA (2026-10-22): las áreas que el formulario admite y que
+   * ningún operativo del REGISTRO tiene (`grupoRegistro`). La pantalla lo pinta como nota
+   * informativa en Observaciones; quien registra decide si agrega a esa persona. Solo en las
+   * secciones con ESCRITURA y en formularios de varias áreas; vacío en el resto.
+   *
+   * Es la otra mitad de `areasPendientesDelRol`: aquella queda para quien APORTA (el DMIT en
+   * la patrulla), que es a quien el aviso de arriba le pide gente.
+   */
+  composicionPorInformar: AreaPersonal[];
   /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
   alertas: Alerta[];
 }
@@ -240,23 +275,53 @@ export function aJornadaResponse(
       acceso: seccion.acceso,
       puedeEditarPersonal: seccion.puedeEditarPersonal,
       totalOperativos: seccion.operativos.length,
-      filas: seccion.operativos.map((operativo) =>
-        aFilaJornada(operativo, seccion, visibles),
-      ),
+      filas: filasDeSeccion(seccion, visibles),
       evidencia: seccion.evidencia,
     })),
   };
+}
+
+/**
+ * Las filas de una sección. El personal se junta POR REGISTRO una sola vez (2026-10-22): la
+ * sección trae todos los operativos del formulario en el día, así que los de una misma
+ * patrulla están todos aquí, también los que aportó otro departamento.
+ */
+function filasDeSeccion(
+  seccion: SeccionJornada,
+  visibles: ReadonlySet<number>,
+): FilaJornadaDto[] {
+  const registros = personalPorRegistro(
+    seccion.operativos.map((operativo) => ({
+      id: operativo.id,
+      grupoRegistro: operativo.grupoRegistro,
+      personal: asignadasDe(operativo),
+    })),
+  );
+  return seccion.operativos.map((operativo) =>
+    aFilaJornada(
+      operativo,
+      seccion,
+      visibles,
+      registros.get(claveDeRegistro(operativo)) ?? [],
+    ),
+  );
 }
 
 function aFilaJornada(
   operativo: OperativoDeJornada,
   seccion: SeccionJornada,
   visibles: ReadonlySet<number>,
+  asignadasDelRegistro: AsignacionExistente[],
 ): FilaJornadaDto {
   return {
     id: operativo.id,
     identificador: operativo.identificador,
     grupoRegistro: operativo.grupoRegistro,
+    esLote: esLoteDeRegistro({
+      origenId: operativo.origenId,
+      formulario: seccion.formulario,
+    }),
+    esZonaPrincipal: esZonaPrincipal(operativo),
     // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
     // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
     esAdicional: operativo.origenId !== null,
@@ -266,6 +331,7 @@ function aFilaJornada(
       funcionarioId: fila.funcionarioId,
       nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
       telefono: fila.funcionario.telefono,
+      cargo: fila.funcionario.cargo?.trim() || null,
       esResponsable: fila.esResponsable,
       horaInicio: fila.horaInicio ?? operativo.horaInicio,
       horaFin: fila.horaFin ?? operativo.horaFin,
@@ -281,16 +347,20 @@ function aFilaJornada(
     // placa por definición, y la celda quedaba en blanco (indistinguible de «aún no asignado»). Se
     // dice con palabras, como en P-02: «Propios medios» / «No se activa». Solo cuando de verdad no
     // hay conductor/placa asignados; si la DAF ya los puso, se muestran.
+    // Vehículo de otra institución (2026-10-23): «Otra institución» / «No se activa», como propios medios.
     conductor:
       operativo.conductor?.nombreCompleto ??
+      celdasDeOtraInstitucion(operativo)?.conductor ??
       (seccion.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
         ? 'Propios medios'
         : null),
     placa:
       operativo.vehiculo?.placa ??
+      celdasDeOtraInstitucion(operativo)?.placa ??
       (seccion.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
         ? 'No se activa'
         : null),
+    tipoTransporte: operativo.tipoTransporte,
     observaciones: operativo.observaciones.map((nota) => nota.texto),
     notas: ocultarCompartidaAjena(
       notasDeOperativo(operativo, operativo.autores ?? {}),
@@ -298,39 +368,62 @@ function aFilaJornada(
     ),
     estadoTransporte: operativo.estadoTransporte,
     esNocturno: operativo.esNocturno,
-    areasPendientesDelRol: areasPendientesDelRol(operativo, seccion),
+    areasPendientesDelRol: areasPendientesDelRol(seccion, asignadasDelRegistro),
+    composicionPorInformar:
+      seccion.acceso === 'ESCRITURA'
+        ? areasPorInformar(composicionDe(seccion), asignadasDelRegistro)
+        : [],
     alertas: (operativo.alertas as unknown as Alerta[] | null) ?? [],
   };
 }
 
 /**
- * Qué le falta a este operativo **de lo que quien consulta puede poner**.
+ * Qué le falta a este REGISTRO **de lo que quien consulta APORTA**.
  *
  * Se apoya en `estadoDeComposicion`, que es donde vive la definición de «área pendiente»
  * (RN-31 y RN-32), y solo le recorta el alcance al rol. Escribir aquí un segundo recuento
  * daría dos sitios que podrían discrepar el día que cambie qué cuenta como presente.
+ *
+ * DOS CAMBIOS DEL 2026-10-22, pedidos por el negocio:
+ *   · Se mide sobre el personal de TODO el registro (`grupoRegistro`), no del operativo: en
+ *     la 6 el IGNECU ya no reclama a Instrucción cuando el INECU de su patrulla la puso.
+ *   · Solo para quien APORTA. A quien registra (ESCRITURA) ya no se le cuenta como pendiente:
+ *     se le informa en Observaciones (`composicionPorInformar`) y decide él.
  */
 function areasPendientesDelRol(
-  operativo: OperativoDeJornada,
   seccion: SeccionJornada,
+  asignadasDelRegistro: AsignacionExistente[],
 ): AreaPersonal[] {
-  if (seccion.areasDelRol.length === 0) return [];
+  if (seccion.acceso !== 'APORTA' || seccion.areasDelRol.length === 0) {
+    return [];
+  }
 
-  const { formulario } = seccion;
   const { areasPendientes } = estadoDeComposicion(
-    {
-      nombre: formulario.nombre,
-      rolDueno: formulario.rolDueno,
-      roles: formulario.roles,
-      esPatrulla: formulario.esPatrulla,
-      areas: formulario.areas,
-    },
-    operativo.personal.map((fila) => ({
-      funcionarioId: fila.funcionarioId,
-      area: fila.funcionario.area,
-      asignadoPorRol: fila.asignadoPorRol,
-    })),
+    composicionDe(seccion),
+    asignadasDelRegistro,
   );
 
   return areasPendientes.filter((area) => seccion.areasDelRol.includes(area));
+}
+
+/** La definición del formulario de la sección, como la lee la regla de composición. */
+function composicionDe(seccion: SeccionJornada): FormularioParaComposicion {
+  const { formulario } = seccion;
+  return {
+    nombre: formulario.nombre,
+    rolDueno: formulario.rolDueno,
+    roles: formulario.roles,
+    esPatrulla: formulario.esPatrulla,
+    areas: formulario.areas,
+    elegirUnaArea: formulario.elegirUnaArea,
+  };
+}
+
+/** El personal del operativo, como lo lee la regla de composición. */
+function asignadasDe(operativo: OperativoDeJornada): AsignacionExistente[] {
+  return operativo.personal.map((fila) => ({
+    funcionarioId: fila.funcionarioId,
+    area: fila.funcionario.area,
+    asignadoPorRol: fila.asignadoPorRol,
+  }));
 }

@@ -88,6 +88,22 @@ export interface Candidato {
   compartirCon: { operativoId: number; identificador: string } | null;
 }
 
+/**
+ * REPARTO DE CARGA (2026-10-30). El candidato con las señales advisory de su carga, que calcula
+ * `talento-operativo` (`ElegibilidadService.repartoDeConductores`) y aquí solo se adjuntan: FATIGA
+ * (`indiceCarga`, `nivelFatiga`) y EQUIDAD frente a la cuota justa. No cambian la categoría, el
+ * orden ni `asignable`: la DAF decide.
+ */
+export interface CandidatoConCarga extends Candidato {
+  indiceCarga?: number;
+  nivelFatiga?: 'VERDE' | 'AMBAR' | 'ROJO';
+  /** Operativos que condujo en el período de equidad. */
+  operativosAsignados?: number;
+  cuotaJusta?: number;
+  desviacionCarga?: number;
+  nivelEquidad?: 'DEBAJO' | 'EQUILIBRADO' | 'ENCIMA';
+}
+
 const NOMBRE_TURNO: Record<TurnoDelConductor, string> = {
   DIA: 'Día',
   NOCHE: 'Noche',

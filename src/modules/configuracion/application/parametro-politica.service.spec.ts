@@ -217,4 +217,122 @@ describe('ParametroPoliticaService', () => {
       );
     });
   });
+
+  describe('guardado de varios a la vez (2026-10-24)', () => {
+    it('escribe todos en UNA transacción, con su traza por clave', async () => {
+      const { servicio, actualizarValor, registrar } = armar();
+
+      const lista = await servicio.actualizarVarios(
+        [
+          { clave: 'JORNADA_MAXIMA_HORAS', valor: '10' },
+          { clave: 'PERIODO_COMPUTO_SALIDAS', valor: 'SEMANAL' },
+        ],
+        6,
+      );
+
+      expect(actualizarValor).toHaveBeenCalledTimes(2);
+      expect(registrar).toHaveBeenCalledTimes(2);
+      expect(registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ entidadId: 2, usuario: 6 }),
+        CLIENTE_TRANSACCION,
+      );
+      expect(lista.map((p) => p.valor)).toEqual(['10', 'SEMANAL']);
+    });
+
+    it('si uno no es admisible no guarda ninguno y dice cuál', async () => {
+      const { servicio, actualizarValor } = armar();
+
+      const fallo: unknown = await servicio
+        .actualizarVarios(
+          [
+            { clave: 'JORNADA_MAXIMA_HORAS', valor: '30' },
+            { clave: 'PERIODO_COMPUTO_SALIDAS', valor: 'SEMANAL' },
+          ],
+          6,
+        )
+        .catch((error: unknown) => error);
+
+      expect(fallo).toBeInstanceOf(ValidacionError);
+      const rechazo = fallo as ValidacionError;
+      expect(rechazo.message).toMatch(/No se guardó ningún cambio/);
+      expect(rechazo.details).toEqual({
+        errores: [
+          {
+            clave: 'JORNADA_MAXIMA_HORAS',
+            motivo: expect.stringContaining('16') as unknown,
+          },
+        ],
+      });
+      expect(actualizarValor).not.toHaveBeenCalled();
+    });
+
+    it('con varios errores los lista todos', async () => {
+      const { servicio } = armar();
+      const fallo = (await servicio
+        .actualizarVarios(
+          [
+            { clave: 'JORNADA_MAXIMA_HORAS', valor: '3' },
+            { clave: 'PERIODO_COMPUTO_SALIDAS', valor: 'ANUAL' },
+          ],
+          6,
+        )
+        .catch((error: unknown) => error)) as ValidacionError;
+      expect(fallo.message).toBe(
+        'Revise 2 valores: no se guardó ningún cambio.',
+      );
+      expect(
+        (fallo.details as { errores: { clave: string }[] }).errores.map(
+          (e) => e.clave,
+        ),
+      ).toEqual(['JORNADA_MAXIMA_HORAS', 'PERIODO_COMPUTO_SALIDAS']);
+    });
+
+    it('una clave repetida es un error de esa clave', async () => {
+      const { servicio } = armar();
+      const fallo = (await servicio
+        .actualizarVarios(
+          [
+            { clave: 'JORNADA_MAXIMA_HORAS', valor: '10' },
+            { clave: 'JORNADA_MAXIMA_HORAS', valor: '11' },
+          ],
+          6,
+        )
+        .catch((error: unknown) => error)) as ValidacionError;
+      expect(fallo.message).toMatch(/viene repetido/);
+    });
+
+    it('una clave inexistente es 404 y no escribe nada', async () => {
+      const { servicio, actualizarValor } = armar();
+      await expect(
+        servicio.actualizarVarios(
+          [
+            { clave: 'JORNADA_MAXIMA_HORAS', valor: '10' },
+            { clave: 'NO_EXISTE', valor: '1' },
+          ],
+          6,
+        ),
+      ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+      expect(actualizarValor).not.toHaveBeenCalled();
+    });
+
+    it('lo que no cambia no se escribe ni se audita', async () => {
+      const { servicio, actualizarValor, registrar } = armar();
+      await servicio.actualizarVarios(
+        [{ clave: 'JORNADA_MAXIMA_HORAS', valor: ' 12 ' }],
+        6,
+      );
+      expect(actualizarValor).not.toHaveBeenCalled();
+      expect(registrar).not.toHaveBeenCalled();
+    });
+
+    it('invalida la caché: la lectura siguiente ve el valor nuevo', async () => {
+      const { servicio } = armar();
+      expect(await servicio.obtenerDecimal('JORNADA_MAXIMA_HORAS')).toBe(12);
+      await servicio.actualizarVarios(
+        [{ clave: 'JORNADA_MAXIMA_HORAS', valor: '9' }],
+        6,
+      );
+      expect(await servicio.obtenerDecimal('JORNADA_MAXIMA_HORAS')).toBe(9);
+    });
+  });
 });

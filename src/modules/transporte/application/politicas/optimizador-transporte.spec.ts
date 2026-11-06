@@ -23,8 +23,31 @@ import {
   type TramoFijo,
 } from './optimizador-transporte';
 import type { Lugar } from './traslados';
+import { jornadaDelConductor } from './jornada-conductor';
 
 const INICIO = '05:00';
+
+/** Las jornadas sembradas (2026-10-23), con la tolerancia de 30 minutos del conductor. */
+const L_V = jornadaDelConductor(
+  {
+    nombre: 'Lunes a Viernes 8 horas',
+    dias: [1, 2, 3, 4, 5],
+    horaInicio: '08:00',
+    horaFin: '16:00',
+  },
+  INICIO,
+  30,
+);
+const VEINTICUATRO_SIETE = jornadaDelConductor(
+  {
+    nombre: 'Lunes a Domingo 24/7',
+    dias: [1, 2, 3, 4, 5, 6, 7],
+    horaInicio: null,
+    horaFin: null,
+  },
+  INICIO,
+  30,
+);
 const NORTE: Lugar = { zonalId: 1, sector: 'NORTE' };
 
 const PARAMETROS: ParametrosAsignacion & { compartirVentanaMin: number } = {
@@ -78,7 +101,7 @@ const conductor = (
   conductor: {
     id,
     nombre: `CONDUCTOR ${id}`,
-    tipoContrato: 'OCASIONAL',
+    jornada: VEINTICUATRO_SIETE,
     turno: null,
     activado: false,
     ausente: false,
@@ -108,8 +131,7 @@ const entrada = (cambios: Partial<EntradaOptimizador>): EntradaOptimizador => ({
   vehiculos: [vehiculo(10), vehiculo(11), vehiculo(12)],
   fijos: [],
   contexto: {
-    esFinDeSemana: false,
-    ventanaNombramiento: franjaDe('08:00', '16:30', INICIO),
+    diaSemana: 3,
   },
   parametros: PARAMETROS,
   opciones: { activarLibres: false, compartirCarro: false },
@@ -137,17 +159,14 @@ describe('optimizador · cubrir al máximo', () => {
   });
 
   it('ordenar por dificultad cubre lo que el orden por hora deja sin recurso', () => {
-    // X lo puede hacer cualquiera; Y termina después del nombramiento: solo el ocasional (1).
+    // X lo puede hacer cualquiera; Y termina después de la jornada L-V: solo el de 24/7 (1).
     const p = optimizar(
       entrada({
         bloques: [
           bloque('x', 1, '15:00', '16:00'),
           bloque('y', 2, '15:30', '18:00'),
         ],
-        conductores: [
-          conductor(1),
-          conductor(2, { tipoContrato: 'NOMBRAMIENTO' }),
-        ],
+        conductores: [conductor(1), conductor(2, { jornada: L_V })],
       }),
     );
 

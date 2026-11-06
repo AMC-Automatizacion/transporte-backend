@@ -16,7 +16,13 @@
  * consulta en un parte de salud de la institución.
  */
 
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
@@ -48,6 +54,14 @@ export class PersonalController {
     @Query('fin') fin?: string,
     @Query('horaInicio') horaInicio?: string,
     @Query('horaFin') horaFin?: string,
+    /**
+     * El registro que se edita (2026-10-31): sus códigos no cuentan como «ya está ese día en».
+     */
+    @Query(
+      'excluirRegistro',
+      new ParseUUIDPipe({ version: '4', optional: true }),
+    )
+    excluirRegistro?: string,
     /**
      * LOS ROLES SALEN DE LA SESIÓN, NUNCA DE LA PETICIÓN. Añadido el 2026-08-27.
      *
@@ -94,6 +108,7 @@ export class PersonalController {
       roles: usuario?.roles,
       horaInicio,
       horaFin,
+      excluirRegistro,
     });
 
     return personas.map(aPersonaElegibleResponse);

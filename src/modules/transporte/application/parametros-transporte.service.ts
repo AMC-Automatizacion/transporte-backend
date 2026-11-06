@@ -30,7 +30,11 @@ export interface ParametrosPlanificacion {
   duracionTramo: DuracionesTramo;
   /** DAF_HUECO_MINIMO_MIN (2026-10-14): desde cuántos minutos útiles un hueco es aprovechable. */
   huecoMinimoMin: number;
-  ventanaNombramiento: Franja;
+  /**
+   * MINUTOS_TOLERANCIA_FIN_CONDUCTOR (2026-10-23): lo que el conductor puede seguir después del fin
+   * de la ventana de su jornada laboral (16:00 → 16:30). Reemplaza a HORA_NOMBRAMIENTO_CONDUCTOR_FIN.
+   */
+  toleranciaFinConductorMin: number;
   ventanasTurno: { DIA: Franja; NOCHE: Franja; ECU_NOCHE: Franja };
   asignacion: Omit<ParametrosAsignacion, 'tablaTraslados'>;
 }
@@ -120,8 +124,7 @@ export class ParametrosTransporteService {
     const p = this.parametros;
     const [
       inicioJornada,
-      nombramientoInicio,
-      nombramientoFin,
+      toleranciaFinConductorMin,
       duracionTramo,
       maxJornada,
       avisoJornada,
@@ -143,8 +146,7 @@ export class ParametrosTransporteService {
       huecoMinimoMin,
     ] = await Promise.all([
       p.obtenerTexto('INICIO_JORNADA_TRANSPORTE'),
-      p.obtenerTexto('HORA_NOMBRAMIENTO_INICIO'),
-      p.obtenerTexto('HORA_NOMBRAMIENTO_CONDUCTOR_FIN'),
+      p.obtenerEntero('MINUTOS_TOLERANCIA_FIN_CONDUCTOR'),
       p.obtenerEntero('DAF_DURACION_TRAMO_MIN'),
       p.obtenerEntero('DAF_MAX_JORNADA_HORAS'),
       p.obtenerEntero('DAF_JORNADA_AVISO_HORAS'),
@@ -173,11 +175,7 @@ export class ParametrosTransporteService {
         duracionRetirar,
       ),
       huecoMinimoMin,
-      ventanaNombramiento: franjaDe(
-        nombramientoInicio,
-        nombramientoFin,
-        inicioJornada,
-      ),
+      toleranciaFinConductorMin,
       ventanasTurno: {
         DIA: franjaDe(diaInicio, diaFin, inicioJornada),
         NOCHE: franjaDe(nocheInicio, nocheFin, inicioJornada),

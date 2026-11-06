@@ -68,7 +68,8 @@ export interface FilaConductor {
   conductorId: number;
   nombre: string;
   sector: string | null;
-  tipoContrato: string | null;
+  /** El nombre de su jornada laboral (2026-10-23), o `null` si aún no tiene. */
+  jornada: string | null;
   celdas: CeldaTurnoConductor[];
 }
 
@@ -153,7 +154,7 @@ export class TurnosConductoresService {
         conductorId: c.id,
         nombre: c.nombreCompleto,
         sector: c.sector,
-        tipoContrato: c.tipoContrato,
+        jornada: c.jornadaLaboral?.nombre ?? null,
         celdas: dias.map((fecha, indice) => {
           const dia = delMes[indice] ?? { fecha, turno: null, ausencia: null };
           const total = totales[indice];

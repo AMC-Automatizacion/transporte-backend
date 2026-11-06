@@ -30,8 +30,11 @@ export const CODIGOS_ERROR = {
   PERSONA_EN_DESCANSO: 'PERSONA_EN_DESCANSO',
   /** El horario del operativo no cae dentro de la ventana del turno (diurno/nocturno). */
   TURNO_FUERA_DE_RANGO: 'TURNO_FUERA_DE_RANGO',
-  /** RN-26 y RN-33 · Personal de nombramiento en turno nocturno o de fin de semana. */
-  CONTRATO_NO_ADMITE_TURNO: 'CONTRATO_NO_ADMITE_TURNO',
+  /**
+   * RN-26 y RN-33 (2026-10-23) · La JORNADA LABORAL de la persona no admite ese día u horario, o
+   * no tiene jornada asignada. Reemplaza a CONTRATO_NO_ADMITE_TURNO, del tipo de contrato retirado.
+   */
+  JORNADA_NO_ADMITE_TURNO: 'JORNADA_NO_ADMITE_TURNO',
   /** RN-24 · Salió en patrulla el día anterior. */
   PATRULLA_CONSECUTIVA: 'PATRULLA_CONSECUTIVA',
   /** RN-25 · Alcanzó el tope de salidas nocturnas o de fin de semana. */
@@ -137,7 +140,7 @@ export const CODIGOS_ERROR = {
   FORMULARIO_DUPLICADO: 'FORMULARIO_DUPLICADO',
   /**
    * Transporte por tramos (2026-10-06): el conductor no puede tomar el bloque —se pisa, no llega
-   * por el traslado, nombramiento fuera de horario, jornada máxima, libre sin activar, asientos o
+   * por el traslado, sin jornada laboral o fuera de ella, jornada máxima, libre sin activar, asientos o
    * vehículo en taller—. Ver `asignacion-conductor.policy.ts`.
    */
   ASIGNACION_NO_VIABLE: 'ASIGNACION_NO_VIABLE',

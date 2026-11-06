@@ -156,23 +156,19 @@ enum EstadoCoberturaMes {
   @@map("e_estado_cobertura_mes")
 }
 
-enum TipoContrato {
-  NOMBRAMIENTO
-  OCASIONAL
-
-  @@map("e_tipo_contrato")
-}
-
 /// Zona de Quito donde vive el conductor. Los cuatro valores de la columna DOMICILIO de
 /// la hoja maestra de la DAF, contados sobre sus 34 conductores. No hay un quinto.
 /// Cómo se transporta al personal de un operativo (2026-10-06). Lo elige quien registra.
-/// PROPIOS_MEDIOS = el operativo no pide transporte: no genera tramos (ver TramosTransporteService).
+/// PROPIOS_MEDIOS = el operativo no pide transporte: no genera tramos (ver PlanificacionTransporteService).
+/// OTRA_INSTITUCION (2026-10-23) = va en el vehículo de otra institución (p. ej. GIR): tampoco pide
+/// vehículo a la DAF. Ver `pideVehiculoDaf`.
 enum TipoTransporte {
   COMPLETO
   SOLO_INICIO
   SOLO_FIN
   INICIO_Y_FIN
   PROPIOS_MEDIOS
+  OTRA_INSTITUCION
 
   @@map("e_tipo_transporte")
 }
@@ -336,6 +332,16 @@ model Formulario {
   /// columna «Cantidad de operativos». Solo el 8 (2026-09-14). Es distinto de `variosPorPersona`:
   /// ese es el SPLIT —un operativo por persona, tambien en el 5—; este es el control de cantidad.
   cantidadPorPersona    Boolean        @default(false) @map("form_cantidad_por_persona")
+  /// Tope de personas por operativo (2026-10-28). NULL = sin tope. El 8 lleva 1. Lo respalda
+  /// `ck_formulario_max_personas`. Es un dato: se cambia en la administracion, no por despliegue.
+  maxPersonas           Int?           @map("form_max_personas") @db.SmallInt
+  /// Si el registro elige primero UN tipo de personal (area) y todas las personas son de esa
+  /// area (2026-10-28). Verdadero solo en el 8: el prefijo IG/IT sale de esa area.
+  elegirUnaArea         Boolean        @default(false) @map("form_elegir_una_area")
+  /// REGISTRO POR ZONAS (2026-10-28): una persona atiende varias zonales en el mismo horario y cada
+  /// zona lleva su lugar, su control y su CANTIDAD de identificadores, con un transporte comun. Solo
+  /// el 8. Lo usan `POST /operativos/por-zonas` y la DAF, que ve el registro como UN operativo.
+  cantidadPorZona       Boolean        @default(false) @map("form_cantidad_por_zona")
   /// Tipo de transporte que toma un operativo NUEVO de este formulario cuando el registro no lo
   /// indica (2026-10-07). El PMO pide solo dejar y retirar: INICIO_Y_FIN. Es un dato; se cambia en
   /// la administración de formularios, no por despliegue.
@@ -354,6 +360,7 @@ model Formulario {
   instituciones Institucion[]
   operativos    Operativo[]
   zonales       ZonalFormulario[]
+  registros     RegistroOperativo[]
 
   @@index([orden], map: "idx_formulario_orden")
   @@index([rolDueno], map: "idx_formulario_rol_dueno")
@@ -442,12 +449,14 @@ model Zonal {
   /// Las zonales de cada formulario que corresponden a esta zona de la ciudad (2026-10-13).
   formularios  ZonalFormulario[]
 
-  trasladosDesde TrasladoZonal[]   @relation("TrasladoOrigen")
-  trasladosHacia TrasladoZonal[]   @relation("TrasladoDestino")
-  tramosDesde    TramoTransporte[] @relation("TramoOrigen")
-  tramosHacia    TramoTransporte[] @relation("TramoDestino")
-  ubicaciones    UbicacionFlota[]
-  talleres       Disponibilidad[]  @relation("DisponibilidadTaller")
+  trasladosDesde       TrasladoZonal[]     @relation("TrasladoOrigen")
+  trasladosHacia       TrasladoZonal[]     @relation("TrasladoDestino")
+  tramosDesde          TramoTransporte[]   @relation("TramoOrigen")
+  tramosHacia          TramoTransporte[]   @relation("TramoDestino")
+  ubicaciones          UbicacionFlota[]
+  talleres             Disponibilidad[]    @relation("DisponibilidadTaller")
+  /// Registros por zonas (Form 8) cuya zona principal es esta (2026-10-28).
+  registrosPrincipales RegistroOperativo[]
 
   @@map("t_zonal")
 }
@@ -488,11 +497,13 @@ model PuntoEncuentro {
   zonalId      Int     @map("zona_id")
   activo       Boolean @default(true) @map("pcto_activo")
 
-  formulario      Formulario      @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_punto_formulario")
-  zonal           Zonal           @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_punto_zonal")
+  formulario           Formulario          @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_punto_formulario")
+  zonal                Zonal               @relation(fields: [zonalId], references: [id], onDelete: Restrict, map: "fk_punto_zonal")
   /// La zonal DE SU FORMULARIO (2026-10-13): un punto solo cuelga de una zonal que su formulario tiene.
-  zonalFormulario ZonalFormulario @relation(fields: [formularioId, zonalId], references: [formularioId, zonaId], onDelete: NoAction, map: "fk_punto_zonal_formulario")
-  operativos      Operativo[]
+  zonalFormulario      ZonalFormulario     @relation(fields: [formularioId, zonalId], references: [formularioId, zonaId], onDelete: NoAction, map: "fk_punto_zonal_formulario")
+  operativos           Operativo[]
+  /// Registros por zonas (Form 8) cuyo punto principal es este (2026-10-28).
+  registrosPrincipales RegistroOperativo[]
 
   @@unique([formularioId, zonalId, nombre], map: "uq_punto_form_zona_nombre")
   @@index([zonalId], map: "idx_punto_zonal")
@@ -566,6 +577,8 @@ model ParametroPolitica {
   unidad        String?       @map("para_unidad") @db.VarChar(30)
   minimo        String?       @map("para_minimo") @db.VarChar(120)
   maximo        String?       @map("para_maximo") @db.VarChar(120)
+  /// Valor con que se sembró la clave (2026-10-24): «Modificado» y «Restaurar». NULL = sin siembra conocida.
+  valorSiembra  String?       @map("para_valor_siembra") @db.VarChar(120)
   modificadoPor Int?          @map("para_modificado_por")
   modificadoEn  DateTime      @default(now()) @updatedAt @map("para_modificado_en") @db.Timestamptz(3)
 
@@ -573,6 +586,29 @@ model ParametroPolitica {
 }
 
 // ───────────────────────── Talento operativo ─────────────────────────
+
+/// JORNADA LABORAL (2026-10-23): en qué días y horas se puede convocar a una persona o a un
+/// conductor. Reemplaza al tipo de contrato. Catálogo del administrador general («Ventanas y
+/// parámetros»). Sin ventana = cualquier hora de esos días (la 24/7). CHECKs: ck_jornada_dias,
+/// ck_jornada_horas_par, ck_jornada_hora_formato, ck_jornada_hora_distinta (migración 20261023100000).
+model JornadaLaboral {
+  id            Int      @id @default(autoincrement()) @map("jorl_id")
+  nombre        String   @unique(map: "uq_jornada_laboral_nombre") @map("jorl_nombre") @db.VarChar(80)
+  /// 1 = lunes … 7 = domingo.
+  dias          Int[]    @map("jorl_dias") @db.SmallInt
+  horaInicio    String?  @map("jorl_hora_inicio") @db.VarChar(5)
+  horaFin       String?  @map("jorl_hora_fin") @db.VarChar(5)
+  activo        Boolean  @default(true) @map("jorl_activo")
+  creadoPor     Int?     @map("jorl_creado_por")
+  creadoEn      DateTime @default(now()) @map("jorl_creado_en") @db.Timestamptz(3)
+  modificadoPor Int?     @map("jorl_modificado_por")
+  modificadoEn  DateTime @default(now()) @updatedAt @map("jorl_modificado_en") @db.Timestamptz(3)
+
+  funcionarios Funcionario[]
+  conductores  Conductor[]
+
+  @@map("t_jornada_laboral")
+}
 
 model Funcionario {
   id                  Int                      @id @default(autoincrement()) @map("func_id")
@@ -594,8 +630,9 @@ model Funcionario {
   cargo               String?                  @map("func_cargo") @db.VarChar(90)
   /// Determina en que formularios puede participar.
   area                AreaPersonal             @map("func_area")
-  /// RN-26 y RN-27: determina la jornada admisible.
-  tipoContrato        TipoContrato             @map("func_tipo_contrato")
+  /// RN-26 y RN-27 (2026-10-23): la JORNADA LABORAL decide en qué días y horas se la convoca.
+  /// Reemplaza al tipo de contrato. Nula = sin jornada: no se convoca hasta asignársela.
+  jornadaLaboralId    Int?                     @map("jorl_id")
   direccion           RolDepartamental         @map("func_direccion")
   /// Zonal de trabajo. Desde el 2026-09-21 la captura la FICHA para el personal DMIP
   /// (OPERATIVOS/GENERAL/TECNICO), donde es OPCIONAL; para INSTRUCCION la fija la matriz de
@@ -620,8 +657,9 @@ model Funcionario {
   zonal            Zonal?               @relation(fields: [zonalId], references: [id], onDelete: SetNull, map: "fk_funcionario_zonal")
   /// M-20. Cuenta de acceso de esta persona, si la tiene.
   usuario          Usuario?
+  jornadaLaboral   JornadaLaboral?      @relation(fields: [jornadaLaboralId], references: [id], onDelete: Restrict, map: "fk_funcionario_jornada")
 
-  @@index([tipoContrato], map: "idx_funcionario_contrato")
+  @@index([jornadaLaboralId], map: "idx_funcionario_jornada")
   @@map("t_funcionario")
 }
 
@@ -669,12 +707,14 @@ model Conductor {
   activo             Boolean @default(true) @map("cond_activo")
 
   /// Sector donde vive. Columna DOMICILIO de la hoja de la DAF.
-  sector                SectorCiudad? @map("cond_sector")
+  sector                SectorCiudad?   @map("cond_sector")
   /// RN-DAF-04. Si puede llevarse el vehiculo a casa.
   /// NOT NULL con defecto falso: no saberlo y no tenerlo llevan a la MISMA decision.
-  parqueaderoAutorizado Boolean       @default(false) @map("cond_parqueadero_autorizado")
-  /// RN-DAF-06. Nulable a proposito: sin contrato consta, la regla NO se aplica.
-  tipoContrato          TipoContrato? @map("cond_tipo_contrato")
+  parqueaderoAutorizado Boolean         @default(false) @map("cond_parqueadero_autorizado")
+  /// RN-DAF-06 (2026-10-23): la JORNADA LABORAL del conductor, que reemplaza al tipo de contrato.
+  /// Nula = sin jornada: no se le asigna transporte hasta asignársela.
+  jornadaLaboralId      Int?            @map("jorl_id")
+  jornadaLaboral        JornadaLaboral? @relation(fields: [jornadaLaboralId], references: [id], onDelete: Restrict, map: "fk_conductor_jornada")
 
   vehiculoHabitual      Vehiculo? @relation(fields: [vehiculoHabitualId], references: [id], onDelete: SetNull, map: "fk_conductor_vehiculo")
   /// Acta del parqueadero autorizado (2026-10-06): obligatoria si parqueaderoAutorizado. Sin acta
@@ -740,13 +780,13 @@ model Vehiculo {
 /// Nace VACIA: la evidencia se contradice -cinco en el Excel, cuatro en la reunion- y es
 /// la pregunta Q-01. La carga el ADMINISTRADOR, no una semilla.
 model UbicacionFlota {
-  id               Int     @id @default(autoincrement()) @map("ubic_id")
-  nombre           String  @unique(map: "uq_ubicacion_nombre") @map("ubic_nombre") @db.VarChar(120)
-  activo           Boolean @default(true) @map("ubic_activo")
+  id               Int       @id @default(autoincrement()) @map("ubic_id")
+  nombre           String    @unique(map: "uq_ubicacion_nombre") @map("ubic_nombre") @db.VarChar(120)
+  activo           Boolean   @default(true) @map("ubic_activo")
   /// Garaje autorizado por el Reglamento (Art. 8): Matriz, Eloy Alfaro, Calderón, Quitumbe, Los Chillos.
-  garajeAutorizado Boolean @default(false) @map("ubic_garaje_autorizado")
+  garajeAutorizado Boolean   @default(false) @map("ubic_garaje_autorizado")
   /// Zonal donde está la ubicación, para medir el traslado hasta el primer punto del día.
-  zonalId          Int?    @map("zona_id")
+  zonalId          Int?      @map("zona_id")
   /// Cuándo y quién lo dio de baja (2026-10-20). Nulos mientras está vigente; reactivar los vacía.
   bajaEn           DateTime? @map("ubic_baja_en") @db.Timestamptz(3)
   bajaPor          Int?      @map("ubic_baja_por")
@@ -872,22 +912,23 @@ model CuadroDiario {
 }
 
 model Operativo {
-  id            Int     @id @default(autoincrement()) @map("oper_id")
-  cuadroId      Int     @map("cuad_id")
-  formularioId  Int     @map("form_id")
+  id            Int    @id @default(autoincrement()) @map("oper_id")
+  cuadroId      Int    @map("cuad_id")
+  formularioId  Int    @map("form_id")
   /// RN-09: codigo generado, nunca digitado.
-  identificador String  @map("oper_identificador") @db.VarChar(50)
+  identificador String @map("oper_identificador") @db.VarChar(50)
   /// RN-12: reinicia cada dia, por formulario. Los adicionales llevan SERIE PROPIA.
-  secuencial    Int     @map("oper_secuencial")
+  secuencial    Int    @map("oper_secuencial")
   /// Operativo del que nace este adicional. Nulo en un operativo ordinario.
   /// Un adicional se dispone por urgencia el mismo dia de la ejecucion, sobre un
   /// operativo del formulario PMO ya registrado. Ver la migracion del 2026-08-20.
-  origenId      Int?    @map("oper_origen_id")
-  /// Enlaza los operativos creados en un MISMO registro-patrulla (Form 5/6: split por
-  /// persona con areas distintas), para agruparlos visualmente como «una sola patrulla»:
-  /// cada persona con su codigo por area, el resto fusionado. Nulo en un registro de un
-  /// solo operativo, en el adicional y en las copias de la misma persona del 8.
-  grupoRegistro String? @map("oper_grupo_registro") @db.Uuid
+  origenId      Int?   @map("oper_origen_id")
+  /// ID UNICO DEL REGISTRO (2026-10-27): todo operativo lo lleva, nunca nulo. Lo comparten
+  /// los operativos que nacen de un mismo registro (patrulla 5/6 y Form 8, uno por
+  /// persona/codigo); un registro de un solo operativo y el adicional tienen el suyo.
+  /// Agrupar en pantalla NO depende de el: lo decide `esLoteDeRegistro`
+  /// (operativos/domain/registro-operativo.ts). Ver la migracion 20261027090000.
+  grupoRegistro String @default(dbgenerated("gen_random_uuid()")) @map("oper_grupo_registro") @db.Uuid
 
   /// RN-07: formato HH:MM, solo :00 o :30.
   horaInicio      String  @map("oper_hora_inicio") @db.VarChar(5)
@@ -1007,6 +1048,8 @@ model Operativo {
   /// Coincidencias del registro (2026-10-19): mismo cuadro y mismo punto. idx_operativo_compartir_con
   /// no se declara: es parcial y Prisma no expresa el predicado.
   @@index([cuadroId, puntoEncuentroId], map: "idx_operativo_cuadro_punto")
+  /// El operativo se busca por su registro: patrulla, lote del 8 y composicion RN-31/32.
+  @@index([grupoRegistro], map: "idx_operativo_grupo_registro")
   @@map("t_operativo")
 }
 
@@ -1429,8 +1472,8 @@ model Usuario {
   @@map("t_usuario")
 }
 
-/// La plantilla editable de la orden de servicio. Una sola, global (clave unica), compartida
-/// por todas las ordenes. `apartados` es la lista ordenada de secciones del documento
+/// La plantilla editable de la orden de servicio. Desde el 2026-10-27, UN FORMATO POR DEPARTAMENTO
+/// (`departamento`); las filas por Director y la base quedan de historia. `apartados` es la lista ordenada de secciones del documento
 /// ([{ id, titulo, tipo, contenido }]); se guarda como JSONB porque la Direccion puede
 /// anadir, quitar y reordenar apartados libremente, sin cambiar el esquema.
 model PlantillaOrden {
@@ -1449,6 +1492,13 @@ model PlantillaOrden {
   directorId Int?    @map("plor_director_id")
   version    Int     @default(1) @map("plor_version")
   esBase     Boolean @default(false) @map("plor_es_base")
+
+  /// PLANTILLA POR DEPARTAMENTO (2026-10-27): el FORMATO de las ordenes del personal de ese
+  /// departamento (DMIT_INSTRUCTOR, DMIP_OPERATIVOS, DMIP_INSPECCIONES), administrado por la
+  /// Direccion. La orden de cada persona sale con el de su area (domain/formato-orden.ts). Uno por
+  /// departamento: indice unico parcial uq_plantilla_departamento, en la migracion 20261027120000.
+  /// Las plantillas por Director y la base quedan sin uso (NULL aqui).
+  departamento RolDepartamental? @map("plor_departamento")
 
   director  Usuario?                @relation("PlantillaDirector", fields: [directorId], references: [id], onDelete: Restrict, map: "fk_plantilla_director")
   versiones PlantillaOrdenVersion[]
@@ -1670,4 +1720,29 @@ model ValeCombustible {
   @@index([fecha], map: "idx_vale_fecha")
   @@index([conductorId, fecha], map: "idx_vale_conductor_fecha")
   @@map("t_vale_combustible")
+}
+
+/// LA ZONA PRINCIPAL DE UN REGISTRO POR ZONAS (2026-10-28, formulario 8). El registro sigue siendo
+/// `oper_grupo_registro`: aqui se guarda solo lo que es del registro y no de cada identificador. La
+/// principal es la zonal del Maestro de la persona si esta entre las elegidas y, si no, la Zona 1
+/// (`zonaPrincipal`, operativos/domain/registro-por-zonas.ts). La DAF la usa como origen y prioridad
+/// del transporte comun. Solo hay filas de los formularios con `form_cantidad_por_zona`.
+model RegistroOperativo {
+  grupoRegistro String    @id @map("rope_grupo_registro") @db.Uuid
+  formularioId  Int       @map("form_id")
+  zonaId        Int       @map("zona_id")
+  puntoId       Int       @map("pcto_id")
+  creadoPor     Int       @map("rope_creado_por")
+  creadoEn      DateTime  @default(now()) @map("rope_creado_en") @db.Timestamptz(3)
+  modificadoPor Int?      @map("rope_modificado_por")
+  modificadoEn  DateTime? @map("rope_modificado_en") @db.Timestamptz(3)
+
+  formulario Formulario     @relation(fields: [formularioId], references: [id], onDelete: Restrict, map: "fk_registro_formulario")
+  zona       Zonal          @relation(fields: [zonaId], references: [id], onDelete: Restrict, map: "fk_registro_zona")
+  punto      PuntoEncuentro @relation(fields: [puntoId], references: [id], onDelete: Restrict, map: "fk_registro_punto")
+
+  @@index([formularioId], map: "idx_registro_formulario")
+  @@index([zonaId], map: "idx_registro_zona")
+  @@index([puntoId], map: "idx_registro_punto")
+  @@map("t_registro_operativo")
 }

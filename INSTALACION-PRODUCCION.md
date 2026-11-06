@@ -111,6 +111,12 @@ Sin estos puntos la instalación arranca, pero **nadie puede entrar**. Pedirlos 
   Con uno más viejo, ver la nota del paso F.
 - Si se usa Inspección o la firma digital: que el servidor alcance sus URLs.
 - Espacio: unos 2 GB libres para imágenes y base.
+- **El certificado intermedio de DigiCert en la carpeta del Gateway** (2026-10-22):
+  `<carpeta del Gateway>/config/certs/start_quito_gob_ec_intermediate.crt`, legible por todos
+  (`644`). El Auth de `*.quito.gob.ec` no envía esa intermedia y Node no la busca: sin ella el
+  canje del código termina en 401. `docker-compose.gateway.yml` la monta en `transporte-app`
+  desde `../gateway/config/certs`, junto a la carpeta de la instalación; si el Gateway está en
+  otro sitio, se pone esa ruta absoluta en `CERTS_GATEWAY` del `.env.prod`.
 
 ---
 
@@ -317,6 +323,12 @@ docker exec transporte-app id                                                   
 docker inspect transporte-app transporte-front transportedb --format '{{.Name}} {{json .NetworkSettings.Ports}}'
 #   ningun "HostPort": no hay puertos publicados
 
+# 1b · El backend confia en el certificado del Auth (intermedia de DigiCert, ver A.3)
+docker exec transporte-app ls -l /certs/start_quito_gob_ec_intermediate.crt
+docker exec transporte-app node -e "fetch(process.env.AUTH_EXCHANGE_URL+'?code=PRUEBA').then(r=>console.log('HTTP',r.status)).catch(e=>console.log('ERROR',e.cause?.code||e.message))"
+#   HTTP 500: correcto (es la respuesta de Auth a un codigo falso).
+#   ERROR UNABLE_TO_VERIFY_LEAF_SIGNATURE: Node no cargo la intermedia (ver K).
+
 # 2 · El frontend es el de este paquete y apunta al portal de pruebas
 docker exec transporte-front sh -c 'grep -l "usit-automatizacion.quito.gob.ec/login" /usr/share/nginx/html/assets/*.js | wc -l'   # 1
 docker exec transporte-front sh -c 'grep -l "localhost:3003" /usr/share/nginx/html/assets/*.js | wc -l'                         # 0
@@ -445,6 +457,8 @@ de perder el disco.
 | **502** en `usit-gestion…` | `transporte-front` no está en la red `amc`, o el Gateway usa otro nombre/puerto | `docker network inspect amc`; el `upstream` debe ser `transporte-front:5180` |
 | El portal dice **«El destino de la redirección no está permitido»** | El host no está en `VITE_ALLOWED_REDIRECT_HOSTS` del portal | A.2.1 (equipo de Auth) |
 | Vuelve del portal y sale **«No se pudo completar el ingreso»** / 401 | `AUTH_JWT_SECRET`, `AUTH_SUBSYSTEM_ID` o `AUTH_EXCHANGE_URL` no son los de ese Auth | `.env.prod`; `docker logs transporte-app` |
+| 401 **«No se pudo contactar con el servicio de autenticación»**; en el registro, `UNABLE_TO_VERIFY_LEAF_SIGNATURE` | Node no tiene la intermedia de DigiCert que el Auth no envía. Con `Warning: Ignoring extra certs from …`, el archivo no está en `/certs` (ruta del volumen) | A.3; `CERTS_GATEWAY`; la prueba 1b de G; `$DC up -d --force-recreate transporte-app`. **Nunca** `NODE_TLS_REJECT_UNAUTHORIZED=0` |
+| Lo anterior **tras renovar** el certificado (vence el 2026-11-20) | El nuevo viene de otra intermedia | El equipo de Auth cambia el archivo en la carpeta del Gateway; recrear `transporte-app` |
 | Entra y **vuelve a pedir ingreso** (la sesión no queda) | Cookie sin `Secure` sobre HTTPS, u origen distinto de `CORS_ORIGINS` | `AUTH_COOKIE_SECURE=true`, `CORS_ORIGINS` exacto |
 | **El usuario no tiene acceso** tras ingresar | Su username de Auth no está en `t_usuario`, o su rol de Auth no está mapeado | «Cuentas del cuadro» y «Roles de Auth central» |
 | **429** al ingresar o usar la aplicación | Falta `TRUST_PROXY=2`: todos cuentan como una IP | `.env.prod`, `$DC up -d --force-recreate transporte-app` |

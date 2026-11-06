@@ -37,6 +37,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 
 import { LoggerService } from '../../../common/logger/logger.service';
 import { HistorialJornadaRepository } from '../infrastructure/historial-jornada.repository';
@@ -100,6 +101,18 @@ export class HistorialJornadaService {
 
     this.logger.log('Historial de jornada consolidado', { ...resultado });
     return resultado;
+  }
+
+  /**
+   * Al REABRIR un cuadro (2026-10-30): se borra la proyección de ese día, dentro de la MISMA
+   * transacción que la reapertura (regla 5). Se reescribe al volver a cerrarlo. Mientras el día
+   * está reabierto, su patrulla y sus salidas pesadas no cuentan para RN-24 ni RN-25.
+   */
+  async descartarJornada(
+    fecha: Date,
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    return this.repositorio.retirarJornada(fecha, cliente);
   }
 
   // ─────────── Lo que consultan las políticas de descanso (M-12) ───────────

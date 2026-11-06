@@ -28,7 +28,7 @@
  * resolver, y cuando se resuelva aparecerá el siguiente si lo hubiera.
  */
 
-import { AreaPersonal, EstadoTurno, TipoContrato } from '@prisma/client';
+import { AreaPersonal, EstadoTurno } from '@prisma/client';
 
 import {
   CODIGOS_ERROR,
@@ -38,6 +38,13 @@ import type {
   FranjaNocturna,
   RangoHorario,
 } from '../../../operativos/domain/rango-horario';
+import {
+  admiteJornada,
+  diaIsoDe,
+  nombreDia,
+  textoJornada,
+  type JornadaLaboralValor,
+} from '../../domain/jornada-laboral';
 
 /** Lo único que sale de la política. **Ningún dato estructurado del funcionario.** */
 export interface VeredictoElegibilidad {
@@ -71,12 +78,6 @@ export interface UmbralesDescanso {
    */
   ventanaDiurna?: FranjaNocturna;
   ventanaNocturna?: FranjaNocturna;
-  /**
-   * Ventana de la jornada del personal de NOMBRAMIENTO (RN-26): de los parámetros
-   * `HORA_NOMBRAMIENTO_INICIO` / `HORA_NOMBRAMIENTO_FIN` (por omisión 08:00–16:00). Opcional: si
-   * no llega, la regla del contrato cae al criterio antiguo (solo noche y fin de semana).
-   */
-  ventanaNombramiento?: FranjaNocturna;
 }
 
 /** Un operativo al que la persona ya está asignada ese día. */
@@ -96,7 +97,11 @@ export interface AusenciaVigente {
 export interface AntecedentesPersona {
   /** `APELLIDOS NOMBRES`, para redactar el mensaje. */
   nombre: string;
-  tipoContrato: TipoContrato;
+  /**
+   * Su JORNADA LABORAL (2026-10-23), que reemplaza al tipo de contrato: en qué días y horas se la
+   * puede convocar. `null` = sin jornada asignada, y entonces no se la convoca.
+   */
+  jornada: JornadaLaboralValor | null;
   /**
    * Área de la persona (2026-10-05). Las reglas de la COBERTURA POR TURNOS solo valen para
    * INSTRUCCIÓN, la única área que tiene esa matriz; para el resto no se evalúan.
@@ -142,7 +147,7 @@ export function verificarDescanso(
     reglaDisponibilidad(persona) ??
     reglaCoberturaDescanso(persona) ??
     reglaTurnoCobertura(persona, contexto, umbrales) ??
-    reglaTipoContrato(persona, contexto, umbrales) ??
+    reglaJornadaLaboral(persona, contexto) ??
     reglaPatrullaConsecutiva(persona, contexto, umbrales) ??
     reglaTopeSalidasPesadas(persona, contexto, umbrales) ??
     reglaSolapamiento(persona, contexto) ??
@@ -230,31 +235,29 @@ function reglaTurnoCobertura(
   };
 }
 
-// ───────────────────────── 2 · Tipo de contrato ─────────────────────────
+// ───────────────────────── 2 · Jornada laboral ─────────────────────────
 
 /**
- * RN-26, RN-33 y VAL-13. El personal de NOMBRAMIENTO cumple jornada de lunes a viernes DENTRO de la
- * ventana `HORA_NOMBRAMIENTO_INICIO`–`HORA_NOMBRAMIENTO_FIN` (por omisión 08H00 a 16H00), y no
- * participa fuera de ella: ni de noche, ni en fin de semana, ni en horas extra.
+ * RN-26, RN-33 y VAL-13 (2026-10-23). La JORNADA LABORAL de la persona decide en qué días y horas
+ * se la puede convocar: fuera de sus días, o fuera de su ventana si la tiene, no se la asigna. Una
+ * jornada sin ventana (la 24/7) admite cualquier hora de sus días. Reemplaza al tipo de contrato:
+ * lo que antes era «nombramiento» es hoy la jornada «Lunes a Viernes 8 horas».
  *
- * VENTANA ESTRICTA DESDE EL 2026-09-22, por decisión del negocio. Antes se comprobaba SOLO lo que
- * VAL-13 declaraba —turno nocturno o fin de semana— y un operativo de 17H00 a 19H00 en día
- * laborable SÍ se permitía (horas extra, ver M12_POLITICAS_DESCANSO.md §8). El negocio pidió
- * endurecerlo: ahora se rechaza TODO lo que no caiga en la ventana. La ventana es un PARÁMETRO
- * (regla 2 de CLAUDE.md); si faltara, la regla cae al criterio antiguo (solo noche y fin de semana).
+ * SIN JORNADA NO SE CONVOCA, por decisión del negocio: nadie queda convocable por omisión.
  *
  * EXCEPCIÓN DE INSTRUCCIÓN: 2026-10-05, decisión del negocio según el Excel de cobertura de
  * Instrucción. En esa área la matriz de turnos define quién puede salir: si la persona tiene turno
- * DIURNO o NOCTURNO ese día, MANDA LA MATRIZ y esta regla NO se aplica, también con nombramiento
- * (el horario igual debe caer en la ventana del turno, que lo exige `reglaTurnoCobertura`). Sin
- * turno ese día —celda vacía— la regla se aplica como siempre. El resto de áreas, sin cambios.
+ * DIURNO o NOCTURNO ese día, MANDA LA MATRIZ y esta regla NO se aplica, cualquiera que sea su
+ * jornada (el horario igual debe caer en la ventana del turno, que lo exige `reglaTurnoCobertura`).
+ * Sin turno ese día —celda vacía— la regla se aplica como siempre. El resto de áreas, sin cambios.
+ *
+ * Las reglas de descanso que siguen —patrulla, tope, solapamiento, jornada máxima— valen igual
+ * para TODAS las jornadas, también la 24/7.
  */
-function reglaTipoContrato(
+function reglaJornadaLaboral(
   persona: AntecedentesPersona,
   contexto: ContextoAsignacion,
-  umbrales: UmbralesDescanso,
 ): VeredictoElegibilidad | undefined {
-  if (persona.tipoContrato !== TipoContrato.NOMBRAMIENTO) return undefined;
   if (
     persona.area === AreaPersonal.INSTRUCCION &&
     (persona.turnoCobertura === EstadoTurno.DIURNO ||
@@ -263,32 +266,32 @@ function reglaTipoContrato(
     return undefined;
   }
 
-  // Con ventana configurada, «fuera de horario» es que el operativo NO cabe en 08:00–16:00 (lo que
-  // abarca la noche y las horas extra). Sin ventana, se cae al criterio antiguo (solo la noche).
-  const fueraDeHorario = umbrales.ventanaNombramiento
-    ? !contexto.rango.estaDentroDe(umbrales.ventanaNombramiento)
-    : contexto.esNocturno;
+  const diaIso = diaIsoDe(contexto.fecha);
+  const motivo = admiteJornada(persona.jornada, diaIso, (ventana) =>
+    contexto.rango.estaDentroDe(ventana),
+  );
+  if (!motivo) return undefined;
 
-  if (!contexto.esFinDeSemana && !fueraDeHorario) return undefined;
+  if (motivo === 'SIN_JORNADA' || !persona.jornada) {
+    return {
+      elegible: false,
+      codigo: CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO,
+      motivo: `${persona.nombre} no tiene jornada laboral asignada: asígnela en «Personal y disponibilidad» para poder convocarla.`,
+    };
+  }
 
-  const situacion = contexto.esFinDeSemana
-    ? 'un operativo de fin de semana'
-    : contexto.esNocturno
-      ? 'un turno nocturno'
-      : 'un operativo fuera de su horario';
+  const situacion =
+    motivo === 'DIA_FUERA_DE_JORNADA'
+      ? `un operativo del ${nombreDia(diaIso)}`
+      : contexto.esNocturno
+        ? 'un turno nocturno'
+        : 'un operativo fuera de su horario';
 
   return {
     elegible: false,
-    codigo: CODIGOS_ERROR.CONTRATO_NO_ADMITE_TURNO,
-    motivo: `${persona.nombre} es personal de nombramiento y no puede asignarse a ${situacion}. El personal de nombramiento cumple jornada de lunes a viernes de ${jornadaNombramiento(umbrales)}.`,
+    codigo: CODIGOS_ERROR.JORNADA_NO_ADMITE_TURNO,
+    motivo: `${persona.nombre} no puede asignarse a ${situacion}: su jornada «${persona.jornada.nombre}» es ${textoJornada(persona.jornada)}.`,
   };
-}
-
-/** El texto de la jornada del nombramiento, «08H00 a 16H00», tomado de la ventana configurada. */
-function jornadaNombramiento(umbrales: UmbralesDescanso): string {
-  const ventana = umbrales.ventanaNombramiento;
-  if (!ventana) return '08H00 a 16H30';
-  return `${ventana.inicio.replace(':', 'H')} a ${ventana.fin.replace(':', 'H')}`;
 }
 
 // ─────────────────────── 3 · Patrulla consecutiva ───────────────────────

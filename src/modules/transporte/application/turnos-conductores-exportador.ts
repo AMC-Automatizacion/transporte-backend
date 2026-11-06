@@ -58,7 +58,7 @@ export async function exportarTurnosConductoresXlsx(
 
   const cabecera = hoja.addRow([
     'SECTOR',
-    'CONTRATO',
+    'JORNADA',
     'CONDUCTOR',
     ...matriz.dias.map(cabeceraDia),
     'OBSERVACIÓN',
@@ -76,7 +76,7 @@ export async function exportarTurnosConductoresXlsx(
   for (const conductor of matriz.conductores) {
     const fila = hoja.addRow([
       conductor.sector ?? '',
-      conductor.tipoContrato ?? '',
+      conductor.jornada ?? '',
       conductor.nombre,
       ...conductor.celdas.map((c) =>
         c.estado ? (TEXTO_TURNO[c.estado] ?? c.estado) : '',

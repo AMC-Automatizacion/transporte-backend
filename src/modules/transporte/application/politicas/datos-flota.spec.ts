@@ -74,7 +74,7 @@ describe('kilometrajeExcedeTope', () => {
 describe('faltantesDeConductor', () => {
   const completo = {
     vehiculoHabitual: { activo: true },
-    tipoContrato: 'OCASIONAL',
+    jornadaLaboralId: 2,
     patronRotacion: 'DDDDDLL',
   };
 
@@ -98,10 +98,10 @@ describe('faltantesDeConductor', () => {
     expect(
       faltantesDeConductor({
         vehiculoHabitual: null,
-        tipoContrato: null,
+        jornadaLaboralId: null,
         patronRotacion: null,
       }),
-    ).toEqual(['VEHICULO_HABITUAL', 'TIPO_CONTRATO', 'PATRON_ROTACION']);
+    ).toEqual(['VEHICULO_HABITUAL', 'JORNADA_LABORAL', 'PATRON_ROTACION']);
   });
 });
 
@@ -162,21 +162,21 @@ describe('resumenDeFlota', () => {
       activo: true,
       vehiculoHabitualId: 1,
       vehiculoHabitual: { activo: true },
-      tipoContrato: 'OCASIONAL',
+      jornadaLaboralId: 2,
       patronRotacion: 'DDDDDLL',
     },
     {
       activo: true,
       vehiculoHabitualId: 4,
       vehiculoHabitual: { activo: false },
-      tipoContrato: null,
+      jornadaLaboralId: null,
       patronRotacion: 'NNLL',
     },
     {
       activo: false,
       vehiculoHabitualId: 3,
       vehiculoHabitual: { activo: true },
-      tipoContrato: null,
+      jornadaLaboralId: null,
       patronRotacion: null,
     },
   ];

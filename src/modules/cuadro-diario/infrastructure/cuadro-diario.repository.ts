@@ -36,6 +36,7 @@ import {
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { faltantesDeAporte } from '../domain/aporte-compartido';
 
 /**
  * Operativo de formulario compartido sin una sola persona del departamento que aporta.
@@ -143,6 +144,9 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
    * misma regla contaran cosas distintas.
    *
    * Los formularios sin rol compartido —siete de los nueve— no entran en la consulta.
+   *
+   * Y SE MIDE POR REGISTRO (2026-10-27): en la patrulla el aporte del DMIT es su propio operativo
+   * (INECU) en el mismo registro. La regla vive en `faltantesDeAporte` (domain/aporte-compartido.ts).
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   async operativosSinAporteCompartido(
@@ -156,9 +160,12 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
       },
       select: {
         identificador: true,
+        grupoRegistro: true,
+        origenId: true,
         formulario: {
           select: {
             nombre: true,
+            variosPorPersona: true,
             roles: { where: { acceso: 'APORTA' }, select: { rol: true } },
           },
         },
@@ -167,25 +174,7 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
       orderBy: { identificador: 'asc' },
     });
 
-    /*
-      UN FORMULARIO PUEDE TENER VARIOS QUE APORTEN. Hoy ninguno los tiene —solo el 6, con
-      uno—, pero el modelo lo admite desde el 2026-08-25 y contar solo el primero dejaría
-      pasar en silencio al segundo el día que lo haya.
-    */
-    return candidatos.flatMap((operativo) =>
-      operativo.formulario.roles
-        .filter(
-          (participante) =>
-            !operativo.personal.some(
-              (fila) => fila.asignadoPorRol === participante.rol,
-            ),
-        )
-        .map((participante) => ({
-          identificador: operativo.identificador,
-          formularioNombre: operativo.formulario.nombre,
-          rolCompartido: participante.rol,
-        })),
-    );
+    return faltantesDeAporte(candidatos);
   }
 
   /**

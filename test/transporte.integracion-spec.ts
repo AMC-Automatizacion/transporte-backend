@@ -41,7 +41,6 @@ import {
   EstadoTransporte,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
   TipoTransporte,
   TipoVentana,
   type VentanaCarga,
@@ -56,6 +55,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const PREFIJO = 'PRUEBA_M17';
 /** Prefijo de placa de la suite: formato AAA-9999 (D4) y fácil de limpiar. */
@@ -146,6 +146,7 @@ describe('Asignación de transporte · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
 
     await limpiar();
 
@@ -213,7 +214,7 @@ describe('Asignación de transporte · integración', () => {
           apellidos: `${PREFIJO}_PERSONA`,
           nombres: 'UNO',
           area: AreaPersonal.GENERAL,
-          tipoContrato: TipoContrato.NOMBRAMIENTO,
+          jornadaLaboralId: JORNADAS.lv,
           direccion: RolDepartamental.DMIP_OPERATIVOS,
         },
       })
@@ -347,6 +348,8 @@ describe('Asignación de transporte · integración', () => {
         cedula: `888888${sufijo}`,
         nombreCompleto: `${PREFIJO} ${nombre}`,
         licenciaTipo: 'E',
+        // 24/7 (2026-10-23): sin límite de días ni horas, como el conductor sin contrato de antes.
+        jornadaLaboralId: JORNADAS.total,
         vehiculoHabitualId,
       },
     });
@@ -956,6 +959,8 @@ describe('Asignación de transporte · integración', () => {
           nombreCompleto: `${PREFIJO} NUEVO`,
           telefono: '0999999999',
           licenciaTipo: 'E',
+          // 24/7 (2026-10-23): sin límite de días ni horas, como el conductor sin contrato de antes.
+          jornadaLaboralId: JORNADAS.total,
           vehiculoHabitualId: vehiculo,
         })
         .expect(201);

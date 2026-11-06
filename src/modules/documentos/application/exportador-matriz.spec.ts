@@ -79,8 +79,11 @@ const operativo = (
     estadoTransporte: 'PROPIOS_MEDIOS',
   }) as unknown as MatrizCompuesta['secciones'][0]['operativos'][0];
 
+// `variosPorPersona`: un formulario de lote (patrulla 5/6 u 8). Desde el 2026-10-27 es lo que
+// agrupa, no que el operativo tenga id de registro (todos lo tienen).
 const matrizCon = (
   operativos: ReturnType<typeof operativo>[],
+  { variosPorPersona = false }: { variosPorPersona?: boolean } = {},
 ): MatrizCompuesta =>
   ({
     cuadro: {
@@ -106,6 +109,7 @@ const matrizCon = (
           colorFondo: '#A2C4C9',
           colorAcento: '#000000',
           colorNombre: 'verde azulado',
+          variosPorPersona,
         },
         responsable: 'DMIP Operativos',
         evidencia: null,
@@ -271,12 +275,15 @@ describe('El PDF de la matriz nombra a todo el personal', () => {
       }) as unknown as ReturnType<typeof operativo>;
 
     const texto = await textoDelPdf(
-      matrizCon([
-        codigo('IG-001', 1, MARTINEZ),
-        codigo('IG-002', 1, MARTINEZ),
-        codigo('IT-003', 2, AGUIRRE),
-        codigo('IT-004', 2, AGUIRRE),
-      ]),
+      matrizCon(
+        [
+          codigo('IG-001', 1, MARTINEZ),
+          codigo('IG-002', 1, MARTINEZ),
+          codigo('IT-003', 2, AGUIRRE),
+          codigo('IT-004', 2, AGUIRRE),
+        ],
+        { variosPorPersona: true },
+      ),
     );
     const normalizado = texto.replace(/\s+/g, ' ');
 
@@ -322,10 +329,13 @@ describe('El PDF de la matriz nombra a todo el personal', () => {
       }) as unknown as ReturnType<typeof operativo>;
 
     const texto = await textoDelPdf(
-      matrizCon([
-        codigo('IG-001', 1, MARTINEZ, 'Nota General del bloque'),
-        codigo('IT-002', 2, AGUIRRE, 'Nota Tecnica distinta'),
-      ]),
+      matrizCon(
+        [
+          codigo('IG-001', 1, MARTINEZ, 'Nota General del bloque'),
+          codigo('IT-002', 2, AGUIRRE, 'Nota Tecnica distinta'),
+        ],
+        { variosPorPersona: true },
+      ),
     );
     const normalizado = texto.replace(/\s+/g, ' ');
 
@@ -415,13 +425,118 @@ describe('El PDF de la matriz imprime cada observación en su renglón', () => {
 
     const normalizado = (
       await textoDelPdf(
-        matrizCon([
-          codigo('IG-001', 1, MARTINEZ, '2026-10-20T13:40:00.000Z'),
-          codigo('IT-002', 2, AGUIRRE, '2026-10-20T14:10:00.000Z'),
-        ]),
+        matrizCon(
+          [
+            codigo('IG-001', 1, MARTINEZ, '2026-10-20T13:40:00.000Z'),
+            codigo('IT-002', 2, AGUIRRE, '2026-10-20T14:10:00.000Z'),
+          ],
+          { variosPorPersona: true },
+        ),
       )
     ).replace(/\s+/g, ' ');
 
     expect(normalizado.split('Nota repetida del lote').length - 1).toBe(1);
+  });
+});
+
+/*
+  TODOS LLEVAN ID DE REGISTRO (2026-10-27). En un formulario que no es de lote, dos operativos con
+  el mismo id (no debería pasar, pero el PDF no lo supone) siguen saliendo como filas sueltas.
+*/
+describe('El PDF de la matriz agrupa solo los formularios de lote', () => {
+  it('un formulario de un operativo imprime cada fila suelta, aunque compartan id', async () => {
+    const MARTINEZ = funcionario('MARTINEZ CORDERO', 'BRYAN ALEXANDER', null);
+    const suelto = (identificador: string) =>
+      ({
+        ...operativo(identificador, []),
+        grupoRegistro: 'mismo-id',
+        personal: [
+          { funcionarioId: 1, esResponsable: false, funcionario: MARTINEZ },
+        ],
+      }) as unknown as ReturnType<typeof operativo>;
+
+    const normalizado = (
+      await textoDelPdf(matrizCon([suelto('OCF-001'), suelto('OCF-002')]))
+    ).replace(/s+/g, ' ');
+
+    // Sin bloque: ni «(2)» ni el punto fusionado.
+    expect(normalizado).not.toContain('(2)');
+    expect(normalizado.split('HCAM').length - 1).toBe(2);
+  });
+});
+
+/*
+  REGISTRO POR ZONAS DEL 8, EN DOS NIVELES (2026-10-30), igual que la pantalla: La Mariscal (la
+  principal, IG-001 e IG-002) y Manuela Sáenz (IG-011). Zonal, punto, tipo e instituciones una vez
+  por ZONA, el identificador con su marca Z1/Z2 y la persona con su cargo y el resumen.
+*/
+describe('El PDF de la matriz pinta el registro por zonas en dos niveles', () => {
+  const VIZCAINO = {
+    ...funcionario('VIZCAINO TRUJILLO', 'MAYRA ROCIO', '0987471922'),
+    cargo: 'Inspectora General',
+  };
+  const codigo = (
+    id: number,
+    identificador: string,
+    zonal: string,
+    zonalId: number,
+  ) =>
+    ({
+      ...operativo(identificador, []),
+      id,
+      grupoRegistro: 'registro-vizcaino',
+      zonaPrincipalId: 1,
+      zonales: [{ zonalId, zonal: { nombre: zonal } }],
+      puntoEncuentro: { nombre: `AMC ${zonal.replace('Zonal ', '')}` },
+      observaciones: [],
+      personal: [
+        { funcionarioId: 197, esResponsable: false, funcionario: VIZCAINO },
+      ],
+    }) as unknown as ReturnType<typeof operativo>;
+  const registro = [
+    codigo(3, 'IG-011-31-OCT-2026', 'Zonal Manuela Sáenz', 2),
+    codigo(1, 'IG-001-31-OCT-2026', 'Zonal La Mariscal', 1),
+    codigo(2, 'IG-002-31-OCT-2026', 'Zonal La Mariscal', 1),
+  ];
+
+  it('cada zona una vez, con su rango; la principal primero y marcada', async () => {
+    const texto = (
+      await textoDelPdf(matrizCon(registro, { variosPorPersona: true }))
+    ).replace(/\s+/g, ' ');
+
+    expect(texto).toContain('IG-001 a IG-002 · 2 controles');
+    expect(texto).toContain('IG-011 · 1 control');
+    expect(texto.split('Zona principal').length - 1).toBe(1);
+    expect(texto.split('AMC Manuela Sáenz').length - 1).toBe(1);
+    expect(texto.split('AMC La Mariscal').length - 1).toBe(1);
+    expect(texto.indexOf('IG-001 a IG-002')).toBeLessThan(
+      texto.indexOf('IG-011 · 1 control'),
+    );
+  });
+
+  it('identificadores con su marca, persona con cargo y resumen, y la prioridad del transporte', async () => {
+    const texto = (
+      await textoDelPdf(matrizCon(registro, { variosPorPersona: true }))
+    ).replace(/\s+/g, ' ');
+
+    expect(texto).toContain('Z1 · IG-001-31-OCT-2026');
+    expect(texto).toContain('Z1 · IG-002-31-OCT-2026');
+    expect(texto).toContain('Z2 · IG-011-31-OCT-2026');
+    expect(texto).toContain('VIZCAINO TRUJILLO MAYRA ROCIO (3)');
+    expect(texto).toContain('Inspectora General');
+    expect(texto).toContain('3 controles · 2 zonas');
+    expect(texto).toContain('Prioridad: Zonal La Mariscal');
+  });
+
+  it('con una sola zona sigue como antes: sin marcas ni rango', async () => {
+    const texto = (
+      await textoDelPdf(
+        matrizCon(registro.slice(1), { variosPorPersona: true }),
+      )
+    ).replace(/\s+/g, ' ');
+
+    expect(texto).not.toContain('Z1 ·');
+    expect(texto).not.toContain('Zona principal');
+    expect(texto).toContain('VIZCAINO TRUJILLO MAYRA ROCIO (2)');
   });
 });

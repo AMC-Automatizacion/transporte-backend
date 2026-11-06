@@ -20,10 +20,25 @@
 #   - La red `amc` se crea FUERA de compose (`docker network create amc`): si falta, `up`
 #     falla en vez de dejar el sitio en 502 sin aviso.
 #   - Detras de este esquema el backend necesita TRUST_PROXY=2 (Gateway -> nginx -> app).
+#   - CERTIFICADO INTERMEDIO DE DIGICERT (2026-10-22, guia del equipo de Auth). El Auth de
+#     *.quito.gob.ec responde sin la intermedia: el navegador completa la cadena, Node no, y
+#     el canje del codigo termina en 401 con UNABLE_TO_VERIFY_LEAF_SIGNATURE en el registro.
+#     NODE_EXTRA_CA_CERTS suma esa intermedia a las de confianza de Node (canje, API de Auth
+#     e Inspeccion); la verificacion TLS sigue completa. El archivo se monta desde la carpeta
+#     de certificados del Gateway, en el host: un solo archivo que renovar.
+#       · CERTS_GATEWAY (en .env.prod) si esa carpeta no esta en ../gateway/config/certs.
+#       · Nunca NODE_TLS_REJECT_UNAUTHORIZED=0: apagaria la verificacion de todo.
+#       · El certificado vence el 2026-11-20: si Auth cambia el archivo, basta recrear
+#         transporte-app. Cuando Auth envie la cadena completa, estas lineas sobran (no rompen).
+#     Va aqui y no en el de produccion porque solo detras del Gateway existe esa carpeta.
 
 services:
   transporte-app:
     ports: !reset []
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/start_quito_gob_ec_intermediate.crt
+    volumes:
+      - ${CERTS_GATEWAY:-../gateway/config/certs}:/certs:ro
 
   transporte-front:
     ports: !reset []

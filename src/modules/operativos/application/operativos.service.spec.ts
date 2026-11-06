@@ -226,6 +226,8 @@ const armar = (
     versionDesactualizada?: boolean;
     escrituraBloqueada?: Error;
     funcionario?: Partial<typeof FUNCIONARIO>;
+    /** Lo que se cambia del formulario de la definición (2026-10-28: tope y un solo tipo). */
+    formulario?: Record<string, unknown>;
     /** Veredicto de `talento-operativo`. Elegible salvo que se indique otra cosa. */
     veredictoDescanso?: { elegible: boolean; codigo?: string; motivo?: string };
     /**
@@ -251,6 +253,7 @@ const armar = (
     grupo?: OperativoCompleto[];
     /** Transporte requerido (2026-10-07): si el operativo ya tiene transporte asignado. */
     transporteAsignado?: boolean;
+    registrosPrincipales?: Map<string, { zonaId: number; puntoId: number }>;
     /**
      * Herencia del transporte del adicional (2026-10-14): lo que responde `transporte` por el
      * puerto, o un error. Ausente = `transporte` no está cargado (nadie inscrito).
@@ -276,6 +279,7 @@ const armar = (
     versionDesactualizada = false,
     escrituraBloqueada,
     funcionario = {},
+    formulario: formularioParcial = {},
     veredictoDescanso = { elegible: true },
     ordenesEmitidas = 0,
     catalogos = {},
@@ -306,9 +310,17 @@ const armar = (
     );
   });
 
-  const contarDelFormulario = jest.fn().mockResolvedValue(conteoInicial);
+  const ultimoSecuencialDelFormulario = jest
+    .fn()
+    .mockResolvedValue(conteoInicial);
+  // Registro por zonas (2026-10-28): la zona principal y los tramos del representante.
+  const guardarRegistroPrincipal = jest.fn().mockResolvedValue(undefined);
+  const registrosPrincipales = jest
+    .fn()
+    .mockResolvedValue(opciones.registrosPrincipales ?? new Map());
+  const moverTramos = jest.fn().mockResolvedValue(undefined);
   // Numeración POR PREFIJO en las patrullas (5/6): arranca del mismo `conteoInicial`.
-  const contarDelPrefijo = jest.fn().mockResolvedValue(conteoInicial);
+  const ultimoSecuencialDelPrefijo = jest.fn().mockResolvedValue(conteoInicial);
   const actualizar = jest
     .fn()
     .mockResolvedValue(versionDesactualizada ? null : operativoGuardado());
@@ -512,8 +524,8 @@ const armar = (
         ),
       listar,
       contarPorFormulario,
-      contarDelFormulario,
-      contarDelPrefijo,
+      ultimoSecuencialDelFormulario,
+      ultimoSecuencialDelPrefijo,
       buscarPorGrupoRegistro,
       crear,
       actualizar,
@@ -538,6 +550,10 @@ const armar = (
       buscarCoincidencias,
       buscarParaCompartir,
       miembrosDeUnidad,
+      // Registro por zonas (2026-10-28).
+      guardarRegistroPrincipal,
+      registrosPrincipales,
+      moverTramos,
     } as unknown as OperativosRepository,
     {
       crear: crearAsignacion,
@@ -552,7 +568,9 @@ const armar = (
       asegurarParaRegistro,
     } as unknown as CuadroDiarioService,
     {
-      obtenerDefinicion: jest.fn().mockResolvedValue(FORMULARIO),
+      obtenerDefinicion: jest
+        .fn()
+        .mockResolvedValue({ ...FORMULARIO, ...formularioParcial }),
       obtenerPermitidos,
     } as unknown as FormulariosService,
     {
@@ -598,6 +616,9 @@ const armar = (
 
   return {
     servicio,
+    guardarRegistroPrincipal,
+    registrosPrincipales,
+    moverTramos,
     heredar,
     crearAsignacion,
     retirarResponsabilidad,
@@ -608,7 +629,7 @@ const armar = (
     verificar,
     crear,
     enviados,
-    contarDelFormulario,
+    ultimoSecuencialDelFormulario,
     actualizar,
     desactivar,
     reemplazarZonales,
@@ -620,7 +641,7 @@ const armar = (
     generar,
     resolverPrefijo,
     componer,
-    contarDelPrefijo,
+    ultimoSecuencialDelPrefijo,
     buscarPorGrupoRegistro,
     reemplazarTiposControl,
     exigirEscritura,
@@ -1127,12 +1148,17 @@ describe('OperativosService · registro', () => {
     expect(enviados[0].grupoRegistro).toBe(enviados[1].grupoRegistro);
   });
 
-  it('un registro de un solo operativo tampoco lleva grupoRegistro', async () => {
+  it('un registro de un solo operativo TAMBIÉN lleva su id de registro (2026-10-27)', async () => {
     const { servicio, enviados } = armar();
 
     await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+    await servicio.registrar(REGISTRO_VALIDO, AUTOR);
 
-    expect(enviados[0].grupoRegistro).toBeNull();
+    // Un UUID por registro: dos registros iguales no comparten id.
+    expect(enviados[0].grupoRegistro).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(enviados[1].grupoRegistro).not.toBe(enviados[0].grupoRegistro);
   });
 
   it('una cantidad>1 por persona se rechaza en un formulario que no lo permite (2026-09-10)', async () => {
@@ -1914,13 +1940,16 @@ describe('OperativosService · aporte a una patrulla CREA operativo propio (Form
     } as Partial<OperativoCompleto>);
 
   it('no suma la persona al destino: crea un operativo, numerado POR PREFIJO, en el mismo lote', async () => {
-    const { servicio, enviados, contarDelPrefijo, contarDelFormulario } = armar(
-      {
-        existente: patrulla(),
-        // Ya hay un IGNECU en la patrulla: el nuevo operativo será el 2.º de su serie.
-        conteoInicial: 1,
-      },
-    );
+    const {
+      servicio,
+      enviados,
+      ultimoSecuencialDelPrefijo,
+      ultimoSecuencialDelFormulario,
+    } = armar({
+      existente: patrulla(),
+      // Ya hay un IGNECU en la patrulla: el nuevo operativo será el 2.º de su serie.
+      conteoInicial: 1,
+    });
 
     await servicio.asignarPersonal(
       700,
@@ -1929,8 +1958,8 @@ describe('OperativosService · aporte a una patrulla CREA operativo propio (Form
     );
 
     // Numeración por prefijo (cada área desde 001), no por formulario.
-    expect(contarDelPrefijo).toHaveBeenCalled();
-    expect(contarDelFormulario).not.toHaveBeenCalled();
+    expect(ultimoSecuencialDelPrefijo).toHaveBeenCalled();
+    expect(ultimoSecuencialDelFormulario).not.toHaveBeenCalled();
 
     // Se creó UN operativo, heredando del destino ubicación/tipo/instituciones/zonales, con el
     // MISMO grupo, sin origen y sin transporte, y con la ventana de la persona.
@@ -2031,8 +2060,9 @@ describe('OperativosService · editar los generales de la patrulla (2026-09-18)'
       id,
       identificador,
       grupoRegistro: 'lote-1',
+      formulario: { ...FORMULARIO, variosPorPersona: true },
       creadoPorRol,
-    });
+    } as Partial<OperativoCompleto>);
 
   const grupo = (): OperativoCompleto[] => [
     miembro(1, 'IGNECU-001', RolDepartamental.DMIP_INSPECCIONES),
@@ -2064,6 +2094,25 @@ describe('OperativosService · editar los generales de la patrulla (2026-09-18)'
     );
     // Relee el lote para devolver la patrulla ya modificada.
     expect(buscarPorGrupoRegistro).toHaveBeenCalledWith('lote-1');
+  });
+
+  it('un id de registro que no es lote no es una patrulla: 404 y no escribe (2026-10-27)', async () => {
+    const suelto = operativoGuardado({
+      id: 9,
+      grupoRegistro: 'registro-suelto',
+    });
+    const { servicio, actualizar } = armar({ grupo: [suelto] });
+
+    const fallo = await capturar(
+      servicio.editarPatrulla(
+        'registro-suelto',
+        { zonalesIds: [2], puntoEncuentroId: 20 },
+        { usuarioId: 2, rol: suelto.creadoPorRol },
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(RecursoNoEncontradoError);
+    expect(actualizar).not.toHaveBeenCalled();
   });
 
   it('el DMIT NO puede editar los generales de la patrulla (PER-08)', async () => {
@@ -2340,6 +2389,11 @@ describe('OperativosService · trámite de Inspección de una persona asignada (
       operativoGuardado({
         id,
         grupoRegistro: 'lote-1',
+        formulario: {
+          ...FORMULARIO,
+          variosPorPersona: true,
+          cantidadPorPersona: true,
+        },
         personal: [
           {
             ...conPersonal(100),
@@ -2385,6 +2439,11 @@ describe('OperativosService · trámite de Inspección de una persona asignada (
       operativoGuardado({
         id,
         grupoRegistro: 'lote-1',
+        formulario: {
+          ...FORMULARIO,
+          variosPorPersona: true,
+          cantidadPorPersona: true,
+        },
         personal: [
           { ...conPersonal(100), id: id + 1000, tramiteInspeccion: null },
         ],
@@ -2401,12 +2460,15 @@ describe('OperativosService · trámite de Inspección de una persona asignada (
     ).toEqual([1500, 1501]);
   });
 
-  it('sin grupoRegistro solo se toca ese operativo', async () => {
-    const { servicio, guardarTramite } = armar({ existente: conInspector() });
+  it('un operativo que no es lote solo se toca a sí mismo, aunque tenga id de registro (2026-10-27)', async () => {
+    const { servicio, guardarTramite, buscarPorGrupoRegistro } = armar({
+      existente: { ...conInspector(), grupoRegistro: 'registro-propio' },
+    });
 
     await servicio.fijarTramitePersonal(500, 100, 'DENUNCIA-26-3415', AUTOR);
 
     expect(guardarTramite).toHaveBeenCalledTimes(1);
+    expect(buscarPorGrupoRegistro).not.toHaveBeenCalled();
   });
 
   it('el rol compartido NO cambia el trámite de una persona que asignó el dueño (403)', async () => {
@@ -2583,6 +2645,740 @@ describe('OperativosService · editar el turno de una persona (RN-66, 2026-09-09
 
     expect(fallo).toBeInstanceOf(AutorizacionError);
     expect(actualizarTurnoAsignacion).not.toHaveBeenCalled();
+  });
+});
+
+describe('OperativosService · guardar el personal por lote (2026-10-28)', () => {
+  // Ventana 08:00–14:00 con dos personas del dueño, cada una con su turno.
+  const conDosPersonas = (segunda = conPersonal(200)) =>
+    operativoGuardado({
+      horaInicio: '08:00',
+      horaFin: '14:00',
+      personal: [
+        { ...conPersonal(100), horaInicio: '08:00', horaFin: '12:00' },
+        { ...segunda, horaInicio: '10:00', horaFin: '14:00' },
+      ],
+    } as Partial<OperativoCompleto>);
+  const DMIT = { usuarioId: 3, rol: RolDepartamental.DMIT_INSTRUCTOR };
+
+  it('aplica altas y bajas en UNA transacción y recalcula una vez', async () => {
+    const {
+      servicio,
+      crearAsignacion,
+      eliminarAsignacion,
+      actualizarVentana,
+      recalcular,
+    } = armar({ existente: conDosPersonas(), funcionario: { id: 300 } });
+
+    await servicio.guardarPersonal(
+      500,
+      {
+        personal: [
+          { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+          { funcionarioId: 300, horaInicio: '09:00', horaFin: '11:00' },
+        ],
+      },
+      AUTOR,
+    );
+
+    expect(eliminarAsignacion).toHaveBeenCalledWith(500, 200, CLIENTE);
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      {
+        operativoId: 500,
+        funcionarioId: 300,
+        asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+        esResponsable: false,
+        horaInicio: '09:00',
+        horaFin: '11:00',
+      },
+      CLIENTE,
+    );
+    // El alta cabe en la ventana y nadie cambió de turno: la ventana no se toca.
+    expect(actualizarVentana).not.toHaveBeenCalled();
+    expect(recalcular).toHaveBeenCalledTimes(1);
+  });
+
+  it('un turno cambiado se escribe, se revalida y re-deriva la ventana', async () => {
+    const {
+      servicio,
+      actualizarTurnoAsignacion,
+      actualizarVentana,
+      verificar,
+    } = armar({
+      existente: conDosPersonas(),
+    });
+
+    await servicio.guardarPersonal(
+      500,
+      {
+        personal: [
+          { funcionarioId: 100, horaInicio: '06:00', horaFin: '12:00' },
+          { funcionarioId: 200, horaInicio: '10:00', horaFin: '14:00' },
+        ],
+      },
+      AUTOR,
+    );
+
+    expect(actualizarTurnoAsignacion).toHaveBeenCalledWith(
+      500,
+      100,
+      '06:00',
+      '12:00',
+      CLIENTE,
+    );
+    expect(actualizarTurnoAsignacion).toHaveBeenCalledTimes(1);
+    expect(verificar).toHaveBeenCalledWith(
+      100,
+      expect.objectContaining({
+        horaInicio: '06:00',
+        horaFin: '12:00',
+        operativoId: 500,
+      }),
+    );
+    expect(actualizarVentana).toHaveBeenCalledWith(
+      500,
+      expect.objectContaining({ horaInicio: '06:00', horaFin: '14:00' }),
+      expect.anything(),
+      CLIENTE,
+    );
+  });
+
+  it('si el servidor rechaza a una persona, no se escribe NADA y se la nombra', async () => {
+    const { servicio, crearAsignacion, eliminarAsignacion, recalcular } = armar(
+      {
+        existente: conDosPersonas(),
+        funcionario: { id: 300 },
+        veredictoDescanso: {
+          elegible: false,
+          codigo: 'SOLAPAMIENTO_HORARIO',
+          motivo: 'La persona ya tiene un operativo a esa hora.',
+        },
+      },
+    );
+
+    const fallo = (await capturar(
+      servicio.guardarPersonal(
+        500,
+        {
+          personal: [
+            { funcionarioId: 300, horaInicio: '09:00', horaFin: '11:00' },
+          ],
+        },
+        AUTOR,
+      ),
+    )) as ReglaNegocioError;
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect(fallo.message).toBe('La persona ya tiene un operativo a esa hora.');
+    expect(fallo.details).toEqual(
+      expect.objectContaining({ funcionarioId: 300 }),
+    );
+    expect(eliminarAsignacion).not.toHaveBeenCalled();
+    expect(crearAsignacion).not.toHaveBeenCalled();
+    expect(recalcular).not.toHaveBeenCalled();
+  });
+
+  it('el rol compartido no puede quitar a quien asignó el dueño', async () => {
+    const { servicio, eliminarAsignacion } = armar({
+      existente: conDosPersonas(),
+    });
+
+    const fallo = await capturar(
+      servicio.guardarPersonal(
+        500,
+        {
+          personal: [
+            { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+          ],
+        },
+        DMIT,
+      ),
+    );
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(eliminarAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('el cupo del compartido se cuenta sobre lo que queda: sumar a otro lo excede', async () => {
+    const { servicio, crearAsignacion } = armar({
+      existente: conDosPersonas(
+        conPersonal(
+          200,
+          AreaPersonal.INSTRUCCION,
+          RolDepartamental.DMIT_INSTRUCTOR,
+        ),
+      ),
+      funcionario: { id: 300, area: AreaPersonal.INSTRUCCION },
+    });
+
+    const fallo = (await capturar(
+      servicio.guardarPersonal(
+        500,
+        {
+          personal: [
+            { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+            { funcionarioId: 200, horaInicio: '10:00', horaFin: '14:00' },
+            { funcionarioId: 300, horaInicio: '10:00', horaFin: '14:00' },
+          ],
+        },
+        DMIT,
+      ),
+    )) as ReglaNegocioError;
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect(fallo.details).toEqual(
+      expect.objectContaining({ funcionarioId: 300 }),
+    );
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('…y cambiar a su persona por otra (baja + alta) sí cabe en el cupo', async () => {
+    const { servicio, crearAsignacion, eliminarAsignacion } = armar({
+      existente: conDosPersonas(
+        conPersonal(
+          200,
+          AreaPersonal.INSTRUCCION,
+          RolDepartamental.DMIT_INSTRUCTOR,
+        ),
+      ),
+      funcionario: { id: 300, area: AreaPersonal.INSTRUCCION },
+    });
+
+    await servicio.guardarPersonal(
+      500,
+      {
+        personal: [
+          { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+          { funcionarioId: 300, horaInicio: '10:00', horaFin: '14:00' },
+        ],
+      },
+      DMIT,
+    );
+
+    expect(eliminarAsignacion).toHaveBeenCalledWith(500, 200, CLIENTE);
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        funcionarioId: 300,
+        asignadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('sin cambios no abre transacción', async () => {
+    const { servicio, recalcular, crearAsignacion } = armar({
+      existente: conDosPersonas(),
+    });
+
+    await servicio.guardarPersonal(
+      500,
+      {
+        personal: [
+          { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+          { funcionarioId: 200, horaInicio: '10:00', horaFin: '14:00' },
+        ],
+      },
+      AUTOR,
+    );
+
+    expect(recalcular).not.toHaveBeenCalled();
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('la misma persona dos veces se rechaza', async () => {
+    const { servicio } = armar({ existente: conDosPersonas() });
+
+    await expect(
+      servicio.guardarPersonal(
+        500,
+        {
+          personal: [
+            { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+            { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+          ],
+        },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  it('con transporte asignado, un cambio de ventana sin confirmar da 409 y no escribe', async () => {
+    const { servicio, actualizarTurnoAsignacion } = armar({
+      existente: conDosPersonas(),
+      transporteAsignado: true,
+    });
+
+    const fallo = (await capturar(
+      servicio.guardarPersonal(
+        500,
+        {
+          personal: [
+            { funcionarioId: 100, horaInicio: '06:00', horaFin: '12:00' },
+            { funcionarioId: 200, horaInicio: '10:00', horaFin: '14:00' },
+          ],
+        },
+        AUTOR,
+      ),
+    )) as ReglaNegocioError;
+
+    expect(fallo.code).toBe('CAMBIO_CON_TRANSPORTE');
+    expect(actualizarTurnoAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('confirmado, libera el transporte en la misma transacción', async () => {
+    const { servicio, liberarPorCambio } = armar({
+      existente: conDosPersonas(),
+      transporteAsignado: true,
+    });
+
+    await servicio.guardarPersonal(
+      500,
+      {
+        personal: [
+          { funcionarioId: 100, horaInicio: '06:00', horaFin: '12:00' },
+          { funcionarioId: 200, horaInicio: '10:00', horaFin: '14:00' },
+        ],
+        confirmarLiberacion: true,
+      },
+      AUTOR,
+    );
+
+    expect(liberarPorCambio).toHaveBeenCalledWith(
+      500,
+      expect.objectContaining({ conTransporte: true }),
+      CLIENTE,
+    );
+  });
+});
+
+describe('OperativosService · el lote de una patrulla (Form 5/6, 2026-10-29)', () => {
+  // Form 6: el IGNECU del dueño (DMIP) y el INECU que aportó el DMIT, mismo `grupoRegistro`.
+  const FORM_PATRULLA = {
+    ...FORMULARIO,
+    id: 6,
+    numero: 6,
+    nombre: 'PATRULLA REACCION NOCTURNA',
+    variosPorPersona: true,
+    cantidadPorPersona: false,
+  };
+  const codigo = (
+    id: number,
+    identificador: string,
+    persona: ReturnType<typeof conPersonal>,
+    creadoPorRol: RolDepartamental,
+  ): OperativoCompleto =>
+    operativoGuardado({
+      id,
+      identificador,
+      formularioId: 6,
+      grupoRegistro: 'lote-1',
+      formulario: FORM_PATRULLA,
+      creadoPorRol,
+      personal: [{ ...persona, horaInicio: '08:00', horaFin: '12:00' }],
+    } as unknown as Partial<OperativoCompleto>);
+  const IG = () =>
+    codigo(
+      700,
+      'IGNECU-001-05-AGO-2026',
+      conPersonal(100),
+      RolDepartamental.DMIP_INSPECCIONES,
+    );
+  const IN = () =>
+    codigo(
+      701,
+      'INECU-001-05-AGO-2026',
+      conPersonal(
+        200,
+        AreaPersonal.INSTRUCCION,
+        RolDepartamental.DMIT_INSTRUCTOR,
+      ),
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+  const DMIT = { usuarioId: 3, rol: RolDepartamental.DMIT_INSTRUCTOR };
+  const ROLES_DMIT = [RolDepartamental.DMIT_INSTRUCTOR];
+  const DEL_DUENO = {
+    funcionarioId: 100,
+    horaInicio: '08:00',
+    horaFin: '12:00',
+  };
+  const SUYA = { funcionarioId: 200, horaInicio: '08:00', horaFin: '12:00' };
+
+  it('una persona nueva CREA su código en el mismo registro y nombra a todo el registro', async () => {
+    const {
+      servicio,
+      enviados,
+      ultimoSecuencialDelPrefijo,
+      eliminar,
+      resolverPrefijo,
+    } = armar({
+      existente: IG(),
+      grupo: [IG(), IN()],
+      funcionario: { id: 300, area: AreaPersonal.INSTRUCCION },
+      conteoInicial: 1,
+    });
+
+    const guardado = await servicio.guardarPersonal(
+      700,
+      {
+        personal: [
+          DEL_DUENO,
+          SUYA,
+          { funcionarioId: 300, horaInicio: '08:00', horaFin: '12:00' },
+        ],
+      },
+      DMIT,
+      ROLES_DMIT,
+    );
+
+    expect(resolverPrefijo).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 6 }),
+      false,
+      [AreaPersonal.INSTRUCCION],
+    );
+    expect(ultimoSecuencialDelPrefijo).toHaveBeenCalledWith(
+      9,
+      6,
+      'INSP',
+      CLIENTE,
+    );
+    expect(enviados).toHaveLength(1);
+    expect(enviados[0]).toMatchObject({
+      secuencial: 2,
+      grupoRegistro: 'lote-1',
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+    });
+    expect(eliminar).not.toHaveBeenCalled();
+    expect(guardado.identificadoresDelRegistro).toEqual([
+      'IGNECU-001-05-AGO-2026',
+      'INECU-001-05-AGO-2026',
+    ]);
+  });
+
+  it('quitar a su persona RETIRA su código: sin órdenes se borra', async () => {
+    const { servicio, eliminar, desactivar, contarOrdenesEmitidas } = armar({
+      existente: IG(),
+      grupo: [IG(), IN()],
+    });
+
+    await servicio.guardarPersonal(
+      700,
+      { personal: [DEL_DUENO] },
+      DMIT,
+      ROLES_DMIT,
+    );
+
+    expect(contarOrdenesEmitidas).toHaveBeenCalledWith(701);
+    expect(eliminar).toHaveBeenCalledWith(701, 1, CLIENTE);
+    expect(desactivar).not.toHaveBeenCalled();
+  });
+
+  it('…y con órdenes emitidas queda como baja lógica', async () => {
+    const { servicio, eliminar, desactivar } = armar({
+      existente: IG(),
+      grupo: [IG(), IN()],
+      ordenesEmitidas: 1,
+    });
+
+    await servicio.guardarPersonal(
+      700,
+      { personal: [DEL_DUENO] },
+      DMIT,
+      ROLES_DMIT,
+    );
+
+    expect(desactivar).toHaveBeenCalledWith(701, 1, DMIT, CLIENTE);
+    expect(eliminar).not.toHaveBeenCalled();
+  });
+
+  it('un turno cambiado ajusta a la persona y la ventana de SU código', async () => {
+    const {
+      servicio,
+      actualizarTurnoAsignacion,
+      actualizarVentana,
+      verificar,
+    } = armar({ existente: IG(), grupo: [IG(), IN()] });
+
+    await servicio.guardarPersonal(
+      700,
+      {
+        personal: [
+          DEL_DUENO,
+          { funcionarioId: 200, horaInicio: '09:00', horaFin: '11:00' },
+        ],
+      },
+      DMIT,
+      ROLES_DMIT,
+    );
+
+    expect(verificar).toHaveBeenCalledWith(
+      200,
+      expect.objectContaining({ horaInicio: '09:00', operativoId: 701 }),
+    );
+    expect(actualizarTurnoAsignacion).toHaveBeenCalledWith(
+      701,
+      200,
+      '09:00',
+      '11:00',
+      CLIENTE,
+    );
+    expect(actualizarVentana).toHaveBeenCalledWith(
+      701,
+      expect.objectContaining({ horaInicio: '09:00', horaFin: '11:00' }),
+      expect.anything(),
+      CLIENTE,
+    );
+  });
+
+  it('si el servidor rechaza a una persona, no se escribe NADA y se la nombra', async () => {
+    const { servicio, crear, eliminar } = armar({
+      existente: IG(),
+      grupo: [IG(), IN()],
+      funcionario: { id: 300, area: AreaPersonal.INSTRUCCION },
+      veredictoDescanso: {
+        elegible: false,
+        codigo: 'SOLAPAMIENTO_HORARIO',
+        motivo: 'La persona ya tiene un operativo a esa hora.',
+      },
+    });
+
+    const fallo = (await capturar(
+      servicio.guardarPersonal(
+        700,
+        {
+          personal: [
+            DEL_DUENO,
+            { funcionarioId: 300, horaInicio: '08:00', horaFin: '12:00' },
+          ],
+        },
+        DMIT,
+        ROLES_DMIT,
+      ),
+    )) as ReglaNegocioError;
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect(fallo.message).toBe('La persona ya tiene un operativo a esa hora.');
+    expect(fallo.details).toEqual(
+      expect.objectContaining({ funcionarioId: 300 }),
+    );
+    // Ni la baja del INECU ni el código nuevo.
+    expect(crear).not.toHaveBeenCalled();
+    expect(eliminar).not.toHaveBeenCalled();
+  });
+
+  it('quien aporta no puede quitar el código del dueño', async () => {
+    const { servicio, eliminar } = armar({
+      existente: IG(),
+      grupo: [IG(), IN()],
+    });
+
+    const fallo = (await capturar(
+      servicio.guardarPersonal(700, { personal: [SUYA] }, DMIT, ROLES_DMIT),
+    )) as AutorizacionError;
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(fallo.details).toEqual(
+      expect.objectContaining({ funcionarioId: 100 }),
+    );
+    expect(eliminar).not.toHaveBeenCalled();
+  });
+
+  it('con transporte asignado, un cambio de turno sin confirmar da 409 y no escribe', async () => {
+    const { servicio, actualizarTurnoAsignacion } = armar({
+      existente: IG(),
+      grupo: [IG(), IN()],
+      transporteAsignado: true,
+    });
+
+    const fallo = (await capturar(
+      servicio.guardarPersonal(
+        700,
+        {
+          personal: [
+            DEL_DUENO,
+            { funcionarioId: 200, horaInicio: '09:00', horaFin: '11:00' },
+          ],
+        },
+        DMIT,
+        ROLES_DMIT,
+      ),
+    )) as ReglaNegocioError;
+
+    expect(fallo.code).toBe('CAMBIO_CON_TRANSPORTE');
+    expect(actualizarTurnoAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('la patrulla no puede quedar sin personal', async () => {
+    const { servicio } = armar({ existente: IG(), grupo: [IG(), IN()] });
+
+    await expect(
+      servicio.guardarPersonal(700, { personal: [] }, AUTOR),
+    ).rejects.toBeInstanceOf(ValidacionError);
+  });
+
+  /*
+    REEMPLAZO (2026-10-31): «Cambiar por…» del cajón «Editar patrulla». La persona nueva toma el
+    código de quien sale, que se CONSERVA: ni se retira ni se numera otro.
+  */
+  describe('reemplazo con `reemplazaA`', () => {
+    const DUENO = { usuarioId: 1, rol: RolDepartamental.DMIP_INSPECCIONES };
+    const ROLES_DUENO = [RolDepartamental.DMIP_INSPECCIONES];
+    const entra = (area = AreaPersonal.GENERAL) => ({
+      existente: IG(),
+      grupo: [IG(), IN()],
+      funcionario: { id: 300, area },
+      formulario: { rolDueno: RolDepartamental.DMIP_INSPECCIONES },
+    });
+    const CAMBIO = {
+      personal: [
+        {
+          funcionarioId: 300,
+          horaInicio: '08:00',
+          horaFin: '12:00',
+          reemplazaA: 100,
+        },
+        SUYA,
+      ],
+    };
+
+    it('conserva el código: sale la persona y entra otra en el MISMO operativo', async () => {
+      const { servicio, eliminarAsignacion, crearAsignacion, crear, eliminar } =
+        armar(entra());
+
+      await servicio.guardarPersonal(700, CAMBIO, DUENO, ROLES_DUENO);
+
+      expect(eliminarAsignacion).toHaveBeenCalledWith(700, 100, CLIENTE);
+      expect(crearAsignacion).toHaveBeenCalledWith(
+        expect.objectContaining({ operativoId: 700, funcionarioId: 300 }),
+        CLIENTE,
+      );
+      // Ni se retira el código ni se crea otro.
+      expect(eliminar).not.toHaveBeenCalled();
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    it('la persona nueva debe ser de la misma área del código', async () => {
+      const { servicio, crearAsignacion } = armar(entra(AreaPersonal.TECNICO));
+
+      await expect(
+        servicio.guardarPersonal(700, CAMBIO, DUENO, ROLES_DUENO),
+      ).rejects.toThrow(/misma área/);
+      expect(crearAsignacion).not.toHaveBeenCalled();
+    });
+
+    it('reemplazar a alguien que no está en la patrulla se rechaza sin escribir', async () => {
+      const { servicio, crearAsignacion, eliminar } = armar(entra());
+
+      await expect(
+        servicio.guardarPersonal(
+          700,
+          {
+            personal: [
+              DEL_DUENO,
+              SUYA,
+              {
+                funcionarioId: 300,
+                horaInicio: '08:00',
+                horaFin: '12:00',
+                reemplazaA: 999,
+              },
+            ],
+          },
+          DUENO,
+          ROLES_DUENO,
+        ),
+      ).rejects.toBeInstanceOf(ValidacionError);
+      expect(crearAsignacion).not.toHaveBeenCalled();
+      expect(eliminar).not.toHaveBeenCalled();
+    });
+  });
+
+  /*
+    RETIRO DE LA PATRULLA COMPLETA (2026-10-31): la patrulla es UN operativo. «Eliminar» retira
+    todos sus códigos con `DELETE /operativos/registro/:grupo`, el mismo del registro por zonas.
+  */
+  describe('retiro de la patrulla completa', () => {
+    const DUENO = { usuarioId: 1, rol: RolDepartamental.DMIP_INSPECCIONES };
+    const enPatrulla = (operativo: OperativoCompleto): OperativoCompleto =>
+      ({
+        ...operativo,
+        formulario: {
+          ...operativo.formulario,
+          esPatrulla: true,
+          rolDueno: RolDepartamental.DMIP_INSPECCIONES,
+        },
+      }) as OperativoCompleto;
+    const IT = () =>
+      codigo(
+        702,
+        'ITNECU-001-05-AGO-2026',
+        conPersonal(300, AreaPersonal.TECNICO),
+        RolDepartamental.DMIP_INSPECCIONES,
+      );
+
+    it('retira los dos códigos (IGNECU-001 e ITNECU-001) en una transacción', async () => {
+      const { servicio, eliminar, desactivar } = armar({
+        grupo: [enPatrulla(IG()), enPatrulla(IT())],
+      });
+
+      const resultado = await servicio.retirarRegistro('lote-1', DUENO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(eliminar).toHaveBeenCalledTimes(2);
+      expect(desactivar).not.toHaveBeenCalled();
+      expect(resultado).toMatchObject({
+        retirados: 2,
+        eliminados: 2,
+        desactivados: 0,
+      });
+    });
+
+    it('un código con órdenes queda desactivado y el otro se borra', async () => {
+      const { servicio, eliminar, desactivar, contarOrdenesEmitidas } = armar({
+        grupo: [enPatrulla(IG()), enPatrulla(IT())],
+      });
+      contarOrdenesEmitidas.mockImplementation((id: number) =>
+        Promise.resolve(id === 700 ? 1 : 0),
+      );
+
+      const resultado = await servicio.retirarRegistro('lote-1', DUENO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(eliminar).toHaveBeenCalledWith(702, expect.anything(), CLIENTE);
+      expect(desactivar).toHaveBeenCalledWith(
+        700,
+        expect.anything(),
+        expect.anything(),
+        CLIENTE,
+      );
+      expect(resultado.identificadoresDesactivados).toEqual([
+        'IGNECU-001-05-AGO-2026',
+      ]);
+    });
+
+    it('el registrante retira también el código que aportó el DMIT', async () => {
+      const { servicio, eliminar } = armar({
+        grupo: [enPatrulla(IN()), enPatrulla(IG())],
+      });
+
+      await servicio.retirarRegistro('lote-1', DUENO, [
+        RolDepartamental.DMIP_INSPECCIONES,
+      ]);
+
+      expect(eliminar).toHaveBeenCalledTimes(2);
+    });
+
+    it('el DMIT, que solo aporta, no retira la patrulla', async () => {
+      const { servicio, eliminar } = armar({
+        grupo: [enPatrulla(IN()), enPatrulla(IG())],
+      });
+
+      await expect(
+        servicio.retirarRegistro('lote-1', DMIT, ROLES_DMIT),
+      ).rejects.toThrow(/lo registró/);
+      expect(eliminar).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -3109,7 +3905,7 @@ describe('OperativosService · adicional del día', () => {
     });
 
     it('cuenta solo entre adicionales, no continúa la serie ordinaria', async () => {
-      const { servicio, contarDelFormulario, crear } = armar({
+      const { servicio, ultimoSecuencialDelFormulario, crear } = armar({
         existente: PADRE(),
         conteoInicial: 0,
       });
@@ -3117,9 +3913,33 @@ describe('OperativosService · adicional del día', () => {
       await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
 
       // El tercer argumento es el que separa las dos series.
-      expect(contarDelFormulario).toHaveBeenCalledWith(9, 8, true, CLIENTE);
+      expect(ultimoSecuencialDelFormulario).toHaveBeenCalledWith(
+        9,
+        8,
+        true,
+        CLIENTE,
+      );
       expect(crear).toHaveBeenCalledWith(
         expect.objectContaining({ secuencial: 1, origenId: 500 }),
+        CLIENTE,
+      );
+    });
+
+    it('el adicional nace con SU propio id de registro, no el de su padre (2026-10-27)', async () => {
+      const { servicio, crear } = armar({
+        existente: { ...PADRE(), grupoRegistro: 'registro-del-padre' },
+      });
+
+      await servicio.registrarAdicional(500, ADICIONAL, AUTOR);
+
+      expect(crear).toHaveBeenCalledWith(
+        expect.objectContaining({
+          grupoRegistro: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
+        }),
+        CLIENTE,
+      );
+      expect(crear).not.toHaveBeenCalledWith(
+        expect.objectContaining({ grupoRegistro: 'registro-del-padre' }),
         CLIENTE,
       );
     });
@@ -4454,6 +5274,616 @@ describe('OperativosService · compartir unidad', () => {
       expect(cambiosEditados(actualizar)).not.toHaveProperty(
         'compartirSolicitadoPor',
       );
+    });
+  });
+});
+
+/**
+ * VEHÍCULO DE OTRA INSTITUCIÓN (2026-10-23). El personal va en el vehículo de otra institución (p.
+ * ej. GIR) y la DAF no asigna nada. Es solo el tipo, como Propios medios: cuál institución lo
+ * presta, si hace falta, va en las observaciones.
+ */
+describe('OperativosService · vehículo de otra institución (2026-10-23)', () => {
+  it('al registrar se guarda el tipo, sin macrooperativo', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        tipoTransporte: 'OTRA_INSTITUCION',
+        esMacrooperativo: true,
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipoTransporte: 'OTRA_INSTITUCION',
+        esMacrooperativo: false,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('no busca con quién compartir unidad: no hay unidad de la DAF', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        tipoTransporte: 'OTRA_INSTITUCION',
+        compartirConOperativoId: 77,
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ compartirConId: null }),
+      CLIENTE,
+    );
+  });
+
+  it('desde un transporte asignado, con la confirmación, libera el vehículo sin alerta de liberado', async () => {
+    const { servicio, actualizar, liberarPorCambio } = armar({
+      existente: operativoGuardado({ conductorId: 3, vehiculoId: 4 }),
+      transporteAsignado: true,
+    });
+    actualizar.mockResolvedValueOnce(
+      operativoGuardado({ tipoTransporte: 'OTRA_INSTITUCION', conductorId: 3 }),
+    );
+
+    await servicio.editar(
+      500,
+      {
+        version: 1,
+        tipoTransporte: 'OTRA_INSTITUCION',
+        confirmarLiberacion: true,
+      },
+      AUTOR,
+    );
+
+    // Igual que Propios medios: la DAF ya no tiene nada que reasignar (ALV-07 no aplica).
+    expect(liberarPorCambio).toHaveBeenCalledWith(
+      500,
+      { conTransporte: true, marcarLiberado: false },
+      CLIENTE,
+    );
+  });
+
+  it('el adicional hereda el tipo de su padre', async () => {
+    const { servicio, crear } = armar({
+      existente: operativoGuardado({ tipoTransporte: 'OTRA_INSTITUCION' }),
+    });
+
+    await servicio.registrarAdicional(
+      500,
+      {
+        horaInicio: '14:00',
+        horaFin: '18:00',
+        zonalesIds: [1],
+        puntoEncuentroId: 10,
+        tipoControlId: 30,
+        institucionesIds: [40],
+      },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ tipoTransporte: 'OTRA_INSTITUCION' }),
+      CLIENTE,
+    );
+  });
+});
+
+describe('OperativosService · una persona y un tipo de personal (2026-10-28)', () => {
+  /** El 8 tal como queda: tope 1 y un solo tipo de personal. */
+  const UNA_PERSONA = { maxPersonas: 1, elegirUnaArea: true };
+  const conFormulario = (parcial: Partial<OperativoCompleto> = {}) =>
+    operativoGuardado({
+      formulario: { ...FORMULARIO, ...UNA_PERSONA },
+      ...parcial,
+    } as unknown as Partial<OperativoCompleto>);
+
+  it('el registro rechaza dos personas con 400 y no escribe nada', async () => {
+    const { servicio, crear } = armar({
+      formulario: UNA_PERSONA,
+      catalogos: { variosPorPersona: true, cantidadPorPersona: true },
+    });
+
+    const intento = servicio.registrar(
+      {
+        ...REGISTRO_VALIDO,
+        personal: [{ funcionarioId: 100 }, { funcionarioId: 200 }],
+      },
+      AUTOR,
+    );
+
+    await expect(intento).rejects.toBeInstanceOf(ValidacionError);
+    await expect(intento).rejects.toThrow(
+      'El formulario 8 admite una sola persona por operativo.',
+    );
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('una persona con cantidad 3 sigue generando sus tres operativos', async () => {
+    const { servicio, crear } = armar({
+      formulario: UNA_PERSONA,
+      catalogos: { variosPorPersona: true, cantidadPorPersona: true },
+    });
+
+    await servicio.registrar(
+      { ...REGISTRO_VALIDO, personal: [{ funcionarioId: 100, cantidad: 3 }] },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledTimes(3);
+  });
+
+  it('asignar una segunda persona se rechaza con 400', async () => {
+    const { servicio, crearAsignacion } = armar({
+      existente: conFormulario({
+        personal: [conPersonal(100)],
+      } as Partial<OperativoCompleto>),
+      funcionario: { id: 200 },
+    });
+
+    await expect(
+      servicio.asignarPersonal(500, { funcionarioId: 200 }, AUTOR),
+    ).rejects.toThrow('El formulario 8 admite una sola persona por operativo.');
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('con un solo tipo, una persona de otra área se rechaza con 400', async () => {
+    const { servicio } = armar({
+      existente: conFormulario({
+        formulario: { ...FORMULARIO, maxPersonas: null, elegirUnaArea: true },
+        personal: [conPersonal(100, AreaPersonal.INSTRUCCION)],
+      } as unknown as Partial<OperativoCompleto>),
+      funcionario: { id: 200, area: AreaPersonal.GENERAL },
+    });
+
+    await expect(
+      servicio.asignarPersonal(500, { funcionarioId: 200 }, AUTOR),
+    ).rejects.toThrow(
+      'El formulario 8 admite un solo tipo de personal por operativo.',
+    );
+  });
+
+  it('el lote rechaza un conjunto final de dos personas', async () => {
+    const { servicio, crearAsignacion } = armar({
+      existente: conFormulario({
+        personal: [conPersonal(100)],
+      } as Partial<OperativoCompleto>),
+      funcionario: { id: 200 },
+    });
+
+    await expect(
+      servicio.guardarPersonal(
+        500,
+        {
+          personal: [
+            { funcionarioId: 100, horaInicio: '08:00', horaFin: '12:00' },
+            { funcionarioId: 200, horaInicio: '08:00', horaFin: '12:00' },
+          ],
+        },
+        AUTOR,
+      ),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(crearAsignacion).not.toHaveBeenCalled();
+  });
+
+  it('los demás formularios siguen admitiendo varias personas', async () => {
+    const { servicio, crearAsignacion } = armar({
+      existente: operativoGuardado({
+        personal: [conPersonal(100)],
+      } as Partial<OperativoCompleto>),
+      funcionario: { id: 200 },
+    });
+
+    await servicio.asignarPersonal(500, { funcionarioId: 200 }, AUTOR);
+
+    expect(crearAsignacion).toHaveBeenCalled();
+  });
+});
+
+describe('OperativosService · registro por zonas del formulario 8 (2026-10-28)', () => {
+  const POR_ZONAS = { maxPersonas: 1, elegirUnaArea: true };
+  const CATALOGOS_POR_ZONAS = {
+    cantidadPorZona: true,
+    variosPorPersona: true,
+    cantidadPorPersona: true,
+    tipoControlMultiple: true,
+  };
+  const zona = (
+    zonalId: number,
+    puntoId: number,
+    cantidad: number,
+    tipoControlIds = [30],
+  ) => ({ zonalId, puntoId, cantidad, institucionIds: [40], tipoControlIds });
+  const DATOS = {
+    cuadroFecha: JORNADA,
+    formularioCodigo: 'INSP',
+    personal: [{ funcionarioId: 100, horaInicio: '08:00', horaFin: '16:30' }],
+    tipoTransporte: TipoTransporte.COMPLETO,
+    // La Delicia 13 y Eugenio Espejo 1, como el caso de SALTOS NICOLE.
+    zonas: [zona(1, 10, 13), zona(2, 20, 1)],
+  };
+
+  it('13 y 1 generan 14 identificadores correlativos en el mismo registro, cada uno con SU zona y el mismo transporte', async () => {
+    const { servicio, enviados, guardarRegistroPrincipal } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+      conteoInicial: 29,
+      funcionario: { zonalId: 1 } as Partial<typeof FUNCIONARIO>,
+    });
+
+    await servicio.registrarPorZonas(DATOS, AUTOR);
+
+    expect(enviados).toHaveLength(14);
+    expect(enviados.map((datos) => datos.secuencial)).toEqual(
+      Array.from({ length: 14 }, (_, i) => 30 + i),
+    );
+    expect(new Set(enviados.map((datos) => datos.grupoRegistro)).size).toBe(1);
+    expect(new Set(enviados.map((datos) => datos.tipoTransporte))).toEqual(
+      new Set([TipoTransporte.COMPLETO]),
+    );
+    // Las 13 primeras son de La Delicia; la última, de Eugenio Espejo con su punto.
+    expect(enviados.slice(0, 13).every((d) => d.zonalIds[0] === 1)).toBe(true);
+    expect(enviados.slice(0, 13).every((d) => d.puntoEncuentroId === 10)).toBe(
+      true,
+    );
+    expect(enviados[13]).toMatchObject({ zonalIds: [2], puntoEncuentroId: 20 });
+    // La principal es la zonal del Maestro.
+    expect(guardarRegistroPrincipal).toHaveBeenCalledWith(
+      expect.objectContaining({ zonaId: 1, puntoId: 10 }),
+      expect.anything(),
+    );
+  });
+
+  it('la zona principal es la del Maestro aunque no sea la Zona 1', async () => {
+    const { servicio, guardarRegistroPrincipal } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+      funcionario: { zonalId: 2 } as Partial<typeof FUNCIONARIO>,
+    });
+
+    await servicio.registrarPorZonas(DATOS, AUTOR);
+
+    expect(guardarRegistroPrincipal).toHaveBeenCalledWith(
+      expect.objectContaining({ zonaId: 2, puntoId: 20 }),
+      expect.anything(),
+    );
+  });
+
+  it('si la zonal del Maestro no está entre las elegidas, la principal es la Zona 1', async () => {
+    const { servicio, guardarRegistroPrincipal } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+      funcionario: { zonalId: 99 } as Partial<typeof FUNCIONARIO>,
+    });
+
+    await servicio.registrarPorZonas(DATOS, AUTOR);
+
+    expect(guardarRegistroPrincipal).toHaveBeenCalledWith(
+      expect.objectContaining({ zonaId: 1, puntoId: 10 }),
+      expect.anything(),
+    );
+  });
+
+  it('rechaza dos personas con 400 y no escribe nada', async () => {
+    const { servicio, crear } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+    });
+
+    const intento = servicio.registrarPorZonas(
+      {
+        ...DATOS,
+        personal: [{ funcionarioId: 100 }, { funcionarioId: 200 }],
+      },
+      AUTOR,
+    );
+
+    await expect(intento).rejects.toBeInstanceOf(ValidacionError);
+    await expect(intento).rejects.toThrow(
+      'El formulario 8 admite una sola persona por operativo.',
+    );
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('no repite una zonal', async () => {
+    const { servicio, crear } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+    });
+
+    await expect(
+      servicio.registrarPorZonas(
+        { ...DATOS, zonas: [zona(1, 10, 2), zona(1, 10, 1)] },
+        AUTOR,
+      ),
+    ).rejects.toThrow(/Cada zonal va una sola vez/);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('valida cada zona contra los catálogos: un punto de otra zonal se rechaza', async () => {
+    const { servicio, crear } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+    });
+
+    await expect(
+      servicio.registrarPorZonas({ ...DATOS, zonas: [zona(1, 20, 1)] }, AUTOR),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('un tipo de control que no es del formulario se rechaza', async () => {
+    const { servicio } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+    });
+
+    await expect(
+      servicio.registrarPorZonas(
+        { ...DATOS, zonas: [zona(1, 10, 1, [999])] },
+        AUTOR,
+      ),
+    ).rejects.toThrow(/tipo de control/);
+  });
+
+  it('un formulario que no registra por zonas lo rechaza (los demás no cambian)', async () => {
+    const { servicio, crear } = armar({});
+
+    await expect(servicio.registrarPorZonas(DATOS, AUTOR)).rejects.toThrow(
+      'no registra por zonas',
+    );
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('la cantidad va por zona: una persona con cantidad propia se rechaza', async () => {
+    const { servicio } = armar({
+      formulario: POR_ZONAS,
+      catalogos: CATALOGOS_POR_ZONAS,
+    });
+
+    await expect(
+      servicio.registrarPorZonas(
+        { ...DATOS, personal: [{ funcionarioId: 100, cantidad: 3 }] },
+        AUTOR,
+      ),
+    ).rejects.toThrow(/se indica en cada zona/);
+  });
+
+  describe('edición del registro completo', () => {
+    const GRUPO = '5f0c3a1e-8a59-4d0e-9a52-1d3c1f8e2b10';
+    const miembro = (id: number, secuencial: number, zonalId: number) =>
+      operativoGuardado({
+        id,
+        secuencial,
+        identificador: `IG-0${secuencial}-05-AGO-2026`,
+        grupoRegistro: GRUPO,
+        puntoEncuentroId: zonalId === 1 ? 10 : 20,
+        zonales: [{ zonalId, orden: 1, zonal: { id: zonalId } }],
+        formulario: {
+          ...FORMULARIO,
+          ...POR_ZONAS,
+          variosPorPersona: true,
+          cantidadPorZona: true,
+        },
+        personal: [
+          {
+            ...conPersonal(100),
+            horaInicio: '08:00',
+            horaFin: '16:30',
+            funcionario: { ...FUNCIONARIO, zonalId: 1, cedula: '1700000000' },
+          },
+        ],
+      } as unknown as Partial<OperativoCompleto>);
+
+    it('subir la cantidad crea identificadores nuevos y bajarla retira los números más altos', async () => {
+      const grupo = [miembro(1, 30, 1), miembro(2, 31, 1), miembro(3, 32, 2)];
+      const { servicio, crear, eliminar, registrosPrincipales } = armar({
+        catalogos: CATALOGOS_POR_ZONAS,
+        grupo,
+        conteoInicial: 40,
+        registrosPrincipales: new Map([[GRUPO, { zonaId: 1, puntoId: 10 }]]),
+      });
+
+      await servicio.editarPorZonas(
+        GRUPO,
+        { zonas: [zona(1, 10, 1), zona(2, 20, 3)] },
+        AUTOR,
+      );
+
+      expect(registrosPrincipales).toHaveBeenCalledWith([GRUPO]);
+      // La Delicia baja de 2 a 1: se retira el 31. Eugenio Espejo sube de 1 a 3: dos nuevos.
+      expect(eliminar).toHaveBeenCalledTimes(1);
+      expect(eliminar).toHaveBeenCalledWith(
+        2,
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(crear).toHaveBeenCalledTimes(2);
+    });
+
+    it('quitar una zona retira sus identificadores', async () => {
+      const grupo = [miembro(1, 30, 1), miembro(3, 32, 2)];
+      const { servicio, crear, eliminar } = armar({
+        catalogos: CATALOGOS_POR_ZONAS,
+        grupo,
+        registrosPrincipales: new Map([[GRUPO, { zonaId: 1, puntoId: 10 }]]),
+      });
+
+      await servicio.editarPorZonas(GRUPO, { zonas: [zona(1, 10, 1)] }, AUTOR);
+
+      expect(eliminar).toHaveBeenCalledTimes(1);
+      expect(eliminar).toHaveBeenCalledWith(
+        3,
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    it('si la principal cambia con transporte asignado, pide confirmar la liberación', async () => {
+      const grupo = [miembro(1, 30, 1), miembro(3, 32, 2)];
+      const { servicio } = armar({
+        catalogos: CATALOGOS_POR_ZONAS,
+        grupo,
+        transporteAsignado: true,
+        registrosPrincipales: new Map([[GRUPO, { zonaId: 1, puntoId: 10 }]]),
+      });
+
+      // La Delicia sale del registro: la principal pasa a Eugenio Espejo.
+      await expect(
+        servicio.editarPorZonas(GRUPO, { zonas: [zona(2, 20, 1)] }, AUTOR),
+      ).rejects.toMatchObject({ code: 'CAMBIO_CON_TRANSPORTE' });
+    });
+
+    it('la patrulla no edita un registro por zonas', async () => {
+      const grupo = [miembro(1, 30, 1)];
+      const { servicio } = armar({ grupo });
+
+      await expect(
+        servicio.editarPatrulla(GRUPO, { zonalesIds: [1] }, AUTOR),
+      ).rejects.toThrow(/edítelo desde sus zonas/);
+    });
+  });
+
+  /*
+    RETIRO DEL REGISTRO COMPLETO (2026-10-31). SALAZAR SOTO: 11 códigos en 2 zonas (4 + 7). El
+    operativo es UNO: «Eliminar» retira los 11, todo o nada, con PV-10 por código.
+  */
+  describe('retiro del registro completo', () => {
+    const GRUPO = '7a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const miembro = (id: number, secuencial: number, zonalId: number) =>
+      operativoGuardado({
+        id,
+        secuencial,
+        identificador: `IG-0${String(secuencial).padStart(2, '0')}-05-AGO-2026`,
+        grupoRegistro: GRUPO,
+        zonales: [{ zonalId, orden: 1, zonal: { id: zonalId } }],
+        formulario: {
+          ...FORMULARIO,
+          ...POR_ZONAS,
+          variosPorPersona: true,
+          cantidadPorZona: true,
+        },
+      } as unknown as Partial<OperativoCompleto>);
+    // Llegan desordenados: el resultado los nombra por número.
+    const SALAZAR = [
+      ...[5, 6, 7, 8, 9, 10, 11].map((n) => miembro(n, n, 2)),
+      ...[1, 2, 3, 4].map((n) => miembro(n, n, 1)),
+    ];
+
+    it('retira los 11 códigos en una sola transacción', async () => {
+      const { servicio, eliminar, desactivar, registrar } = armar({
+        grupo: SALAZAR,
+      });
+
+      const resultado = await servicio.retirarRegistro(GRUPO, AUTOR);
+
+      expect(eliminar).toHaveBeenCalledTimes(11);
+      expect(desactivar).not.toHaveBeenCalled();
+      expect(registrar).toHaveBeenCalledTimes(11);
+      expect(resultado).toMatchObject({
+        retirados: 11,
+        eliminados: 11,
+        desactivados: 0,
+      });
+      expect(resultado.identificadores[0]).toBe('IG-001-05-AGO-2026');
+      expect(resultado.identificadores[10]).toBe('IG-011-05-AGO-2026');
+    });
+
+    it('un código con órdenes emitidas queda desactivado y los demás se borran (PV-10)', async () => {
+      const { servicio, eliminar, desactivar, contarOrdenesEmitidas } = armar({
+        grupo: SALAZAR,
+      });
+      contarOrdenesEmitidas.mockImplementation((id: number) =>
+        Promise.resolve(id === 4 ? 1 : 0),
+      );
+
+      const resultado = await servicio.retirarRegistro(GRUPO, AUTOR);
+
+      expect(eliminar).toHaveBeenCalledTimes(10);
+      expect(desactivar).toHaveBeenCalledTimes(1);
+      expect(desactivar).toHaveBeenCalledWith(
+        4,
+        expect.anything(),
+        expect.anything(),
+        CLIENTE,
+      );
+      expect(resultado).toMatchObject({
+        retirados: 11,
+        eliminados: 10,
+        desactivados: 1,
+        identificadoresDesactivados: ['IG-004-05-AGO-2026'],
+      });
+    });
+
+    it('un adicional vigente en cualquier código detiene el retiro entero (409) sin tocar nada', async () => {
+      const { servicio, eliminar, desactivar, contarAdicionales } = armar({
+        grupo: SALAZAR,
+      });
+      contarAdicionales.mockImplementation((id: number) =>
+        Promise.resolve(
+          id === 9 ? { activos: 1, total: 1 } : { activos: 0, total: 0 },
+        ),
+      );
+
+      await expect(servicio.retirarRegistro(GRUPO, AUTOR)).rejects.toThrow(
+        /IG-009-05-AGO-2026.*Retire primero el adicional/,
+      );
+      expect(eliminar).not.toHaveBeenCalled();
+      expect(desactivar).not.toHaveBeenCalled();
+    });
+
+    it('si un código cambió en medio, falla todo (la transacción se deshace)', async () => {
+      const { servicio, eliminar } = armar({ grupo: SALAZAR });
+      eliminar.mockImplementation((id: number) => Promise.resolve(id !== 7));
+
+      await expect(
+        servicio.retirarRegistro(GRUPO, AUTOR),
+      ).rejects.toBeInstanceOf(ConflictoConcurrenciaError);
+    });
+
+    it('un rol que no lo registró no lo retira', async () => {
+      const { servicio, eliminar } = armar({ grupo: SALAZAR });
+
+      await expect(
+        servicio.retirarRegistro(GRUPO, AUTOR, [
+          RolDepartamental.DMIT_INSTRUCTOR,
+        ]),
+      ).rejects.toThrow(/lo registró/);
+      expect(eliminar).not.toHaveBeenCalled();
+    });
+
+    it('con el cuadro cerrado no se retira nada', async () => {
+      const { servicio, eliminar, exigirEscritura } = armar({
+        grupo: SALAZAR,
+      });
+      exigirEscritura.mockRejectedValue(new Error('Cuadro cerrado'));
+
+      await expect(servicio.retirarRegistro(GRUPO, AUTOR)).rejects.toThrow(
+        'Cuadro cerrado',
+      );
+      expect(eliminar).not.toHaveBeenCalled();
+    });
+
+    it('un registro que no es por zonas no se retira por aquí (404)', async () => {
+      const patrulla = [
+        operativoGuardado({
+          id: 1,
+          grupoRegistro: GRUPO,
+        } as Partial<OperativoCompleto>),
+      ];
+      const { servicio, eliminar } = armar({ grupo: patrulla });
+
+      await expect(servicio.retirarRegistro(GRUPO, AUTOR)).rejects.toThrow(
+        /no existe o fue retirado/,
+      );
+      expect(eliminar).not.toHaveBeenCalled();
     });
   });
 });

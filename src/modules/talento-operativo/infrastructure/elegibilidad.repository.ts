@@ -22,11 +22,7 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import {
-  EstadoDisponibilidad,
-  EstadoTurno,
-  type Funcionario,
-} from '@prisma/client';
+import { EstadoDisponibilidad, EstadoTurno, type Prisma } from '@prisma/client';
 
 import {
   duracionEnHoras,
@@ -34,6 +30,11 @@ import {
 } from '../../operativos/domain/rango-horario';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
+
+/** La ficha con su jornada laboral (2026-10-23), que decide en qué días y horas se la convoca. */
+export type FuncionarioConJornada = Prisma.FuncionarioGetPayload<{
+  include: { jornadaLaboral: true };
+}>;
 
 /** Operativo del día al que una persona ya está asignada. */
 export interface AsignacionDelDia {
@@ -43,6 +44,23 @@ export interface AsignacionDelDia {
   horaInicio: string;
   horaFin: string;
   horas: number;
+}
+
+/**
+ * Un operativo del día de una persona, para DECIRLO al asignar (2026-10-31): «Ocupado» o «Se cruza»
+ * junto a su tarjeta. Lo mismo que `AsignacionDelDia` más lo que se nombra en el globito.
+ */
+export interface OcupacionDelDia {
+  funcionarioId: number;
+  identificador: string;
+  formularioId: number;
+  formularioNumero: number;
+  formularioCodigo: string;
+  /** La ventana de la persona en ese operativo: la propia si la tiene, o la del operativo. */
+  horaInicio: string;
+  horaFin: string;
+  zonal: string | null;
+  punto: string | null;
 }
 
 /** Un operativo que el conductor condujo (al menos un tramo suyo). RN-25. */
@@ -59,6 +77,36 @@ export interface AusenciaEnFecha {
   hasta: Date;
 }
 
+/** Lo que hace falta para reconocer un registro por zonas (Form 8, 2026-10-28). */
+const SELECCION_REGISTRO = {
+  grupoRegistro: true,
+  formulario: { select: { cantidadPorZona: true } },
+} as const;
+
+/**
+ * UN REGISTRO POR ZONAS ES UN OPERATIVO (2026-10-28). Sus identificadores (uno por unidad de cada
+ * zona) comparten persona y horario: para el cruce, la jornada máxima y la carga cuentan una vez
+ * por persona. Los demás formularios no cambian: cada asignación sigue contando.
+ */
+export function unaVezPorRegistro<
+  T extends {
+    funcionarioId: number;
+    operativo: {
+      grupoRegistro: string;
+      formulario: { cantidadPorZona: boolean };
+    };
+  },
+>(filas: readonly T[]): T[] {
+  const vistos = new Set<string>();
+  return filas.filter((fila) => {
+    if (!fila.operativo.formulario.cantidadPorZona) return true;
+    const clave = `${fila.funcionarioId}|${fila.operativo.grupoRegistro}`;
+    if (vistos.has(clave)) return false;
+    vistos.add(clave);
+    return true;
+  });
+}
+
 @Injectable()
 export class ElegibilidadRepository extends RepositorioPrisma {
   constructor(prisma: PrismaService) {
@@ -67,9 +115,13 @@ export class ElegibilidadRepository extends RepositorioPrisma {
 
   // ─────────────────────── Personal ───────────────────────
 
-  async buscarFuncionarios(ids: number[]): Promise<Funcionario[]> {
+  async buscarFuncionarios(ids: number[]): Promise<FuncionarioConJornada[]> {
     if (ids.length === 0) return [];
-    return this.prisma.funcionario.findMany({ where: { id: { in: ids } } });
+    // La jornada laboral (2026-10-23) viaja en la misma consulta: sin una por persona.
+    return this.prisma.funcionario.findMany({
+      where: { id: { in: ids } },
+      include: { jornadaLaboral: true },
+    });
   }
 
   /**
@@ -179,6 +231,12 @@ export class ElegibilidadRepository extends RepositorioPrisma {
   ): Promise<AsignacionDelDia[]> {
     if (funcionarioIds.length === 0) return [];
 
+    // REGISTRO POR ZONAS (Form 8, 2026-10-28): sus identificadores comparten hora por diseño. Al
+    // editar uno, sus hermanos del mismo registro no son un cruce: se excluye el registro entero.
+    const registroExcluido = excluirOperativoId
+      ? await this.registroPorZonasDe(excluirOperativoId)
+      : null;
+
     const filas = await this.prisma.asignacionPersonal.findMany({
       where: {
         funcionarioId: { in: funcionarioIds },
@@ -186,6 +244,9 @@ export class ElegibilidadRepository extends RepositorioPrisma {
           activo: true,
           cuadro: { fecha },
           id: excluirOperativoId ? { not: excluirOperativoId } : undefined,
+          grupoRegistro: registroExcluido
+            ? { not: registroExcluido }
+            : undefined,
         },
       },
       select: {
@@ -202,12 +263,13 @@ export class ElegibilidadRepository extends RepositorioPrisma {
             horaInicio: true,
             horaFin: true,
             duracionHoras: true,
+            ...SELECCION_REGISTRO,
           },
         },
       },
     });
 
-    return filas.map((fila) => {
+    return unaVezPorRegistro(filas).map((fila) => {
       const tienePropio = fila.horaInicio !== null && fila.horaFin !== null;
       const horaInicio = fila.horaInicio ?? fila.operativo.horaInicio;
       const horaFin = fila.horaFin ?? fila.operativo.horaFin;
@@ -226,6 +288,79 @@ export class ElegibilidadRepository extends RepositorioPrisma {
         horas,
       };
     });
+  }
+
+  /**
+   * ═══════════════════════════════════════════════════════════════════════════════
+   * DÓNDE ESTÁ CADA PERSONA ESE DÍA (2026-10-31), para la lista de elegibles. Una sola consulta
+   * para todo el grupo, como `asignacionesDelDia`, con lo que se nombra en la tarjeta: código,
+   * formulario, horario, zonal y punto. La ventana es la PROPIA de la persona si la tiene (RN-28).
+   *
+   * `excluirRegistro`: el registro que se edita (operativo suelto, patrulla 5/6 o registro por
+   * zonas del 8): sus códigos no cuentan, para que nadie aparezca cruzado consigo mismo.
+   * ═══════════════════════════════════════════════════════════════════════════════
+   */
+  async ocupacionDelDia(
+    funcionarioIds: number[],
+    fecha: Date,
+    excluirRegistro?: string,
+  ): Promise<OcupacionDelDia[]> {
+    if (funcionarioIds.length === 0) return [];
+
+    const filas = await this.prisma.asignacionPersonal.findMany({
+      where: {
+        funcionarioId: { in: funcionarioIds },
+        operativo: {
+          activo: true,
+          cuadro: { fecha },
+          grupoRegistro: excluirRegistro ? { not: excluirRegistro } : undefined,
+        },
+      },
+      select: {
+        funcionarioId: true,
+        horaInicio: true,
+        horaFin: true,
+        operativo: {
+          select: {
+            identificador: true,
+            horaInicio: true,
+            horaFin: true,
+            puntoLibre: true,
+            puntoEncuentro: { select: { nombre: true } },
+            zonales: {
+              orderBy: { orden: 'asc' },
+              take: 1,
+              select: { zonal: { select: { nombre: true } } },
+            },
+            grupoRegistro: true,
+            formulario: {
+              select: {
+                id: true,
+                numero: true,
+                codigo: true,
+                cantidadPorZona: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { operativo: { horaInicio: 'asc' } },
+    });
+
+    return unaVezPorRegistro(filas).map((fila) => ({
+      funcionarioId: fila.funcionarioId,
+      identificador: fila.operativo.identificador,
+      formularioId: fila.operativo.formulario.id,
+      formularioNumero: fila.operativo.formulario.numero,
+      formularioCodigo: fila.operativo.formulario.codigo,
+      horaInicio: fila.horaInicio ?? fila.operativo.horaInicio,
+      horaFin: fila.horaFin ?? fila.operativo.horaFin,
+      zonal: fila.operativo.zonales[0]?.zonal.nombre ?? null,
+      punto:
+        fila.operativo.puntoEncuentro?.nombre ??
+        fila.operativo.puntoLibre ??
+        null,
+    }));
   }
 
   /**
@@ -254,13 +389,18 @@ export class ElegibilidadRepository extends RepositorioPrisma {
         horaInicio: true,
         horaFin: true,
         operativo: {
-          select: { horaInicio: true, horaFin: true, duracionHoras: true },
+          select: {
+            horaInicio: true,
+            horaFin: true,
+            duracionHoras: true,
+            ...SELECCION_REGISTRO,
+          },
         },
       },
     });
 
     const porPersona = new Map<number, number>();
-    for (const fila of filas) {
+    for (const fila of unaVezPorRegistro(filas)) {
       const tienePropio = fila.horaInicio !== null && fila.horaFin !== null;
       const horaInicio = fila.horaInicio ?? fila.operativo.horaInicio;
       const horaFin = fila.horaFin ?? fila.operativo.horaFin;
@@ -288,8 +428,9 @@ export class ElegibilidadRepository extends RepositorioPrisma {
   ): Promise<Map<number, number>> {
     if (funcionarioIds.length === 0) return new Map();
 
-    const filas = await this.prisma.asignacionPersonal.groupBy({
-      by: ['funcionarioId'],
+    // Un registro por zonas (Form 8) es UN operativo lógico aunque lleve varios identificadores
+    // (2026-10-28): se cuenta una vez, igual que sus horas.
+    const filas = await this.prisma.asignacionPersonal.findMany({
       where: {
         funcionarioId: { in: funcionarioIds },
         operativo: {
@@ -297,10 +438,33 @@ export class ElegibilidadRepository extends RepositorioPrisma {
           cuadro: { fecha: { gte: desde, lte: hasta } },
         },
       },
-      _count: { _all: true },
+      select: {
+        funcionarioId: true,
+        operativo: { select: SELECCION_REGISTRO },
+      },
     });
 
-    return new Map(filas.map((fila) => [fila.funcionarioId, fila._count._all]));
+    const porPersona = new Map<number, number>();
+    for (const fila of unaVezPorRegistro(filas)) {
+      porPersona.set(
+        fila.funcionarioId,
+        (porPersona.get(fila.funcionarioId) ?? 0) + 1,
+      );
+    }
+    return porPersona;
+  }
+
+  /** El `grupoRegistro` del operativo si es de un formulario por zonas; si no, `null`. */
+  private async registroPorZonasDe(
+    operativoId: number,
+  ): Promise<string | null> {
+    const operativo = await this.prisma.operativo.findUnique({
+      where: { id: operativoId },
+      select: SELECCION_REGISTRO,
+    });
+    return operativo?.formulario.cantidadPorZona
+      ? operativo.grupoRegistro
+      : null;
   }
 
   /** RN-24. Última patrulla de cada persona, del historial consolidado. */
@@ -427,6 +591,60 @@ export class ElegibilidadRepository extends RepositorioPrisma {
       );
     }
     return horas;
+  }
+
+  /**
+   * REPARTO DE CARGA DE LOS CONDUCTORES (2026-10-30). Por cada conductor, en el período de equidad:
+   * las HORAS al volante (sus tramos, tareas de taller incluidas, como `horasConducidasDelDiaDeVarios`)
+   * y cuántos OPERATIVOS distintos condujo. Una sola consulta para todo el lote (usa
+   * `idx_tramo_conductor_fecha`), no una por conductor.
+   */
+  async cargaDeConductoresEnPeriodo(
+    conductorIds: number[],
+    desde: Date,
+    hasta: Date,
+  ): Promise<Map<number, { horas: number; operativos: number }>> {
+    if (conductorIds.length === 0) return new Map();
+
+    const filas = await this.prisma.tramoTransporte.findMany({
+      where: {
+        conductorId: { in: conductorIds },
+        fecha: { gte: desde, lte: hasta },
+        OR: [{ operativoId: null }, { operativo: { activo: true } }],
+      },
+      select: {
+        conductorId: true,
+        operativoId: true,
+        horaInicio: true,
+        horaFin: true,
+      },
+    });
+
+    const horas = new Map<number, number>();
+    const operativos = new Map<number, Set<number>>();
+    for (const fila of filas) {
+      if (fila.conductorId === null) continue;
+      horas.set(
+        fila.conductorId,
+        (horas.get(fila.conductorId) ?? 0) +
+          duracionEnHoras(fila.horaInicio, fila.horaFin),
+      );
+      // Dos tramos del mismo operativo (dejar y retirar) son UN operativo.
+      if (fila.operativoId !== null) {
+        const suyos = operativos.get(fila.conductorId) ?? new Set<number>();
+        suyos.add(fila.operativoId);
+        operativos.set(fila.conductorId, suyos);
+      }
+    }
+
+    const resultado = new Map<number, { horas: number; operativos: number }>();
+    for (const [conductorId, total] of horas) {
+      resultado.set(conductorId, {
+        horas: total,
+        operativos: operativos.get(conductorId)?.size ?? 0,
+      });
+    }
+    return resultado;
   }
 
   /**

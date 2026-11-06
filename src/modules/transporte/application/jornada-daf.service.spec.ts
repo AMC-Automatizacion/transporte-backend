@@ -22,6 +22,7 @@ import {
 } from '../../../common/errors/errores-dominio';
 import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
+import type { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
 import type { JornadaDafRepository } from '../infrastructure/jornada-daf.repository';
 import type {
   PlanificacionTransporteRepository,
@@ -40,6 +41,14 @@ import { huellaDeTramos } from './politicas/hoja-ruta-emision';
 import { franjaDe } from './politicas/linea-de-tiempo';
 
 const INICIO = '05:00';
+
+/** La jornada 24/7 (2026-10-23): sin límite de horas, como el ocasional de antes. */
+const VEINTICUATRO_SIETE = {
+  nombre: 'Lunes a Domingo 24/7',
+  dias: [1, 2, 3, 4, 5, 6, 7],
+  horaInicio: null,
+  horaFin: null,
+};
 const FECHA = new Date(Date.UTC(2026, 9, 9));
 const AUTOR = { usuarioId: 7, rol: RolDepartamental.DAF };
 const CALDERON = { id: 3, nombre: 'Calderón', sector: 'NORTE' };
@@ -83,8 +92,18 @@ const dia = (cambios: Partial<DatosDelDia> = {}): DatosDelDia =>
       },
     },
     conductores: [
-      { id: 1, nombreCompleto: 'Kevin Escaleras', vehiculoHabitualId: 11 },
-      { id: 2, nombreCompleto: 'Marco Toapanta', vehiculoHabitualId: 12 },
+      {
+        id: 1,
+        nombreCompleto: 'Kevin Escaleras',
+        vehiculoHabitualId: 11,
+        jornadaLaboral: VEINTICUATRO_SIETE,
+      },
+      {
+        id: 2,
+        nombreCompleto: 'Marco Toapanta',
+        vehiculoHabitualId: 12,
+        jornadaLaboral: VEINTICUATRO_SIETE,
+      },
     ],
     vehiculos: VEHICULOS,
     tramosHoy: [],
@@ -107,8 +126,15 @@ const armar = (
     emisiones?: unknown[];
     finDelDia?: unknown[];
     tramosDeFecha?: TramoCompleto[];
+    /** Operativos que se suman a los dos de siempre (2026-10-23). */
+    operativosExtra?: unknown[];
+    /** Reparto de carga de los conductores (2026-10-30), por conductor. */
+    reparto?: Map<number, unknown>;
   } = {},
 ) => {
+  const repartoDeConductores = jest
+    .fn()
+    .mockResolvedValue(opciones.reparto ?? new Map());
   const registrar = jest.fn().mockResolvedValue(undefined);
   const guardarVehiculoJornada = jest.fn().mockResolvedValue(undefined);
   const registrarEmision = jest
@@ -151,6 +177,7 @@ const armar = (
       zonales: [{ zonal: CALDERON }],
       personal: [{ funcionarioId: 51 }],
     },
+    ...(opciones.operativosExtra ?? []),
   ];
 
   const planificacion = {
@@ -259,9 +286,11 @@ const armar = (
     repositorio as unknown as PlanificacionTransporteRepository,
     jornada as unknown as JornadaDafRepository,
     { registrar } as unknown as AuditoriaService,
+    { repartoDeConductores } as unknown as ElegibilidadService,
   );
   return {
     servicio,
+    repartoDeConductores,
     registrar,
     guardarVehiculoJornada,
     registrarEmision,
@@ -274,6 +303,37 @@ const capturar = async (promesa: Promise<unknown>): Promise<unknown> =>
   promesa.catch((error: unknown) => error);
 
 describe('JornadaDafService · resumen', () => {
+  it('el vehículo de otra institución no pide transporte y se cuenta aparte (2026-10-23)', async () => {
+    const { servicio } = armar(dia({ tramosHoy: [tramo(1)] }), {
+      operativosExtra: [
+        {
+          id: 3,
+          identificador: 'OCPMO-003',
+          horaInicio: '09:00',
+          horaFin: '12:00',
+          tipoTransporte: TipoTransporte.OTRA_INSTITUCION,
+          estadoTransporte: 'PENDIENTE',
+          esMacrooperativo: false,
+          transporteLiberadoEn: null,
+          formulario: { numero: 2, nombre: 'PMO' },
+          zonales: [{ zonal: CALDERON }],
+          personal: [{ funcionarioId: 52 }],
+        },
+      ],
+    });
+
+    const r = await servicio.resumen(FECHA);
+
+    expect(r.totales).toEqual(
+      expect.objectContaining({
+        operativos: 1,
+        propiosMedios: 1,
+        otraInstitucion: 1,
+      }),
+    );
+    expect(r.operativos.map((o) => o.id)).toEqual([1]);
+  });
+
   it('cuenta solo los operativos que piden transporte y deriva el paso', async () => {
     const { servicio } = armar(dia({ tramosHoy: [tramo(1)] }), {
       filasJornada: [
@@ -487,6 +547,70 @@ describe('JornadaDafService · candidatos', () => {
       expect.objectContaining({ actual: true, placa: 'PMA0011' }),
     );
   });
+
+  it('reparto de carga (2026-10-30): adjunta fatiga y equidad sin cambiar categoría ni orden; la cuota es de los asignables', async () => {
+    const actual = tramo(1, { conductorId: 1, vehiculoId: 11 });
+    const { servicio, repartoDeConductores } = armar(
+      dia({ tramosHoy: [actual] }),
+      {
+        evaluaciones: [
+          {
+            conductorId: 1,
+            nombre: 'Kevin Escaleras',
+            estado: 'OK',
+            motivos: [],
+            costo: 0,
+            vehiculoId: 11,
+          },
+          {
+            conductorId: 2,
+            nombre: 'Marco Toapanta',
+            estado: 'DURO',
+            motivos: [
+              { codigo: 'SOLAPAMIENTO', mensaje: 'Se pisa.', tipo: 'DURO' },
+            ],
+            costo: 0,
+            vehiculoId: 12,
+          },
+        ],
+        reparto: new Map([
+          [
+            1,
+            {
+              indiceCarga: 12,
+              nivelFatiga: 'ROJO',
+              factores: [],
+              operativos: 5,
+              cuotaJusta: 12,
+              desviacionCarga: 0,
+              nivelEquidad: 'EQUILIBRADO',
+            },
+          ],
+        ]),
+      },
+    );
+
+    const r = await servicio.candidatos(FECHA, 1);
+
+    // El orden no cambia: el asignado actual sigue al final.
+    expect(repartoDeConductores).toHaveBeenCalledWith([2, 1], FECHA, [1]);
+    expect(r.candidatos.map((c) => [c.conductorId, c.categoria])).toEqual([
+      [2, 'OCUPADO'],
+      [1, 'DISPONIBLE'],
+    ]);
+    expect(r.candidatos[1]).toEqual(
+      expect.objectContaining({
+        asignable: true,
+        indiceCarga: 12,
+        nivelFatiga: 'ROJO',
+        operativosAsignados: 5,
+        cuotaJusta: 12,
+        nivelEquidad: 'EQUILIBRADO',
+      }),
+    );
+    // Sin carga calculada, el candidato viaja como antes.
+    expect(r.candidatos[0]).not.toHaveProperty('nivelFatiga');
+  });
 });
 
 describe('JornadaDafService · vehículos que salen', () => {
@@ -622,7 +746,7 @@ describe('JornadaDafService · horas libres', () => {
       parametros: {
         inicioJornada: INICIO,
         huecoMinimoMin: 60,
-        ventanaNombramiento: franjaDe('08:00', '16:30', INICIO),
+        toleranciaFinConductorMin: 30,
         ventanasTurno: {
           DIA: franjaDe('06:00', '18:00', INICIO),
           NOCHE: franjaDe('18:00', '07:00', INICIO),

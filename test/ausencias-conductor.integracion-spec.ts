@@ -24,6 +24,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const OPERATIVOS = '1';
 const DAF = '4';
@@ -69,6 +70,7 @@ describe('Ausencias de conductores · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
     await limpiar();
 
     const conductor = await prisma.conductor.create({
@@ -76,6 +78,8 @@ describe('Ausencias de conductores · integración', () => {
         cedula: '7777777001',
         nombreCompleto: `${PREFIJO} CONDUCTOR`,
         licenciaTipo: 'E',
+        // 24/7 (2026-10-23): sin límite de días ni horas, como el conductor sin contrato de antes.
+        jornadaLaboralId: JORNADAS.total,
       },
     });
     conductorId = conductor.id;

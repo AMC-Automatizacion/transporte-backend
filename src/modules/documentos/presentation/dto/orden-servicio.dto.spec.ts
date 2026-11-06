@@ -116,6 +116,25 @@ describe('aOrdenServicioResponse (plantilla por Director, 2026-10-05)', () => {
     });
     expect(ajena.esPropia).toBe(false);
   });
+
+  it('dice el FORMATO con que se generó (2026-10-27); una orden de antes de los formatos, null', () => {
+    const conFormato = aOrdenServicioResponse(
+      ordenBase({ plantilla: { departamento: 'DMIT_INSTRUCTOR' } }),
+      [],
+      contexto,
+    );
+    expect(conFormato.formato).toEqual({
+      departamento: 'DMIT_INSTRUCTOR',
+      nombre: 'DMIT · Instrucción',
+    });
+
+    const anterior = aOrdenServicioResponse(
+      ordenBase({ plantilla: { departamento: null } }),
+      [],
+      contexto,
+    );
+    expect(anterior.formato).toBeNull();
+  });
 });
 
 describe('formatearNumeroOrden', () => {

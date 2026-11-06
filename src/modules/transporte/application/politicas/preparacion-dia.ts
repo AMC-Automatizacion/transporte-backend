@@ -25,13 +25,14 @@
 import { actaVigente, type ConductorConActa } from './acta-parqueadero';
 import { estaPublicado } from './publicacion-turnos';
 
-export type FaltanteConductor = 'sector' | 'contrato' | 'parqueadero';
+export type FaltanteConductor = 'sector' | 'jornada' | 'parqueadero';
 
 export interface ConductorParaPreparar extends ConductorConActa {
   id: number;
   nombreCompleto: string;
   sector: string | null;
-  tipoContrato: string | null;
+  /** Su jornada laboral (2026-10-23); sin ella no se le asigna transporte. */
+  jornadaLaboral: { nombre: string } | null;
 }
 
 export interface Preparacion {
@@ -65,7 +66,7 @@ export function faltantesDeConductor(
 ): FaltanteConductor[] {
   const faltan: FaltanteConductor[] = [];
   if (!conductor.sector) faltan.push('sector');
-  if (!conductor.tipoContrato) faltan.push('contrato');
+  if (!conductor.jornadaLaboral) faltan.push('jornada');
   if (conductor.parqueaderoAutorizado && !actaVigente(conductor, fecha)) {
     faltan.push('parqueadero');
   }

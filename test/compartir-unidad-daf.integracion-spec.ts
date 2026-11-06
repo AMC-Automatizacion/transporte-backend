@@ -21,7 +21,6 @@ import {
   AreaPersonal,
   PoliticaVehiculo,
   RolDepartamental,
-  TipoContrato,
   TipoTransporte,
   type VentanaCarga,
 } from '@prisma/client';
@@ -35,6 +34,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { como } from './identidad-de-prueba';
+import { cargarJornadas, JORNADAS } from './jornadas-de-prueba';
 
 const DAF = '4';
 const API = '/api/v1';
@@ -77,6 +77,7 @@ describe('Compartir unidad · la DAF · integración', () => {
     await app.init();
 
     prisma = app.get(PrismaService);
+    await cargarJornadas(prisma);
     await limpiar();
     ventanasIniciales = await prisma.ventanaCarga.findMany();
     await prisma.ventanaCarga.updateMany({ data: { activo: false } });
@@ -141,6 +142,8 @@ describe('Compartir unidad · la DAF · integración', () => {
           cedula: '8888880801',
           nombreCompleto: `${PREFIJO} CONDUCTOR`,
           licenciaTipo: 'E',
+          // 24/7 (2026-10-23): sin límite de días ni horas, como el conductor sin contrato de antes.
+          jornadaLaboralId: JORNADAS.total,
           vehiculoHabitualId: vehiculoId,
         },
       })
@@ -203,7 +206,7 @@ describe('Compartir unidad · la DAF · integración', () => {
         apellidos: `${PREFIJO}_PERSONA`,
         nombres: String(secuencial),
         area: AreaPersonal.GENERAL,
-        tipoContrato: TipoContrato.NOMBRAMIENTO,
+        jornadaLaboralId: JORNADAS.lv,
         direccion: RolDepartamental.DMIP_OPERATIVOS,
       },
     });

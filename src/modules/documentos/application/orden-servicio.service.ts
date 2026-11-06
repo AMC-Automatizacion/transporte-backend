@@ -28,7 +28,12 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import { AccionAuditoria, RolDepartamental, type Prisma } from '@prisma/client';
+import {
+  AccionAuditoria,
+  type AreaPersonal,
+  type Prisma,
+  type RolDepartamental,
+} from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
@@ -40,6 +45,14 @@ import {
 import { LoggerService } from '../../../common/logger/logger.service';
 import { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
 import { construirDatoAislado } from '../domain/dato-aislado';
+import {
+  DEPARTAMENTOS_CON_FORMATO,
+  MENSAJE_SOLO_DIRECCION,
+  avisoSinFormato,
+  emiteOrdenes,
+  formatoDelArea,
+  type DepartamentoFormato,
+} from '../domain/formato-orden';
 import { FirmaDigitalClient } from '../infrastructure/firma-digital.client';
 import {
   OrdenServicioRepository,
@@ -171,8 +184,8 @@ const DATOS_GENERALES_VACIOS: DatosGenerales = {
 };
 
 /**
- * La dirección responsable con la que NACE la plantilla de un Director nuevo (punto 5). Es solo el
- * valor inicial de su plantilla —editable—, nunca un respaldo del documento.
+ * La dirección responsable con la que se PROPONE un formato aún sin configurar (2026-10-27). Es solo
+ * el valor inicial del editor —editable—, nunca un respaldo del documento.
  */
 const DIRECCION_RESPONSABLE_INICIAL = 'Dirección Metropolitana de Inspección';
 
@@ -348,11 +361,31 @@ export interface PlantillaResuelta {
   tablaControlLegada: boolean;
 }
 
-/** La plantilla de un Director en su versión vigente (2026-10-05). */
-export interface PlantillaDeDirector extends PlantillaResuelta {
-  id: number;
-  directorId: number;
+/**
+ * El FORMATO de un departamento en su versión vigente (2026-10-27). `id: null` y `version: 0` =
+ * aún no configurado: el editor lo muestra para crearlo, pero no se emite con él.
+ */
+export interface FormatoDeDepartamento extends PlantillaResuelta {
+  id: number | null;
+  departamento: DepartamentoFormato;
   version: number;
+}
+
+/** Un formato ya guardado: con él se emite y se resuelve una orden. */
+type FormatoConfigurado = PlantillaResuelta & { id: number; version: number };
+
+/** Una persona que no recibió orden porque el departamento de su área no tiene formato. */
+export interface SinFormato {
+  funcionarioId: number;
+  funcionario: string;
+  area: AreaPersonal;
+  mensaje: string;
+}
+
+/** Lo que devuelve la emisión: las órdenes vigentes del operativo y quién quedó sin formato. */
+export interface ResultadoEmision {
+  ordenes: OrdenConOperativo[];
+  sinFormato: SinFormato[];
 }
 
 /** Lo mínimo de una orden para saber con qué plantilla y versión se resuelve. */
@@ -394,13 +427,13 @@ function plantillaDe(
   );
 }
 
-function aPlantillaDeDirector(
+function aFormato(
   fila: PlantillaFila,
-  directorId: number,
-): PlantillaDeDirector {
+  departamento: DepartamentoFormato,
+): FormatoDeDepartamento {
   return {
     id: fila.id,
-    directorId,
+    departamento,
     version: fila.version,
     ...aPlantillaResuelta(fila.apartados, fila.datosGenerales),
   };
@@ -635,18 +668,17 @@ export class OrdenServicioService {
    * Es siempre GENÉRICA (D17): los datos DE LA ORDEN (destinatario, número, fechas, operativos) van
    * vacíos y se pintan como MARCADOR GRIS de ejemplo (`modoVistaPrevia`). La tabla de control
    * (acción, elaborado por, siglas) es de la plantilla y sale con lo que el editor tiene en pantalla
-   * (2026-10-08). Si el editor no envía datos generales, se usan los de la plantilla del Director en
-   * sesión. NO se firma.
+   * (2026-10-08). Si el editor no envía datos generales, se usan los del formato elegido. NO se firma.
    */
   async previsualizarPlantilla(
+    departamento: DepartamentoFormato,
     apartados: Apartado[],
     datosGeneralesOverride: Partial<DatosGenerales> | undefined,
-    usuarioId: number,
   ): Promise<Buffer> {
-    // El bloque del Director que llega del editor puede venir parcial: se normaliza a la forma plena.
+    // El bloque que llega del editor puede venir parcial: se normaliza a la forma plena.
     const datosGenerales = datosGeneralesOverride
       ? aDatosGenerales(datosGeneralesOverride)
-      : (await this.plantillaDelDirector(usuarioId)).datosGenerales;
+      : (await this.formatoDe(departamento)).datosGenerales;
     const fuente: FuenteTokens = {
       // Datos de la orden: vacíos → marcador gris de ejemplo.
       nombre: '',
@@ -962,86 +994,61 @@ export class OrdenServicioService {
     return { anio, secuencial };
   }
 
-  // ─────────────────── Plantilla por Director (2026-10-05) ───────────────────
+  // ─────────────────── Formato por departamento (2026-10-27) ───────────────────
 
   /**
-   * La plantilla del Director en sesión (su versión vigente). Si aún no tiene, SE CREA copiando los
-   * apartados de la plantilla BASE institucional y prellenando sus datos generales desde su usuario
-   * (punto 5). Un Director nunca obtiene la plantilla de otro: se busca por SU id.
+   * El formato de un departamento en su versión vigente. Si aún no está configurado, se PROPONE uno
+   * para el editor —los apartados de la base institucional y los datos generales vacíos, con la
+   * dirección responsable y las siglas institucionales— sin guardarlo: se crea al primer «Guardar».
    */
-  async plantillaDelDirector(usuarioId: number): Promise<PlantillaDeDirector> {
-    const existente = await this.repositorio.plantillaDeDirector(usuarioId);
-    if (existente) return aPlantillaDeDirector(existente, usuarioId);
-
-    const [base, iniciales] = await Promise.all([
-      this.repositorio.plantillaBase(),
-      this.datosGeneralesIniciales(usuarioId),
-    ]);
-    const apartados =
-      base && apartadosValidos(base.apartados)
-        ? base.apartados
-        : APARTADOS_POR_DEFECTO;
-
-    try {
-      const creada = await this.repositorio.ejecutarEnTransaccion(
-        async (cliente) => {
-          const fila = await this.repositorio.crearPlantillaDirector(
-            {
-              directorId: usuarioId,
-              apartados: apartados as unknown as Prisma.InputJsonValue,
-              datosGenerales: iniciales as unknown as Prisma.InputJsonValue,
-              usuarioId,
-            },
-            cliente,
-          );
-          await this.auditoria.registrar(
-            {
-              entidad: 't_plantilla_orden',
-              entidadId: fila.id,
-              accion: AccionAuditoria.CREAR,
-              usuario: usuarioId,
-            },
-            cliente,
-          );
-          return fila;
-        },
-      );
-      return aPlantillaDeDirector(creada, usuarioId);
-    } catch (fallo) {
-      // Dos pestañas del mismo Director pudieron crearla a la vez: `uq_plantilla_director` rechaza la
-      // segunda. Si ya existe, se usa; si no, el fallo era otro y se propaga.
-      const recien = await this.repositorio.plantillaDeDirector(usuarioId);
-      if (recien) return aPlantillaDeDirector(recien, usuarioId);
-      throw fallo;
-    }
+  async formatoDe(
+    departamento: DepartamentoFormato,
+  ): Promise<FormatoDeDepartamento> {
+    const existente =
+      await this.repositorio.plantillaDeDepartamento(departamento);
+    if (existente) return aFormato(existente, departamento);
+    return this.formatoPropuesto(departamento);
   }
 
-  /**
-   * Los datos generales con los que nace la plantilla de un Director (punto 5): el firmante es él
-   * —su nombre, y cargo/dependencia de su ficha si su cuenta está enlazada—; la dirección responsable
-   * es la institucional; el designado se propone como «firmante (cargo)»; memorando y fecha, vacíos.
-   * Todo editable después en el editor.
-   */
-  private async datosGeneralesIniciales(
-    usuarioId: number,
-  ): Promise<DatosGenerales> {
-    const usuario = await this.repositorio.usuarioParaPlantilla(usuarioId);
-    const firmante = usuario?.nombre.trim() ?? '';
-    const cargo = usuario?.funcionario?.cargo?.trim() ?? '';
-    const dependencia = usuario?.funcionario
-      ? nombreDeDireccion(usuario.funcionario.direccion)
-      : '';
-    // Tabla de control (2026-10-08): las siglas nacen del parámetro institucional; quién elabora,
-    // vacío (lo fija el Director en su plantilla).
-    const { siglasUnidad } = await this.configOrden();
+  /** Los tres formatos, en el orden en que se muestran, con UNA consulta. */
+  async formatos(): Promise<FormatoDeDepartamento[]> {
+    const filas = await this.repositorio.plantillasDeDepartamentos(
+      DEPARTAMENTOS_CON_FORMATO,
+    );
+    const resultado: FormatoDeDepartamento[] = [];
+    for (const departamento of DEPARTAMENTOS_CON_FORMATO) {
+      const fila = filas.find((una) => una.departamento === departamento);
+      resultado.push(
+        fila
+          ? aFormato(fila, departamento)
+          : await this.formatoPropuesto(departamento),
+      );
+    }
+    return resultado;
+  }
+
+  /** Un formato aún sin configurar, como lo propone el editor (no se guarda). */
+  private async formatoPropuesto(
+    departamento: DepartamentoFormato,
+  ): Promise<FormatoDeDepartamento> {
+    const [base, { siglasUnidad }] = await Promise.all([
+      this.repositorio.plantillaBase(),
+      this.configOrden(),
+    ]);
     return {
-      ...DATOS_GENERALES_VACIOS,
-      direccionResponsable: DIRECCION_RESPONSABLE_INICIAL,
-      firmante,
-      firmanteCargo: cargo,
-      firmanteDependencia: dependencia,
-      designado: firmante && cargo ? `${firmante} (${cargo})` : firmante,
-      siglasUnidad: aSiglas(siglasUnidad),
+      id: null,
+      departamento,
+      version: 0,
+      apartados:
+        base && apartadosValidos(base.apartados)
+          ? base.apartados
+          : APARTADOS_POR_DEFECTO,
+      datosGenerales: {
+        ...DATOS_GENERALES_VACIOS,
+        direccionResponsable: DIRECCION_RESPONSABLE_INICIAL,
+        siglasUnidad: aSiglas(siglasUnidad),
+      },
+      tablaControlLegada: false,
     };
   }
 
@@ -1117,24 +1124,50 @@ export class OrdenServicioService {
   }
 
   /**
-   * Guarda la plantilla DEL DIRECTOR EN SESIÓN —apartados y datos generales— como una NUEVA versión
-   * (punto 27). En la misma transacción:
-   *  · deja la versión en el historial y la audita (regla 5);
-   *  · regenera SOLO los borradores de ESE Director: pasan a la nueva versión, se re-sella su firmante
-   *    si estaba incompleto (una firma ya válida no se reescribe, F20) y, si ya no les falta nada, se
-   *    numeran. Las órdenes Vigentes y Reemplazadas NO cambian: siguen con su versión.
+   * Guarda el FORMATO de un departamento —apartados y datos generales— como una NUEVA versión. Los
+   * otros dos formatos no se tocan. En la misma transacción:
+   *  · deja la versión en el historial y la audita (regla 5); el primer «Guardar» de un departamento
+   *    sin formato lo crea en su versión 1;
+   *  · regenera los borradores de ESE formato (de cualquier Director: el formato es del departamento):
+   *    pasan a la nueva versión, se re-sella su firmante si estaba incompleto (una firma ya válida no se
+   *    reescribe, F20) y, si ya no les falta nada, se numeran. Las órdenes Vigentes y Reemplazadas NO
+   *    cambian: siguen con su versión.
    */
   async guardarPlantilla(
+    departamento: DepartamentoFormato,
     apartados: Apartado[],
     datosGenerales: Partial<DatosGenerales> | undefined,
     usuarioId: number,
-  ): Promise<PlantillaDeDirector> {
+  ): Promise<FormatoDeDepartamento> {
     const limpios = aDatosGenerales(datosGenerales);
-    const actual = await this.plantillaDelDirector(usuarioId);
+    const actual = await this.repositorio.plantillaDeDepartamento(departamento);
     const config = await this.configOrden();
 
-    const version = await this.repositorio.ejecutarEnTransaccion(
+    const guardada = await this.repositorio.ejecutarEnTransaccion(
       async (cliente) => {
+        if (!actual) {
+          const creada = await this.repositorio.crearPlantillaDepartamento(
+            {
+              departamento,
+              apartados: apartados as unknown as Prisma.InputJsonValue,
+              datosGenerales: limpios as unknown as Prisma.InputJsonValue,
+              usuarioId,
+            },
+            cliente,
+          );
+          await this.auditoria.registrar(
+            {
+              entidad: 't_plantilla_orden',
+              entidadId: creada.id,
+              accion: AccionAuditoria.CREAR,
+              usuario: usuarioId,
+            },
+            cliente,
+          );
+          // Un formato recién creado no tiene borradores: nadie emitió con él.
+          return { id: creada.id, version: creada.version };
+        }
+
         const nueva = await this.repositorio.guardarNuevaVersion(
           actual.id,
           apartados as unknown as Prisma.InputJsonValue,
@@ -1160,8 +1193,8 @@ export class OrdenServicioService {
           cliente,
         );
 
-        const borradores = await this.repositorio.borradoresDeDirector(
-          usuarioId,
+        const borradores = await this.repositorio.borradoresDePlantilla(
+          actual.id,
           cliente,
         );
 
@@ -1233,14 +1266,14 @@ export class OrdenServicioService {
           );
         }
 
-        return nueva;
+        return { id: actual.id, version: nueva };
       },
     );
 
     return {
-      id: actual.id,
-      directorId: usuarioId,
-      version,
+      id: guardada.id,
+      departamento,
+      version: guardada.version,
       apartados,
       datosGenerales: limpios,
       tablaControlLegada: false,
@@ -1254,20 +1287,18 @@ export class OrdenServicioService {
    * orden de servicio. Se responde con el identificador del operativo para que el
    * Director sepa cuál revisar.
    *
-   * PLANTILLA POR DIRECTOR (2026-10-05): se genera con la plantilla (última versión) del Director en
-   * sesión, y la orden guarda director, plantilla y versión. Si el operativo ya tiene órdenes VIGENTES
-   * de OTRO Director, solo él puede reemitirlas (403).
+   * UN FORMATO POR DEPARTAMENTO (2026-10-27): la orden de cada persona sale con el formato (última
+   * versión) del departamento de SU ÁREA —no del formulario—, y guarda director, plantilla y versión.
+   * Quien no tiene formato no recibe orden: va en `sinFormato` con su aviso, y las demás se emiten. Si
+   * el operativo ya tiene órdenes VIGENTES de OTRO Director, solo él puede reemitirlas (403).
    */
-  async emitir(
-    operativoId: number,
-    emisor: Emisor,
-  ): Promise<OrdenConOperativo[]> {
-    // F21. Solo la Dirección emite/reemite. Es regla de negocio (el firmante debe ser el Director)
-    // SOBRE el permiso `ordenes:gestionar`: el permiso abre la pantalla, pero firmar es del Director.
-    if (!emisor.roles.includes(RolDepartamental.DIRECTOR)) {
+  async emitir(operativoId: number, emisor: Emisor): Promise<ResultadoEmision> {
+    // F21. Solo la Dirección emite/reemite (`ROLES_QUE_EMITEN_ORDENES`). Es regla de negocio SOBRE el
+    // permiso `ordenes:gestionar`: el permiso abre la pantalla, pero firmar es de la Dirección.
+    if (!emiteOrdenes(emisor.roles)) {
       throw new AutorizacionError(
         CODIGOS_ERROR.ROL_NO_AUTORIZADO,
-        'Solo la Dirección puede emitir órdenes de servicio: el documento lo firma el Director.',
+        MENSAJE_SOLO_DIRECCION,
         { operativoId },
       );
     }
@@ -1300,31 +1331,64 @@ export class OrdenServicioService {
       );
     }
 
-    // La plantilla del Director, la config global y la del cuadro (por la fecha de la jornada) se leen
-    // UNA vez, fuera de la transacción: con ellas cada orden decide si nace Vigente (numera) o
-    // Borrador, con los mismos faltantes que el resto (D12).
-    const [config, plantilla, configCuadroFila] = await Promise.all([
+    // Los formatos de los departamentos de ESTE personal, la config global y la del cuadro (por la fecha
+    // de la jornada) se leen UNA vez, fuera de la transacción: con ellos cada orden decide si nace
+    // Vigente (numera) o Borrador, con los mismos faltantes que el resto (D12).
+    const departamentos = [
+      ...new Set(
+        operativo.personal.map((fila) => formatoDelArea(fila.funcionario.area)),
+      ),
+    ];
+    const [config, filas, configCuadroFila] = await Promise.all([
       this.configOrden(),
-      this.plantillaDelDirector(emisor.usuarioId),
+      this.repositorio.plantillasDeDepartamentos(departamentos),
       this.repositorio.obtenerConfigCuadro(operativo.cuadro.fecha),
     ]);
     const configCuadro = aConfigCuadro(configCuadroFila);
+    const formatos = new Map<RolDepartamental, FormatoConfigurado>(
+      filas.flatMap((fila) =>
+        fila.departamento
+          ? [
+              [
+                fila.departamento,
+                {
+                  id: fila.id,
+                  version: fila.version,
+                  ...aPlantillaResuelta(fila.apartados, fila.datosGenerales),
+                },
+              ] as const,
+            ]
+          : [],
+      ),
+    );
 
-    // La COPIA CONGELADA del firmante sale de los datos generales de SU plantilla (F19/F20).
-    const firmante = this.firmanteActual(emisor, plantilla.datosGenerales);
-
+    const sinFormato: SinFormato[] = [];
+    let emitidas = 0;
     await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
       for (const asignacion of operativo.personal) {
+        const { area } = asignacion.funcionario;
+        const plantilla = formatos.get(formatoDelArea(area));
+        if (!plantilla) {
+          sinFormato.push({
+            funcionarioId: asignacion.funcionarioId,
+            funcionario: `${asignacion.funcionario.apellidos} ${asignacion.funcionario.nombres}`,
+            area,
+            mensaje: avisoSinFormato(area),
+          });
+          continue;
+        }
+        // La COPIA CONGELADA del firmante sale de los datos generales de SU formato (F19/F20).
         await this.emitirPara(
           operativo,
           asignacion.funcionarioId,
           emisor,
-          firmante,
+          this.firmanteActual(emisor, plantilla.datosGenerales),
           plantilla,
           config,
           configCuadro,
           cliente,
         );
+        emitidas += 1;
       }
     });
 
@@ -1332,11 +1396,15 @@ export class OrdenServicioService {
     // registro de actividad no es el sitio donde deba quedar quién sale a qué.
     this.logger.log('Órdenes de servicio emitidas', {
       identificador: operativo.identificador,
-      ordenes: operativo.personal.length,
+      ordenes: emitidas,
+      sinFormato: sinFormato.length,
       emitidaPor: emisor.usuarioId,
     });
 
-    return this.repositorio.listarDeOperativo(operativoId);
+    return {
+      ordenes: await this.repositorio.listarDeOperativo(operativoId),
+      sinFormato,
+    };
   }
 
   /** Lo ya emitido para un operativo. Lo consulta la pantalla P-05. */
@@ -1430,7 +1498,7 @@ export class OrdenServicioService {
     funcionarioId: number,
     emisor: Emisor,
     firmante: FirmanteCopia,
-    plantilla: PlantillaDeDirector,
+    plantilla: FormatoConfigurado,
     config: ConfigOrden,
     configCuadro: ConfigCuadro,
     cliente: Prisma.TransactionClient,
@@ -1491,7 +1559,7 @@ export class OrdenServicioService {
         ),
         datoAislado: datoAislado as unknown as Prisma.InputJsonValue,
         emitidaPor: emisor.usuarioId,
-        // F20. Copia CONGELADA del firmante (de la plantilla del Director): no se recalcula después.
+        // F20. Copia CONGELADA del firmante (de su formato): no se recalcula después.
         firmante: firmante as unknown as Prisma.InputJsonValue,
         editables: editablesHeredados,
         // G27 / decisión 2026-10-05: la reemisión hereda el número; si la nueva versión queda

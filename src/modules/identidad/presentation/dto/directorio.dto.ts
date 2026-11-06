@@ -54,7 +54,8 @@ export interface FichaDto {
   apellidos: string;
   nombres: string;
   area: string;
-  tipoContrato: string;
+  /** La jornada laboral de la ficha (2026-10-23), o `null` si aún no tiene. */
+  jornadaLaboralId: number | null;
   activo: boolean;
 }
 
