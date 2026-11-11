@@ -352,6 +352,33 @@ describe('FuncionariosService · modificación', () => {
     );
   });
 
+  it('guarda una edición que SOLO cambia el correo personal, con la traza oculta (2026-11-12)', async () => {
+    const { servicio, actualizar, registrar } = armar({
+      existentes: [funcionario()],
+    });
+
+    await servicio.actualizar(
+      1,
+      { correoPersonal: 'Jessica.Yunda@Gmail.com' },
+      6,
+      COMO_DMIP,
+    );
+
+    expect(actualizar).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ correoPersonal: 'jessica.yunda@gmail.com' }),
+      CLIENTE,
+    );
+    const [datos] = registrar.mock.calls[0] as [{ cambios: unknown[] }];
+    expect(datos.cambios).toEqual([
+      {
+        campo: 'func_correo_personal',
+        valorAnterior: '[dato personal]',
+        valorNuevo: '[dato personal]',
+      },
+    ]);
+  });
+
   it('LA TRAZA NO GUARDA EL TELÉFONO NI LA CÉDULA, solo que cambiaron', async () => {
     const { servicio, registrar } = armar({ existentes: [funcionario()] });
 
