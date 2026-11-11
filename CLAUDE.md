@@ -46,7 +46,7 @@ Instrucción a `.xlsx` (`talento-operativo/application/cobertura-exportador.ts`)
 licencia general para generar hojas de cálculo en otros módulos: cada uso nuevo se autoriza. Ampliado el 2026-10-06 a la matriz de **turnos de conductores** de la DAF
 (`transporte/application/turnos-conductores-exportador.ts`), que reutiliza el mismo formato. Ampliado
 el 2026-10-06 a **LEER** `.xlsx` para importar el HORARIO de turnos de conductores de la DAF
-(`transporte/application/turnos-conductores-importador.ts`), autorizado por el usuario. Ampliado
+(`transporte/application/turnos-conductores-importador.ts`), autorizado por el usuario. Ampliado el 2026-11-09 a **ESCRIBIR** las tablas de los reportes (`reportes`, fase de exportaciones), autorizado por el usuario. Ampliado
 el 2026-10-07 a **LEER** `.xlsx` en la **carga inicial** del administrador (conductores, vehículos,
 garajes y turnos; `transporte/application/carga-inicial.service.ts`, que reutiliza el mismo lector
 `leerHojaHorario`). Desde esa fecha la importación del HORARIO ya no se ofrece en la pantalla de
@@ -255,6 +255,65 @@ Sexta opción de «Transporte requerido»: el personal va en el vehículo de otr
 | **Una sola regla** | `pideVehiculoDaf` / `TIPOS_SIN_VEHICULO_DAF` (`operativos/domain/tipo-transporte.ts`). Tramos, alertas ALV-02/03/04, Jornada DAF (cuenta aparte en `otraInstitucion`), coincidencias, compartir y demanda de flota preguntan ahí. **No vuelva a comparar con `'PROPIOS_MEDIOS'` suelto**: el `switch` de `plan-tramos.ts` cae en COMPLETO por omisión y un tipo olvidado generaría tramos |
 | **Estado** | `estadoTransporte` sigue PENDIENTE, como con el tipo PROPIOS_MEDIOS. Matriz, Jornada y PDF dicen «Otra institución» en el conductor y «No se activa» en la placa (`documentos/application/transporte-otra-institucion.ts`), y la Jornada y la Matriz llevan `tipoTransporte` para el distintivo |
 | **Bandeja clásica** | `listarPendientesDeTransporte` excluye solo `OTRA_INSTITUCION`; con PROPIOS_MEDIOS sigue como antes |
+
+### Reportes de solo lectura (2026-11-09)
+
+Submódulo **`reportes`** (séptimo de negocio): Operativos, Personal y carga, Transporte y Zonas, con un generador (columnas, plantillas, PDF/Excel/CSV, segundo plano y centro de descargas), sin escribir nada en el cuadro. Las cinco fases están construidas (A a E).
+
+| Pieza | Qué fija |
+|---|---|
+| **Permisos** | **Reportes — solo Dirección por ahora (2026-11-09).** `reportes:operativos`, `reportes:personal`, `reportes:transporte` y `reportes:zonas`, solo `DIRECTOR`. La migración `20261109150000_reportes_permisos_y_rango` los creó para la Dirección, los departamentales y la DAF; la `20261109180000_reportes_solo_direccion` (idempotente) los retira de DMIP_OPERATIVOS, DMIP_INSPECCIONES, DMIT_INSTRUCTOR y DAF. Sin el permiso, el reporte y sus exportaciones → 403. En `SEMILLA_ROL_PERMISO` y en el espejo del frontend. **Desde el 2026-11-10 también por ROL:** hace falta `DIRECTOR` además del permiso (`politicas/acceso-reportes.ts`, `ROLES_DE_REPORTES`, en `AlgunReporteGuard` de los dos controladores y en `tienePermiso`); sin él, 403 `ROL_NO_AUTORIZADO` «Por ahora los reportes son solo de la Dirección.» aunque «Permisos por rol» conceda el permiso |
+| **Alcance (RN-48)** | Lo decide el servidor (`alcance-reporte.ts`, pura): la Dirección, **toda la AMC** aunque tenga además un rol departamental, con filtro por departamento, formulario y zonal. **Preparado sin uso hoy:** si se concede a la DAF, toda la AMC solo en transporte; a un departamental, los formularios que ESCRIBE o APORTA (`obtenerPermitidos`). Un `formularioId` ajeno o un `departamento` pedido por quien no es Dirección → 403 |
+| **Periodo** | `desde`/`hasta` AAAA-MM-DD; más de `REPORTES_RANGO_MAX_DIAS` (siembra 92) → 400 |
+| **Conteo** | Un operativo es un REGISTRO (`esLoteDeRegistro`): la patrulla 5/6 y el registro por zonas del 8 cuentan 1. El departamento es el rol que registró el código más antiguo; si no es departamental, el dueño del formulario |
+| **Datos** | Repositorio propio de solo lectura (`$queryRaw` etiquetado, una consulta por periodo, sin N+1, índices existentes). Importa `configuracion` por servicio publicado y reutiliza funciones puras de `operativos/domain` |
+| **Personal** | La carga compara el PROMEDIO SEMANAL (operativos ÷ semanas, mínimo 1) con `CARGA_OP_MEDIA`/`CARGA_OP_ALTA` (`nivelPorOperativos`). Las horas son la unión de las ventanas efectivas por registro. «En el maestro» de un departamental: las fichas activas de las áreas de sus formularios; de la Dirección, todo el maestro. Nombre, cargo y área: **nunca cédula, teléfono ni correo** |
+| **Transporte** | Una solicitud por registro (como «Planificar el día»). Una fila por placa: traslados del alcance, la jornada más larga de un día (D8, todos los tramos de la placa) contra `DAF_MAX_JORNADA_HORAS` y «hojas X de Y emitidas» (por conductor y día, con la huella) |
+| **Zonas** | Nombre del maestro `t_zonal`; un registro cuenta en cada zona que atiende; `zonasSinOperativos` |
+| **Exportaciones** | `GET /reportes/:tipo/{pdf|xlsx|csv}` con `columnas` en orden: «Descargar ahora», hasta 31 días. Una tabla por reporte (`tabla-principal.ts`, grano: registro, persona, placa, zonal) con columnas de un catálogo cerrado (`catalogo-reporte.ts`, sin cédula). PDF con pdfkit y el membrete de la Matriz; Excel con `exceljs.stream.xlsx.WorkbookWriter`; CSV con escape de fórmulas. Cada archivo deja `EMITIR` sobre la entidad `reporte` (reporte, formato, filtros, alcance, columnas, ejecución) |
+| **Generador y centro de descargas (2026-11-10)** | `GeneradorController`: configuración, estimación, ejecuciones (`t_reporte_ejecucion`) y plantillas (`t_reporte_plantilla`), migración `20261110120000`. Abre con cualquiera de los cuatro permisos (`AlgunReporteGuard`); lo ajeno es 404. La cola es la tabla (`FOR UPDATE SKIP LOCKED`, `TrabajadorReportesService` cada 5 s, sin Redis; `REPORTES_TRABAJADOR=false` lo apaga); la caducidad, una tarea diaria a las 02:00 (7 días). Archivos **cifrados** AES-256-GCM con `REPORTES_CLAVE_CIFRADO` en el volumen `reportes-generados` (nunca estático). Descargar desde el centro deja `DESCARGAR`. Ver §11 del contrato |
+| **Título y duplicados (2026-11-10)** | Migración `20261110180000`: `reej_titulo` (el nombre de la plantilla, o «Operativos · <zonal / departamento / Todas las zonas>»), `reej_plantilla_id` y `reej_huella` (SHA-256 de tipo, fechas, departamento, zonal, formulario, columnas en orden y formato; `politicas/huella-reporte.ts`). Los dos modos aceptan `plantillaId` y `repetir`; con uno igual LISTO y sin caducar, **409 `REPORTE_YA_LISTO`** con `detalles.ejecucion`. Ver §12 del contrato |
+| **ADMINISTRADOR** | No tiene los permisos |
+
+Contrato: `docs/CONTRATO-reportes.md`. Integración: `test/reportes.integracion-spec.ts`.
+
+### Transporte requerido: los seis tipos en todos los formularios (2026-11-10)
+
+El 2026-11-09 restringimos los formularios `NO_APLICA` (1 FIJOS, 3 LIMPIA, 9 CBQ) a Propios medios u Otra institución, con 400 en el servidor. **El 2026-11-10 el negocio pidió retirarlo**: el registro, la edición, el registro por zonas, el adicional y «Formularios del cuadro» vuelven a ofrecer los seis tipos en todos los formularios y el servidor no valida el tipo contra la política. Lo que sigue igual: la DAF no asigna conductor en un formulario `NO_APLICA` (INV-13, `exigirVehiculoHabilitado`) y esos formularios no emiten alertas de transporte.
+
+La migración `20261109120000_transporte_segun_politica_formulario` ya estaba aplicada en desarrollo y se conserva para no descuadrar el historial de Prisma: pasó a Propios medios el defecto del 9 y los operativos activos de esos formularios que pedían vehículo. `npm run reporte:transporte-sin-vehiculo` sigue listando, solo lectura, los operativos de esos formularios que piden vehículo.
+
+### Órdenes firmadas con la firma electrónica del Director (2026-11-10)
+
+**Cada orden la firma el Director con SU .p12 de Auth central** (variante A del plan): Transporte no guarda ningún `.p12` ni su clave. Se retiró el `.p12` del servidor (`FIRMA_URL`, `FIRMA_P12_PATH`, `FIRMA_P12_CLAVE`, `FIRMA_TOKEN`, `FIRMA_PAGINA`).
+
+| Pieza | Qué fija |
+|---|---|
+| **Rutas** | `GET /ordenes-servicio/firma/estado` (`{ habilitada, motivo }`, según `signature.enabled` de Auth) y `POST /ordenes-servicio/firmar` (`{ codigos, contrasena }` → `{ firmadas, fallidas }`). Solo la Dirección |
+| **Qué se firma** | Vigentes, completas (sin faltantes y con número), generadas por quien firma y sin firmar. Lo demás vuelve en `fallidas` con su motivo |
+| **Cliente** | `documentos/infrastructure/firma-digital.client.ts`: pide el `.p12` con `GET /users/:id/signature/file` usando el `userId` DEL TOKEN de la sesión (una vez por lote) y firma con `POST /firmas/sign-pdf/upload`. El `.p12` y la clave viven en memoria; la clave viaja en `contrasena`, que la bitácora suprime. Un rechazo del token es 409, nunca 401 |
+| **Sello** | `exportarOrdenMemorandoConFirma` lee con `pageBreakBefore` dónde quedó la línea de firma; el sello de Auth (210 × 62 pt) va centrado encima. El cierre (Atentamente, hueco, línea y firmante) no se parte: si no cabe, `pageBreakBefore` lo pasa entero a la página siguiente. No usar `unbreakable`: dentro de él pdfmake informa posiciones provisionales y el sello cae fuera de la línea |
+| **Guardado** | `t_orden_firma` (migración `20261110200000`): el PDF firmado CIFRADO (`common/cifrado/cifrado-archivos.ts`, misma clave que los reportes), el titular del certificado, quién y cuándo. `…/memorando` entrega ese PDF tal cual. Traza `FIRMAR` |
+| **Editar** | Guardar los editables de una orden firmada borra su firma (traza `ACTUALIZAR`): vuelve a «Pendiente de firma» |
+
+**Firma en lote (2026-11-11).** `GET /ordenes-servicio/firma/pendientes?fecha=`, `POST /ordenes-servicio/firmar-lote` (202 `{ loteId, total }`) y `GET /ordenes-servicio/firmar-lote/:loteId` (avance; lote ajeno → 404). `application/firma-lote.service.ts` firma en segundo plano, una por una con `OrdenServicioService.firmarUna`, cada una en su transacción; la clave vive solo en memoria mientras dura el lote; una ya firmada queda `YA_FIRMADA`; al arrancar, lo interrumpido pasa a `FALLIDA` («Se interrumpió: vuelva a intentar.»). Un lote por firmante (409 `FIRMA_LOTE_EN_CURSO`), una sola instancia del backend. Tablas `t_orden_firma_lote` / `t_orden_firma_lote_item` y `t_orden_firma.orfl_id` (migración `20261111120000`). La traza `FIRMAR` lleva `lote`.
+
+Contrato: `docs/CONTRATO-firma-electronica.md`. Pendiente en Auth: la variante B (firmar sin que el `.p12` salga de Auth) y restringir `GET /users/:id/signature/file` al propio usuario.
+
+### Plantilla de la orden configurable (2026-11-11)
+
+**El encabezado (PARA y ASUNTO), la tabla de control, las columnas del Apartado Cuarto y la columna IDS de la tabla inferior se configuran por VERSIÓN de plantilla** (`plor_configuracion` / `plov_configuracion`), con la regla única `documentos/domain/configuracion-plantilla.ts`.
+
+| Pieza | Qué fija |
+|---|---|
+| **Nula = el PDF de antes** | Una versión sin configuración es `legada`: valores por omisión y los anchos de columna de siempre. Una vigente con la Versión 1 se ve igual |
+| **Columnas** | IDs, Fecha, Zonal, Control, Punto, Funcionario, Teléfono, Conductor, Placa, Institución, en orden fijo, al menos una; anchos relativos normalizados al 100 %; más de 7 → 7,5 pt. Conductor y Placa sin DAF: «Por asignar» |
+| **`{{funcionarios}}`** | El funcionario de la orden (el de PARA): RN-49 intacta. Nunca faltante |
+| **Foto** | `oser_operativos_foto`: desde el 2026-11-11 se toma AL FIRMAR (`firmarUna`), con el conductor y la placa de ese momento, y se guarda con la firma. Pendiente de firma, la orden se imprime en vivo |
+| **Tabla de control oculta** | «Elaborado por» y siglas se guardan pero no se exigen (`tablaControlOculta`) salvo que el cuerpo los use |
+| **Migración `20261111090000`** | Columnas nuevas y la versión siguiente de los tres formatos (encabezado y tabla de control apagados, Fecha/Zonal/Institución, «Funcionarios responsables: {{funcionarios}}»); solo los borradores pasan a ella |
+
+Contrato: `docs/CONTRATO-plantilla-orden-configurable.md`.
 
 ### Órdenes de servicio: solo la Dirección y un formato por departamento (2026-10-27)
 
