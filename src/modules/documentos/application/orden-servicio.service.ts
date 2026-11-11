@@ -41,9 +41,16 @@ import {
   AutorizacionError,
   RecursoNoEncontradoError,
   ReglaNegocioError,
+  ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
 import { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
+import {
+  CONFIGURACION_POR_DEFECTO,
+  aConfiguracion,
+  errorDeConfiguracion,
+  type ConfiguracionPlantilla,
+} from '../domain/configuracion-plantilla';
 import { construirDatoAislado } from '../domain/dato-aislado';
 import {
   DEPARTAMENTOS_CON_FORMATO,
@@ -53,9 +60,20 @@ import {
   formatoDelArea,
   type DepartamentoFormato,
 } from '../domain/formato-orden';
-import { FirmaDigitalClient } from '../infrastructure/firma-digital.client';
+import {
+  cifrarArchivo,
+  descifrarArchivo,
+} from '../../../common/cifrado/cifrado-archivos';
+import {
+  FirmaDigitalClient,
+  FirmaRechazadaError,
+  nombreDelFirmante,
+  type EstadoFirma,
+  type SesionDeFirma,
+} from '../infrastructure/firma-digital.client';
 import {
   OrdenServicioRepository,
+  type AsignacionParaMemorando,
   type BorradorDeCuadro,
   type ConfigCuadroFila,
   type OperativoParaOrden,
@@ -72,6 +90,7 @@ import {
 import {
   APARTADOS_POR_DEFECTO,
   exportarOrdenMemorando,
+  exportarOrdenMemorandoConFirma,
   type Apartado,
   type DatosOrdenMemorando,
   type OperativoDeOrden,
@@ -86,6 +105,99 @@ import {
   enLenguajeNatural,
   nombreDeDireccion,
 } from './reglas-matriz';
+import { textoDeTipoControl } from './tipo-control-texto';
+import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
+
+/** «15/11/2026»: la fecha de emisión que imprime la orden (la de su jornada). */
+const fechaCorta = (fecha: Date): string => {
+  const [anio, mes, dia] = fecha.toISOString().slice(0, 10).split('-');
+  return `${dia}/${mes}/${anio}`;
+};
+
+/**
+ * Las filas del Apartado Cuarto de una persona en su jornada (2026-11-11): todos los datos que las
+ * columnas pueden pedir. Con `persona` se arma la FOTO de una vigente (lleva fecha, funcionario y
+ * teléfono congelados); sin ella, la lectura en vivo de un borrador.
+ *
+ * Conductor y placa salen de la asignación de la DAF; sin ella van vacíos y el PDF dice «Por
+ * asignar». Con «Otra institución» o «Propios medios» se dice eso, porque la DAF no asigna.
+ */
+export function filasDeOperativos(
+  asignaciones: AsignacionParaMemorando[],
+  persona?: { nombre: string; telefono: string; fechaEmision: string },
+): OperativoDeOrden[] {
+  return asignaciones.map((asignacion) => {
+    const operativo = asignacion.operativo;
+    const otraInstitucion = celdasDeOtraInstitucion(operativo);
+    const propiosMedios = operativo.tipoTransporte === 'PROPIOS_MEDIOS';
+    return {
+      identificador: operativo.identificador,
+      horario: `${comoHoraInstitucional(
+        asignacion.horaInicio ?? operativo.horaInicio,
+      )} A ${comoHoraInstitucional(asignacion.horaFin ?? operativo.horaFin)}`,
+      zonal:
+        operativo.zonales.map((fila) => fila.zonal.nombre).join(', ') || '—',
+      // Institución(es) del operativo: vacío si no tiene ninguna (celda en blanco, nunca «XXXX»).
+      institucion: operativo.instituciones
+        .map((fila) => fila.institucion.nombre)
+        .join(', '),
+      control: textoDeTipoControl(operativo),
+      punto: operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '',
+      conductor:
+        otraInstitucion?.conductor ??
+        (propiosMedios
+          ? 'Propios medios'
+          : (operativo.conductor?.nombreCompleto ?? '')),
+      placa:
+        otraInstitucion?.placa ??
+        (propiosMedios ? 'No se activa' : (operativo.vehiculo?.placa ?? '')),
+      ...(persona
+        ? {
+            fecha: persona.fechaEmision,
+            funcionario: persona.nombre,
+            telefono: persona.telefono,
+          }
+        : {}),
+    };
+  });
+}
+
+/** La foto guardada de una vigente, si es válida (una lista de filas con identificador). */
+function fotoValida(valor: unknown): valor is OperativoDeOrden[] {
+  return (
+    Array.isArray(valor) &&
+    valor.every(
+      (fila) =>
+        fila !== null &&
+        typeof fila === 'object' &&
+        typeof (fila as OperativoDeOrden).identificador === 'string',
+    )
+  );
+}
+
+/** Filas de ejemplo para la vista previa «Ejemplo» del editor: datos ficticios, nunca reales. */
+const OPERATIVOS_DE_EJEMPLO: OperativoDeOrden[] = [
+  {
+    identificador: 'OCPMO-001',
+    horario: '08H00 A 16H00',
+    zonal: 'Zonal Eloy Alfaro',
+    control: 'CONTROL DE ESPACIO PÚBLICO',
+    punto: 'Parque El Ejido',
+    conductor: 'Conductor de ejemplo',
+    placa: 'PMA-0000',
+    institucion: 'Policía Nacional',
+  },
+  {
+    identificador: 'OCPMO-002',
+    horario: '16H00 A 22H00',
+    zonal: 'Zonal Norte',
+    control: 'CONTROL DE COMERCIO',
+    punto: 'Plaza de la Independencia',
+    conductor: '',
+    placa: '',
+    institucion: '',
+  },
+];
 
 /** Claves de parámetro del cuadro/config (D13). Vacíos = dato faltante si la plantilla los usa. */
 const PARAM_CIUDAD = 'ORDEN_CIUDAD';
@@ -359,6 +471,8 @@ export interface PlantillaResuelta {
   datosGenerales: DatosGenerales;
   /** Versión anterior a la tabla de control (2026-10-08): usa el respaldo. Ver `esTablaControlLegada`. */
   tablaControlLegada: boolean;
+  /** Armado del documento de esta versión (2026-11-11). */
+  configuracion: ConfiguracionPlantilla;
 }
 
 /**
@@ -383,6 +497,16 @@ export interface SinFormato {
 }
 
 /** Lo que devuelve la emisión: las órdenes vigentes del operativo y quién quedó sin formato. */
+/** Lo que devuelve firmar un lote (2026-11-10). */
+export interface ResultadoFirma {
+  firmadas: { codigo: string; certificado: string }[];
+  /** Las que no se firmaron, cada una con su motivo para el funcionario. */
+  fallidas: { codigo: string; motivo: string }[];
+}
+
+/** Lo máximo que se firma de una vez: un operativo grande no pasa de unas decenas de órdenes. */
+export const MAXIMO_ORDENES_POR_FIRMA = 60;
+
 export interface ResultadoEmision {
   ordenes: OrdenConOperativo[];
   sinFormato: SinFormato[];
@@ -407,11 +531,14 @@ function clavePlantilla(orden: OrdenConPlantilla): string {
 function aPlantillaResuelta(
   apartados: unknown,
   datosGenerales: unknown,
+  configuracion: unknown,
 ): PlantillaResuelta {
   return {
     apartados: apartadosValidos(apartados) ? apartados : APARTADOS_POR_DEFECTO,
     datosGenerales: aDatosGenerales(datosGenerales),
     tablaControlLegada: esTablaControlLegada(datosGenerales),
+    // Nula = el PDF de antes (versiones anteriores a 2026-11-11).
+    configuracion: aConfiguracion(configuracion),
   };
 }
 
@@ -423,7 +550,7 @@ function plantillaDe(
   return (
     mapa.get(clavePlantilla(orden)) ??
     mapa.get(CLAVE_BASE) ??
-    aPlantillaResuelta(null, null)
+    aPlantillaResuelta(null, null, null)
   );
 }
 
@@ -435,7 +562,11 @@ function aFormato(
     id: fila.id,
     departamento,
     version: fila.version,
-    ...aPlantillaResuelta(fila.apartados, fila.datosGenerales),
+    ...aPlantillaResuelta(
+      fila.apartados,
+      fila.datosGenerales,
+      fila.configuracion,
+    ),
   };
 }
 
@@ -554,6 +685,8 @@ export class OrdenServicioService {
         ? configCuadro.elaboradoPor
         : datosGenerales.elaboradoPor.trim(),
       tablaControlLegada,
+      // Sin tabla de control impresa (2026-11-11), «elaborado por» y siglas no se exigen.
+      tablaControlOculta: !plantilla.configuracion.mostrarTablaControl,
       // El firmante sale de la COPIA CONGELADA de la orden si la tiene (campo a campo), y si no de
       // los datos generales de la plantilla (2026-10-02). Así una orden ya emitida conserva su
       // firma aunque luego se edite la plantilla, y un borrador toma lo que la plantilla tenga.
@@ -582,16 +715,209 @@ export class OrdenServicioService {
     codigo: string,
     editables?: EditablesMemorando,
   ): Promise<{ pdf: Buffer; esBorrador: boolean }> {
+    // FIRMADA (2026-11-10): se entrega el PDF que firmó el Director, siempre el mismo: la firma es
+    // sobre esos bytes. Con `editables` (vista previa del editor) se genera sin firmar.
+    if (!editables) {
+      const orden = await this.repositorio.buscarPorCodigo(codigo);
+      if (orden?.firma) {
+        const cifrado = await this.repositorio.pdfFirmado(orden.id);
+        if (cifrado) {
+          return { pdf: descifrarArchivo(cifrado), esBorrador: false };
+        }
+      }
+    }
     const datos = await this.datosDeMemorando(codigo, editables);
     const pdf = await exportarOrdenMemorando(datos);
+    // Se informa si es Borrador (E22) para que el controlador nombre el archivo «…-BORRADOR.pdf».
+    return { pdf, esBorrador: datos.esBorrador === true };
+  }
 
-    // FIRMA DIGITAL (2026-09-22). Si está configurada (variables FIRMA_*), devuelve el memorando
-    // firmado; si no, lo devuelve tal cual. Ver `firma-digital.client.ts`. Se informa si es Borrador
-    // (E22) para que el controlador nombre el archivo «…-BORRADOR.pdf».
-    return {
-      pdf: await this.firma.firmar(pdf),
-      esBorrador: datos.esBorrador === true,
-    };
+  // ─────────────────── Firma electrónica del Director (2026-11-10) ───────────────────
+
+  /** ¿El Director en sesión puede firmar? (firma activa en Auth central). */
+  estadoFirma(tokenAuth: string | null): Promise<EstadoFirma> {
+    return this.firma.estado(tokenAuth);
+  }
+
+  /**
+   * Firma un lote de órdenes con la firma electrónica del Director en sesión.
+   *
+   * QUÉ SE FIRMA: órdenes vigentes, completas (sin faltantes, con número), generadas por quien firma y
+   * todavía sin firmar. Las demás vuelven en `fallidas` con su motivo.
+   *
+   * LA CLAVE se usa en memoria y se descarta; no se guarda ni se registra. El `.p12` se pide a Auth
+   * una vez por lote. Una clave incorrecta o una firma caducada detienen el lote entero (valen para
+   * todas); un fallo de una orden suelta no detiene a las demás, y las ya firmadas quedan firmadas.
+   *
+   * Cada orden firmada guarda su PDF CIFRADO y deja `FIRMAR` en la auditoría, en una transacción.
+   */
+  async firmarOrdenes(
+    codigos: string[],
+    contrasena: string,
+    usuario: { usuarioId: number; tokenAuth: string | null },
+  ): Promise<ResultadoFirma> {
+    const unicos = [...new Set(codigos)];
+    const resultado: ResultadoFirma = { firmadas: [], fallidas: [] };
+    const ordenes: OrdenConOperativo[] = [];
+    for (const codigo of unicos) {
+      const orden = await this.repositorio.buscarPorCodigo(codigo);
+      if (!orden) {
+        resultado.fallidas.push({
+          codigo,
+          motivo: `No existe una orden de servicio con el código ${codigo}.`,
+        });
+      } else {
+        ordenes.push(orden);
+      }
+    }
+    const faltantes = await this.faltantesPorCodigo(ordenes);
+    const porFirmar: OrdenConOperativo[] = [];
+    for (const orden of ordenes) {
+      const motivo = this.motivoParaNoFirmar(
+        orden,
+        faltantes.get(orden.codigo) ?? [],
+        usuario.usuarioId,
+      );
+      if (motivo) resultado.fallidas.push({ codigo: orden.codigo, motivo });
+      else porFirmar.push(orden);
+    }
+    if (porFirmar.length === 0) return resultado;
+
+    const sesion = await this.firma.abrirSesionDeFirma(usuario.tokenAuth);
+    for (const orden of porFirmar) {
+      try {
+        const certificado = await this.firmarUna(
+          orden,
+          sesion,
+          contrasena,
+          usuario.usuarioId,
+          null,
+        );
+        resultado.firmadas.push({ codigo: orden.codigo, certificado });
+      } catch (error) {
+        // Clave incorrecta o firma caducada: vale para todas, se detiene el lote (lo firmado queda).
+        if (
+          error instanceof FirmaRechazadaError &&
+          error.statusCode === 400 &&
+          resultado.firmadas.length === 0
+        ) {
+          throw error;
+        }
+        if (error instanceof FirmaRechazadaError && error.statusCode === 400) {
+          for (const pendiente of porFirmar.slice(porFirmar.indexOf(orden))) {
+            resultado.fallidas.push({
+              codigo: pendiente.codigo,
+              motivo: error.message,
+            });
+          }
+          break;
+        }
+        this.logger.error('No se pudo firmar una orden de servicio.', {
+          codigo: orden.codigo,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        resultado.fallidas.push({
+          codigo: orden.codigo,
+          motivo:
+            error instanceof FirmaRechazadaError
+              ? error.message
+              : 'No se pudo firmar esta orden. Inténtelo de nuevo.',
+        });
+      }
+    }
+    return resultado;
+  }
+
+  /** Abre la sesión de firma del Director (su `.p12`, una vez por lote). */
+  sesionDeFirma(tokenAuth: string | null): Promise<SesionDeFirma> {
+    return this.firma.abrirSesionDeFirma(tokenAuth);
+  }
+
+  /**
+   * Firma UNA orden y la guarda (2026-11-11): la usan el cajón y el lote. Con la versión de plantilla
+   * CON LA QUE SE EMITIÓ (decisión del 2026-11-11: se firma lo que la Dirección revisó).
+   *
+   * FOTO AL FIRMAR: las filas del Apartado Cuarto se toman ahora, con el conductor y la placa de este
+   * momento; el documento se firma con ellas y se guardan con la firma, en la misma transacción.
+   *
+   * Lanza si algo falla (el llamador decide si sigue con las demás). Devuelve el titular del
+   * certificado. La clave se usa aquí y no se guarda ni se registra.
+   */
+  async firmarUna(
+    orden: OrdenConOperativo,
+    sesion: SesionDeFirma,
+    contrasena: string,
+    usuarioId: number,
+    loteId: string | null,
+  ): Promise<string> {
+    const foto = await this.fotoDeOrden(orden);
+    const datos = await this.datosDeMemorando(orden.codigo, undefined, foto);
+    const { pdf, ubicacionFirma } = await exportarOrdenMemorandoConFirma(datos);
+    if (!ubicacionFirma) {
+      throw new FirmaRechazadaError(
+        'No se encontró el bloque de firma en el documento.',
+        500,
+      );
+    }
+    const firmado = await this.firma.firmar(
+      sesion,
+      contrasena,
+      pdf,
+      ubicacionFirma,
+    );
+    const certificado =
+      (await nombreDelFirmante(firmado)) ?? 'Firmado electrónicamente';
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.guardarFirma(
+        {
+          ordenId: orden.id,
+          pdfCifrado: cifrarArchivo(firmado),
+          bytes: firmado.length,
+          certificado: certificado.slice(0, 300),
+          firmadaPor: usuarioId,
+          loteId,
+        },
+        cliente,
+      );
+      await this.repositorio.guardarFotoOperativos(
+        orden.id,
+        foto as unknown as Prisma.InputJsonValue,
+        cliente,
+      );
+      await this.auditoria.registrar(
+        {
+          entidad: 't_orden_servicio',
+          entidadId: orden.id,
+          accion: AccionAuditoria.FIRMAR,
+          usuario: usuarioId,
+          cambios: [
+            { campo: 'codigo', valorNuevo: orden.codigo },
+            { campo: 'certificado', valorNuevo: certificado },
+            { campo: 'bytes', valorNuevo: String(firmado.length) },
+            ...(loteId ? [{ campo: 'lote', valorNuevo: loteId }] : []),
+          ],
+        },
+        cliente,
+      );
+    });
+    return certificado;
+  }
+
+  /** Por qué una orden no se puede firmar ahora, o `null` si se puede. */
+  motivoParaNoFirmar(
+    orden: OrdenConOperativo,
+    faltantes: Faltante[],
+    usuarioId: number,
+  ): string | null {
+    if (!orden.vigente) return 'Esta orden fue reemplazada por una reemisión.';
+    if (orden.firma) return 'Esta orden ya está firmada.';
+    if (orden.directorId !== null && orden.directorId !== usuarioId) {
+      return 'Esta orden la generó otro Director: solo él puede firmarla.';
+    }
+    if (faltantes.length > 0 || orden.numeroSecuencial === null) {
+      return 'Complete los datos pendientes de la orden antes de firmarla.';
+    }
+    return null;
   }
 
   /**
@@ -621,6 +947,29 @@ export class OrdenServicioService {
       }
 
       await this.exigirDuenoDeOrden(orden.directorId, usuarioId, codigo);
+
+      // Editar una orden firmada borra su firma (2026-11-10): el documento firmado ya no sería este.
+      const firmasBorradas = await this.repositorio.borrarFirma(
+        orden.id,
+        cliente,
+      );
+      if (firmasBorradas > 0) {
+        await this.auditoria.registrar(
+          {
+            entidad: 't_orden_servicio',
+            entidadId: orden.id,
+            accion: AccionAuditoria.ACTUALIZAR,
+            cambios: [
+              {
+                campo: 'firma',
+                valorAnterior: 'firmada',
+                valorNuevo: 'sin firmar',
+              },
+            ],
+          },
+          cliente,
+        );
+      }
 
       await this.repositorio.actualizarEditables(
         codigo,
@@ -674,11 +1023,23 @@ export class OrdenServicioService {
     departamento: DepartamentoFormato,
     apartados: Apartado[],
     datosGeneralesOverride: Partial<DatosGenerales> | undefined,
+    configuracionEnEdicion?: unknown,
+    modo: 'marcadores' | 'ejemplo' = 'marcadores',
   ): Promise<Buffer> {
     // El bloque que llega del editor puede venir parcial: se normaliza a la forma plena.
+    const formato =
+      datosGeneralesOverride && configuracionEnEdicion !== undefined
+        ? null
+        : await this.formatoDe(departamento);
     const datosGenerales = datosGeneralesOverride
       ? aDatosGenerales(datosGeneralesOverride)
-      : (await this.formatoDe(departamento)).datosGenerales;
+      : (formato as FormatoDeDepartamento).datosGenerales;
+    // La configuración EN EDICIÓN (2026-11-11), o la del formato si el editor no la manda.
+    const configuracion =
+      configuracionEnEdicion !== undefined
+        ? aConfiguracion(configuracionEnEdicion)
+        : (formato as FormatoDeDepartamento).configuracion;
+    const ejemplo = modo === 'ejemplo';
     const fuente: FuenteTokens = {
       // Datos de la orden: vacíos → marcador gris de ejemplo.
       nombre: '',
@@ -699,10 +1060,31 @@ export class OrdenServicioService {
       firmanteDependencia: datosGenerales.firmanteDependencia.trim(),
       elaboradoPor: datosGenerales.elaboradoPor.trim(),
       siglasUnidad: datosGenerales.siglasUnidad,
+      tablaControlOculta: !configuracion.mostrarTablaControl,
+      vistaPrevia: !ejemplo,
+      // EJEMPLO (2026-11-11): los datos de la orden con valores ficticios, para ver el documento
+      // terminado. Nunca son de una persona real.
+      ...(ejemplo
+        ? {
+            nombre: 'PÉREZ GÓMEZ MARÍA JOSÉ',
+            cargo: 'Inspectora General',
+            dependencia: 'DIRECCIÓN METROPOLITANA DE INSPECCIÓN',
+            fechaEmision: '15/11/2026',
+            ciudadFecha: `${CIUDAD_POR_DEFECTO}, 15 de noviembre de 2026`,
+            numeroOrden: 'AMC-OS-00000000-2026',
+          }
+        : {}),
     };
     return exportarOrdenMemorando({
-      ...this.componerDatos(apartados, fuente, datosGenerales.accion, []),
-      modoVistaPrevia: true,
+      ...this.componerDatos(
+        apartados,
+        fuente,
+        datosGenerales.accion,
+        ejemplo ? OPERATIVOS_DE_EJEMPLO : [],
+        ejemplo ? '0999999999' : '',
+        configuracion,
+      ),
+      modoVistaPrevia: !ejemplo,
     });
   }
 
@@ -716,6 +1098,8 @@ export class OrdenServicioService {
   async datosDeMemorando(
     codigo: string,
     editables?: EditablesMemorando,
+    /** Las filas del Apartado Cuarto que se van a firmar (la foto de este momento). */
+    operativosForzados?: OperativoDeOrden[],
   ): Promise<DatosOrdenMemorando> {
     const orden = await this.repositorio.buscarPorCodigo(codigo);
 
@@ -762,22 +1146,14 @@ export class OrdenServicioService {
       ...tokensDeTramites(asignaciones),
     };
 
-    const operativos: OperativoDeOrden[] = asignaciones.map((asignacion) => ({
-      identificador: asignacion.operativo.identificador,
-      horario: `${comoHoraInstitucional(
-        asignacion.horaInicio ?? asignacion.operativo.horaInicio,
-      )} A ${comoHoraInstitucional(
-        asignacion.horaFin ?? asignacion.operativo.horaFin,
-      )}`,
-      zonal:
-        asignacion.operativo.zonales
-          .map((fila) => fila.zonal.nombre)
-          .join(', ') || '—',
-      // Institución(es) del operativo: vacío si no tiene ninguna (celda en blanco, nunca «XXXX»).
-      institucion: asignacion.operativo.instituciones
-        .map((fila) => fila.institucion.nombre)
-        .join(', '),
-    }));
+    // FOTO (2026-11-11): se toma AL FIRMAR. Una orden firmada se imprime con ella (aunque la firmada
+    // ya entrega sus bytes guardados); mientras está pendiente de firma se lee EN VIVO: lo que se ve
+    // es lo que se firmará.
+    const operativos: OperativoDeOrden[] =
+      operativosForzados ??
+      (orden.firma && fotoValida(orden.operativosFoto)
+        ? orden.operativosFoto
+        : filasDeOperativos(asignaciones));
 
     // RN-34: el teléfono del destinatario sale SOLO de su ficha (nunca se digita en el operativo).
     return this.componerDatos(
@@ -786,6 +1162,7 @@ export class OrdenServicioService {
       plantilla.datosGenerales.accion,
       operativos,
       orden.funcionario.telefono ?? '',
+      plantilla.configuracion,
     );
   }
 
@@ -802,6 +1179,8 @@ export class OrdenServicioService {
     accion: string,
     operativos: OperativoDeOrden[],
     telefonoFuncionario = '',
+    /** Armado del documento de la versión (2026-11-11). */
+    configuracion: ConfiguracionPlantilla = CONFIGURACION_POR_DEFECTO,
   ): DatosOrdenMemorando {
     // E22: si quedan datos obligatorios sin completar, el documento es un BORRADOR y sale con la
     // marca de agua «NO VÁLIDO». Se miden sobre los MISMOS apartados y fuente que se renderizan
@@ -852,6 +1231,7 @@ export class OrdenServicioService {
       operativos,
       apartados: apartadosResueltos,
       esBorrador,
+      configuracion,
     };
   }
 
@@ -994,6 +1374,25 @@ export class OrdenServicioService {
     return { anio, secuencial };
   }
 
+  /**
+   * FOTO DEL APARTADO CUARTO (2026-11-11): las filas de la persona en su jornada AHORA, con todos los
+   * datos que las columnas pueden pedir (fecha, funcionario y teléfono incluidos). Se toma al firmar.
+   */
+  private async fotoDeOrden(
+    orden: OrdenConOperativo,
+  ): Promise<OperativoDeOrden[]> {
+    const fecha = orden.operativo.cuadro.fecha;
+    const asignaciones = await this.repositorio.operativosDeFuncionarioEnFecha(
+      orden.funcionarioId,
+      fecha,
+    );
+    return filasDeOperativos(asignaciones, {
+      nombre: `${orden.funcionario.apellidos} ${orden.funcionario.nombres}`,
+      telefono: orden.funcionario.telefono ?? '',
+      fechaEmision: fechaCorta(fecha),
+    });
+  }
+
   // ─────────────────── Formato por departamento (2026-10-27) ───────────────────
 
   /**
@@ -1049,6 +1448,7 @@ export class OrdenServicioService {
         siglasUnidad: aSiglas(siglasUnidad),
       },
       tablaControlLegada: false,
+      configuracion: aConfiguracion(null),
     };
   }
 
@@ -1082,7 +1482,11 @@ export class OrdenServicioService {
     for (const fila of versiones) {
       mapa.set(
         `${fila.plantillaId}:${fila.version}`,
-        aPlantillaResuelta(fila.apartados, fila.datosGenerales),
+        aPlantillaResuelta(
+          fila.apartados,
+          fila.datosGenerales,
+          fila.configuracion,
+        ),
       );
     }
 
@@ -1095,6 +1499,7 @@ export class OrdenServicioService {
         aPlantillaResuelta(
           base?.apartados ?? null,
           base?.datosGenerales ?? null,
+          base?.configuracion ?? null,
         ),
       );
     }
@@ -1138,10 +1543,26 @@ export class OrdenServicioService {
     apartados: Apartado[],
     datosGenerales: Partial<DatosGenerales> | undefined,
     usuarioId: number,
+    configuracionNueva?: unknown,
   ): Promise<FormatoDeDepartamento> {
     const limpios = aDatosGenerales(datosGenerales);
     const actual = await this.repositorio.plantillaDeDepartamento(departamento);
     const config = await this.configOrden();
+    // CONFIGURACIÓN (2026-11-11): la del editor, validada; si no llega, la de la versión actual.
+    if (configuracionNueva !== undefined) {
+      const motivo = errorDeConfiguracion(configuracionNueva);
+      if (motivo) {
+        throw new ValidacionError(motivo, { campo: 'configuracion' });
+      }
+    }
+    const configuracion = aConfiguracion(
+      configuracionNueva !== undefined
+        ? configuracionNueva
+        : (actual?.configuracion ?? null),
+    );
+    // Una versión guardada ya tiene configuración propia: deja de ser «legada» (anchos de siempre).
+    delete configuracion.legada;
+    const configuracionJson = configuracion as unknown as Prisma.InputJsonValue;
 
     const guardada = await this.repositorio.ejecutarEnTransaccion(
       async (cliente) => {
@@ -1151,6 +1572,7 @@ export class OrdenServicioService {
               departamento,
               apartados: apartados as unknown as Prisma.InputJsonValue,
               datosGenerales: limpios as unknown as Prisma.InputJsonValue,
+              configuracion: configuracionJson,
               usuarioId,
             },
             cliente,
@@ -1172,6 +1594,7 @@ export class OrdenServicioService {
           actual.id,
           apartados as unknown as Prisma.InputJsonValue,
           limpios as unknown as Prisma.InputJsonValue,
+          configuracionJson,
           usuarioId,
           cliente,
         );
@@ -1219,6 +1642,7 @@ export class OrdenServicioService {
           apartados,
           datosGenerales: limpios,
           tablaControlLegada: false,
+          configuracion,
         };
         for (const borrador of borradores) {
           await this.repositorio.actualizarVersionPlantilla(
@@ -1277,6 +1701,7 @@ export class OrdenServicioService {
       apartados,
       datosGenerales: limpios,
       tablaControlLegada: false,
+      configuracion,
     };
   }
 
@@ -1354,7 +1779,11 @@ export class OrdenServicioService {
                 {
                   id: fila.id,
                   version: fila.version,
-                  ...aPlantillaResuelta(fila.apartados, fila.datosGenerales),
+                  ...aPlantillaResuelta(
+                    fila.apartados,
+                    fila.datosGenerales,
+                    fila.configuracion,
+                  ),
                 },
               ] as const,
             ]

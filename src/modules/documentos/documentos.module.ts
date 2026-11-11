@@ -43,6 +43,8 @@ import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { TransporteModule } from '../transporte/transporte.module';
 import { JornadaService } from './application/jornada.service';
 import { MatrizConsolidadaService } from './application/matriz-consolidada.service';
+import { FirmaLoteService } from './application/firma-lote.service';
+import { FirmaLoteRepository } from './infrastructure/firma-lote.repository';
 import { OrdenServicioService } from './application/orden-servicio.service';
 import { FirmaDigitalClient } from './infrastructure/firma-digital.client';
 import { JornadaRepository } from './infrastructure/jornada.repository';
@@ -60,6 +62,8 @@ import { OrdenServicioRepository } from './infrastructure/orden-servicio.reposit
     MatrizConsolidadaService,
     JornadaService,
     OrdenServicioService,
+    FirmaLoteService,
+    FirmaLoteRepository,
     // Rol DIRECTOR además del permiso en los endpoints de la Dirección (2026-10-05).
     DirectorGuard,
     MatrizRepository,

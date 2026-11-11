@@ -291,6 +291,7 @@ const armar = (
     Promise.resolve(valoresParametro[clave] ?? ''),
   );
 
+  const borrarFirma = jest.fn().mockResolvedValue(0);
   const servicio = new OrdenServicioService(
     {
       buscarOperativo: jest.fn().mockResolvedValue(operativoActual),
@@ -307,6 +308,10 @@ const armar = (
       asignarNumero,
       paraCompletar,
       actualizarEditables,
+      borrarFirma,
+      pdfFirmado: jest.fn().mockResolvedValue(null),
+      // Foto del Apartado Cuarto al quedar vigente (2026-11-11).
+      guardarFotoOperativos: jest.fn().mockResolvedValue(undefined),
       actualizarFirmante,
       obtenerConfigCuadro,
       borradoresDePlantilla,
@@ -327,10 +332,8 @@ const armar = (
     } as unknown as OrdenServicioRepository,
     { registrar } as unknown as AuditoriaService,
     { log } as unknown as LoggerService,
-    // La firma no se ejercita aquí (estas pruebas no componen el memorando); stub que no firma.
-    {
-      firmar: jest.fn((pdf: Buffer) => Promise.resolve(pdf)),
-    } as unknown as FirmaDigitalClient,
+    // La firma electrónica se prueba en firma-digital.client.spec.ts y en la integración.
+    {} as unknown as FirmaDigitalClient,
     {
       obtenerTextoOpcional,
     } as unknown as ParametroPoliticaService,
@@ -363,6 +366,7 @@ const armar = (
     registrar,
     log,
     fichaFirmante,
+    borrarFirma,
   };
 };
 
@@ -770,6 +774,38 @@ describe('G · numeración AMC-OS', () => {
     expect(asignarNumero).toHaveBeenCalledWith(42, 2026, 5572, CLIENTE);
   });
 
+  it('editar una orden FIRMADA borra su firma y lo deja en la auditoría (2026-11-10)', async () => {
+    const { servicio, paraCompletar, borrarFirma, registrar } = armar({
+      firmanteCargo: 'CARGO',
+      firmanteDependencia: 'DEP',
+      datosGenerales: DATOS_GENERALES_LLENOS,
+    });
+    paraCompletar.mockResolvedValue(
+      ordenParaCompletar({ numeroSecuencial: 7, numeroAnio: 2026 }),
+    );
+    borrarFirma.mockResolvedValue(1);
+
+    await servicio.guardarEditables(
+      'OS-ABC-101-1',
+      { numeroMemorando: 'M-2' },
+      DIRECTOR.usuarioId,
+    );
+
+    expect(borrarFirma).toHaveBeenCalledWith(42, CLIENTE);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cambios: [
+          {
+            campo: 'firma',
+            valorAnterior: 'firmada',
+            valorNuevo: 'sin firmar',
+          },
+        ],
+      }),
+      CLIENTE,
+    );
+  });
+
   it('completar un borrador AÚN incompleto no asigna número', async () => {
     const { servicio, paraCompletar, siguienteSecuencial, asignarNumero } =
       armar({
@@ -1025,6 +1061,7 @@ describe('Tabla de control desde la plantilla (2026-10-08)', () => {
       77,
       [],
       expect.objectContaining({ accion: 'Elaborado por', siglasUnidad: 'DMI' }),
+      expect.objectContaining({ mostrarEncabezado: true }),
       DIRECTOR.usuarioId,
       CLIENTE,
     );
@@ -1251,6 +1288,13 @@ describe('OrdenServicioService · previsualizar la plantilla', () => {
         firmanteCargo: 'Funcionario Directivo 9',
         firmanteDependencia: 'Dirección Metropolitana de Inspección',
       },
+      // La configuración EN EDICIÓN (2026-11-11): con ella tampoco hace falta el formato guardado.
+      {
+        mostrarEncabezado: true,
+        mostrarTablaControl: true,
+        columnasApartado4: ['fecha'],
+        idsTablaInferior: true,
+      },
     );
 
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
@@ -1389,6 +1433,7 @@ describe('Formato por departamento (2026-10-27)', () => {
       78,
       apartados,
       DATOS_GENERALES_LLENOS,
+      expect.objectContaining({ mostrarEncabezado: true }),
       DIRECTOR.usuarioId,
       CLIENTE,
     );

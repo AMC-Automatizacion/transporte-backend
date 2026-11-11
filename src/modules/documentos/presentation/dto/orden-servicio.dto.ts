@@ -78,6 +78,11 @@ export interface OrdenServicioResponseDto {
    * («DMIT · Instrucción»). `null` en una orden de antes de los formatos (plantilla por Director).
    */
   formato: { departamento: RolDepartamental; nombre: string } | null;
+  /**
+   * La firma electrónica del Director (2026-11-10): el titular del certificado y cuándo se firmó.
+   * `null` = sin firmar. Editar la orden borra la firma.
+   */
+  firma: { certificado: string; firmadaEn: string } | null;
 }
 
 /** Lo que la respuesta necesita del contexto: quién consulta y el nombre de los Directores. */
@@ -120,6 +125,12 @@ export function aOrdenServicioResponse(
       ? {
           departamento: orden.plantilla.departamento,
           nombre: nombreDeFormato(orden.plantilla.departamento),
+        }
+      : null,
+    firma: orden.firma
+      ? {
+          certificado: orden.firma.certificado,
+          firmadaEn: orden.firma.firmadaEn.toISOString(),
         }
       : null,
   };

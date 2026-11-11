@@ -47,6 +47,8 @@ const INCLUDE_ORDEN = {
   operativo: { include: { cuadro: true, formulario: true } },
   funcionario: true,
   plantilla: { select: { departamento: true } },
+  // La firma electrónica (2026-11-10), SIN el PDF: los listados no cargan el archivo.
+  firma: { select: { certificado: true, firmadaEn: true, firmadaPor: true } },
 } as const satisfies Prisma.OrdenServicioInclude;
 
 /** Orden con la persona a la que se entregó, para la consulta propia. */
@@ -62,6 +64,11 @@ export type AsignacionParaMemorando = Prisma.AsignacionPersonalGetPayload<{
         zonales: { include: { zonal: true } };
         instituciones: { include: { institucion: true } };
         cuadro: true;
+        puntoEncuentro: { select: { nombre: true } };
+        tipoControl: { select: { nombre: true } };
+        tiposControl: { include: { tipo: { select: { nombre: true } } } };
+        conductor: { select: { nombreCompleto: true } };
+        vehiculo: { select: { placa: true } };
       };
     };
     tramiteInspeccion: true;
@@ -142,6 +149,7 @@ const SELECCION_PLANTILLA = {
   version: true,
   apartados: true,
   datosGenerales: true,
+  configuracion: true,
 } as const;
 
 /** Una plantilla (un formato de departamento, o la base) en su versión vigente. */
@@ -152,6 +160,8 @@ export interface PlantillaFila {
   version: number;
   apartados: Prisma.JsonValue;
   datosGenerales: Prisma.JsonValue | null;
+  /** Armado del documento (2026-11-11); nula = el PDF de antes. */
+  configuracion: Prisma.JsonValue | null;
 }
 
 /** Una versión del historial de una plantilla (con la que se resuelve una orden). */
@@ -160,6 +170,7 @@ export interface VersionPlantillaFila {
   version: number;
   apartados: Prisma.JsonValue;
   datosGenerales: Prisma.JsonValue | null;
+  configuracion: Prisma.JsonValue | null;
 }
 
 @Injectable()
@@ -280,6 +291,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
       departamento: RolDepartamental;
       apartados: Prisma.InputJsonValue;
       datosGenerales: Prisma.InputJsonValue;
+      configuracion: Prisma.InputJsonValue;
       usuarioId: number;
     },
     cliente: Prisma.TransactionClient,
@@ -290,6 +302,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
         departamento: datos.departamento,
         apartados: datos.apartados,
         datosGenerales: datos.datosGenerales,
+        configuracion: datos.configuracion,
         version: 1,
         actualizadoPor: datos.usuarioId,
       },
@@ -301,6 +314,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
         version: 1,
         apartados: datos.apartados,
         datosGenerales: datos.datosGenerales,
+        configuracion: datos.configuracion,
         creadoPor: datos.usuarioId,
       },
     });
@@ -315,6 +329,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
     plantillaId: number,
     apartados: Prisma.InputJsonValue,
     datosGenerales: Prisma.InputJsonValue,
+    configuracion: Prisma.InputJsonValue,
     usuarioId: number,
     cliente: Prisma.TransactionClient,
   ): Promise<number> {
@@ -323,6 +338,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
       data: {
         apartados,
         datosGenerales,
+        configuracion,
         actualizadoPor: usuarioId,
         version: { increment: 1 },
       },
@@ -334,6 +350,7 @@ export class OrdenServicioRepository extends RepositorioPrisma {
         version: fila.version,
         apartados,
         datosGenerales,
+        configuracion,
         creadoPor: usuarioId,
       },
     });
@@ -362,7 +379,20 @@ export class OrdenServicioRepository extends RepositorioPrisma {
         version: true,
         apartados: true,
         datosGenerales: true,
+        configuracion: true,
       },
+    });
+  }
+
+  /** Guarda la foto del Apartado Cuarto de una orden al firmarla (2026-11-11). */
+  async guardarFotoOperativos(
+    ordenId: number,
+    foto: Prisma.InputJsonValue,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.ordenServicio.update({
+      where: { id: ordenId },
+      data: { operativosFoto: foto },
     });
   }
 
@@ -389,10 +419,85 @@ export class OrdenServicioRepository extends RepositorioPrisma {
     });
   }
 
+  /** El PDF firmado (cifrado) de una orden, o `null` si no está firmada. */
+  async pdfFirmado(ordenId: number): Promise<Buffer | null> {
+    const fila = await this.prisma.ordenFirma.findUnique({
+      where: { ordenId },
+      select: { pdfCifrado: true },
+    });
+    return fila ? Buffer.from(fila.pdfCifrado) : null;
+  }
+
+  /** Guarda (o reemplaza) la firma de una orden. */
+  async guardarFirma(
+    datos: {
+      ordenId: number;
+      pdfCifrado: Buffer;
+      bytes: number;
+      certificado: string;
+      firmadaPor: number;
+      /** El lote del que sale (2026-11-11); `null` si se firma desde el cajón. */
+      loteId?: string | null;
+    },
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    const { ordenId, ...resto } = datos;
+    const contenido = {
+      ...resto,
+      pdfCifrado: new Uint8Array(datos.pdfCifrado),
+      firmadaEn: new Date(),
+    };
+    await cliente.ordenFirma.upsert({
+      where: { ordenId },
+      create: { ordenId, ...contenido },
+      update: contenido,
+    });
+  }
+
+  /** Borra la firma de una orden (se editó): vuelve a «Pendiente de firma». Cuántas borró. */
+  async borrarFirma(
+    ordenId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    const { count } = await cliente.ordenFirma.deleteMany({
+      where: { ordenId },
+    });
+    return count;
+  }
+
   async buscarPorCodigo(codigo: string): Promise<OrdenConOperativo | null> {
     return this.prisma.ordenServicio.findUnique({
       where: { codigo },
       include: INCLUDE_ORDEN,
+    });
+  }
+
+  /** Varias órdenes por su id (las de un lote de firma), en UNA consulta. */
+  async buscarPorIds(ids: number[]): Promise<OrdenConOperativo[]> {
+    if (ids.length === 0) return [];
+    return this.prisma.ordenServicio.findMany({
+      where: { id: { in: ids } },
+      include: INCLUDE_ORDEN,
+    });
+  }
+
+  /**
+   * Las órdenes vigentes, numeradas y sin firmar de una jornada (firma en lote, 2026-11-11), por
+   * operativo y número. Quién puede firmarlas lo decide el servicio.
+   */
+  async vigentesSinFirmaEnFecha(fecha: Date): Promise<OrdenConOperativo[]> {
+    return this.prisma.ordenServicio.findMany({
+      where: {
+        vigente: true,
+        numeroSecuencial: { not: null },
+        firma: { is: null },
+        operativo: { activo: true, cuadro: { fecha } },
+      },
+      include: INCLUDE_ORDEN,
+      orderBy: [
+        { operativo: { identificador: 'asc' } },
+        { numeroSecuencial: 'asc' },
+      ],
     });
   }
 
@@ -407,8 +512,9 @@ export class OrdenServicioRepository extends RepositorioPrisma {
   async operativosDeFuncionarioEnFecha(
     funcionarioId: number,
     fecha: Date,
+    cliente?: Prisma.TransactionClient,
   ): Promise<AsignacionParaMemorando[]> {
-    return this.prisma.asignacionPersonal.findMany({
+    return (cliente ?? this.prisma).asignacionPersonal.findMany({
       where: {
         funcionarioId,
         operativo: { activo: true, cuadro: { fecha } },
@@ -419,6 +525,12 @@ export class OrdenServicioRepository extends RepositorioPrisma {
             zonales: { include: { zonal: true } },
             instituciones: { include: { institucion: true } },
             cuadro: true,
+            // Columnas del Apartado Cuarto (2026-11-11): control, punto, conductor y placa.
+            puntoEncuentro: { select: { nombre: true } },
+            tipoControl: { select: { nombre: true } },
+            tiposControl: { include: { tipo: { select: { nombre: true } } } },
+            conductor: { select: { nombreCompleto: true } },
+            vehiculo: { select: { placa: true } },
           },
         },
         // Trámite de Inspección copiado a la persona en cada operativo (2026-10-07).
