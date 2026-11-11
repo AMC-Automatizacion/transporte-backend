@@ -252,6 +252,8 @@ enum AccionAuditoria {
   DESCARGAR
   /// Firma electronica de una orden de servicio por el Director (2026-11-10).
   FIRMAR
+  /// Envio por correo de una orden firmada a su funcionario (2026-11-12).
+  ENVIAR_CORREO
 
   @@map("e_accion_auditoria")
 }
@@ -1244,13 +1246,15 @@ model OrdenServicio {
   /// Filas del Apartado Cuarto al quedar VIGENTE (2026-11-11): la vigente se imprime con ellas.
   operativosFoto   Json?    @map("oser_operativos_foto") @db.JsonB
 
-  operativo   Operativo            @relation(fields: [operativoId], references: [id], onDelete: Restrict, map: "fk_orden_operativo")
-  funcionario Funcionario          @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_orden_funcionario")
-  director    Usuario?             @relation("OrdenDirector", fields: [directorId], references: [id], onDelete: Restrict, map: "fk_orden_director")
-  plantilla   PlantillaOrden?      @relation(fields: [plantillaId], references: [id], onDelete: Restrict, map: "fk_orden_plantilla")
+  operativo    Operativo            @relation(fields: [operativoId], references: [id], onDelete: Restrict, map: "fk_orden_operativo")
+  funcionario  Funcionario          @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_orden_funcionario")
+  director     Usuario?             @relation("OrdenDirector", fields: [directorId], references: [id], onDelete: Restrict, map: "fk_orden_director")
+  plantilla    PlantillaOrden?      @relation(fields: [plantillaId], references: [id], onDelete: Restrict, map: "fk_orden_plantilla")
   /// La firma electronica del Director (2026-11-10), si ya se firmo.
-  firma       OrdenFirma?
-  lotesFirma  OrdenFirmaLoteItem[]
+  firma        OrdenFirma?
+  lotesFirma   OrdenFirmaLoteItem[]
+  /// Los envios por correo de la orden firmada (2026-11-12).
+  enviosCorreo OrdenEnvioCorreo[]
 
   // El número AMC-OS es único entre las VIGENTES: índice único PARCIAL uq_orden_numero_vigente en la
   // migración 20261005180000 (la reemisión conserva el número y la reemplazada lo guarda como histórico).
@@ -1279,6 +1283,43 @@ model OrdenFirma {
   lote    OrdenFirmaLote? @relation(fields: [loteId], references: [id], onDelete: SetNull, map: "fk_orden_firma_lote")
 
   @@map("t_orden_firma")
+}
+
+/// Como termino el envio de una orden por correo (2026-11-12).
+enum EstadoEnvioCorreo {
+  /// El servicio acepto todas las direcciones.
+  ENVIADO
+  /// Acepto algunas y rechazo otras.
+  PARCIAL
+  /// Rechazo todas.
+  RECHAZADO
+  /// El servicio no respondio o fallo: no se sabe si salio.
+  FALLIDO
+
+  @@map("e_estado_envio_correo")
+}
+
+/// Cada envio de una orden firmada al correo de su funcionario (2026-11-12). Sin el PDF: se adjunta
+/// el de t_orden_firma.
+model OrdenEnvioCorreo {
+  id            Int               @id @default(autoincrement()) @map("oenv_id")
+  ordenId       Int               @map("oser_id")
+  destinatarios String[]          @map("oenv_destinatarios") @db.VarChar(160)
+  aceptados     String[]          @default([]) @map("oenv_aceptados") @db.VarChar(160)
+  rechazados    String[]          @default([]) @map("oenv_rechazados") @db.VarChar(160)
+  estado        EstadoEnvioCorreo @map("oenv_estado")
+  mensajeId     String?           @map("oenv_mensaje_id") @db.VarChar(200)
+  motivo        String?           @map("oenv_motivo") @db.VarChar(300)
+  /// Modo simulado (EMAIL_SERVICE_MOCK): no salio ningun correo real.
+  simulado      Boolean           @default(false) @map("oenv_simulado")
+  usuarioId     Int               @map("usua_id")
+  enviadoEn     DateTime          @default(now()) @map("oenv_enviado_en") @db.Timestamptz(3)
+
+  orden   OrdenServicio @relation(fields: [ordenId], references: [id], onDelete: Cascade, map: "fk_envio_correo_orden")
+  usuario Usuario       @relation("EnvioCorreoUsuario", fields: [usuarioId], references: [id], onDelete: Restrict, map: "fk_envio_correo_usuario")
+
+  @@index([ordenId, enviadoEn(sort: Desc)], map: "idx_envio_correo_orden")
+  @@map("t_orden_envio_correo")
 }
 
 enum EstadoFirmaLoteItem {
@@ -1534,11 +1575,12 @@ model Usuario {
   activo          Boolean      @default(true) @map("usua_activo")
   creadoEn        DateTime     @default(now()) @map("usua_creado_en") @db.Timestamptz(3)
 
-  funcionario      Funcionario?     @relation(fields: [funcionarioId], references: [id], onDelete: SetNull, map: "fk_usuario_funcionario")
-  plantillasOrden  PlantillaOrden[] @relation("PlantillaDirector")
-  ordenesDirigidas OrdenServicio[]  @relation("OrdenDirector")
-  ordenesFirmadas  OrdenFirma[]     @relation("OrdenFirmante")
-  lotesFirma       OrdenFirmaLote[] @relation("FirmaLoteUsuario")
+  funcionario      Funcionario?       @relation(fields: [funcionarioId], references: [id], onDelete: SetNull, map: "fk_usuario_funcionario")
+  plantillasOrden  PlantillaOrden[]   @relation("PlantillaDirector")
+  ordenesDirigidas OrdenServicio[]    @relation("OrdenDirector")
+  ordenesFirmadas  OrdenFirma[]       @relation("OrdenFirmante")
+  lotesFirma       OrdenFirmaLote[]   @relation("FirmaLoteUsuario")
+  enviosCorreo     OrdenEnvioCorreo[] @relation("EnvioCorreoUsuario")
 
   // El indice sobre (rol, activo) se retiro con la columna: el rol vive ahora en
   // t_usuario_rol, que tiene el suyo propio.

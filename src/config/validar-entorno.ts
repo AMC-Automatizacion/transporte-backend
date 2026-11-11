@@ -88,6 +88,24 @@ export function validarEntorno(config: AppConfig): ResultadoValidacion {
     );
   }
 
+  // ─── Correo de las órdenes (2026-11-12): sin el servicio, el envío responde 503, el resto sigue ───
+  const correo = config.notificaciones;
+  if (correo.simulado) {
+    if (config.produccion) {
+      advertencias.push(
+        'EMAIL_SERVICE_MOCK: el envío de órdenes por correo está SIMULADO; no sale ningún correo.',
+      );
+    }
+  } else if (!correo.url || !correo.servicio) {
+    advertencias.push(
+      'NOTIFICACIONES_SERVICE_URL / NOTIFICACIONES_SERVICIO: sin configurar; las órdenes no se pueden enviar por correo.',
+    );
+  } else if (!config.sesion.secretoAuth) {
+    advertencias.push(
+      'AUTH_JWT_SECRET: sin clave de Auth central; no se puede firmar el token del servicio de correo.',
+    );
+  }
+
   // ─── Reportes (2026-11-10): sin clave no se guarda ningún archivo del centro de descargas ───
   const claveReportes = config.reportes.claveCifrado;
   if (claveReportes && !CLAVE_REPORTES.test(claveReportes)) {

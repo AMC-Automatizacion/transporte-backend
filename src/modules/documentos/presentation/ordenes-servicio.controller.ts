@@ -63,6 +63,12 @@ import {
 import type { EstadoFirma } from '../infrastructure/firma-digital.client';
 import { FirmarOrdenesDto } from './dto/firmar-ordenes.dto';
 import { FirmarLoteDto } from './dto/firmar-lote.dto';
+import { EnviarCorreoDto } from './dto/enviar-correo.dto';
+import {
+  EnvioCorreoService,
+  type OrdenFirmadaParaCorreo,
+  type ResultadoEnvioCorreo,
+} from '../application/envio-correo.service';
 import {
   FirmaLoteService,
   type AvanceDeLote,
@@ -96,6 +102,7 @@ export class OrdenesServicioController {
   constructor(
     private readonly ordenes: OrdenServicioService,
     private readonly lotes: FirmaLoteService,
+    private readonly correos: EnvioCorreoService,
   ) {}
 
   /**
@@ -203,6 +210,46 @@ export class OrdenesServicioController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<AvanceDeLote> {
     return this.lotes.avance(loteId, usuario.usuarioId);
+  }
+
+  /** ¿Se pueden enviar órdenes por correo desde este servidor? (2026-11-12) */
+  @Get('ordenes-servicio/correo/estado')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  estadoDelCorreo(): {
+    habilitado: boolean;
+    motivo: string | null;
+    simulado: boolean;
+  } {
+    return this.correos.estado();
+  }
+
+  /**
+   * Las órdenes firmadas de la jornada, con los correos de la ficha de su funcionario y su último
+   * envío (2026-11-12). Es lo que el modal ofrece para elegir.
+   */
+  @Get('ordenes-servicio/correo/firmadas')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  firmadasParaCorreo(
+    @Query('fecha') fecha: string,
+  ): Promise<OrdenFirmadaParaCorreo[]> {
+    return this.correos.firmadas(exigirFecha(fecha));
+  }
+
+  /**
+   * Envía las órdenes firmadas a los correos elegidos, solo entre los de la ficha del funcionario
+   * (2026-11-12). Responde el resultado de cada una; hasta 20 por pedido.
+   */
+  @Post('ordenes-servicio/correo/enviar')
+  @HttpCode(HttpStatus.OK)
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  enviarPorCorreo(
+    @Body() pedido: EnviarCorreoDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ResultadoEnvioCorreo> {
+    return this.correos.enviar(pedido.envios, usuario);
   }
 
   /**

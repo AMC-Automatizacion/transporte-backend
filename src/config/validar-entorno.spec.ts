@@ -38,6 +38,7 @@ const configBase = (parcial: Partial<AppConfig> = {}): AppConfig => ({
     directorio: 'reportes-generados',
     trabajador: true,
   },
+  notificaciones: { url: '', servicio: 'transporte', simulado: true },
   ...parcial,
 });
 
@@ -175,6 +176,27 @@ describe('TRUST_PROXY · saltos de proxy de confianza', () => {
   it('un valor válido no produce errores', () => {
     const { errores } = validarEntorno(configBase({ saltosProxy: 2 }));
     expect(errores).toEqual([]);
+  });
+});
+
+describe('Servicio de correo de las órdenes (2026-11-12)', () => {
+  it('real sin URL: advierte y no detiene', () => {
+    const { errores, advertencias } = validarEntorno(
+      configBase({
+        notificaciones: { url: '', servicio: 'transporte', simulado: false },
+      }),
+    );
+    expect(errores).toEqual([]);
+    expect(
+      advertencias.some((a) => a.includes('NOTIFICACIONES_SERVICE_URL')),
+    ).toBe(true);
+  });
+
+  it('simulado en producción: advierte que no sale ningún correo', () => {
+    const { advertencias } = validarEntorno(configBase({ produccion: true }));
+    expect(advertencias.some((a) => a.includes('EMAIL_SERVICE_MOCK'))).toBe(
+      true,
+    );
   });
 });
 

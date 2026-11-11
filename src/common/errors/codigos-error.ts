@@ -123,6 +123,11 @@ export const CODIGOS_ERROR = {
   SERVICIO_FIRMA_NO_DISPONIBLE: 'SERVICIO_FIRMA_NO_DISPONIBLE',
   /** 409 · El firmante ya tiene un lote de órdenes firmándose (firma en lote, 2026-11-11). */
   FIRMA_LOTE_EN_CURSO: 'FIRMA_LOTE_EN_CURSO',
+  /**
+   * 503 · El servicio de correo de la AMC no está configurado o no respondió al enviar las órdenes
+   * firmadas (2026-11-12). Ver `correo-notificaciones.client.ts`.
+   */
+  SERVICIO_CORREO_NO_DISPONIBLE: 'SERVICIO_CORREO_NO_DISPONIBLE',
 
   /**
    * 409 · Se intentó ELIMINAR (baja física) un valor de catálogo que ya se usó en operativos

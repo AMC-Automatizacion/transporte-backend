@@ -127,7 +127,7 @@ describe('Jerarquía de errores', () => {
     // El cuarenta y tres, `PERSONAL_CON_REGISTROS`, es del 2026-11-06 (maestro de personal):
     // eliminar una ficha con operativos, órdenes, historial, cobertura o cuenta (409).
     // El cuarenta y cuatro, `FIRMA_LOTE_EN_CURSO`, es del 2026-11-11: un lote de firma por firmante (409).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(44);
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(45);
     expect(CODIGOS_ERROR.FIRMA_LOTE_EN_CURSO).toBe('FIRMA_LOTE_EN_CURSO');
     expect(CODIGOS_ERROR.PERSONAL_CON_REGISTROS).toBe('PERSONAL_CON_REGISTROS');
     expect(CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE).toBe(

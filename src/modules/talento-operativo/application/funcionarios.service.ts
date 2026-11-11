@@ -775,6 +775,11 @@ export class FuncionariosService {
       func_apellidos: funcionario.apellidos,
       func_nombres: funcionario.nombres,
       func_telefono: funcionario.telefono,
+      // Los dos correos (2026-11-12): sin ellos, una edición que solo cambiaba un correo no
+      // dejaba traza y `actualizar` devolvía la ficha sin escribirla. Se ocultan en la traza
+      // (`CAMPOS_PERSONALES`).
+      func_correo: funcionario.correoInstitucional ?? null,
+      func_correo_personal: funcionario.correoPersonal ?? null,
       func_cargo: funcionario.cargo,
       func_area: funcionario.area,
       jorl_id: funcionario.jornadaLaboralId ?? null,
