@@ -13,6 +13,8 @@
  */
 
 import 'dotenv/config';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 /**
  * Clave con la que las suites firman su cookie de sesión, la misma con la que el guard la
@@ -25,6 +27,16 @@ import 'dotenv/config';
  */
 process.env.SESSION_JWT_SECRET = 'clave-de-firma-de-las-pruebas-de-integracion';
 process.env.TZ = process.env.TZ ?? 'America/Guayaquil';
+
+/**
+ * Reportes · generador (2026-11-10). Clave fija por el mismo motivo que la de sesión; los archivos
+ * van a una carpeta temporal y el trabajador NO arranca solo: las suites lo invocan paso a paso
+ * (`TrabajadorReportesService.procesarSiguiente`), así el resultado no depende de un temporizador.
+ */
+process.env.REPORTES_CLAVE_CIFRADO = '0123456789abcdef'.repeat(4);
+process.env.REPORTES_DIRECTORIO = join(tmpdir(), 'transporte-reportes-pruebas');
+process.env.REPORTES_TRABAJADOR = 'false';
+
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════

@@ -179,7 +179,7 @@ chmod 600 .env.prod
 | `SESSION_JWT_SECRET` | `openssl rand -hex 32` | Propio, distinto del de Auth |
 | `DB_PASSWORD` / `APP_DB_PASSWORD` | `openssl rand -hex 24` cada una | Distintas entre sí |
 | `TZ` | `America/Guayaquil` | Las ventanas de carga dependen de esto |
-| `INSPECCION_API_URL`, `FIRMA_*` | vacías, o los valores reales | Opcionales |
+| `INSPECCION_API_URL` | vacía, o el valor real | Opcional. La firma de las órdenes ya no usa variables `FIRMA_*` (2026-11-10): usa `AUTH_API_URL` y `REPORTES_CLAVE_CIFRADO` |
 
 Definir el atajo que usan todos los pasos siguientes (repetirlo si se abre otra sesión SSH):
 

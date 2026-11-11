@@ -513,3 +513,52 @@ describe('resolverTokens · trámite de Inspección (2026-10-07)', () => {
     );
   });
 });
+
+describe('{{funcionarios}} y la tabla de control oculta (2026-11-11)', () => {
+  it('{{funcionarios}} es el funcionario de la orden (el de PARA), nunca otra persona (RN-49)', () => {
+    const { valores, faltantes } = resolverTokens(
+      plantillaCon('funcionarios'),
+      FUENTE_LLENA,
+    );
+    expect(valores.funcionarios).toBe('PÉREZ JUAN');
+    expect(faltantes.map((f) => f.token)).not.toContain('funcionarios');
+  });
+
+  it('sin nombre imprime «Sin funcionarios asignados» y no deja la orden en borrador', () => {
+    const { valores, faltantes } = resolverTokens(
+      plantillaCon('funcionarios'),
+      fuente({ nombre: '' }),
+    );
+    expect(valores.funcionarios).toBe('Sin funcionarios asignados');
+    expect(faltantes.map((f) => f.token)).not.toContain('funcionarios');
+  });
+
+  it('en la vista previa genérica sin nombre queda vacío (marcador gris)', () => {
+    const { valores } = resolverTokens(
+      plantillaCon('funcionarios'),
+      fuente({ nombre: '', vistaPrevia: true }),
+    );
+    expect(valores.funcionarios).toBe('');
+  });
+
+  it('con la tabla de control oculta, «elaborado por» y las siglas no se exigen', () => {
+    const vacia = fuente({ elaboradoPor: '', siglasUnidad: '' });
+    expect(
+      resolverTokens(PLANTILLA, vacia).faltantes.map((f) => f.token),
+    ).toEqual(expect.arrayContaining(['elaboradoPor', 'siglasUnidad']));
+    expect(
+      resolverTokens(PLANTILLA, {
+        ...vacia,
+        tablaControlOculta: true,
+      }).faltantes.map((f) => f.token),
+    ).not.toEqual(expect.arrayContaining(['elaboradoPor']));
+  });
+
+  it('pero si el cuerpo usa {{elaboradoPor}}, se exige aunque la tabla esté oculta', () => {
+    const { faltantes } = resolverTokens(plantillaCon('elaboradoPor'), {
+      ...fuente({ elaboradoPor: '' }),
+      tablaControlOculta: true,
+    });
+    expect(faltantes.map((f) => f.token)).toContain('elaboradoPor');
+  });
+});

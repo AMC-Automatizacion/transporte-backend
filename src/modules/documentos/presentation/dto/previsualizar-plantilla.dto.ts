@@ -18,11 +18,21 @@
  * (`GuardarPlantillaDto`) sigue rechazándolo.
  */
 
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 import { GuardarPlantillaDto } from './guardar-plantilla.dto';
 
 export class PrevisualizarPlantillaDto extends GuardarPlantillaDto {
   /** Heredado del editor anterior: se admite por compatibilidad y NO se usa. */
   @IsOptional() @IsString() @MaxLength(120) codigo?: string;
+
+  /**
+   * Marcadores (por omisión): los datos de la orden como marcadores grises. Ejemplo: con valores
+   * ficticios, para ver el documento terminado (2026-11-11).
+   */
+  @IsOptional()
+  @IsIn(['marcadores', 'ejemplo'], {
+    message: 'La vista previa admite «marcadores» o «ejemplo».',
+  })
+  modo?: 'marcadores' | 'ejemplo';
 }

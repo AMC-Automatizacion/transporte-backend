@@ -65,6 +65,17 @@ export interface AppConfig {
    * dejaría que el cliente eligiera su IP con `X-Forwarded-For`: se pone el número exacto.
    */
   saltosProxy: number | null;
+  /**
+   * Reportes · generador (2026-11-10). Los archivos del centro de descargas se guardan CIFRADOS
+   * (AES-256-GCM) en `directorio`, un volumen que ningún servidor estático publica.
+   */
+  reportes: {
+    /** 64 caracteres hexadecimales (`openssl rand -hex 32`). Vacía: no se genera ningún archivo. */
+    claveCifrado: string;
+    directorio: string;
+    /** Si este proceso atiende la cola. `false` para un contenedor que solo responde la API. */
+    trabajador: boolean;
+  };
 }
 
 export interface LimitePeticionesConfig {
@@ -226,4 +237,9 @@ export const appConfig: AppConfig = {
     maximoIngreso: aNumero(process.env.LIMITE_MAXIMO_INGRESO, 10),
   },
   saltosProxy: aSaltosProxy(process.env.TRUST_PROXY),
+  reportes: {
+    claveCifrado: (process.env.REPORTES_CLAVE_CIFRADO ?? '').trim(),
+    directorio: process.env.REPORTES_DIRECTORIO ?? 'reportes-generados',
+    trabajador: aBooleano(process.env.REPORTES_TRABAJADOR, true),
+  },
 };

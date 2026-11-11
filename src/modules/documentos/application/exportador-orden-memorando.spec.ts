@@ -14,8 +14,11 @@ import {
   APARTADOS_POR_DEFECTO,
   conNegrita,
   exportarOrdenMemorando,
+  exportarOrdenMemorandoConFirma,
+  SELLO_FIRMA,
   type DatosOrdenMemorando,
 } from './exportador-orden-memorando';
+import { aConfiguracion } from '../domain/configuracion-plantilla';
 import * as motor from './motor-documento';
 
 // Los datos sin completar van VACÍOS (D14): el exportador los resalta como `[Etiqueta]`; ya no
@@ -460,5 +463,226 @@ describe('exportarOrdenMemorando · cargo del destinatario (2026-10-08)', () => 
     });
 
     expect(texto).toContain('[Cargo]');
+  });
+});
+
+describe('ubicación del sello de la firma electrónica (2026-11-10)', () => {
+  it('devuelve la página y la esquina del sello, centrado y encima de la línea de firma', async () => {
+    const { pdf, ubicacionFirma } = await exportarOrdenMemorandoConFirma(DATOS);
+    const paginas = (await PDFDocument.load(pdf)).getPageCount();
+    expect(ubicacionFirma).not.toBeNull();
+    expect(ubicacionFirma?.pagina).toBeGreaterThanOrEqual(1);
+    expect(ubicacionFirma?.pagina).toBeLessThanOrEqual(paginas);
+    expect(ubicacionFirma?.x).toBe(
+      Math.round((595.28 - SELLO_FIRMA.ancho) / 2),
+    );
+    // Cabe en la página A4 (842 pt de alto), bajo el membrete.
+    expect(ubicacionFirma?.y).toBeGreaterThan(92);
+    expect((ubicacionFirma?.y ?? 0) + SELLO_FIRMA.alto).toBeLessThan(842 - 56);
+  });
+
+  it('con muchos operativos el bloque baja de página y la ubicación lo sigue', async () => {
+    const largo = {
+      ...DATOS,
+      apartados: [
+        ...DATOS.apartados,
+        ...DATOS.apartados,
+        ...DATOS.apartados,
+        ...DATOS.apartados,
+      ],
+    };
+    const corto = await exportarOrdenMemorandoConFirma(DATOS);
+    const extenso = await exportarOrdenMemorandoConFirma(largo);
+    const paginas = (await PDFDocument.load(extenso.pdf)).getPageCount();
+    // La tabla de control va después del bloque: puede caer en la página siguiente.
+    expect(extenso.ubicacionFirma?.pagina).toBeGreaterThan(1);
+    expect(extenso.ubicacionFirma?.pagina).toBeLessThanOrEqual(paginas);
+    expect(extenso.ubicacionFirma?.pagina).toBeGreaterThanOrEqual(
+      corto.ubicacionFirma?.pagina ?? 1,
+    );
+  });
+});
+
+describe('armado configurable por plantilla (2026-11-11)', () => {
+  // pdfmake MODIFICA la definición al maquetar (anchos calculados): se copia antes de generar.
+  const definicionDe = async (
+    datos: DatosOrdenMemorando,
+  ): Promise<{ content: unknown }> => {
+    let copia: { content: unknown } = { content: null };
+    const espia = jest
+      .spyOn(motor, 'generarDocumento')
+      .mockImplementation((definicion) => {
+        copia = JSON.parse(JSON.stringify(definicion)) as { content: unknown };
+        return Promise.resolve(Buffer.from('%PDF-'));
+      });
+    await exportarOrdenMemorando(datos);
+    espia.mockRestore();
+    return copia;
+  };
+  const textoDe = async (datos: DatosOrdenMemorando) =>
+    JSON.stringify(await definicionDe(datos));
+
+  /** La tabla de DATOS DEL OPERATIVO dentro del apartado cuarto. */
+  const tablaOperativos = async (datos: DatosOrdenMemorando) => {
+    const definicion = await definicionDe(datos);
+    let encontrada: {
+      table: { widths: unknown[]; body: unknown[][] };
+      fontSize?: number;
+    } | null = null;
+    const buscar = (nodo: unknown): void => {
+      if (encontrada || nodo === null || typeof nodo !== 'object') return;
+      const tabla = (nodo as { table?: { body?: unknown[][] } }).table;
+      if (
+        tabla?.body &&
+        JSON.stringify(tabla.body[0]).includes('"text":"Zonal"')
+      ) {
+        encontrada = nodo as never;
+        return;
+      }
+      Object.values(nodo).forEach(buscar);
+    };
+    buscar(definicion.content);
+    if (!encontrada) throw new Error('No se encontró la tabla de operativos');
+    return encontrada as {
+      table: { widths: unknown[]; body: unknown[][] };
+      fontSize?: number;
+    };
+  };
+
+  const CONFIG = {
+    mostrarEncabezado: true,
+    mostrarTablaControl: true,
+    columnasApartado4: ['fecha', 'zonal', 'institucion'] as const,
+    idsTablaInferior: true,
+  };
+  const conConfig = (
+    cambio: Partial<typeof CONFIG> & Record<string, unknown> = {},
+  ) => ({
+    ...DATOS,
+    configuracion: {
+      ...CONFIG,
+      columnasApartado4: [...CONFIG.columnasApartado4],
+      ...cambio,
+    } as DatosOrdenMemorando['configuracion'],
+  });
+
+  it('sin configuración (Versión 1) conserva PARA, ASUNTO, Teléfono, «Elaborado por» y los anchos de siempre', async () => {
+    const texto = await textoDe(DATOS);
+    expect(texto).toContain('PARA:');
+    expect(texto).toContain('ASUNTO:');
+    expect(texto).toContain('"text":"Teléfono"');
+    expect(texto).toContain('Siglas Unidad');
+    const tabla = await tablaOperativos({
+      ...DATOS,
+      configuracion: aConfiguracion(null),
+    });
+    expect(tabla.table.widths).toEqual(['auto', '*', '*', 'auto', '*']);
+  });
+
+  it('con el encabezado apagado no imprime PARA ni ASUNTO, y sí «Ciudad y fecha»', async () => {
+    const texto = await textoDe(conConfig({ mostrarEncabezado: false }));
+    expect(texto).not.toContain('PARA:');
+    expect(texto).not.toContain('ASUNTO:');
+    expect(texto).toContain('Quito, D.M., 25 de junio de 2026');
+  });
+
+  it('con la tabla de control apagada no imprime Acción / Siglas Unidad / Fecha', async () => {
+    const texto = await textoDe(conConfig({ mostrarTablaControl: false }));
+    expect(texto).not.toContain('Siglas Unidad');
+    expect(await textoDe(conConfig())).toContain('Siglas Unidad');
+  });
+
+  it('imprime solo las columnas marcadas, en el orden fijo y con anchos que suman 100 %', async () => {
+    const tabla = await tablaOperativos(conConfig());
+    expect(
+      (tabla.table.body[0] as { text: string }[]).map((celda) => celda.text),
+    ).toEqual(['Fecha', 'Zonal', 'Institución']);
+    expect(tabla.table.widths).toEqual(['22.58%', '35.48%', '41.94%']);
+    expect(tabla.fontSize).toBeUndefined();
+  });
+
+  it('con más de 7 columnas la tabla baja a 7,5 pt', async () => {
+    const tabla = await tablaOperativos(
+      conConfig({
+        columnasApartado4: [
+          'ids',
+          'fecha',
+          'zonal',
+          'control',
+          'punto',
+          'funcionario',
+          'telefono',
+          'conductor',
+        ],
+      }),
+    );
+    expect(tabla.fontSize).toBe(7.5);
+  });
+
+  it('sin operativos, el aviso abarca todas las columnas marcadas', async () => {
+    const tabla = await tablaOperativos({ ...conConfig(), operativos: [] });
+    expect(tabla.table.body[1][0]).toMatchObject({
+      text: 'Sin operativos asignados en la jornada.',
+      colSpan: 3,
+    });
+    expect(tabla.table.body[1]).toHaveLength(3);
+  });
+
+  it('Conductor y Placa sin asignación de la DAF dicen «Por asignar»', async () => {
+    const tabla = await tablaOperativos(
+      conConfig({ columnasApartado4: ['zonal', 'conductor', 'placa'] }),
+    );
+    expect(tabla.table.body[1]).toEqual([
+      expect.objectContaining({ text: 'Quitumbe' }),
+      expect.objectContaining({ text: 'Por asignar' }),
+      expect.objectContaining({ text: 'Por asignar' }),
+    ]);
+  });
+
+  it('idsTablaInferior apagado quita la columna IDS de la tabla de abajo', async () => {
+    expect(await textoDe(conConfig())).toContain('"text":"IDS"');
+    const texto = await textoDe(conConfig({ idsTablaInferior: false }));
+    expect(texto).not.toContain('"text":"IDS"');
+    expect(texto).toContain('MEMORANDO U OFICIO');
+  });
+
+  it('una vigente con FOTO imprime los datos congelados, no los de la orden', async () => {
+    const tabla = await tablaOperativos({
+      ...conConfig({
+        columnasApartado4: [
+          'fecha',
+          'zonal',
+          'funcionario',
+          'telefono',
+          'conductor',
+        ],
+      }),
+      operativos: [
+        {
+          identificador: 'IT-1',
+          horario: '08H00 A 16H00',
+          zonal: 'Quitumbe',
+          fecha: '01/06/2026',
+          funcionario: 'NOMBRE CONGELADO',
+          telefono: '0911111111',
+          conductor: 'CONDUCTOR AL EMITIR',
+        },
+      ],
+    });
+    expect(tabla.table.body[1]).toEqual([
+      expect.objectContaining({ text: '01/06/2026' }),
+      expect.objectContaining({ text: 'Quitumbe' }),
+      expect.objectContaining({ text: 'NOMBRE CONGELADO' }),
+      expect.objectContaining({ text: '0911111111' }),
+      expect.objectContaining({ text: 'CONDUCTOR AL EMITIR' }),
+    ]);
+  });
+
+  it('ocultar bloques no rompe el documento ni la ubicación del sello', async () => {
+    const { pdf, ubicacionFirma } = await exportarOrdenMemorandoConFirma(
+      conConfig({ mostrarEncabezado: false, mostrarTablaControl: false }),
+    );
+    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(ubicacionFirma).not.toBeNull();
   });
 });

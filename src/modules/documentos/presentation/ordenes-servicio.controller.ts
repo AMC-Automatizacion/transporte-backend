@@ -26,8 +26,11 @@ import {
   Controller,
   Get,
   Header,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Post,
   Put,
   Query,
@@ -55,11 +58,21 @@ import {
   type DatosGenerales,
   type FormatoDeDepartamento,
   type SinFormato,
+  type ResultadoFirma,
 } from '../application/orden-servicio.service';
+import type { EstadoFirma } from '../infrastructure/firma-digital.client';
+import { FirmarOrdenesDto } from './dto/firmar-ordenes.dto';
+import { FirmarLoteDto } from './dto/firmar-lote.dto';
+import {
+  FirmaLoteService,
+  type AvanceDeLote,
+  type OrdenPendienteDeFirma,
+} from '../application/firma-lote.service';
 import {
   nombreDeFormato,
   type DepartamentoFormato,
 } from '../domain/formato-orden';
+import type { ConfiguracionPlantilla } from '../domain/configuracion-plantilla';
 import { DepartamentoFormatoPipe } from './departamento-formato.pipe';
 import { DirectorGuard } from './director.guard';
 import { EditarMemorandoDto } from './dto/editar-memorando.dto';
@@ -80,7 +93,10 @@ import {
 @Controller()
 @UseGuards(IdentidadGuard)
 export class OrdenesServicioController {
-  constructor(private readonly ordenes: OrdenServicioService) {}
+  constructor(
+    private readonly ordenes: OrdenServicioService,
+    private readonly lotes: FirmaLoteService,
+  ) {}
 
   /**
    * CU-09. Una orden por cada funcionario asignado, con el formato de SU área. Solo la Dirección emite.
@@ -115,6 +131,78 @@ export class OrdenesServicioController {
   ): Promise<OrdenServicioResponseDto[]> {
     const emitidas = await this.ordenes.consultarDeOperativo(id);
     return this.responder(emitidas, usuario.usuarioId, true);
+  }
+
+  /**
+   * ¿El Director en sesión tiene firma electrónica activa en Auth central? (2026-11-10). Para que la
+   * pantalla apague «Firmar órdenes» con el motivo antes de pedir la clave.
+   */
+  @Get('ordenes-servicio/firma/estado')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  estadoFirma(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<EstadoFirma> {
+    return this.ordenes.estadoFirma(usuario.tokenAuth);
+  }
+
+  /**
+   * Firma un lote de órdenes con la firma electrónica del Director en sesión (2026-11-10). La clave
+   * viaja en el cuerpo, se usa una vez y se descarta. Responde qué se firmó y qué no, con su motivo.
+   */
+  @Post('ordenes-servicio/firmar')
+  @HttpCode(HttpStatus.OK)
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  firmar(
+    @Body() pedido: FirmarOrdenesDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<ResultadoFirma> {
+    return this.ordenes.firmarOrdenes(
+      pedido.codigos,
+      pedido.contrasena,
+      usuario,
+    );
+  }
+
+  /**
+   * Las órdenes de la jornada que el Director en sesión puede firmar ahora (firma en lote,
+   * 2026-11-11): número, funcionario, operativo, formato y si tiene transporte.
+   */
+  @Get('ordenes-servicio/firma/pendientes')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  pendientesDeFirma(
+    @Query('fecha') fecha: string,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<OrdenPendienteDeFirma[]> {
+    return this.lotes.pendientes(exigirFecha(fecha), usuario.usuarioId);
+  }
+
+  /**
+   * Firma en lote, en segundo plano (2026-11-11). Responde 202 con el lote; el avance se consulta
+   * en `GET ordenes-servicio/firmar-lote/:loteId`. La clave se usa durante el lote y se descarta.
+   */
+  @Post('ordenes-servicio/firmar-lote')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  firmarLote(
+    @Body() pedido: FirmarLoteDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ loteId: string; total: number }> {
+    return this.lotes.iniciar(pedido.ordenes, pedido.contrasena, usuario);
+  }
+
+  /** El avance de un lote: solo para quien lo firma (si no, 404). */
+  @Get('ordenes-servicio/firmar-lote/:loteId')
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  avanceDeLote(
+    @Param('loteId', ParseUUIDPipe) loteId: string,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<AvanceDeLote> {
+    return this.lotes.avance(loteId, usuario.usuarioId);
   }
 
   /**
@@ -339,6 +427,7 @@ export class OrdenesServicioController {
         dto.apartados as Apartado[],
         dto.datosGenerales,
         usuario.usuarioId,
+        dto.configuracion,
       ),
     );
   }
@@ -364,6 +453,8 @@ export class OrdenesServicioController {
       departamento,
       dto.apartados as Apartado[],
       dto.datosGenerales,
+      dto.configuracion,
+      dto.modo,
     );
 
     respuesta.setHeader(
@@ -391,6 +482,8 @@ interface PlantillaRespuesta {
   apartados: Apartado[];
   datosGenerales: DatosGenerales;
   version: number;
+  /** Armado del documento de la versión vigente (2026-11-11). */
+  configuracion: ConfiguracionPlantilla;
 }
 
 function aPlantillaRespuesta(
@@ -403,6 +496,7 @@ function aPlantillaRespuesta(
     apartados: plantilla.apartados,
     datosGenerales: plantilla.datosGenerales,
     version: plantilla.version,
+    configuracion: plantilla.configuracion,
   };
 }
 

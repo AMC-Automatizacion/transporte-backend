@@ -33,6 +33,16 @@ import {
   HAY_LOGOTIPO,
   RUTA_LOGOTIPO,
 } from './motor-documento';
+import {
+  CONFIGURACION_POR_DEFECTO,
+  LETRA_TABLA_DENSA,
+  POR_ASIGNAR,
+  TITULO_COLUMNA,
+  anchosDeColumnas,
+  conLetraDensa,
+  type ColumnaApartado4,
+  type ConfiguracionPlantilla,
+} from '../domain/configuracion-plantilla';
 import { TINTA } from './identidad-institucional';
 
 /**
@@ -116,6 +126,20 @@ export interface OperativoDeOrden {
   identificador: string;
   horario: string;
   zonal: string;
+  /** Tipo(s) de control del operativo (2026-11-11). */
+  control?: string;
+  /** Punto de encuentro (2026-11-11). */
+  punto?: string;
+  /** Conductor y placa de la DAF; vacíos = «Por asignar» (2026-11-11). */
+  conductor?: string;
+  placa?: string;
+  /**
+   * FOTO DE LA VIGENTE (2026-11-11): fecha, funcionario y teléfono congelados al emitir. Sin ellos
+   * (lectura en vivo), la celda toma los de la orden.
+   */
+  fecha?: string;
+  funcionario?: string;
+  telefono?: string;
   /**
    * Institución(es) del operativo (2026-10-02): nombres unidos por coma, o cadena vacía si el
    * operativo no tiene ninguna. Opcional: ausente equivale a vacío (celda en blanco, nunca «XXXX»).
@@ -161,6 +185,11 @@ export interface DatosOrdenMemorando {
    * equivale a `false` (el documento real conserva el resaltado amarillo).
    */
   modoVistaPrevia?: boolean;
+  /**
+   * ARMADO DEL DOCUMENTO (2026-11-11), de la versión de plantilla de la orden: encabezado, tabla de
+   * control, columnas del Apartado Cuarto e IDS abajo. Ausente = el PDF de antes.
+   */
+  configuracion?: ConfiguracionPlantilla;
 }
 
 // ─────────────────────── Plantilla por omisión ───────────────────────
@@ -277,8 +306,77 @@ function filaAncho(contenido: Content): TableCell[] {
   return [{ stack: [contenido], colSpan: 2 } as TableCell, {} as TableCell];
 }
 
-/** El apartado de operativos: los de la persona en una tabla IDS · MEMORANDO · MOTIVO. */
+/** La celda de una columna del Apartado Cuarto para un operativo. */
+function celdaDeColumna(
+  columna: ColumnaApartado4,
+  operativo: OperativoDeOrden,
+  datos: DatosOrdenMemorando,
+): TableCell {
+  switch (columna) {
+    case 'ids':
+      return { text: operativo.identificador, alignment: 'left' };
+    case 'fecha':
+      return { text: operativo.fecha ?? datos.fechaEmision, alignment: 'left' };
+    case 'zonal':
+      return { text: operativo.zonal, alignment: 'left' };
+    case 'control':
+      return { text: operativo.control ?? '', alignment: 'left' };
+    case 'punto':
+      return { text: operativo.punto ?? '', alignment: 'left' };
+    case 'funcionario':
+      // En vivo es el destinatario (con su resaltado si faltara); en la foto, el congelado.
+      return operativo.funcionario !== undefined
+        ? { text: operativo.funcionario, alignment: 'left' }
+        : {
+            ...textoConFaltante(
+              datos.para.nombre,
+              'Funcionario',
+              datos.modoVistaPrevia,
+            ),
+            alignment: 'left',
+          };
+    case 'telefono':
+      return {
+        text: operativo.telefono ?? datos.telefonoFuncionario ?? '',
+        alignment: 'left',
+      };
+    case 'conductor':
+      return {
+        text: operativo.conductor?.trim() || POR_ASIGNAR,
+        alignment: 'left',
+      };
+    case 'placa':
+      return {
+        text: operativo.placa?.trim() || POR_ASIGNAR,
+        alignment: 'left',
+      };
+    case 'institucion':
+      return { text: operativo.institucion ?? '', alignment: 'left' };
+  }
+}
+
+/** Una fila «Sin operativos asignados en la jornada.» que abarca todas las columnas. */
+function filaSinOperativos(columnas: number): TableCell[] {
+  return [
+    {
+      text: 'Sin operativos asignados en la jornada.',
+      colSpan: columnas,
+      alignment: 'center',
+      italics: true,
+    },
+    ...Array.from({ length: columnas - 1 }, () => ({}) as TableCell),
+  ];
+}
+
+/**
+ * El apartado de operativos (configurable desde el 2026-11-11): la tabla de DATOS DEL OPERATIVO con
+ * las columnas de la plantilla, en su orden fijo y con anchos normalizados al 100 % (letra de 7,5 pt
+ * con más de 7), y debajo la tabla IDS · MEMORANDO U OFICIO · MOTIVO, sin IDS si la plantilla la
+ * quita (`idsTablaInferior`). MEMORANDO U OFICIO y MOTIVO en blanco (decisión del 2026-09-15).
+ */
 function tablaOperativos(datos: DatosOrdenMemorando): Content {
+  const configuracion = datos.configuracion ?? CONFIGURACION_POR_DEFECTO;
+  const columnas = configuracion.columnasApartado4;
   const encabezado = (texto: string): TableCell => ({
     text: texto,
     bold: true,
@@ -287,85 +385,47 @@ function tablaOperativos(datos: DatosOrdenMemorando): Content {
     color: TINTA.institucional,
   });
 
-  // H30: tabla de DATOS DEL OPERATIVO por cada operativo de la persona: fecha · zonal · funcionario ·
-  // teléfono · institución. La fecha es la de emisión (misma para todas las filas). El TELÉFONO es el
-  // del propio destinatario (RN-34, su dato en su orden) y la INSTITUCIÓN la del operativo: ambos los
-  // trae el servicio. Si no hay dato, la celda queda EN BLANCO (nunca «XXXX»); no son tokens
-  // requeridos de la plantilla, así que su ausencia no bloquea ni se resalta en amarillo.
-  const filasOperativo: TableCell[][] = datos.operativos.map((operativo) => [
-    { text: datos.fechaEmision, alignment: 'left' },
-    { text: operativo.zonal, alignment: 'left' },
-    {
-      ...textoConFaltante(
-        datos.para.nombre,
-        'Funcionario',
-        datos.modoVistaPrevia,
-      ),
-      alignment: 'left',
-    },
-    { text: datos.telefonoFuncionario ?? '', alignment: 'left' },
-    { text: operativo.institucion ?? '', alignment: 'left' },
-  ]);
+  const filasOperativo: TableCell[][] = datos.operativos.map((operativo) =>
+    columnas.map((columna) => celdaDeColumna(columna, operativo, datos)),
+  );
   if (filasOperativo.length === 0) {
-    filasOperativo.push([
-      {
-        text: 'Sin operativos asignados en la jornada.',
-        colSpan: 5,
-        alignment: 'center',
-        italics: true,
-      },
-      {},
-      {},
-      {},
-      {},
-    ]);
+    filasOperativo.push(filaSinOperativos(columnas.length));
   }
   const tablaDatosOperativo: ContentTable = {
     table: {
       headerRows: 1,
-      widths: ['auto', '*', '*', 'auto', '*'],
+      // Una versión sin configuración (legada) conserva los anchos de siempre: la vigente no cambia.
+      widths: configuracion.legada
+        ? ['auto', '*', '*', 'auto', '*']
+        : anchosDeColumnas(columnas).map((ancho) => `${ancho}%`),
       body: [
-        [
-          encabezado('Fecha'),
-          encabezado('Zonal'),
-          encabezado('Funcionario'),
-          encabezado('Teléfono'),
-          encabezado('Institución'),
-        ],
+        columnas.map((columna) => encabezado(TITULO_COLUMNA[columna])),
         ...filasOperativo,
       ],
     },
     layout: BORDE_TABLA,
     margin: [0, 4, 0, 6],
+    ...(conLetraDensa(columnas) ? { fontSize: LETRA_TABLA_DENSA } : {}),
   };
 
+  const conIds = configuracion.idsTablaInferior;
+  const columnasInferior = conIds ? 3 : 2;
   const filas: TableCell[][] = datos.operativos.map((operativo) => [
-    { text: operativo.identificador, alignment: 'left' },
-    // MEMORANDO U OFICIO y MOTIVO EN BLANCO (decisión del negocio, 2026-09-15).
+    ...(conIds
+      ? [{ text: operativo.identificador, alignment: 'left' } as TableCell]
+      : []),
     { text: '' },
     { text: '' },
   ]);
-
-  if (filas.length === 0) {
-    filas.push([
-      {
-        text: 'Sin operativos asignados en la jornada.',
-        colSpan: 3,
-        alignment: 'center',
-        italics: true,
-      },
-      {},
-      {},
-    ]);
-  }
+  if (filas.length === 0) filas.push(filaSinOperativos(columnasInferior));
 
   const tabla: ContentTable = {
     table: {
       headerRows: 1,
-      widths: ['*', '*', '*'],
+      widths: Array.from({ length: columnasInferior }, () => '*'),
       body: [
         [
-          encabezado('IDS'),
+          ...(conIds ? [encabezado('IDS')] : []),
           encabezado('MEMORANDO U OFICIO'),
           encabezado('MOTIVO'),
         ],
@@ -503,9 +563,50 @@ function nombreSinTitulo(nombre: string): string {
 }
 
 /** Compone el memorando y lo devuelve completo. */
+/**
+ * Dónde va el SELLO de la firma electrónica de Auth (2026-11-10): la página y la esquina superior
+ * izquierda del recuadro, en puntos desde la izquierda y desde ARRIBA, que es como lo pide
+ * `POST /firmas/sign-pdf/upload` (`page`, `offsetX`, `offsetY`).
+ */
+export interface UbicacionFirma {
+  pagina: number;
+  x: number;
+  y: number;
+}
+
+/** El recuadro que dibuja Auth: 210 × 62 pt (`getSignatureBox` de su servicio de firmas). */
+export const SELLO_FIRMA = { ancho: 210, alto: 62 } as const;
+
+/** Ancho de la página A4 en puntos. */
+const ANCHO_A4 = 595.28;
+
+/** La línea de firma: el sello va justo encima, centrado. */
+const ID_LINEA_FIRMA = 'linea-firma';
+/** «Atentamente»: donde empieza el cierre que no se parte entre páginas. */
+const ID_CIERRE_FIRMA = 'cierre-firma';
+/** Alto del cierre, de «Atentamente» a la dependencia del firmante, en puntos (con margen). */
+const ALTO_CIERRE = 200;
+/** Alto de la página A4 y su margen inferior (`pageMargins`), en puntos. */
+const ALTO_A4 = 841.89;
+const MARGEN_INFERIOR = 56;
+
+/** El memorando en PDF. */
 export async function exportarOrdenMemorando(
   datos: DatosOrdenMemorando,
 ): Promise<Buffer> {
+  return (await exportarOrdenMemorandoConFirma(datos)).pdf;
+}
+
+/**
+ * El memorando y dónde quedó su bloque de firma. La posición se lee MIENTRAS pdfmake maqueta
+ * (`pageBreakBefore` recibe cada nodo con su página y su altura), así el sello cae sobre la línea de
+ * firma aunque el documento tenga una o tres páginas. `null` si no se encontró la línea.
+ */
+export async function exportarOrdenMemorandoConFirma(
+  datos: DatosOrdenMemorando,
+): Promise<{ pdf: Buffer; ubicacionFirma: UbicacionFirma | null }> {
+  let ubicacionFirma: UbicacionFirma | null = null;
+  const configuracion = datos.configuracion ?? CONFIGURACION_POR_DEFECTO;
   const cuerpoTabla: TableCell[][] = [
     [
       {
@@ -534,68 +635,91 @@ export async function exportarOrdenMemorando(
       alignment: 'right',
       margin: [0, 4, 0, 14],
     },
-    {
-      columns: [
-        { width: 70, text: 'PARA:', bold: true },
-        {
-          width: '*',
-          // H29: PARA con nombre, cargo y dependencia EN NEGRITA. Los vacíos se resaltan (nunca XXXX).
-          stack: [
-            {
-              ...textoConFaltante(
-                datos.para.nombre,
-                'Nombre',
-                datos.modoVistaPrevia,
-              ),
-              bold: true,
-            },
-            // El cargo sale de la ficha de Personal (2026-10-08): sin dato va EN BLANCO, sin
-            // resaltado. Solo la vista previa genérica de la plantilla conserva el marcador gris.
-            datos.modoVistaPrevia
-              ? {
-                  ...textoConFaltante(datos.para.cargo, 'Cargo', true),
-                  bold: true,
-                }
-              : { text: datos.para.cargo.trim(), bold: true },
-            {
-              ...textoConFaltante(
-                datos.para.dependencia,
-                'Dependencia',
-                datos.modoVistaPrevia,
-              ),
-              bold: true,
-            },
-          ],
-        },
-      ],
-      margin: [0, 0, 0, 8],
-    },
-    {
-      columns: [
-        { width: 70, text: 'ASUNTO:', bold: true },
-        {
-          width: '*',
-          // La dirección del ASUNTO sale de la plantilla del Director (punto 7, 2026-10-05): ya no va
-          // cableada. Si falta, se resalta como cualquier dato pendiente.
-          text: [
-            textoConFaltante(
-              datos.direccionResponsable,
-              'Dirección responsable',
-              datos.modoVistaPrevia === true,
-            ),
-            ' - Orden de Servicio Nro. ',
-            numeroOrdenInline(datos.numeroOrden),
-          ],
-        },
-      ],
-      margin: [0, 0, 0, 14],
-    },
+    /*
+      ENCABEZADO configurable (2026-11-11): con `mostrarEncabezado` apagado, de «Ciudad y fecha» se pasa
+      directo a la tabla ORDEN DE SERVICIO Nro. El bloque no se agrega: no deja hueco.
+    */
+    ...(configuracion.mostrarEncabezado
+      ? ([
+          {
+            columns: [
+              { width: 70, text: 'PARA:', bold: true },
+              {
+                width: '*',
+                // H29: PARA con nombre, cargo y dependencia EN NEGRITA. Los vacíos se resaltan (nunca XXXX).
+                stack: [
+                  {
+                    ...textoConFaltante(
+                      datos.para.nombre,
+                      'Nombre',
+                      datos.modoVistaPrevia,
+                    ),
+                    bold: true,
+                  },
+                  // El cargo sale de la ficha de Personal (2026-10-08): sin dato va EN BLANCO, sin
+                  // resaltado. Solo la vista previa genérica de la plantilla conserva el marcador gris.
+                  datos.modoVistaPrevia
+                    ? {
+                        ...textoConFaltante(datos.para.cargo, 'Cargo', true),
+                        bold: true,
+                      }
+                    : { text: datos.para.cargo.trim(), bold: true },
+                  {
+                    ...textoConFaltante(
+                      datos.para.dependencia,
+                      'Dependencia',
+                      datos.modoVistaPrevia,
+                    ),
+                    bold: true,
+                  },
+                ],
+              },
+            ],
+            margin: [0, 0, 0, 8],
+          },
+          {
+            columns: [
+              { width: 70, text: 'ASUNTO:', bold: true },
+              {
+                width: '*',
+                // La dirección del ASUNTO sale de la plantilla del Director (punto 7, 2026-10-05): ya no va
+                // cableada. Si falta, se resalta como cualquier dato pendiente.
+                text: [
+                  textoConFaltante(
+                    datos.direccionResponsable,
+                    'Dirección responsable',
+                    datos.modoVistaPrevia === true,
+                  ),
+                  ' - Orden de Servicio Nro. ',
+                  numeroOrdenInline(datos.numeroOrden),
+                ],
+              },
+            ],
+            margin: [0, 0, 0, 14],
+          },
+        ] as Content[])
+      : []),
     {
       table: { widths: [200, '*'], body: cuerpoTabla },
       layout: BORDE_TABLA,
     },
-    { text: 'Atentamente,', margin: [0, 22, 0, 24] },
-    { text: '____________________________________', alignment: 'center' },
+    /*
+      CIERRE (2026-11-10): «Atentamente», el hueco del sello de la firma electrónica, la línea y el
+      bloque del firmante van JUNTOS: si no caben en lo que queda de la página, `pageBreakBefore` pasa
+      «Atentamente» a la siguiente (no se usa `unbreakable`: dentro de él pdfmake informa posiciones
+      provisionales y el sello caería fuera de la línea). El hueco mide lo que el sello de Auth más un
+      respiro.
+    */
+    {
+      id: ID_CIERRE_FIRMA,
+      text: 'Atentamente,',
+      margin: [0, 22, 0, SELLO_FIRMA.alto + 10],
+    },
+    {
+      id: ID_LINEA_FIRMA,
+      text: '____________________________________',
+      alignment: 'center',
+    },
     /*
       FIRMA ELECTRÓNICA. El firmante sale de los DATOS GENERALES de la plantilla (2026-10-02): nombre,
       cargo y dependencia. Hoy SIN QR (D2, aplazado por decisión del usuario): solo el texto «Firmado
@@ -628,69 +752,74 @@ export async function exportarOrdenMemorando(
       alignment: 'center',
       margin: [0, 0, 0, 16],
     },
-    /*
+    // TABLA DE CONTROL configurable (2026-11-11): apagada no se imprime; «elaborado por» se guarda igual.
+    ...(configuracion.mostrarTablaControl
+      ? ([
+          /*
       TABLA DE CONTROL (2026-10-08). Sin la línea del NUT, que se retiró. Los tres datos salen de la
       plantilla del Director —la fecha es la de emisión—; un dato vacío se resalta como el firmante:
       amarillo en el documento, gris en la vista previa.
     */
-    {
-      table: {
-        widths: ['*', 120, 90],
-        body: [
-          [
-            {
-              text: 'Acción',
-              bold: true,
-              alignment: 'center',
-              fillColor: TINTA.reposo,
-              color: TINTA.institucional,
-            },
-            {
-              text: 'Siglas Unidad',
-              bold: true,
-              alignment: 'center',
-              fillColor: TINTA.reposo,
-              color: TINTA.institucional,
-            },
-            {
-              text: 'Fecha',
-              bold: true,
-              alignment: 'center',
-              fillColor: TINTA.reposo,
-              color: TINTA.institucional,
-            },
-          ],
-          [
-            {
-              text: [
-                { text: `${datos.accion}: ` },
-                textoConFaltante(
-                  datos.elaboradoPor,
-                  'Elaborado por',
-                  datos.modoVistaPrevia,
-                ),
+          {
+            table: {
+              widths: ['*', 120, 90],
+              body: [
+                [
+                  {
+                    text: 'Acción',
+                    bold: true,
+                    alignment: 'center',
+                    fillColor: TINTA.reposo,
+                    color: TINTA.institucional,
+                  },
+                  {
+                    text: 'Siglas Unidad',
+                    bold: true,
+                    alignment: 'center',
+                    fillColor: TINTA.reposo,
+                    color: TINTA.institucional,
+                  },
+                  {
+                    text: 'Fecha',
+                    bold: true,
+                    alignment: 'center',
+                    fillColor: TINTA.reposo,
+                    color: TINTA.institucional,
+                  },
+                ],
+                [
+                  {
+                    text: [
+                      { text: `${datos.accion}: ` },
+                      textoConFaltante(
+                        datos.elaboradoPor,
+                        'Elaborado por',
+                        datos.modoVistaPrevia,
+                      ),
+                    ],
+                  },
+                  {
+                    ...textoConFaltante(
+                      datos.siglasUnidad,
+                      'Siglas de la unidad',
+                      datos.modoVistaPrevia,
+                    ),
+                    alignment: 'center',
+                  },
+                  datos.modoVistaPrevia
+                    ? {
+                        ...textoConFaltante('', 'Fecha de emisión', true),
+                        alignment: 'center',
+                      }
+                    : { text: datos.fechaEmision, alignment: 'center' },
+                ],
               ],
             },
-            {
-              ...textoConFaltante(
-                datos.siglasUnidad,
-                'Siglas de la unidad',
-                datos.modoVistaPrevia,
-              ),
-              alignment: 'center',
-            },
-            datos.modoVistaPrevia
-              ? {
-                  ...textoConFaltante('', 'Fecha de emisión', true),
-                  alignment: 'center',
-                }
-              : { text: datos.fechaEmision, alignment: 'center' },
-          ],
-        ],
-      },
-      layout: BORDE_TABLA,
-      margin: [0, 4, 0, 0],
-    },
+            layout: BORDE_TABLA,
+            margin: [0, 4, 0, 0],
+          },
+        ] as Content[])
+      : []),
   ];
 
   const definicion: TDocumentDefinitions = {
@@ -736,7 +865,25 @@ export async function exportarOrdenMemorando(
       ],
     }),
     content,
+    pageBreakBefore: (nodo) => {
+      // El cierre entero (hasta la dependencia) no cabe en lo que queda: empieza en la página siguiente.
+      if (nodo.id === ID_CIERRE_FIRMA) {
+        return nodo.startPosition.top + ALTO_CIERRE > ALTO_A4 - MARGEN_INFERIOR;
+      }
+      if (nodo.id === ID_LINEA_FIRMA) {
+        ubicacionFirma = {
+          pagina: nodo.startPosition.pageNumber,
+          x: Math.round((ANCHO_A4 - SELLO_FIRMA.ancho) / 2),
+          y: Math.max(
+            0,
+            Math.round(nodo.startPosition.top - SELLO_FIRMA.alto - 4),
+          ),
+        };
+      }
+      return false;
+    },
   };
 
-  return generarDocumento(definicion);
+  const pdf = await generarDocumento(definicion);
+  return { pdf, ubicacionFirma };
 }

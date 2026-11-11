@@ -248,6 +248,10 @@ enum AccionAuditoria {
   CERRAR
   REABRIR
   EMITIR
+  /// Descarga de un reporte del centro de descargas (2026-11-10).
+  DESCARGAR
+  /// Firma electronica de una orden de servicio por el Director (2026-11-10).
+  FIRMAR
 
   @@map("e_accion_auditoria")
 }
@@ -1237,11 +1241,16 @@ model OrdenServicio {
   directorId       Int?     @map("oser_director_id")
   plantillaId      Int?     @map("oser_plantilla_id")
   plantillaVersion Int?     @map("oser_plantilla_version")
+  /// Filas del Apartado Cuarto al quedar VIGENTE (2026-11-11): la vigente se imprime con ellas.
+  operativosFoto   Json?    @map("oser_operativos_foto") @db.JsonB
 
-  operativo   Operativo       @relation(fields: [operativoId], references: [id], onDelete: Restrict, map: "fk_orden_operativo")
-  funcionario Funcionario     @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_orden_funcionario")
-  director    Usuario?        @relation("OrdenDirector", fields: [directorId], references: [id], onDelete: Restrict, map: "fk_orden_director")
-  plantilla   PlantillaOrden? @relation(fields: [plantillaId], references: [id], onDelete: Restrict, map: "fk_orden_plantilla")
+  operativo   Operativo            @relation(fields: [operativoId], references: [id], onDelete: Restrict, map: "fk_orden_operativo")
+  funcionario Funcionario          @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_orden_funcionario")
+  director    Usuario?             @relation("OrdenDirector", fields: [directorId], references: [id], onDelete: Restrict, map: "fk_orden_director")
+  plantilla   PlantillaOrden?      @relation(fields: [plantillaId], references: [id], onDelete: Restrict, map: "fk_orden_plantilla")
+  /// La firma electronica del Director (2026-11-10), si ya se firmo.
+  firma       OrdenFirma?
+  lotesFirma  OrdenFirmaLoteItem[]
 
   // El número AMC-OS es único entre las VIGENTES: índice único PARCIAL uq_orden_numero_vigente en la
   // migración 20261005180000 (la reemisión conserva el número y la reemplazada lo guarda como histórico).
@@ -1250,6 +1259,71 @@ model OrdenServicio {
   @@index([funcionarioId, emitidaEn(sort: Desc)], map: "idx_orden_funcionario")
   @@index([operativoId], map: "idx_orden_operativo")
   @@map("t_orden_servicio")
+}
+
+/// Orden de servicio firmada con la firma electronica del Director (2026-11-10). El PDF firmado va
+/// CIFRADO (cifrado-archivos.ts) y se entrega siempre igual. Editar la orden borra esta fila.
+model OrdenFirma {
+  ordenId     Int      @id @map("oser_id")
+  pdfCifrado  Bytes    @map("orfi_pdf_cifrado")
+  bytes       Int      @map("orfi_bytes")
+  /// Nombre del titular del certificado (CN), como lo estampa Auth.
+  certificado String   @map("orfi_certificado") @db.VarChar(300)
+  firmadaPor  Int      @map("orfi_firmada_por")
+  firmadaEn   DateTime @default(now()) @map("orfi_firmada_en") @db.Timestamptz(3)
+  /// El lote del que salió (2026-11-11); nulo si se firmó desde el cajón.
+  loteId      String?  @map("orfl_id") @db.Uuid
+
+  orden   OrdenServicio   @relation(fields: [ordenId], references: [id], onDelete: Cascade, map: "fk_orden_firma_orden")
+  usuario Usuario         @relation("OrdenFirmante", fields: [firmadaPor], references: [id], onDelete: Restrict, map: "fk_orden_firma_usuario")
+  lote    OrdenFirmaLote? @relation(fields: [loteId], references: [id], onDelete: SetNull, map: "fk_orden_firma_lote")
+
+  @@map("t_orden_firma")
+}
+
+enum EstadoFirmaLoteItem {
+  EN_COLA
+  FIRMANDO
+  FIRMADA
+  FALLIDA
+  YA_FIRMADA
+
+  @@map("e_estado_firma_lote_item")
+}
+
+/// Un lote de órdenes firmado por la Dirección (2026-11-11). La clave del certificado NUNCA se guarda.
+model OrdenFirmaLote {
+  id          String    @id @map("orfl_id") @db.Uuid
+  usuarioId   Int       @map("usua_id")
+  total       Int       @map("orfl_total")
+  firmadas    Int       @default(0) @map("orfl_firmadas")
+  fallidas    Int       @default(0) @map("orfl_fallidas")
+  omitidas    Int       @default(0) @map("orfl_omitidas")
+  creadoEn    DateTime  @default(now()) @map("orfl_creado_en") @db.Timestamptz(3)
+  terminadoEn DateTime? @map("orfl_terminado_en") @db.Timestamptz(3)
+
+  usuario Usuario              @relation("FirmaLoteUsuario", fields: [usuarioId], references: [id], onDelete: Restrict, map: "fk_firma_lote_usuario")
+  items   OrdenFirmaLoteItem[]
+  firmas  OrdenFirma[]
+
+  @@index([usuarioId, creadoEn(sort: Desc)], map: "idx_firma_lote_usuario")
+  @@map("t_orden_firma_lote")
+}
+
+/// El estado de cada orden de un lote: lo que la pantalla consulta para el avance.
+model OrdenFirmaLoteItem {
+  loteId      String              @map("orfl_id") @db.Uuid
+  ordenId     Int                 @map("oser_id")
+  posicion    Int                 @map("orli_orden")
+  estado      EstadoFirmaLoteItem @default(EN_COLA) @map("orli_estado")
+  motivo      String?             @map("orli_motivo") @db.VarChar(300)
+  terminadoEn DateTime?           @map("orli_terminado_en") @db.Timestamptz(3)
+
+  lote  OrdenFirmaLote @relation(fields: [loteId], references: [id], onDelete: Cascade, map: "fk_firma_lote_item_lote")
+  orden OrdenServicio  @relation(fields: [ordenId], references: [id], onDelete: Cascade, map: "fk_firma_lote_item_orden")
+
+  @@id([loteId, ordenId])
+  @@map("t_orden_firma_lote_item")
 }
 
 /// CONTADOR ANUAL del numero de orden (AMC-OS-<8>-<anio>). Una fila por anio con el ultimo
@@ -1463,6 +1537,8 @@ model Usuario {
   funcionario      Funcionario?     @relation(fields: [funcionarioId], references: [id], onDelete: SetNull, map: "fk_usuario_funcionario")
   plantillasOrden  PlantillaOrden[] @relation("PlantillaDirector")
   ordenesDirigidas OrdenServicio[]  @relation("OrdenDirector")
+  ordenesFirmadas  OrdenFirma[]     @relation("OrdenFirmante")
+  lotesFirma       OrdenFirmaLote[] @relation("FirmaLoteUsuario")
 
   // El indice sobre (rol, activo) se retiro con la columna: el rol vive ahora en
   // t_usuario_rol, que tiene el suyo propio.
@@ -1481,6 +1557,9 @@ model PlantillaOrden {
   // Datos generales del Director (2026-10-02): dirección responsable, número y fecha del memorando
   // de designación, y funcionario designado. Alimentan los tokens del cuerpo (origen «plantilla»).
   datosGenerales Json?    @map("plor_datos_generales") @db.JsonB
+  /// Armado del documento (2026-11-11): encabezado, tabla de control, columnas del Apartado Cuarto e
+  /// IDS abajo. NULA = el PDF de antes (domain/configuracion-plantilla.ts).
+  configuracion  Json?    @map("plor_configuracion") @db.JsonB
   actualizadoEn  DateTime @updatedAt @map("plor_actualizado_en") @db.Timestamptz(3)
   actualizadoPor Int?     @map("plor_actualizado_por")
 
@@ -1513,6 +1592,7 @@ model PlantillaOrdenVersion {
   version        Int      @map("plov_version")
   apartados      Json     @map("plov_apartados") @db.JsonB
   datosGenerales Json?    @map("plov_datos_generales") @db.JsonB
+  configuracion  Json?    @map("plov_configuracion") @db.JsonB
   creadoPor      Int?     @map("plov_creado_por")
   creadoEn       DateTime @default(now()) @map("plov_creado_en") @db.Timestamptz(3)
 
@@ -1743,4 +1823,110 @@ model RegistroOperativo {
   @@index([zonaId], map: "idx_registro_zona")
   @@index([puntoId], map: "idx_registro_punto")
   @@map("t_registro_operativo")
+}
+
+/// Reportes · generador (2026-11-10). El tipo de reporte de una plantilla o ejecución.
+enum TipoReporte {
+  OPERATIVOS
+  PERSONAL
+  TRANSPORTE
+  ZONAS
+
+  @@map("e_tipo_reporte")
+}
+
+/// Formato del archivo exportado.
+enum FormatoReporte {
+  PDF
+  XLSX
+  CSV
+
+  @@map("e_formato_reporte")
+}
+
+/// Periodo relativo de una plantilla: se resuelve al aplicarla, nunca guarda fechas.
+enum PeriodoRelativo {
+  HOY
+  SEMANA
+  MES
+  ULTIMOS_90
+
+  @@map("e_periodo_relativo")
+}
+
+/// Estado de una ejecución. Cancelar no es un estado: queda FALLIDO con su motivo.
+enum EstadoEjecucionReporte {
+  EN_COLA
+  GENERANDO
+  LISTO
+  FALLIDO
+  CADUCADO
+
+  @@map("e_estado_ejecucion_reporte")
+}
+
+/// Plantilla de reporte (2026-11-10): tipo, filtros, periodo relativo, columnas en orden y formato.
+/// No guarda datos ni fechas exactas. Sin FK a t_usuario, igual que t_auditoria: el dueño es el
+/// usuario de la sesión. Nombre único por dueño entre las activas (uq_plantilla_usuario_nombre, SQL).
+model ReportePlantilla {
+  id            Int                @id @default(autoincrement()) @map("repl_id")
+  usuarioId     Int                @map("usua_id")
+  nombre        String             @map("repl_nombre") @db.VarChar(80)
+  tipo          TipoReporte        @map("repl_tipo")
+  /// { departamento?, formularioId?, zonaId? }
+  filtros       Json               @map("repl_filtros") @db.JsonB
+  periodo       PeriodoRelativo    @map("repl_periodo")
+  /// Claves del catálogo (catalogo-reporte.ts), en el orden del archivo.
+  columnas      String[]           @map("repl_columnas")
+  formato       FormatoReporte     @map("repl_formato")
+  activo        Boolean            @default(true) @map("repl_activo")
+  creadoEn      DateTime           @default(now()) @map("repl_creado_en") @db.Timestamptz(3)
+  actualizadoEn DateTime           @default(now()) @updatedAt @map("repl_actualizado_en") @db.Timestamptz(3)
+  ejecuciones   ReporteEjecucion[]
+
+  @@index([usuarioId, activo], map: "idx_plantilla_usuario")
+  @@map("t_reporte_plantilla")
+}
+
+/// Ejecución de un reporte (2026-11-10): la descarga directa y la de segundo plano. El archivo vive
+/// CIFRADO en el volumen de reportes (almacen-reportes.ts) y solo sale por el endpoint de descarga.
+/// La cola es esta tabla: el trabajador la reclama con FOR UPDATE SKIP LOCKED.
+model ReporteEjecucion {
+  id           String                 @id @default(uuid()) @map("reej_id") @db.Uuid
+  usuarioId    Int                    @map("usua_id")
+  /// El rol de la sesión con que se pidió (audita) y todos sus roles (el trabajador los revalida).
+  rol          RolDepartamental       @map("reej_rol")
+  roles        RolDepartamental[]     @map("reej_roles")
+  tipo         TipoReporte            @map("reej_tipo")
+  formato      FormatoReporte         @map("reej_formato")
+  columnas     String[]               @map("reej_columnas")
+  /// { desde, hasta, departamento?, formularioId?, zonaId? }, con fechas absolutas.
+  filtros      Json                   @map("reej_filtros") @db.JsonB
+  alcanceTexto String                 @map("reej_alcance_texto") @db.VarChar(300)
+  estado       EstadoEjecucionReporte @default(EN_COLA) @map("reej_estado")
+  progreso     Int                    @default(0) @map("reej_progreso")
+  /// Texto para la persona, sin detalle interno.
+  motivoFallo  String?                @map("reej_motivo_fallo") @db.VarChar(300)
+  filas        Int?                   @map("reej_filas")
+  tamanoBytes  Int?                   @map("reej_tamano_bytes")
+  /// Nombre interno del archivo cifrado (el uuid), relativo al volumen. Nunca una ruta del cliente.
+  ruta         String?                @map("reej_ruta") @db.VarChar(200)
+  intentos     Int                    @default(0) @map("reej_intentos")
+  solicitadoEn DateTime               @default(now()) @map("reej_solicitado_en") @db.Timestamptz(3)
+  iniciadoEn   DateTime?              @map("reej_iniciado_en") @db.Timestamptz(3)
+  terminadoEn  DateTime?              @map("reej_terminado_en") @db.Timestamptz(3)
+  caducaEn     DateTime?              @map("reej_caduca_en") @db.Timestamptz(3)
+  /// Cuando la persona vio que estaba listo (contador de la campana).
+  vistoEn      DateTime?              @map("reej_visto_en") @db.Timestamptz(3)
+  /// «Quitar» la saca del centro de descargas; la fila queda como historial.
+  quitadoEn    DateTime?              @map("reej_quitado_en") @db.Timestamptz(3)
+  /// Nombre en el centro de descargas: el de la plantilla, o el reporte y su filtro principal.
+  titulo       String                 @default("") @map("reej_titulo") @db.VarChar(150)
+  plantillaId  Int?                   @map("reej_plantilla_id")
+  plantilla    ReportePlantilla?      @relation(fields: [plantillaId], references: [id], onDelete: SetNull, map: "fk_ejecucion_plantilla")
+  /// SHA-256 de la configuración (huella-reporte.ts): «Ya tiene este reporte listo».
+  huella       String?                @map("reej_huella") @db.Char(64)
+
+  @@index([usuarioId, solicitadoEn(sort: Desc)], map: "idx_ejecucion_usuario_fecha")
+  @@map("t_reporte_ejecucion")
 }

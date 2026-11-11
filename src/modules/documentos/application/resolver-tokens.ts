@@ -26,6 +26,8 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import { SIN_FUNCIONARIOS } from '../domain/configuracion-plantilla';
+
 /** Un apartado de la plantilla, en lo que hace falta para escanear sus tokens. */
 export interface ApartadoConTokens {
   titulo: string;
@@ -64,6 +66,13 @@ export interface FuenteTokens {
    */
   tablaControlLegada?: boolean;
   /**
+   * La versión de la plantilla NO imprime la tabla de control (2026-11-11): «elaborado por» y las
+   * siglas se siguen guardando, pero no se exigen salvo que el cuerpo los use.
+   */
+  tablaControlOculta?: boolean;
+  /** Vista previa genérica del editor: `{{funcionarios}}` sin nombre sale como marcador, no como texto. */
+  vistaPrevia?: boolean;
+  /**
    * Trámite(s) de Inspección de la persona en la jornada (2026-10-07): la COPIA guardada al
    * registrar el operativo. Si tiene varios en el día, van unidos por «; ». Vacíos si no tiene.
    * Opcionales porque solo el documento real los carga; los demás sitios no los necesitan.
@@ -92,6 +101,8 @@ export const ETIQUETA_TOKEN: Record<string, string> = {
   firmanteCargo: 'Cargo del firmante',
   firmanteDependencia: 'Dependencia del firmante',
   numeroOrden: 'Número de orden',
+  // El funcionario de la orden, el mismo que sale en PARA (2026-11-11, RN-49: nunca otra persona).
+  funcionarios: 'Funcionarios del operativo',
   // Trámite de Inspección (2026-10-07). Sin punto en el nombre: el patrón de tokens es \w+.
   tramiteCodigo: 'Código del trámite de Inspección',
   tramiteSitra: 'N.º SITRA del trámite',
@@ -165,6 +176,8 @@ const DE_LA_TABLA_DE_CONTROL = new Set(['elaboradoPor', 'siglasUnidad']);
  */
 const NUNCA_FALTANTE = new Set([
   'numeroOrden',
+  // Es el nombre del destinatario, que siempre existe; sin él imprime «Sin funcionarios asignados».
+  'funcionarios',
   'ciudadFecha',
   'fechaEmision',
   // El cargo del destinatario sale de su ficha de Personal; si no lo tiene, va EN BLANCO
@@ -235,6 +248,11 @@ export function resolverTokens(
     firmanteCargo: fuente.firmanteCargo,
     firmanteDependencia: fuente.firmanteDependencia,
     numeroOrden: fuente.numeroOrden,
+    funcionarios: vacio(fuente.nombre)
+      ? fuente.vistaPrevia
+        ? ''
+        : SIN_FUNCIONARIOS
+      : fuente.nombre.trim(),
     tramiteCodigo: fuente.tramiteCodigo ?? '',
     tramiteSitra: fuente.tramiteSitra ?? '',
     tramitePredio: fuente.tramitePredio ?? '',
@@ -250,7 +268,10 @@ export function resolverTokens(
     if (NUNCA_FALTANTE.has(token)) continue; // numeroOrden/ciudadFecha/fechaEmision (D14/D16).
     const estructural =
       SIEMPRE_REQUERIDOS.has(token) &&
-      !(fuente.tablaControlLegada && DE_LA_TABLA_DE_CONTROL.has(token));
+      !(
+        (fuente.tablaControlLegada || fuente.tablaControlOculta) &&
+        DE_LA_TABLA_DE_CONTROL.has(token)
+      );
     const requerido = usados.has(token) || estructural;
     if (requerido && vacio(valores[token])) {
       faltantes.push({

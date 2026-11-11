@@ -33,6 +33,11 @@ const configBase = (parcial: Partial<AppConfig> = {}): AppConfig => ({
   },
   limitePeticiones: { ventanaMs: 60000, maximo: 300, maximoIngreso: 10 },
   saltosProxy: null,
+  reportes: {
+    claveCifrado: 'a'.repeat(64),
+    directorio: 'reportes-generados',
+    trabajador: true,
+  },
   ...parcial,
 });
 
@@ -170,5 +175,33 @@ describe('TRUST_PROXY · saltos de proxy de confianza', () => {
   it('un valor válido no produce errores', () => {
     const { errores } = validarEntorno(configBase({ saltosProxy: 2 }));
     expect(errores).toEqual([]);
+  });
+});
+
+describe('REPORTES_CLAVE_CIFRADO · cifrado del centro de descargas', () => {
+  const conClave = (claveCifrado: string, produccion = false) => {
+    const base = configBase({ produccion });
+    return { ...base, reportes: { ...base.reportes, claveCifrado } };
+  };
+
+  it('sin clave, en desarrollo advierte y no detiene', () => {
+    const { errores, advertencias } = validarEntorno(conClave(''));
+    expect(errores).toEqual([]);
+    expect(advertencias.some((a) => a.includes('REPORTES_CLAVE_CIFRADO'))).toBe(
+      true,
+    );
+  });
+
+  it('sin clave, en producción detiene el arranque', () => {
+    process.env.CORS_ORIGINS = 'https://gestion.example';
+    const { errores } = validarEntorno(conClave('', true));
+    expect(errores.some((e) => e.includes('REPORTES_CLAVE_CIFRADO'))).toBe(
+      true,
+    );
+  });
+
+  it('una clave que no son 64 caracteres hexadecimales es un error', () => {
+    const { errores } = validarEntorno(conClave('corta'));
+    expect(errores.some((e) => e.includes('64 caracteres'))).toBe(true);
   });
 });

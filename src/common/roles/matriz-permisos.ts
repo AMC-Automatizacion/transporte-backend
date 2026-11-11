@@ -115,4 +115,11 @@ export const SEMILLA_ROL_PERMISO: Record<string, R[]> = {
   'permisos:administrar': [R.ADMINISTRADOR],
   // Carga inicial desde Excel (2026-10-07): opción oculta, solo del administrador general.
   'carga-inicial:administrar': [R.ADMINISTRADOR],
+  // Reportes de solo lectura (2026-11-09). POR AHORA SOLO LA DIRECCIÓN (migración 20261109180000,
+  // que los retira de los departamentales y de la DAF). Se conceden a otro rol desde «Permisos por
+  // rol»; su ALCANCE ya lo recorta el servidor a los formularios que escribe o aporta.
+  'reportes:operativos': [R.DIRECTOR],
+  'reportes:personal': [R.DIRECTOR],
+  'reportes:zonas': [R.DIRECTOR],
+  'reportes:transporte': [R.DIRECTOR],
 };

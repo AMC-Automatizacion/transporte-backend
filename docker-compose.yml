@@ -113,6 +113,9 @@ services:
       # Cambia por ambiente, como las URL de Auth, asi que vive donde ellas.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5180}
       TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
+      # Reportes (2026-11-10): archivos CIFRADOS del centro de descargas, fuera de todo servidor
+      # estatico. La clave REPORTES_CLAVE_CIFRADO llega del .env.
+      REPORTES_DIRECTORIO: /app/reportes-generados
       #
       # ---- Sesion con Auth central ----
       # Se toman de .env y NO se fijan aqui, por dos motivos distintos:
@@ -155,6 +158,7 @@ services:
       - "3003:3003"
     volumes:
       - ./uploads:/app/uploads       # persistencia de documentos emitidos
+      - ./reportes-generados:/app/reportes-generados   # reportes cifrados, caducan a los 7 dias
     # El punto de comprobacion es el mismo que consulta el frontend. Sin el, el
     # contenedor figuraba como "Up" desde el primer instante aunque Nest todavia no
     # estuviera escuchando, y `depends_on` no podia esperar a que lo estuviera.

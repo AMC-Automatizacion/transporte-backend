@@ -92,3 +92,6 @@ docker_*/
 docker.zip
 docker_*.zip
 *.zip
+
+# Reportes generados (cifrados) del centro de descargas, 2026-11-10
+/reportes-generados/

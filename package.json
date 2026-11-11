@@ -20,6 +20,7 @@
     "prisma:status": "prisma migrate status",
     "prisma:verificar": "ts-node -P tsconfig.json prisma/verificar-objetos.ts",
     "reporte:nombres-zonales": "node dist/scripts/reporte-nombres-zonales.js",
+    "reporte:transporte-sin-vehiculo": "node dist/scripts/reporte-transporte-sin-vehiculo.js",
     "test": "jest",
     "test:integracion": "jest --config test/jest-integracion.json --runInBand",
     "test:watch": "jest --watch",
