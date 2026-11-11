@@ -11,13 +11,18 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   IsArray,
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+
+import { COLUMNAS_APARTADO4 } from '../../domain/configuracion-plantilla';
 
 export class ApartadoDto {
   @IsString() @MaxLength(60) id!: string;
@@ -60,6 +65,27 @@ export class DatosGeneralesDto {
   siglasUnidad?: string;
 }
 
+/**
+ * El ARMADO del documento (2026-11-11): encabezado, tabla de control, columnas del Apartado Cuarto
+ * (al menos una, sin repetir, del catálogo) e IDS de la tabla inferior.
+ */
+export class ConfiguracionPlantillaDto {
+  @IsBoolean() mostrarEncabezado!: boolean;
+  @IsBoolean() mostrarTablaControl!: boolean;
+  @IsBoolean() idsTablaInferior!: boolean;
+
+  @IsIn(COLUMNAS_APARTADO4, {
+    each: true,
+    message: 'Una columna del Apartado Cuarto no existe.',
+  })
+  @ArrayUnique({ message: 'Una columna del Apartado Cuarto está repetida.' })
+  @ArrayMinSize(1, {
+    message: 'El Apartado Cuarto debe imprimir al menos una columna.',
+  })
+  @IsArray()
+  columnasApartado4!: string[];
+}
+
 export class GuardarPlantillaDto {
   @IsArray()
   @ArrayMaxSize(30)
@@ -72,4 +98,10 @@ export class GuardarPlantillaDto {
   @ValidateNested()
   @Type(() => DatosGeneralesDto)
   datosGenerales?: DatosGeneralesDto;
+
+  /** Armado del documento (2026-11-11). Sin él se conserva el de la versión actual. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ConfiguracionPlantillaDto)
+  configuracion?: ConfiguracionPlantillaDto;
 }
