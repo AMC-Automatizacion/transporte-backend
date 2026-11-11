@@ -84,7 +84,8 @@ RUN useradd -m -u 1001 -g nodejs nestjs
 
 # uploads se monta como volumen; Docker lo inicializa con el dueño de esta carpeta en la
 # imagen. Debe ser nestjs para que el usuario no-root pueda escribir los documentos.
-RUN mkdir -p /app/uploads && chown -R nestjs:nodejs /app/uploads
+RUN mkdir -p /app/uploads /app/reportes-generados \
+    && chown -R nestjs:nodejs /app/uploads /app/reportes-generados
 
 USER nestjs
 

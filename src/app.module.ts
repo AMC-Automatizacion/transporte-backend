@@ -23,6 +23,7 @@ import { CuadroDiarioModule } from './modules/cuadro-diario/cuadro-diario.module
 import { DocumentosModule } from './modules/documentos/documentos.module';
 import { IdentidadModule } from './modules/identidad/identidad.module';
 import { OperativosModule } from './modules/operativos/operativos.module';
+import { ReportesModule } from './modules/reportes/reportes.module';
 import { TalentoOperativoModule } from './modules/talento-operativo/talento-operativo.module';
 import { TransporteModule } from './modules/transporte/transporte.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -77,6 +78,8 @@ import { PrismaModule } from './prisma/prisma.module';
     OperativosModule,
     TransporteModule,
     DocumentosModule,
+    // Reportes de solo lectura (2026-11-09).
+    ReportesModule,
   ],
   controllers: [AppController],
   providers: [

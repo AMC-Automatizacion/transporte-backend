@@ -121,6 +121,8 @@ export const CODIGOS_ERROR = {
    * configurar, el memorando se entrega sin firmar y no hay error. Ver `firma-digital.client.ts`.
    */
   SERVICIO_FIRMA_NO_DISPONIBLE: 'SERVICIO_FIRMA_NO_DISPONIBLE',
+  /** 409 · El firmante ya tiene un lote de órdenes firmándose (firma en lote, 2026-11-11). */
+  FIRMA_LOTE_EN_CURSO: 'FIRMA_LOTE_EN_CURSO',
 
   /**
    * 409 · Se intentó ELIMINAR (baja física) un valor de catálogo que ya se usó en operativos

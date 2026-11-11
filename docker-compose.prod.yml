@@ -110,6 +110,9 @@ services:
       # Las migraciones si necesitan DDL, y van por aqui. Paso explicito del despliegue.
       DIRECT_DATABASE_URL: "postgresql://postgres:${DB_PASSWORD}@transportedb:5432/transportedb?schema=public"
       TZ: America/Guayaquil          # CRITICO: las ventanas de carga dependen de esto
+      # Reportes (2026-11-10): archivos CIFRADOS del centro de descargas. La clave
+      # REPORTES_CLAVE_CIFRADO llega del .env.prod; sin ella el contenedor no arranca.
+      REPORTES_DIRECTORIO: /app/reportes-generados
     ports:
       - "3005:3003"
     volumes:
@@ -123,6 +126,8 @@ services:
       # inicializa con el dueño que tiene la carpeta DENTRO de la imagen, que ya es
       # `nestjs:nodejs` (ver `Dockerfile`, RUN mkdir -p /app/uploads && chown).
       - transporte_uploads:/app/uploads
+      # Igual que uploads: volumen nombrado para que nazca con el dueño nestjs de la imagen.
+      - transporte_reportes:/app/reportes-generados
     healthcheck:
       test:
         ["CMD-SHELL", "node -e \"require('node:http').get('http://127.0.0.1:3003/api/v1/estado', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
@@ -154,3 +159,4 @@ services:
 volumes:
   transporte_pgdata:
   transporte_uploads:
+  transporte_reportes:

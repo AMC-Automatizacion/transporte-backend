@@ -43,6 +43,9 @@ export interface ResultadoValidacion {
  */
 const MIN_SECRETO_SESION = 32;
 
+/** La clave de cifrado de los reportes: 32 bytes en hexadecimal. */
+const CLAVE_REPORTES = /^[0-9a-f]{64}$/i;
+
 export function validarEntorno(config: AppConfig): ResultadoValidacion {
   const errores: string[] = [];
   const advertencias: string[] = [];
@@ -82,6 +85,18 @@ export function validarEntorno(config: AppConfig): ResultadoValidacion {
   if (config.sesion.subsistemaIdAuth === 0) {
     advertencias.push(
       'AUTH_SUBSYSTEM_ID: sin configurar; no se comprueba a qué subsistema pertenece la sesión canjeada.',
+    );
+  }
+
+  // ─── Reportes (2026-11-10): sin clave no se guarda ningún archivo del centro de descargas ───
+  const claveReportes = config.reportes.claveCifrado;
+  if (claveReportes && !CLAVE_REPORTES.test(claveReportes)) {
+    errores.push(
+      'REPORTES_CLAVE_CIFRADO: debe tener 64 caracteres hexadecimales (openssl rand -hex 32).',
+    );
+  } else if (!claveReportes) {
+    (config.produccion ? errores : advertencias).push(
+      'REPORTES_CLAVE_CIFRADO: sin clave; los reportes no se pueden descargar ni generar en segundo plano.',
     );
   }
 
