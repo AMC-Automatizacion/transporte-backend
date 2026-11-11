@@ -44,6 +44,9 @@ import { TransporteModule } from '../transporte/transporte.module';
 import { JornadaService } from './application/jornada.service';
 import { MatrizConsolidadaService } from './application/matriz-consolidada.service';
 import { FirmaLoteService } from './application/firma-lote.service';
+import { EnvioCorreoService } from './application/envio-correo.service';
+import { EnvioCorreoRepository } from './infrastructure/envio-correo.repository';
+import { CorreoNotificacionesClient } from './infrastructure/correo-notificaciones.client';
 import { FirmaLoteRepository } from './infrastructure/firma-lote.repository';
 import { OrdenServicioService } from './application/orden-servicio.service';
 import { FirmaDigitalClient } from './infrastructure/firma-digital.client';
@@ -64,6 +67,9 @@ import { OrdenServicioRepository } from './infrastructure/orden-servicio.reposit
     OrdenServicioService,
     FirmaLoteService,
     FirmaLoteRepository,
+    EnvioCorreoService,
+    EnvioCorreoRepository,
+    CorreoNotificacionesClient,
     // Rol DIRECTOR además del permiso en los endpoints de la Dirección (2026-10-05).
     DirectorGuard,
     MatrizRepository,

@@ -76,6 +76,18 @@ export interface AppConfig {
     /** Si este proceso atiende la cola. `false` para un contenedor que solo responde la API. */
     trabajador: boolean;
   };
+  /**
+   * Envío por correo de las órdenes firmadas (2026-11-12): el servicio de Notificaciones de la AMC
+   * (`POST {url}/emails/send`, multipart con el PDF). Se autentica con un JWT `service` de 30 s que
+   * este backend firma con `AUTH_JWT_SECRET` en cada envío: no hay token que guardar.
+   */
+  notificaciones: {
+    url: string;
+    /** El nombre con que Notificaciones autoriza a este backend (`NOTIFICATIONS_ALLOWED_SERVICES`). */
+    servicio: string;
+    /** Modo simulado: responde como si el servicio aceptara todo y no sale ningún correo. */
+    simulado: boolean;
+  };
 }
 
 export interface LimitePeticionesConfig {
@@ -241,5 +253,17 @@ export const appConfig: AppConfig = {
     claveCifrado: (process.env.REPORTES_CLAVE_CIFRADO ?? '').trim(),
     directorio: process.env.REPORTES_DIRECTORIO ?? 'reportes-generados',
     trabajador: aBooleano(process.env.REPORTES_TRABAJADOR, true),
+  },
+  notificaciones: {
+    url: (process.env.NOTIFICACIONES_SERVICE_URL ?? '')
+      .trim()
+      .replace(/\/$/, ''),
+    servicio: (process.env.NOTIFICACIONES_SERVICIO ?? 'transporte').trim(),
+    // Fuera de producción, simulado salvo que se diga lo contrario: un desarrollo no manda correos
+    // reales por descuido.
+    simulado: aBooleano(
+      process.env.EMAIL_SERVICE_MOCK,
+      process.env.NODE_ENV !== 'production',
+    ),
   },
 };
