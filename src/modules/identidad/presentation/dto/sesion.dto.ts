@@ -55,6 +55,11 @@ export interface PerfilSesionDto {
   username: string;
   displayName: string;
   rolCodes: RolDepartamental[];
+  /**
+   * Los departamentos cuya jornada aprueba, uno por cada rol de Aprobador que tenga (2026-11-13;
+   * antes `aprobadorDe`, uno solo). Vacío si no aprueba ninguno. Sale de los roles.
+   */
+  apruebaDepartamentos: RolDepartamental[];
   /** RBAC: permisos atómicos efectivos del perfil. El frontend gatea la UI con ellos. */
   permisos: string[];
 }

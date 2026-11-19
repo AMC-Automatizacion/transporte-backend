@@ -92,6 +92,18 @@ const IDENTIDADES: Record<
     rol: RolDepartamental.ADMINISTRADOR_DAF,
     nombre: 'Administración de Transportes',
   },
+  // Aprobación por persona (2026-11-19): los dos Aprobadores del formulario 4. Su cuenta en
+  // `t_usuario` la crea la suite que los usa: de ahí sale «el departamento tiene Aprobador».
+  '10': {
+    usuarioId: 10,
+    rol: RolDepartamental.APROBADOR_DMIP_OPERATIVOS,
+    nombre: 'Navarrete Jungal Franklin Fernando',
+  },
+  '11': {
+    usuarioId: 11,
+    rol: RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+    nombre: 'Salazar Villavicencio Daniela Shantale',
+  },
 };
 
 /**
@@ -109,7 +121,7 @@ export const como = (usuario: string): Record<string, string> => {
   const identidad = IDENTIDADES[usuario];
   if (!identidad) {
     throw new Error(
-      `No hay identidad de prueba con el identificador «${usuario}». Las válidas son 1 a 9; ver test/identidad-de-prueba.ts.`,
+      `No hay identidad de prueba con el identificador «${usuario}». Las válidas son 1 a 11; ver test/identidad-de-prueba.ts.`,
     );
   }
 

@@ -23,6 +23,17 @@ export interface ContextoPeticion {
   /** Lo completa `IdentidadGuard` al resolver al usuario. */
   usuarioId?: number;
   rol?: RolDepartamental;
+  /**
+   * El rol con el que se ESCRIBE, ya estrechado por las guardas (`FormularioRolGuard`,
+   * `PermisosGuard`). Lo lee el bloqueo por aprobación de la jornada (2026-11-12) para saber de
+   * qué departamento es la escritura. `rol` se deja como estaba: es el de la auditoría.
+   */
+  rolActivo?: RolDepartamental;
+  /**
+   * La guarda de ventana dejó pasar con la ventana cerrada porque el departamento tiene una
+   * jornada DEVUELTA (2026-11-12): la escritura solo vale sobre esa jornada.
+   */
+  ventanaPorDevolucion?: boolean;
   metodo: string;
   ruta: string;
 }
@@ -55,4 +66,16 @@ export function registrarIdentidad(
     contexto.usuarioId = usuarioId;
     contexto.rol = rol;
   }
+}
+
+/** Fija el rol activo de la petición tras estrecharlo (2026-11-12). Sin contexto, no hace nada. */
+export function registrarRolActivo(rol: RolDepartamental): void {
+  const contexto = almacen.getStore();
+  if (contexto) contexto.rolActivo = rol;
+}
+
+/** Marca que la ventana cerrada cedió por una jornada devuelta (2026-11-12). */
+export function registrarVentanaPorDevolucion(): void {
+  const contexto = almacen.getStore();
+  if (contexto) contexto.ventanaPorDevolucion = true;
 }

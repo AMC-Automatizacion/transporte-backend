@@ -389,6 +389,7 @@ describe('Registro agrupado · la patrulla es UNA solicitud para la DAF · integ
             create: dos.map((funcionarioId) => ({
               funcionarioId,
               asignadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+              departamento: RolDepartamental.DMIP_OPERATIVOS,
               horaInicio: '17:00',
               horaFin: '19:00',
             })),

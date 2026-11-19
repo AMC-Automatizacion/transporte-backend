@@ -127,7 +127,12 @@ describe('Jerarquía de errores', () => {
     // El cuarenta y tres, `PERSONAL_CON_REGISTROS`, es del 2026-11-06 (maestro de personal):
     // eliminar una ficha con operativos, órdenes, historial, cobertura o cuenta (409).
     // El cuarenta y cuatro, `FIRMA_LOTE_EN_CURSO`, es del 2026-11-11: un lote de firma por firmante (409).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(45);
+    // Los cuatro de la aprobación de la jornada son del 2026-11-12 (`politica-aprobacion.ts`).
+    // `ROL_AUTH_YA_REGISTRADO` es del 2026-11-13: alta duplicada de un rol de Auth (409).
+    // `PARTE_CAMBIO` es del 2026-11-19 (aprobación por persona): la parte cambió mientras se revisaba (409).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(51);
+    expect(CODIGOS_ERROR.JORNADA_EN_APROBACION).toBe('JORNADA_EN_APROBACION');
+    expect(CODIGOS_ERROR.CIERRE_CON_PENDIENTES).toBe('CIERRE_CON_PENDIENTES');
     expect(CODIGOS_ERROR.FIRMA_LOTE_EN_CURSO).toBe('FIRMA_LOTE_EN_CURSO');
     expect(CODIGOS_ERROR.PERSONAL_CON_REGISTROS).toBe('PERSONAL_CON_REGISTROS');
     expect(CODIGOS_ERROR.COMPARTIR_NO_COMPATIBLE).toBe(

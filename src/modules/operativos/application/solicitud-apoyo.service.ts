@@ -346,6 +346,11 @@ function enPalabras(rol: RolDepartamental): string {
     ADMINISTRADOR_DMIP: 'la administración de la DMIP',
     ADMINISTRADOR_DMIT: 'la administración de la DMIT',
     ADMINISTRADOR_DAF: 'la administración de la DAF',
+    // 2026-11-12. Tampoco aporta personal: aprueba la jornada de su departamento.
+    APROBADOR: 'el aprobador de la jornada',
+    APROBADOR_DMIP_OPERATIVOS: 'el aprobador de la jornada',
+    APROBADOR_DMIP_INSPECCIONES: 'el aprobador de la jornada',
+    APROBADOR_DMIT_INSTRUCCION: 'el aprobador de la jornada',
   };
 
   return nombres[rol];

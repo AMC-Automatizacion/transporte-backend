@@ -87,9 +87,27 @@ export const SEMILLA_ROL_PERMISO: Record<string, R[]> = {
   'flota:ausencias': [R.ADMINISTRADOR_DAF, R.DAF, R.ADMINISTRADOR],
   'flota:capacidad:ver': [R.DAF, R.DIRECTOR],
   'flota:capacidad:declarar': [R.DAF, R.ADMINISTRADOR_DMIP, R.ADMINISTRADOR],
+  // SOLO LA DIRECCIÓN (2026-11-13, migración 20261113120000): el Aprobador tuvo la matriz de su
+  // departamento del 12 al 13-NOV; el negocio la retiró. Además del permiso, `MatrizAccesoGuard`
+  // exige el rol DIRECTOR en todo el controlador.
   'matriz:ver': [R.DIRECTOR],
   'ordenes:gestionar': [R.DIRECTOR],
-  'jornada:ver': [R.DMIP_OPERATIVOS, R.DMIP_INSPECCIONES, R.DMIT_INSTRUCTOR],
+  // Los que llenan (editan su departamento), los Aprobadores (solo el suyo, en revisión) y, desde
+  // el 2026-11-13, la Dirección (los nueve formularios, en lectura).
+  'jornada:ver': [
+    R.DMIP_OPERATIVOS,
+    R.DMIP_INSPECCIONES,
+    R.DMIT_INSTRUCTOR,
+    R.DIRECTOR,
+    R.APROBADOR_DMIP_OPERATIVOS,
+    R.APROBADOR_DMIP_INSPECCIONES,
+    R.APROBADOR_DMIT_INSTRUCCION,
+  ],
+  'jornada:aprobar': [
+    R.APROBADOR_DMIP_OPERATIVOS,
+    R.APROBADOR_DMIP_INSPECCIONES,
+    R.APROBADOR_DMIT_INSTRUCCION,
+  ],
   'personal:administrar': [
     R.ADMINISTRADOR_DMIP,
     R.ADMINISTRADOR_DMIT,

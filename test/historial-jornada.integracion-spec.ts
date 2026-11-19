@@ -196,6 +196,7 @@ describe('Historial de jornada · integración', () => {
           create: datos.personas.map((funcionarioId) => ({
             funcionarioId,
             asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+            departamento: RolDepartamental.DMIP_INSPECCIONES,
           })),
         },
       },
@@ -338,6 +339,7 @@ describe('Historial de jornada · integración', () => {
               {
                 funcionarioId: personaDos,
                 asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+                departamento: RolDepartamental.DMIP_INSPECCIONES,
               },
             ],
           },
@@ -416,10 +418,7 @@ describe('Historial de jornada · integración', () => {
     ];
 
     it.each(inexistentes)('%s no existe', async (ruta) => {
-      await request(servidor())
-        .get(`${API}${ruta}`)
-        .set(como('6'))
-        .expect(404);
+      await request(servidor()).get(`${API}${ruta}`).set(como('6')).expect(404);
     });
 
     it('/administracion/personal/historial choca con la ficha y se rechaza', async () => {

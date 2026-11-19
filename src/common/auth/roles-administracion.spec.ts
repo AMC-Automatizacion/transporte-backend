@@ -114,8 +114,14 @@ describe('el enumerado de roles', () => {
     expect(RolDepartamental.FUNCIONARIO).toBe('FUNCIONARIO');
   });
 
-  it('son diez en total, con los dos conservados', () => {
-    expect(Object.keys(RolDepartamental)).toHaveLength(10);
+  // Once desde el 2026-11-12 (APROBADOR); catorce desde el 2026-11-13, con un Aprobador por
+  // departamento. El genérico queda retirado, como FUNCIONARIO.
+  it('son catorce en total, con los conservados', () => {
+    expect(Object.keys(RolDepartamental)).toHaveLength(14);
+    expect(RolDepartamental.APROBADOR).toBe('APROBADOR');
+    expect(RolDepartamental.APROBADOR_DMIT_INSTRUCCION).toBe(
+      'APROBADOR_DMIT_INSTRUCCION',
+    );
   });
 });
 

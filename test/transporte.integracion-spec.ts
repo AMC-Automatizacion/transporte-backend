@@ -390,6 +390,7 @@ describe('Asignación de transporte · integración', () => {
             {
               funcionarioId,
               asignadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+              departamento: RolDepartamental.DMIP_OPERATIVOS,
               horaInicio,
               horaFin,
             },

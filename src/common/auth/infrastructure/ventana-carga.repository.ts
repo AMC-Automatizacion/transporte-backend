@@ -29,4 +29,20 @@ export class VentanaCargaRepository {
   async listar(): Promise<VentanaCarga[]> {
     return this.prisma.ventanaCarga.findMany();
   }
+
+  /**
+   * ¿El departamento tiene una jornada DEVUELTA por su Aprobador en un cuadro abierto?
+   * (2026-11-12). DEVUELTO reabre su edición aunque la ventana haya cerrado.
+   */
+  async hayJornadaDevuelta(rol: RolDepartamental): Promise<boolean> {
+    const fila = await this.prisma.jornadaAprobacion.findFirst({
+      where: {
+        departamento: rol,
+        estado: 'DEVUELTO',
+        cuadro: { estado: { not: 'CERRADO' } },
+      },
+      select: { id: true },
+    });
+    return fila !== null;
+  }
 }

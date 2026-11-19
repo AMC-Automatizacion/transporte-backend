@@ -136,6 +136,20 @@ export const CODIGOS_ERROR = {
    */
   CATALOGO_EN_USO: 'CATALOGO_EN_USO',
   /**
+   * 409 · Aprobación de la Jornada del Día (2026-11-12): la jornada del departamento está EN
+   * REVISIÓN o APROBADA y no admite cambios. Ver `aprobacion/domain/politica-aprobacion.ts`.
+   */
+  JORNADA_EN_APROBACION: 'JORNADA_EN_APROBACION',
+  /** 409 · La acción de aprobación no corresponde al estado en que está la jornada (2026-11-12). */
+  TRANSICION_NO_PERMITIDA: 'TRANSICION_NO_PERMITIDA',
+  /** 409 · Reenviar con observaciones por operativo sin resolver (2026-11-12). */
+  OBSERVACIONES_ABIERTAS: 'OBSERVACIONES_ABIERTAS',
+  /**
+   * 409 · Cerrar el cuadro con departamentos sin aprobar exige un motivo (2026-11-12). Los
+   * departamentos van en `detalles.pendientes`.
+   */
+  CIERRE_CON_PENDIENTES: 'CIERRE_CON_PENDIENTES',
+  /**
    * 409 · Ya existe ese valor de catálogo —zonal, punto en su zonal, tipo, sigla o denominación—
    * (2026-10-12; antes era un 400). La comparación ignora tildes, mayúsculas y espacios.
    */
@@ -156,6 +170,11 @@ export const CODIGOS_ERROR = {
    * comparación ignora tildes, mayúsculas y espacios sobrantes.
    */
   NOMBRE_DUPLICADO: 'NOMBRE_DUPLICADO',
+  /**
+   * 409 · Roles de Auth central (2026-11-13): el id de Auth ya tiene correspondencia en el módulo.
+   * Se edita la existente; no se crea otra.
+   */
+  ROL_AUTH_YA_REGISTRADO: 'ROL_AUTH_YA_REGISTRADO',
   /** Turnos de conductores · el reporte solo se emite de un mes publicado (2026-10-07). */
   MES_NO_PUBLICADO: 'MES_NO_PUBLICADO',
   /**
@@ -220,6 +239,11 @@ export const CODIGOS_ERROR = {
    * `talento-operativo/application/politicas/eliminacion-personal.policy.ts`.
    */
   PERSONAL_CON_REGISTROS: 'PERSONAL_CON_REGISTROS',
+  /**
+   * 409 · Aprobación por persona (2026-11-19) · el Aprobador aprobó o devolvió con una lista de
+   * personal que ya no es la de su parte: alguien la editó mientras revisaba. Vuelve a cargar.
+   */
+  PARTE_CAMBIO: 'PARTE_CAMBIO',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

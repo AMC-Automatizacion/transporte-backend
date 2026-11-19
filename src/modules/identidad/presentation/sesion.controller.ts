@@ -46,6 +46,7 @@ import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { PermisosService } from '../../../common/auth/application/permisos.service';
+import { departamentosQueAprueba } from '../../../common/roles/catalogo-roles';
 import { SesionService } from '../application/sesion.service';
 import {
   CanjearCodigoDto,
@@ -106,6 +107,8 @@ export class SesionController {
         // PLURAL DESDE EL 2026-08-19. El frontend monta las pantallas según el rol, y
         // ahora puede haber varios: se le entregan todos y él calcula la unión.
         rolCodes: perfil.roles,
+        // Los departamentos que aprueba (2026-11-13): uno por cada rol de Aprobador.
+        apruebaDepartamentos: departamentosQueAprueba(perfil.roles),
         // RBAC: los permisos efectivos (unión de los de sus roles). El frontend gatea la
         // UI con ellos; NO viajan en el JWT, se derivan de la base en cada respuesta.
         permisos: [...(await this.permisos.permisosDeRoles(perfil.roles))],
@@ -143,6 +146,7 @@ export class SesionController {
         // PLURAL DESDE EL 2026-08-19. El frontend monta las pantallas según el rol, y
         // ahora puede haber varios: se le entregan todos y él calcula la unión.
         rolCodes: perfil.roles,
+        apruebaDepartamentos: departamentosQueAprueba(perfil.roles),
         // RBAC: permisos efectivos, re-derivados de la base (reflejan cambios de la matriz).
         permisos: [...(await this.permisos.permisosDeRoles(perfil.roles))],
       },

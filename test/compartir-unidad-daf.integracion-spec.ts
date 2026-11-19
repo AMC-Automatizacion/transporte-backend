@@ -234,6 +234,7 @@ describe('Compartir unidad · la DAF · integración', () => {
             {
               funcionarioId: funcionario.id,
               asignadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+              departamento: RolDepartamental.DMIP_OPERATIVOS,
               horaInicio: '08:00',
               horaFin: '12:00',
             },

@@ -83,7 +83,7 @@ import {
   type ZonaDelRegistro,
 } from '../domain/registro-por-zonas';
 import { gruposPorZonas } from '../domain/zona-principal';
-import { pideVehiculoDaf } from '../domain/tipo-transporte';
+import { esExclusivoPorTipo, pideVehiculoDaf } from '../domain/tipo-transporte';
 import { UbicacionOperativa } from '../domain/ubicacion-operativa';
 import { AsignacionPersonalRepository } from '../infrastructure/asignacion-personal.repository';
 import {
@@ -98,6 +98,7 @@ import type { TramiteDeInspeccion } from '../infrastructure/inspeccion-tramites.
 import { CalculadorAlertasService } from './calculador-alertas.service';
 import { TramitesInspeccionService } from './tramites-inspeccion.service';
 import { GeneradorIdentificadorService } from './generador-identificador.service';
+import { IdOperativoService } from './id-operativo.service';
 import {
   RegistroCompatibilidadCompartir,
   type OperativoParaCompartir,
@@ -106,6 +107,7 @@ import { RegistroHerenciaTransporte } from './herencia-transporte.puerto';
 import {
   motivoAreasMezcladas,
   motivoTopeDePersonas,
+  rolQueFirmaALaPersona,
   verificarComposicion,
   type AsignacionExistente,
   type FormularioParaComposicion,
@@ -206,6 +208,11 @@ export interface DatosRegistro {
    */
   compartirConOperativoId?: number | null;
   justificacionExclusivo?: string | null;
+  /**
+   * Tipo de operativo elegido (2026-11-18), SOLO en los formularios TIPO_ELEGIBLE (OC/IC en el
+   * 7): su código es el prefijo del Id. En los de prefijo fijo no se admite. Ver `IdOperativoService`.
+   */
+  tipoCodigo?: string;
 }
 
 /**
@@ -221,6 +228,7 @@ export type DatosAdicional = Omit<
   | 'formularioCodigo'
   | 'compartirConOperativoId'
   | 'justificacionExclusivo'
+  | 'tipoCodigo'
 >;
 
 /** Datos de edición. Lo que no viene, no cambia. */
@@ -492,6 +500,8 @@ export class OperativosService {
     private readonly herencia: RegistroHerenciaTransporte,
     // Compartir unidad (2026-10-19): la compatibilidad de tramos la responde `transporte`.
     private readonly compartir: RegistroCompatibilidadCompartir,
+    // Id Operativo con tipo elegible (2026-11-18): prefijo y número de los formularios OC/IC.
+    private readonly idOperativo: IdOperativoService,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -842,6 +852,8 @@ export class OperativosService {
     // Token de Auth central de la sesión: con él se vuelve a preguntar a Inspección por los
     // trámites elegidos (2026-10-07). Nunca se registra en la bitácora.
     tokenAuth: string | null = null,
+    // Multirol (2026-11-16): con qué rol se firma a cada persona (`rolQueFirmaALaPersona`).
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<OperativoCompleto> {
     // Regla del 2026-08-11: registrar ABRE la jornada si todavía no existe, en lugar de
     // exigir que el administrador la haya abierto antes. El motivo y su alcance están en
@@ -885,6 +897,16 @@ export class OperativosService {
     // punto de encuentro también consulta si su catálogo admite ADICIONALES, igual que
     // el tipo de control. RN-20 es propiedad de cada catálogo.
     const catalogos = await this.catalogos.obtenerCatalogos(formulario.codigo);
+
+    // ID OPERATIVO (2026-11-18): en un formulario TIPO_ELEGIBLE el tipo es obligatorio y debe ser
+    // uno de los activos; en uno de prefijo fijo no se admite. Antes de todo lo demás: el tipo
+    // decide el Id, y un rechazo aquí no deja nada escrito. La configuración viaja en los
+    // catálogos que ya se leyeron, sin otra consulta.
+    const tipoCodigo = this.idOperativo.tipoDelRegistro(
+      catalogos.idOperativo,
+      datos.tipoCodigo,
+      formulario.nombre,
+    );
 
     // PUNTO NUEVO (Unidad de Operativos, 2026-09-24): se teclea uno que no está en el catálogo y
     // se crea DENTRO de la transacción del registro, ligado a la zonal elegida. Excluyente con
@@ -957,6 +979,7 @@ export class OperativosService {
       formulario,
       { fecha: cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
       autor,
+      roles,
     );
     // Trámites de Inspección (2026-10-07): se comprueban contra Inspección ANTES de la
     // transacción, igual que el personal. Con cantidad > 1 en el 8, las copias heredan el mismo.
@@ -1035,6 +1058,7 @@ export class OperativosService {
         personal,
         grupoRegistro,
         numeraPorPrefijo: esPatrulla,
+        tipoCodigo: tipoCodigo ?? undefined,
         // Sin tipo indicado, el del formulario (2026-10-07).
         tipoTransporte,
         esMacrooperativo,
@@ -1535,9 +1559,15 @@ export class OperativosService {
    * el siguiente es el 1. Solo para quien registra en el formulario.
    */
   async proximoIdentificador(
-    consulta: { fecha: Date; formularioCodigo: string; area: string },
+    consulta: {
+      fecha: Date;
+      formularioCodigo: string;
+      area?: string;
+      /** Tipo de operativo de un formulario TIPO_ELEGIBLE (2026-11-18): OC/IC en el 7. */
+      tipo?: string;
+    },
     autor: Autor,
-  ): Promise<{ prefijo: string; siguiente: number }> {
+  ): Promise<{ prefijo: string; siguiente: number; identificador: string }> {
     const formulario = await this.formularios.obtenerDefinicion(
       consulta.formularioCodigo,
     );
@@ -1548,6 +1578,35 @@ export class OperativosService {
         { formularioCodigo: formulario.codigo, rol: autor.rol },
       );
     }
+    const cuadro = await this.cuadros
+      .obtenerPorFecha(consulta.fecha)
+      .catch((error: unknown) => {
+        if (error instanceof RecursoNoEncontradoError) return null;
+        throw error;
+      });
+
+    // TIPO ELEGIBLE (2026-11-18): el Id que se asignaría con ese tipo en la fecha del operativo.
+    // Mismas validaciones del alta (tipo activo; ningún tipo en un formulario de prefijo fijo).
+    if (consulta.tipo !== undefined) {
+      const tipoCodigo = this.idOperativo.tipoDelRegistro(
+        await this.formularios.obtenerConfiguracionId(formulario.id),
+        consulta.tipo,
+        formulario.nombre,
+      );
+      const vista = await this.idOperativo.vistaPrevia({
+        formularioId: formulario.id,
+        // Siempre presente: con `consulta.tipo` definido, `tipoDelRegistro` devuelve el tipo o lanza.
+        tipoCodigo: tipoCodigo ?? consulta.tipo,
+        fechaJornada: consulta.fecha,
+        cuadroId: cuadro?.id ?? null,
+      });
+      return {
+        prefijo: vista.prefijo,
+        siguiente: vista.secuencial,
+        identificador: vista.identificador,
+      };
+    }
+
     const area = Object.values(AreaPersonal).find(
       (valor) => valor === consulta.area,
     );
@@ -1559,19 +1618,21 @@ export class OperativosService {
     const prefijo = await this.generador.resolverPrefijo(formulario, false, [
       area,
     ]);
-    const cuadro = await this.cuadros
-      .obtenerPorFecha(consulta.fecha)
-      .catch((error: unknown) => {
-        if (error instanceof RecursoNoEncontradoError) return null;
-        throw error;
-      });
     const ultimo = cuadro
       ? await this.repositorio.secuencialVigenteDelFormulario(
           cuadro.id,
           formulario.id,
         )
       : 0;
-    return { prefijo, siguiente: ultimo + 1 };
+    return {
+      prefijo,
+      siguiente: ultimo + 1,
+      identificador: this.generador.componer(
+        prefijo,
+        ultimo + 1,
+        consulta.fecha,
+      ),
+    };
   }
 
   /**
@@ -1728,7 +1789,9 @@ export class OperativosService {
     // la Dirección cerró; la Dirección sí, y por eso lo que queda escrito en la traza es
     // el estado del cuadro y quién lo dispuso.
     if (!laDisponeLaDireccion) {
-      await this.cuadros.exigirEscritura(padre.cuadro.fecha);
+      await this.cuadros.exigirEscritura(padre.cuadro.fecha, {
+        adicional: true,
+      });
     }
 
     const formulario = await this.formularios.obtenerDefinicion(
@@ -1778,6 +1841,7 @@ export class OperativosService {
       formulario,
       { fecha: padre.cuadro.fecha, rango, esPatrulla: formulario.esPatrulla },
       autorEfectivo,
+      roles,
     );
     await this.adjuntarTramites(personal, padre.cuadro.fecha, tokenAuth);
 
@@ -3032,6 +3096,14 @@ export class OperativosService {
       );
     }
 
+    // Multirol (2026-11-16): la persona de un área compartida va firmada por el rol que la aporta.
+    const firmaPersona = rolQueFirmaALaPersona(
+      comoFormularioParaComposicion(operativo),
+      funcionario.area,
+      autorEfectivo.rol,
+      roles,
+    );
+
     // PATRULLAS (Form 5/6) · 2026-09-17. El aporte NO suma la persona a este operativo: CREA su
     // propio operativo de UNA persona, con el prefijo de su área (Instrucción → `INECU`), enlazado
     // a la MISMA patrulla (`grupoRegistro`). Así cada área lleva su código y el frontend los
@@ -3048,6 +3120,7 @@ export class OperativosService {
         funcionario,
         rangoPersona,
         autorEfectivo,
+        firmaPersona,
       );
 
       // Evento `PersonalAsignado` (como operativo propio), después de confirmar. Sin el nombre.
@@ -3069,7 +3142,7 @@ export class OperativosService {
           {
             operativoId,
             funcionarioId: funcionario.id,
-            asignadoPorRol: autorEfectivo.rol,
+            asignadoPorRol: firmaPersona,
             esResponsable,
             horaInicio: conVentana ? datos.horaInicio : null,
             horaFin: conVentana ? datos.horaFin : null,
@@ -3129,6 +3202,7 @@ export class OperativosService {
     funcionario: { id: number; area: AreaPersonal },
     rangoPersona: RangoHorario,
     autor: Autor,
+    firmaPersona: RolDepartamental = autor.rol,
   ): Promise<OperativoCompleto> {
     const esNocturno = rangoPersona.esNocturno(await this.franjaNocturna());
     const prefijo = await this.generador.resolverPrefijo(
@@ -3150,6 +3224,7 @@ export class OperativosService {
             autor,
             prefijo,
             esNocturno,
+            firmaPersona,
           ),
         );
       } catch (error: unknown) {
@@ -3180,6 +3255,8 @@ export class OperativosService {
     autor: Autor,
     prefijo: string,
     esNocturno: boolean,
+    // Multirol (2026-11-16): el rol que firma a la persona; el código sigue creado por `autor`.
+    firmaPersona: RolDepartamental = autor.rol,
   ): Promise<OperativoCompleto> {
     const secuencial =
       (await this.repositorio.ultimoSecuencialDelPrefijo(
@@ -3227,7 +3304,7 @@ export class OperativosService {
       [
         {
           funcionarioId: funcionario.id,
-          asignadoPorRol: autor.rol,
+          asignadoPorRol: firmaPersona,
           esResponsable: false,
           horaInicio: rangoPersona.horaInicio,
           horaFin: rangoPersona.horaFin,
@@ -3413,7 +3490,12 @@ export class OperativosService {
           {
             operativoId,
             funcionarioId: nuevo.id,
-            asignadoPorRol: autorEfectivo.rol,
+            asignadoPorRol: rolQueFirmaALaPersona(
+              comoFormularioParaComposicion(operativo),
+              nuevo.area,
+              autorEfectivo.rol,
+              roles,
+            ),
             esResponsable: ocupante.esResponsable,
             horaInicio: ocupante.horaInicio,
             horaFin: ocupante.horaFin,
@@ -3761,7 +3843,12 @@ export class OperativosService {
       operativo.formulario.variosPorPersona &&
       !operativo.formulario.cantidadPorPersona
     ) {
-      return this.guardarPersonalDePatrulla(operativo, datos, autorEfectivo);
+      return this.guardarPersonalDePatrulla(
+        operativo,
+        datos,
+        autorEfectivo,
+        roles,
+      );
     }
 
     // El conjunto final, sin repetidos: una persona va una sola vez en un operativo (INV-09).
@@ -3844,6 +3931,8 @@ export class OperativosService {
     );
     const formulario = comoFormularioParaComposicion(operativo);
     this.exigirFormaDelPersonal(finales.size, [], formulario, { operativoId });
+    // Multirol (2026-11-16): con qué rol se firma cada alta (`rolQueFirmaALaPersona`).
+    const firmaDe = new Map<number, RolDepartamental>();
     for (const alta of altas) {
       const funcionario = await this.funcionarios.obtener(alta.funcionarioId);
       const veredicto = verificarComposicion(
@@ -3865,10 +3954,17 @@ export class OperativosService {
           { operativoId, funcionarioId: alta.funcionarioId },
         );
       }
+      const firma = rolQueFirmaALaPersona(
+        formulario,
+        funcionario.area,
+        autorEfectivo.rol,
+        roles,
+      );
+      firmaDe.set(funcionario.id, firma);
       acumuladas.push({
         funcionarioId: funcionario.id,
         area: funcionario.area,
-        asignadoPorRol: autorEfectivo.rol,
+        asignadoPorRol: firma,
       });
     }
     this.exigirFormaDelPersonal(
@@ -3963,7 +4059,8 @@ export class OperativosService {
             {
               operativoId,
               funcionarioId: alta.funcionarioId,
-              asignadoPorRol: autorEfectivo.rol,
+              asignadoPorRol:
+                firmaDe.get(alta.funcionarioId) ?? autorEfectivo.rol,
               esResponsable: false,
               horaInicio: alta.horaInicio,
               horaFin: alta.horaFin,
@@ -4064,6 +4161,7 @@ export class OperativosService {
       confirmarLiberacion?: boolean;
     },
     autor: Autor,
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<PersonalGuardado> {
     const operativoId = operativo.id;
     const finales = new Map<number, RangoHorario>();
@@ -4116,6 +4214,8 @@ export class OperativosService {
       miembro: (typeof miembros)[number];
       entranteId: number;
       rango: RangoHorario;
+      /** Multirol (2026-11-16): el rol que firma a la persona que entra. */
+      firma?: RolDepartamental;
     }[] = [];
     for (const persona of datos.personal) {
       if (persona.reemplazaA === undefined) continue;
@@ -4218,6 +4318,7 @@ export class OperativosService {
     const porCrear: {
       funcionario: { id: number; area: AreaPersonal };
       rango: RangoHorario;
+      firma: RolDepartamental;
     }[] = [];
     for (const alta of altas) {
       const rango = this.rangoPropioDentroDe(alta, ventanaPatrulla);
@@ -4246,13 +4347,29 @@ export class OperativosService {
         operativoId,
         funcionarioId: alta.funcionarioId,
       });
-      porCrear.push({ funcionario, rango });
+      porCrear.push({
+        funcionario,
+        rango,
+        firma: rolQueFirmaALaPersona(
+          formulario,
+          funcionario.area,
+          autor.rol,
+          roles,
+        ),
+      });
     }
 
     // REEMPLAZOS: la persona nueva es de la MISMA área que el código (lo exige conservarlo) y pasa
     // la composición del código como si el puesto estuviera libre, igual que `reemplazarPersonal`.
-    for (const { miembro, entranteId } of reemplazos) {
+    for (const reemplazo of reemplazos) {
+      const { miembro, entranteId } = reemplazo;
       const nuevo = await this.funcionarios.obtener(entranteId);
+      reemplazo.firma = rolQueFirmaALaPersona(
+        comoFormularioParaComposicion(miembro.codigo),
+        nuevo.area,
+        autor.rol,
+        roles,
+      );
       const areaDelCodigo = miembro.persona.funcionario.area;
       if (nuevo.area !== areaDelCodigo) {
         throw new ReglaNegocioError(
@@ -4417,7 +4534,7 @@ export class OperativosService {
         }
 
         // REEMPLAZOS: sale una persona y entra otra en el MISMO código, con su responsabilidad.
-        for (const { miembro, entranteId, rango } of reemplazos) {
+        for (const { miembro, entranteId, rango, firma } of reemplazos) {
           await this.personal.eliminar(
             miembro.codigo.id,
             miembro.persona.funcionarioId,
@@ -4438,7 +4555,7 @@ export class OperativosService {
             {
               operativoId: miembro.codigo.id,
               funcionarioId: entranteId,
-              asignadoPorRol: autor.rol,
+              asignadoPorRol: firma ?? autor.rol,
               esResponsable: miembro.persona.esResponsable,
               horaInicio: rango.horaInicio,
               horaFin: rango.horaFin,
@@ -4531,6 +4648,7 @@ export class OperativosService {
             autor,
             prefijos.get(alta.funcionario.area) as string,
             alta.rango.esNocturno(franja),
+            alta.firma,
           );
         }
 
@@ -5052,6 +5170,8 @@ export class OperativosService {
     formulario: FormularioParaComposicion,
     jornada: { fecha: Date; rango: RangoHorario; esPatrulla: boolean },
     autor: Autor,
+    // Multirol (2026-11-16): con qué rol se firma a cada persona (`rolQueFirmaALaPersona`).
+    roles: readonly RolDepartamental[] = [autor.rol],
   ): Promise<PersonaVerificada[]> {
     // Tope de personas del formulario (2026-10-28): la forma de la petición, antes que nadie.
     this.exigirFormaDelPersonal(asignaciones.length, [], formulario);
@@ -5122,7 +5242,12 @@ export class OperativosService {
       admitidas.push({
         id: funcionario.id,
         area: funcionario.area,
-        asignadoPorRol: autor.rol,
+        asignadoPorRol: rolQueFirmaALaPersona(
+          formulario,
+          funcionario.area,
+          autor.rol,
+          roles,
+        ),
         horaInicio: tienePropio ? asignacion.horaInicio! : null,
         horaFin: tienePropio ? asignacion.horaFin! : null,
         cantidad: asignacion.cantidad ?? 1,
@@ -5382,10 +5507,8 @@ export class OperativosService {
     autor: Autor,
     operativos?: OperativoACrear[],
   ): Promise<OperativoCompleto[]> {
-    // DOS SERIES INDEPENDIENTES desde el 2026-08-20: los adicionales se cuentan
-    // entre ellos. El primero del día es el 001 aunque el formulario lleve seis
-    // operativos ordinarios, y cada serie tiene su propio índice único parcial.
-    const esAdicional = contexto.origen !== undefined;
+    // DOS SERIES INDEPENDIENTES desde el 2026-08-20: los adicionales se cuentan entre ellos (el
+    // primero del día es el 001). Lo decide `idConPrefijoFijo` con `contexto.origen`.
 
     // PUNTO NUEVO (Unidad de Operativos, 2026-09-24): se crea AQUÍ, dentro de la transacción
     // del registro, antes de los operativos. Si algo más abajo falla, la transacción se
@@ -5425,38 +5548,19 @@ export class OperativosService {
     const creados: OperativoCompleto[] = [];
 
     for (const op of ops) {
-      // El área decide el prefijo cuando el formulario lo delimita por área (5/6/8).
-      const areas = op.asignaciones.map(
-        (asignacion) => asignacion.persona.area,
-      );
-      const prefijo = await this.generador.resolverPrefijo(
-        contexto.formulario,
-        esAdicional,
-        areas,
-      );
-      const clave = contexto.numeraPorPrefijo ? prefijo : SERIE_FORMULARIO;
-      const base =
-        conteo.get(clave) ??
-        (contexto.numeraPorPrefijo
-          ? await this.repositorio.ultimoSecuencialDelPrefijo(
-              contexto.cuadroId,
-              contexto.formulario.id,
-              prefijo,
-              cliente,
-            )
-          : await this.repositorio.ultimoSecuencialDelFormulario(
-              contexto.cuadroId,
-              contexto.formulario.id,
-              esAdicional,
-              cliente,
-            ));
-      const secuencial = base + 1;
-      conteo.set(clave, secuencial);
-      const identificador = this.generador.componer(
-        prefijo,
-        secuencial,
-        contexto.fechaJornada,
-      );
+      const { identificador, secuencial } = contexto.tipoCodigo
+        ? // TIPO ELEGIBLE (2026-11-18): prefijo = tipo, número del contador por (formulario,
+          // prefijo, fecha). Ni el área ni la serie del formulario intervienen.
+          await this.idOperativo.asignar(
+            {
+              formularioId: contexto.formulario.id,
+              tipoCodigo: contexto.tipoCodigo,
+              fechaJornada: contexto.fechaJornada,
+              cuadroId: contexto.cuadroId,
+            },
+            cliente,
+          )
+        : await this.idConPrefijoFijo(cliente, contexto, op, conteo);
 
       // REGISTRO POR ZONAS (2026-10-28): cada operativo puede traer los datos de SU zona;
       // sin ellos, los del registro, como siempre.
@@ -5469,6 +5573,7 @@ export class OperativosService {
           formularioId: contexto.formulario.id,
           identificador,
           secuencial,
+          tipoCodigo: contexto.tipoCodigo ?? null,
           horaInicio: op.rango.horaInicio,
           horaFin: op.rango.horaFin,
           esNocturno: op.esNocturno,
@@ -5523,6 +5628,54 @@ export class OperativosService {
     }
 
     return creados;
+  }
+
+  /**
+   * El Id de un operativo con PREFIJO FIJO: el camino de siempre, sin cambios (2026-11-18 solo lo
+   * separó del de tipo elegible). El prefijo sale del formulario —por área en 5/6/8—, y el
+   * secuencial se cuenta POR PREFIJO en las patrullas y POR FORMULARIO en el resto, con el
+   * candado de la serie. `conteo` sigue en memoria los consecutivos del mismo lote.
+   */
+  private async idConPrefijoFijo(
+    cliente: Prisma.TransactionClient,
+    contexto: ContextoRegistro,
+    op: OperativoACrear,
+    conteo: Map<string, number>,
+  ): Promise<{ identificador: string; secuencial: number }> {
+    const esAdicional = contexto.origen !== undefined;
+    // El área decide el prefijo cuando el formulario lo delimita por área (5/6/8).
+    const areas = op.asignaciones.map((asignacion) => asignacion.persona.area);
+    const prefijo = await this.generador.resolverPrefijo(
+      contexto.formulario,
+      esAdicional,
+      areas,
+    );
+    const clave = contexto.numeraPorPrefijo ? prefijo : SERIE_FORMULARIO;
+    const base =
+      conteo.get(clave) ??
+      (contexto.numeraPorPrefijo
+        ? await this.repositorio.ultimoSecuencialDelPrefijo(
+            contexto.cuadroId,
+            contexto.formulario.id,
+            prefijo,
+            cliente,
+          )
+        : await this.repositorio.ultimoSecuencialDelFormulario(
+            contexto.cuadroId,
+            contexto.formulario.id,
+            esAdicional,
+            cliente,
+          ));
+    const secuencial = base + 1;
+    conteo.set(clave, secuencial);
+    return {
+      identificador: this.generador.componer(
+        prefijo,
+        secuencial,
+        contexto.fechaJornada,
+      ),
+      secuencial,
+    };
   }
 
   /**
@@ -5842,6 +5995,12 @@ interface ContextoRegistro {
    * es por formulario (serie única). Ver `registrarConSecuencial`.
    */
   numeraPorPrefijo?: boolean;
+  /**
+   * Tipo elegido en un formulario TIPO_ELEGIBLE (2026-11-18), ya validado. Con él, el prefijo es
+   * su código y el número sale del contador (`IdOperativoService.asignar`); sin él, la
+   * numeración de siempre.
+   */
+  tipoCodigo?: string;
   /** Zona principal del registro por zonas (2026-10-28): se guarda en `t_registro_operativo`. */
   registroPrincipal?: { zonaId: number; puntoId: number };
   /** Tipo de transporte pedido y macrooperativo (2026-10-06). Sin ellos, los del esquema. */
@@ -5921,11 +6080,17 @@ export interface AsignacionSolicitada {
  * vehículo. En cualquier tipo distinto de COMPLETO la marca se limpia en silencio —alta, edición y
  * herencia del adicional—, igual que ya se hacía con PROPIOS_MEDIOS, para no romper a un cliente
  * que la envíe. No se migran datos: la regla rige al crear y al editar.
+ *
+ * SOLO MOVILIZACIÓN (2026-11-18) es SIEMPRE exclusivo (`esExclusivoPorTipo`): no deja ni retira a
+ * nadie, así que su unidad no se comparte, venga o no la marca. Con ella valen, sin repetirlas,
+ * todas las reglas del vehículo exclusivo: 409 COMPARTIR_CON_EXCLUSIVO, el optimizador no la usa
+ * para otros y no contiene dejar ni retirar ajenos.
  */
-function macroSegunTipo(
+export function macroSegunTipo(
   tipo: TipoTransporte | undefined,
   macro: boolean | undefined,
 ): boolean {
+  if (tipo && esExclusivoPorTipo(tipo)) return true;
   return tipo === TipoTransporte.COMPLETO ? macro === true : false;
 }
 

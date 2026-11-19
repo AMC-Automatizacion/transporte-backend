@@ -69,6 +69,15 @@ enum RolDepartamental {
   ADMINISTRADOR_DMIT
   /// Sin accesos todavia, por decision del negocio.
   ADMINISTRADOR_DAF
+  /// RETIRADO el 2026-11-13: era el Aprobador generico con el departamento aparte. Lo reemplazan
+  /// los tres de abajo. Se conserva, como FUNCIONARIO, para nombrar el historial de aprobaciones.
+  APROBADOR
+  /// Aprueba la Jornada del Dia de DMIP · Unidad de Operativos (2026-11-13). No llena operativos.
+  APROBADOR_DMIP_OPERATIVOS
+  /// Aprueba la Jornada del Dia de DMIP · Inspecciones Tecnicas y Generales (2026-11-13).
+  APROBADOR_DMIP_INSPECCIONES
+  /// Aprueba la Jornada del Dia de DMIT · Instruccion (2026-11-13).
+  APROBADOR_DMIT_INSTRUCCION
 
   @@map("e_rol_departamental")
 }
@@ -169,6 +178,8 @@ enum TipoTransporte {
   INICIO_Y_FIN
   PROPIOS_MEDIOS
   OTRA_INSTITUCION
+  /// Conductor y vehículo de inicio a fin solo para movilizarse; no dejan ni retiran (2026-11-18).
+  SOLO_MOVILIZACION
 
   @@map("e_tipo_transporte")
 }
@@ -241,6 +252,65 @@ enum TipoVentana {
   @@map("e_tipo_ventana")
 }
 
+/// Estado de la Jornada del Dia de un departamento ante su Aprobador (2026-11-12).
+enum EstadoAprobacion {
+  BORRADOR
+  EN_REVISION
+  DEVUELTO
+  APROBADO
+
+  @@map("e_estado_aprobacion")
+}
+
+/// Lo que ocurrio en una transicion de la aprobacion: el historial y la auditoria (2026-11-12).
+enum AccionAprobacion {
+  ENVIAR
+  REENVIAR
+  RETIRAR
+  APROBAR
+  DEVOLVER
+  /// Reabrir una jornada APROBADA (2026-11-18): queda DEVUELTA para agregar operativos de urgencia.
+  REABRIR
+  /// Una parte aprobada volvio a pendiente porque otro departamento edito el operativo (2026-11-19).
+  CAMBIO_POSTERIOR
+  /// Evento de sistema: un operativo compartido quedo con aprobacion parcial (2026-11-19).
+  APROBACION_PARCIAL
+  /// Evento de sistema: un operativo compartido quedo aprobado por todos (2026-11-19).
+  APROBADO_POR_TODOS
+
+  @@map("e_accion_aprobacion")
+}
+
+/// El tipo de un aviso de la campana (2026-11-19): su icono y su color.
+enum TipoNotificacion {
+  ENVIO
+  APROBADO
+  DEVUELTO
+  REABIERTO
+  PARCIAL
+  CAMBIO
+  RETIRO
+
+  @@map("e_tipo_notificacion")
+}
+
+/// Por qué un aviso de la campana dejó de estar sin leer (2026-11-19).
+enum MotivoCierreNotificacion {
+  LEIDA
+  RESUELTA
+  OBSOLETA
+
+  @@map("e_motivo_cierre_notificacion")
+}
+
+/// Estado de la parte de una asignacion ante su Aprobador (2026-11-19). Pendiente = sin fila.
+enum EstadoParte {
+  APROBADA
+  DEVUELTA
+
+  @@map("e_estado_parte")
+}
+
 enum AccionAuditoria {
   CREAR
   ACTUALIZAR
@@ -275,6 +345,25 @@ enum TipoParametro {
   BOOLEANO
 
   @@map("e_tipo_parametro")
+}
+
+/// Cómo se arma el prefijo del Id Operativo de un formulario (2026-11-18).
+/// PREFIJO_FIJO: el de `t_formulario_prefijo`, como siempre. TIPO_ELEGIBLE: quien registra elige
+/// un tipo de `t_formulario_tipo_operativo` y su código es el prefijo, con su propio correlativo
+/// diario en `t_contador_id_operativo`. Ver docs/CONTRATO-id-operativo-tipo-elegible.md.
+enum ModoIdOperativo {
+  PREFIJO_FIJO
+  TIPO_ELEGIBLE
+
+  @@map("e_modo_id_operativo")
+}
+
+/// Criterio de la regla que propone el tipo por defecto (2026-11-18). Hoy uno solo:
+/// INSTITUCIONES_EXACTAS = las instituciones elegidas son exactamente las de la regla.
+enum CriterioTipoDefecto {
+  INSTITUCIONES_EXACTAS
+
+  @@map("e_criterio_tipo_defecto")
 }
 
 // ─────────────────── Configuracion institucional ───────────────────
@@ -328,45 +417,51 @@ model Formulario {
   /// peticion del negocio (migracion 20260914120000). Como `admiteAdicionales` o
   /// `capturaLibreTipo`: es un dato, no un `if` con un codigo dentro; su valor se cambia por
   /// UPDATE, no por despliegue —el `@default(false)` es solo el arranque de la columna—.
-  tipoControlMultiple   Boolean        @default(false) @map("form_tipo_control_multiple")
+  tipoControlMultiple   Boolean         @default(false) @map("form_tipo_control_multiple")
   /// Si cada persona asignada genera SUS PROPIOS operativos (uno por unidad de su cantidad),
   /// dividiendo su horario. Verdadero en el 8 y, desde el 2026-09-14, en el 5 (patrulla UIG/UIT):
   /// asi cada persona sale con el prefijo de SU area y dos areas distintas no chocan. Es un dato,
   /// no un `if` con un codigo dentro: habilitarlo en otro formulario es un UPDATE, no un despliegue.
-  variosPorPersona      Boolean        @default(false) @map("form_varios_por_persona")
+  variosPorPersona      Boolean         @default(false) @map("form_varios_por_persona")
   /// Si el formulario OFRECE fijar cuantos operativos genera cada persona (cantidad > 1), con la
   /// columna «Cantidad de operativos». Solo el 8 (2026-09-14). Es distinto de `variosPorPersona`:
   /// ese es el SPLIT —un operativo por persona, tambien en el 5—; este es el control de cantidad.
-  cantidadPorPersona    Boolean        @default(false) @map("form_cantidad_por_persona")
+  cantidadPorPersona    Boolean         @default(false) @map("form_cantidad_por_persona")
   /// Tope de personas por operativo (2026-10-28). NULL = sin tope. El 8 lleva 1. Lo respalda
   /// `ck_formulario_max_personas`. Es un dato: se cambia en la administracion, no por despliegue.
-  maxPersonas           Int?           @map("form_max_personas") @db.SmallInt
+  maxPersonas           Int?            @map("form_max_personas") @db.SmallInt
   /// Si el registro elige primero UN tipo de personal (area) y todas las personas son de esa
   /// area (2026-10-28). Verdadero solo en el 8: el prefijo IG/IT sale de esa area.
-  elegirUnaArea         Boolean        @default(false) @map("form_elegir_una_area")
+  elegirUnaArea         Boolean         @default(false) @map("form_elegir_una_area")
   /// REGISTRO POR ZONAS (2026-10-28): una persona atiende varias zonales en el mismo horario y cada
   /// zona lleva su lugar, su control y su CANTIDAD de identificadores, con un transporte comun. Solo
   /// el 8. Lo usan `POST /operativos/por-zonas` y la DAF, que ve el registro como UN operativo.
-  cantidadPorZona       Boolean        @default(false) @map("form_cantidad_por_zona")
+  cantidadPorZona       Boolean         @default(false) @map("form_cantidad_por_zona")
   /// Tipo de transporte que toma un operativo NUEVO de este formulario cuando el registro no lo
   /// indica (2026-10-07). El PMO pide solo dejar y retirar: INICIO_Y_FIN. Es un dato; se cambia en
   /// la administración de formularios, no por despliegue.
-  tipoTransporteDefecto TipoTransporte @default(PROPIOS_MEDIOS) @map("form_tipo_transporte_defecto")
-  orden                 Int            @map("form_orden")
-  vigenciaDesde         DateTime?      @map("form_vigencia_desde") @db.Date
-  vigenciaHasta         DateTime?      @map("form_vigencia_hasta") @db.Date
-  activo                Boolean        @default(true) @map("form_activo")
-  creadoEn              DateTime       @default(now()) @map("form_creado_en") @db.Timestamptz(3)
+  tipoTransporteDefecto TipoTransporte  @default(PROPIOS_MEDIOS) @map("form_tipo_transporte_defecto")
+  /// Cómo se arma el prefijo del Id Operativo (2026-11-18). Es un dato: se cambia en
+  /// Administración > Formularios del cuadro y aplica solo a los operativos nuevos.
+  modoIdOperativo       ModoIdOperativo @default(PREFIJO_FIJO) @map("form_modo_id")
+  orden                 Int             @map("form_orden")
+  vigenciaDesde         DateTime?       @map("form_vigencia_desde") @db.Date
+  vigenciaHasta         DateTime?       @map("form_vigencia_hasta") @db.Date
+  activo                Boolean         @default(true) @map("form_activo")
+  creadoEn              DateTime        @default(now()) @map("form_creado_en") @db.Timestamptz(3)
 
-  prefijos      FormularioPrefijo[]
-  areas         FormularioArea[]
-  roles         FormularioRol[]
-  puntos        PuntoEncuentro[]
-  tiposControl  TipoControl[]
-  instituciones Institucion[]
-  operativos    Operativo[]
-  zonales       ZonalFormulario[]
-  registros     RegistroOperativo[]
+  prefijos       FormularioPrefijo[]
+  areas          FormularioArea[]
+  roles          FormularioRol[]
+  puntos         PuntoEncuentro[]
+  tiposControl   TipoControl[]
+  instituciones  Institucion[]
+  operativos     Operativo[]
+  zonales        ZonalFormulario[]
+  registros      RegistroOperativo[]
+  tiposOperativo FormularioTipoOperativo[]
+  reglaTipo      FormularioReglaTipo?
+  contadoresId   ContadorIdOperativo[]
 
   @@index([orden], map: "idx_formulario_orden")
   @@index([rolDueno], map: "idx_formulario_rol_dueno")
@@ -394,6 +489,65 @@ model FormularioPrefijo {
   @@unique([formularioId, areaAplica, esAdicional], map: "uq_formulario_prefijo_area")
   @@index([formularioId], map: "idx_formulario_prefijo_form")
   @@map("t_formulario_prefijo")
+}
+
+/// Tipos que el usuario elige al registrar en un formulario TIPO_ELEGIBLE (2026-11-18). El
+/// código es el prefijo del Id Operativo. Un tipo usado por operativos no se borra: se desactiva.
+model FormularioTipoOperativo {
+  id           Int     @id @default(autoincrement()) @map("ftop_id")
+  formularioId Int     @map("form_id")
+  codigo       String  @map("ftop_codigo") @db.VarChar(12)
+  nombre       String  @map("ftop_nombre") @db.VarChar(80)
+  orden        Int     @default(1) @map("ftop_orden")
+  activo       Boolean @default(true) @map("ftop_activo")
+
+  formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_tipo_operativo_formulario")
+
+  @@unique([formularioId, codigo], map: "uq_formulario_tipo_operativo")
+  @@map("t_formulario_tipo_operativo")
+}
+
+/// Regla que PROPONE el tipo por defecto (2026-11-18). Una por formulario, opcional. Con
+/// INSTITUCIONES_EXACTAS: si las instituciones elegidas son exactamente las de
+/// `t_formulario_regla_institucion`, `tipoSiCumple`; si no, `tipoEnOtroCaso`. Es solo la
+/// propuesta de la pantalla: el tipo definitivo es el que envía quien registra.
+model FormularioReglaTipo {
+  formularioId   Int                 @id @map("form_id")
+  criterio       CriterioTipoDefecto @default(INSTITUCIONES_EXACTAS) @map("rtip_criterio")
+  tipoSiCumple   String              @map("rtip_tipo_si_cumple") @db.VarChar(12)
+  tipoEnOtroCaso String              @map("rtip_tipo_en_otro_caso") @db.VarChar(12)
+
+  formulario    Formulario                   @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_formulario_regla_tipo_formulario")
+  instituciones FormularioReglaInstitucion[]
+
+  @@map("t_formulario_regla_tipo")
+}
+
+/// Las instituciones de la regla del tipo por defecto (el «solo AMC» del formulario 7).
+model FormularioReglaInstitucion {
+  formularioId  Int @map("form_id")
+  institucionId Int @map("inst_id")
+
+  regla       FormularioReglaTipo @relation(fields: [formularioId], references: [formularioId], onDelete: Cascade, map: "fk_regla_institucion_regla")
+  institucion Institucion         @relation(fields: [institucionId], references: [id], onDelete: Cascade, map: "fk_regla_institucion_institucion")
+
+  @@id([formularioId, institucionId])
+  @@map("t_formulario_regla_institucion")
+}
+
+/// Correlativo del Id Operativo de los formularios TIPO_ELEGIBLE (2026-11-18, regla 1): uno por
+/// (formulario, prefijo, fecha del operativo). Se incrementa con INSERT ... ON CONFLICT DO UPDATE
+/// ... RETURNING dentro de la transacción del alta. Nunca baja: un número eliminado no se reutiliza.
+model ContadorIdOperativo {
+  formularioId Int      @map("form_id")
+  prefijo      String   @map("ciop_prefijo") @db.VarChar(12)
+  fecha        DateTime @map("ciop_fecha") @db.Date
+  ultimoNumero Int      @map("ciop_ultimo_numero")
+
+  formulario Formulario @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_contador_id_operativo_formulario")
+
+  @@id([formularioId, prefijo, fecha])
+  @@map("t_contador_id_operativo")
 }
 
 model FormularioArea {
@@ -546,8 +700,9 @@ model Institucion {
   nombre       String  @map("inst_nombre") @db.VarChar(200)
   activo       Boolean @default(true) @map("inst_activo")
 
-  formulario Formulario             @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_institucion_formulario")
+  formulario Formulario                   @relation(fields: [formularioId], references: [id], onDelete: Cascade, map: "fk_institucion_formulario")
   operativos OperativoInstitucion[]
+  reglasTipo FormularioReglaInstitucion[]
 
   @@unique([formularioId, sigla], map: "uq_institucion_form_sigla")
   @@index([formularioId], map: "idx_institucion_formulario")
@@ -908,31 +1063,41 @@ model CuadroDiario {
   reaperturas  Int          @default(0) @map("cuad_reaperturas") @db.SmallInt
   creadoEn     DateTime     @default(now()) @map("cuad_creado_en") @db.Timestamptz(3)
 
-  operativos Operativo[]
-  capacidad  CapacidadFlota?
+  operativos   Operativo[]
+  /// La firma electronica de la Direccion al aprobar el cuadro (2026-11-14). Una vigente a lo sumo.
+  firmas       CuadroFirma[]
+  capacidad    CapacidadFlota?
+  aprobaciones JornadaAprobacion[]
 
   @@index([fecha(sort: Desc), estado], map: "idx_cuadro_fecha_estado")
   @@map("t_cuadro_diario")
 }
 
 model Operativo {
-  id            Int    @id @default(autoincrement()) @map("oper_id")
-  cuadroId      Int    @map("cuad_id")
-  formularioId  Int    @map("form_id")
+  id            Int     @id @default(autoincrement()) @map("oper_id")
+  cuadroId      Int     @map("cuad_id")
+  formularioId  Int     @map("form_id")
   /// RN-09: codigo generado, nunca digitado.
-  identificador String @map("oper_identificador") @db.VarChar(50)
+  identificador String  @map("oper_identificador") @db.VarChar(50)
   /// RN-12: reinicia cada dia, por formulario. Los adicionales llevan SERIE PROPIA.
-  secuencial    Int    @map("oper_secuencial")
+  secuencial    Int     @map("oper_secuencial")
+  /// Prefijo con el que se compuso el identificador (2026-11-18). Lo escribe todo alta; los
+  /// anteriores se rellenaron desde el identificador. Con `secuencial` respalda el único
+  /// uq_operativo_prefijo_numero. Nunca cambia al editar.
+  prefijoUsado  String? @map("oper_prefijo_usado") @db.VarChar(12)
+  /// Tipo elegido al registrar en un formulario TIPO_ELEGIBLE (OC/IC en el 7). Nulo en los de
+  /// prefijo fijo. Es copia y no FK: el Id queda fijo aunque el tipo se desactive o cambie.
+  tipoCodigo    String? @map("oper_tipo_codigo") @db.VarChar(12)
   /// Operativo del que nace este adicional. Nulo en un operativo ordinario.
   /// Un adicional se dispone por urgencia el mismo dia de la ejecucion, sobre un
   /// operativo del formulario PMO ya registrado. Ver la migracion del 2026-08-20.
-  origenId      Int?   @map("oper_origen_id")
+  origenId      Int?    @map("oper_origen_id")
   /// ID UNICO DEL REGISTRO (2026-10-27): todo operativo lo lleva, nunca nulo. Lo comparten
   /// los operativos que nacen de un mismo registro (patrulla 5/6 y Form 8, uno por
   /// persona/codigo); un registro de un solo operativo y el adicional tienen el suyo.
   /// Agrupar en pantalla NO depende de el: lo decide `esLoteDeRegistro`
   /// (operativos/domain/registro-operativo.ts). Ver la migracion 20261027090000.
-  grupoRegistro String @default(dbgenerated("gen_random_uuid()")) @map("oper_grupo_registro") @db.Uuid
+  grupoRegistro String  @default(dbgenerated("gen_random_uuid()")) @map("oper_grupo_registro") @db.Uuid
 
   /// RN-07: formato HH:MM, solo :00 o :30.
   horaInicio      String  @map("oper_hora_inicio") @db.VarChar(5)
@@ -1013,21 +1178,25 @@ model Operativo {
   compartirCon  Operativo?  @relation("CompartirUnidad", fields: [compartirConId], references: [id], onDelete: SetNull, map: "fk_operativo_compartir_con")
   compartidoPor Operativo[] @relation("CompartirUnidad")
 
-  zonales       OperativoZonal[]
-  personal      AsignacionPersonal[]
-  instituciones OperativoInstitucion[]
+  zonales                 OperativoZonal[]
+  personal                AsignacionPersonal[]
+  instituciones           OperativoInstitucion[]
   /// Tipos de control cuando el formulario admite varios (form 8). En los demas el tipo va
   /// en `tipoControlId` (uno solo) o en `tipoLibre`.
-  tiposControl  OperativoTipoControl[]
-  ordenes       OrdenServicio[]
-  solicitudes   SolicitudApoyo[]
-  tramos        TramoTransporte[]
-  auditoria     Auditoria[]
+  tiposControl            OperativoTipoControl[]
+  ordenes                 OrdenServicio[]
+  solicitudes             SolicitudApoyo[]
+  tramos                  TramoTransporte[]
+  auditoria               Auditoria[]
   /// Notas del operativo (bitacora append-only, 2026-09-09). Sustituyen al antiguo campo
   /// unico `oper_observaciones`.
-  observaciones OperativoObservacion[]
+  observaciones           OperativoObservacion[]
+  observacionesAprobacion JornadaObservacion[]
+  partesAprobacion        JornadaAprobacionAsignacion[]
 
   @@unique([cuadroId, identificador], map: "uq_operativo_cuad_ident")
+  /// (formulario, prefijo, fecha, número): el cuadro es uno por fecha (uq_cuadro_fecha).
+  @@unique([cuadroId, formularioId, prefijoUsado, secuencial], map: "uq_operativo_prefijo_numero")
   // Tenia al lado un @@index sobre estas MISMAS tres columnas en el mismo orden. La
   // restriccion unica ya crea su indice, asi que el gemelo no aceleraba ninguna
   // consulta y encarecia cada escritura de la tabla que mas se escribe. Retirado el
@@ -1072,15 +1241,22 @@ model AsignacionPersonal {
   horaInicio     String?          @map("aper_hora_inicio") @db.VarChar(5)
   horaFin        String?          @map("aper_hora_fin") @db.VarChar(5)
   creadoEn       DateTime         @default(now()) @map("aper_creado_en") @db.Timestamptz(3)
+  /// Departamento del AREA de la persona al asignarla (2026-11-19): en un formulario compartido la
+  /// asignacion es de ese departamento y la aprueba su Aprobador. Se fija al crear y no sigue los
+  /// cambios de area posteriores.
+  departamento   RolDepartamental @map("aper_departamento")
 
-  operativo         Operativo          @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_asignacion_operativo")
-  funcionario       Funcionario        @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_asignacion_funcionario")
+  operativo         Operativo                    @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_asignacion_operativo")
+  funcionario       Funcionario                  @relation(fields: [funcionarioId], references: [id], onDelete: Restrict, map: "fk_asignacion_funcionario")
   /// Trámite de Inspección elegido para esta persona en este operativo (2026-10-07). Nulo si no tiene.
   tramiteInspeccion TramiteInspeccion?
+  /// La parte aprobada o devuelta por el Aprobador de su departamento (2026-11-19). Sin fila: pendiente.
+  aprobacionParte   JornadaAprobacionAsignacion?
 
   /// INV-10: una persona no figura dos veces en el mismo operativo.
   @@unique([operativoId, funcionarioId], map: "uq_asignacion_oper_func")
   @@index([funcionarioId], map: "idx_asignacion_funcionario")
+  @@index([departamento, operativoId], map: "idx_asignacion_departamento")
   @@index([operativoId], map: "idx_asignacion_operativo")
   @@map("t_asignacion_personal")
 }
@@ -1267,6 +1443,35 @@ model OrdenServicio {
 
 /// Orden de servicio firmada con la firma electronica del Director (2026-11-10). El PDF firmado va
 /// CIFRADO (cifrado-archivos.ts) y se entrega siempre igual. Editar la orden borra esta fila.
+/// El cuadro APROBADO Y FIRMADO por la Direccion (2026-11-14): el PDF de la matriz firmado con la
+/// firma electronica del Director (servicio de firmas de Auth, como las ordenes), cifrado, con su
+/// SHA-256. Una sola vigente por cuadro (indice unico parcial `uq_cuadro_firma_vigente`); reabrir
+/// la anula y queda de historia. El estado del cuadro sigue siendo CERRADO.
+model CuadroFirma {
+  id         Int       @id @default(autoincrement()) @map("cufi_id")
+  cuadroId   Int       @map("cuad_id")
+  pdfCifrado Bytes     @map("cufi_pdf_cifrado")
+  bytes      Int       @map("cufi_bytes")
+  /// SHA-256 del PDF firmado (en claro), en hexadecimal: lo que se compara al descargarlo.
+  sha256     String    @map("cufi_sha256") @db.VarChar(64)
+  /// Nombre del titular del certificado (CN), como lo estampa Auth.
+  titular    String    @map("cufi_titular") @db.VarChar(300)
+  firmadoPor Int       @map("cufi_firmado_por")
+  firmadoEn  DateTime  @map("cufi_firmado_en") @db.Timestamptz(3)
+  /// Por que se aprobo con departamentos sin aprobar; nulo si estaban todos.
+  motivo     String?   @map("cufi_motivo") @db.Text
+  pendientes String?   @map("cufi_pendientes") @db.Text
+  vigente    Boolean   @default(true) @map("cufi_vigente")
+  anuladaPor Int?      @map("cufi_anulada_por")
+  anuladaEn  DateTime? @map("cufi_anulada_en") @db.Timestamptz(3)
+
+  cuadro  CuadroDiario @relation(fields: [cuadroId], references: [id], onDelete: Cascade, map: "fk_cuadro_firma_cuadro")
+  usuario Usuario      @relation("CuadroFirmante", fields: [firmadoPor], references: [id], onDelete: Restrict, map: "fk_cuadro_firma_usuario")
+
+  @@index([cuadroId], map: "idx_cuadro_firma_cuadro")
+  @@map("t_cuadro_firma")
+}
+
 model OrdenFirma {
   ordenId     Int      @id @map("oser_id")
   pdfCifrado  Bytes    @map("orfi_pdf_cifrado")
@@ -1506,11 +1711,15 @@ model RolDireccion {
 /// tabla solo pone el nombre y las banderas, para que dejen de vivir en `catalogo-roles.ts`.
 /// `codigo` refleja cada valor del enum. RBAC 2026-09-16.
 model Rol {
-  codigo    RolDepartamental @id @map("rol_codigo")
-  nombre    String           @map("rol_nombre") @db.VarChar(120)
-  orden     Int              @map("rol_orden") @db.SmallInt
+  codigo       RolDepartamental  @id @map("rol_codigo")
+  nombre       String            @map("rol_nombre") @db.VarChar(120)
+  orden        Int               @map("rol_orden") @db.SmallInt
   /// Si se puede otorgar a una cuenta nueva. Todos se pueden nombrar.
-  asignable Boolean          @default(true) @map("rol_asignable")
+  asignable    Boolean           @default(true) @map("rol_asignable")
+  /// OPERACION o APROBADOR (2026-11-13, CHECK ck_rol_tipo).
+  tipo         String            @default("OPERACION") @map("rol_tipo") @db.VarChar(20)
+  /// Solo un Aprobador: el departamento cuya jornada aprueba, fijo (CHECK ck_rol_departamento).
+  departamento RolDepartamental? @map("rol_departamento")
 
   permisos RolPermiso[]
 
@@ -1579,8 +1788,10 @@ model Usuario {
   plantillasOrden  PlantillaOrden[]   @relation("PlantillaDirector")
   ordenesDirigidas OrdenServicio[]    @relation("OrdenDirector")
   ordenesFirmadas  OrdenFirma[]       @relation("OrdenFirmante")
+  cuadrosFirmados  CuadroFirma[]      @relation("CuadroFirmante")
   lotesFirma       OrdenFirmaLote[]   @relation("FirmaLoteUsuario")
   enviosCorreo     OrdenEnvioCorreo[] @relation("EnvioCorreoUsuario")
+  notificaciones   Notificacion[]
 
   // El indice sobre (rol, activo) se retiro con la columna: el rol vive ahora en
   // t_usuario_rol, que tiene el suyo propio.
@@ -1971,4 +2182,125 @@ model ReporteEjecucion {
 
   @@index([usuarioId, solicitadoEn(sort: Desc)], map: "idx_ejecucion_usuario_fecha")
   @@map("t_reporte_ejecucion")
+}
+
+/// La Jornada del Dia de un departamento ante su Aprobador: una fila por cuadro y departamento
+/// (2026-11-12). Sin fila, el departamento esta en BORRADOR.
+model JornadaAprobacion {
+  id            Int              @id @default(autoincrement()) @map("japr_id")
+  cuadroId      Int              @map("cuad_id")
+  departamento  RolDepartamental @map("japr_departamento")
+  estado        EstadoAprobacion @default(BORRADOR) @map("japr_estado")
+  /// Quien aprobo y cuando: la franja de la Matriz y el encabezado del Excel lo dicen.
+  aprobadoPor   Int?             @map("japr_aprobado_por")
+  aprobadoEn    DateTime?        @map("japr_aprobado_en") @db.Timestamptz(3)
+  actualizadoEn DateTime         @default(now()) @updatedAt @map("japr_actualizado_en") @db.Timestamptz(3)
+
+  cuadro        CuadroDiario                  @relation(fields: [cuadroId], references: [id], onDelete: Cascade, map: "fk_jornada_aprobacion_cuadro")
+  observaciones JornadaObservacion[]
+  eventos       JornadaAprobacionEvento[]
+  partes        JornadaAprobacionAsignacion[]
+
+  @@unique([cuadroId, departamento], map: "uq_jornada_aprobacion")
+  @@index([departamento, estado], map: "idx_jornada_aprobacion_estado")
+  @@map("t_jornada_aprobacion")
+}
+
+/// Observacion del Aprobador: sobre un operativo, o general (sin operativo) al devolver.
+model JornadaObservacion {
+  id            Int       @id @default(autoincrement()) @map("jobs_id")
+  aprobacionId  Int       @map("japr_id")
+  operativoId   Int?      @map("oper_id")
+  autor         Int       @map("jobs_autor")
+  texto         String    @map("jobs_texto") @db.Text
+  creadaEn      DateTime  @default(now()) @map("jobs_creada_en") @db.Timestamptz(3)
+  resuelta      Boolean   @default(false) @map("jobs_resuelta")
+  resueltaPor   Int?      @map("jobs_resuelta_por")
+  resueltaEn    DateTime? @map("jobs_resuelta_en") @db.Timestamptz(3)
+  /// La persona observada en un operativo compartido (2026-11-19). Nula: el operativo entero.
+  funcionarioId Int?      @map("func_id")
+
+  aprobacion JornadaAprobacion @relation(fields: [aprobacionId], references: [id], onDelete: Cascade, map: "fk_jornada_observacion_aprobacion")
+  operativo  Operativo?        @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_jornada_observacion_operativo")
+
+  @@index([aprobacionId, resuelta], map: "idx_jornada_observacion_abiertas")
+  @@map("t_jornada_observacion")
+}
+
+/// La parte de una asignacion (operativo + persona) ante el Aprobador de su departamento
+/// (2026-11-19). Sin fila, la asignacion esta PENDIENTE. Aprobar o devolver la crea; editar la
+/// asignacion o los datos comunes del operativo la borra (vuelve a pendiente).
+model JornadaAprobacionAsignacion {
+  id            Int              @id @default(autoincrement()) @map("jaas_id")
+  aprobacionId  Int              @map("japr_id")
+  asignacionId  Int              @unique(map: "uq_jaas_asignacion") @map("aper_id")
+  operativoId   Int              @map("oper_id")
+  funcionarioId Int              @map("func_id")
+  departamento  RolDepartamental @map("jaas_departamento")
+  estado        EstadoParte      @map("jaas_estado")
+  usuarioId     Int              @map("jaas_usuario")
+  fecha         DateTime         @default(now()) @map("jaas_fecha") @db.Timestamptz(3)
+  /// Lo que se aprobo (`huella-parte.ts`): si ya no coincide, la parte se lee como pendiente.
+  /// Nula en las filas de la migracion: la reconciliacion le pone la de ese momento.
+  huella        String?          @map("jaas_huella") @db.VarChar(64)
+
+  aprobacion JornadaAprobacion  @relation(fields: [aprobacionId], references: [id], onDelete: Cascade, map: "fk_jaas_aprobacion")
+  asignacion AsignacionPersonal @relation(fields: [asignacionId], references: [id], onDelete: Cascade, map: "fk_jaas_asignacion")
+  operativo  Operativo          @relation(fields: [operativoId], references: [id], onDelete: Cascade, map: "fk_jaas_operativo")
+
+  @@index([aprobacionId, estado], map: "idx_jaas_aprobacion_estado")
+  @@index([operativoId], map: "idx_jaas_operativo")
+  @@map("t_jornada_aprobacion_asignacion")
+}
+
+/// Cada transicion de la aprobacion: el historial de la pantalla, con autor, rol y comentario.
+model JornadaAprobacionEvento {
+  id             Int              @id @default(autoincrement()) @map("jaev_id")
+  aprobacionId   Int              @map("japr_id")
+  accion         AccionAprobacion @map("jaev_accion")
+  estadoAnterior EstadoAprobacion @map("jaev_estado_anterior")
+  estadoNuevo    EstadoAprobacion @map("jaev_estado_nuevo")
+  usuarioId      Int              @map("jaev_usuario")
+  usuarioNombre  String           @map("jaev_usuario_nombre") @db.VarChar(160)
+  rol            RolDepartamental @map("jaev_rol")
+  departamento   RolDepartamental @map("jaev_departamento")
+  comentario     String?          @map("jaev_comentario") @db.Text
+  momento        DateTime         @default(now()) @map("jaev_momento") @db.Timestamptz(3)
+
+  aprobacion JornadaAprobacion @relation(fields: [aprobacionId], references: [id], onDelete: Cascade, map: "fk_jornada_evento_aprobacion")
+
+  @@index([aprobacionId, momento(sort: Desc)], map: "idx_jornada_evento_aprobacion")
+  @@map("t_jornada_aprobacion_evento")
+}
+
+/// Aviso de la campana para un usuario (2026-11-12). Hoy los emite la aprobacion de la jornada.
+model Notificacion {
+  id               Int                       @id @default(autoincrement()) @map("noti_id")
+  usuarioId        Int                       @map("usua_id")
+  texto            String                    @map("noti_texto") @db.VarChar(300)
+  /// Ruta de la pantalla a la que lleva: "/cuadro/jornada".
+  enlace           String?                   @map("noti_enlace") @db.VarChar(200)
+  /// Cuándo dejó de estar sin leer (2026-11-19): el clic, «Marcar todas», o el cierre automático.
+  leidaEn          DateTime?                 @map("noti_leida_en") @db.Timestamptz(3)
+  /// Por qué dejó de estar sin leer: LEIDA, RESUELTA (ya no pide acción) u OBSOLETA (llegó otra más nueva).
+  motivoCierre     MotivoCierreNotificacion? @map("noti_motivo_cierre")
+  creadaEn         DateTime                  @default(now()) @map("noti_creada_en") @db.Timestamptz(3)
+  /// El icono y el color del aviso (2026-11-19); NULL en los anteriores.
+  tipo             TipoNotificacion?         @map("noti_tipo")
+  /// La segunda linea: «DMIT · Instruccion · jornada 20/11 · «motivo»».
+  detalle          String?                   @map("noti_detalle") @db.VarChar(300)
+  /// Agrupa los avisos: «jornada:<fecha>:<departamento>» o «compartido:<fecha>:<registro>». El nuevo deja obsoletos
+  /// los anteriores sin leer de la misma clave y usuario (2026-11-19).
+  clave            String?                   @map("noti_clave") @db.VarChar(120)
+  /// El aviso que dejó obsoleto a este (2026-11-19): la cadena de «N anteriores de esta jornada».
+  reemplazadaPorId Int?                      @map("noti_reemplazada_por")
+
+  usuario        Usuario        @relation(fields: [usuarioId], references: [id], onDelete: Cascade, map: "fk_notificacion_usuario")
+  reemplazadaPor Notificacion?  @relation("NotificacionReemplazo", fields: [reemplazadaPorId], references: [id], onDelete: SetNull, map: "fk_notificacion_reemplazada_por")
+  reemplazadas   Notificacion[] @relation("NotificacionReemplazo")
+
+  @@index([usuarioId, creadaEn(sort: Desc)], map: "idx_notificacion_usuario")
+  @@index([creadaEn], map: "idx_notificacion_creada")
+  @@index([reemplazadaPorId], map: "idx_notificacion_reemplazada_por")
+  @@map("t_notificacion")
 }

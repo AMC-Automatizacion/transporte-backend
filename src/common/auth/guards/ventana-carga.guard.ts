@@ -20,6 +20,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 
+import { registrarVentanaPorDevolucion } from '../../contexto/contexto-peticion';
 import { VentanaCerradaError } from '../../errors/errores-dominio';
 import { horaEnZona } from '../../utilidades/marca-tiempo';
 import {
@@ -64,6 +65,17 @@ export class VentanaCargaGuard implements CanActivate {
 
     const ventana = await this.repositorio.buscarPorRol(usuario.rol);
     const veredicto = this.evaluador.evaluar(ventana);
+
+    // DEVUELTO REABRE LA EDICIÓN DEL DEPARTAMENTO (2026-11-12), aunque la ventana haya cerrado.
+    // La guarda no sabe de qué fecha es la escritura: deja pasar y marca la petición, y
+    // `AprobacionJornadaService.exigirEditable` admite solo la jornada que está DEVUELTA.
+    if (
+      !veredicto.puedeEscribir &&
+      (await this.repositorio.hayJornadaDevuelta(usuario.rol))
+    ) {
+      registrarVentanaPorDevolucion();
+      return true;
+    }
 
     if (!veredicto.puedeEscribir && ventana) {
       /*

@@ -1981,7 +1981,7 @@ describe('Operativos · integración', () => {
           id: 'asc',
         });
         expect(patrulla).toHaveLength(2);
-        const grupo = patrulla[0].grupoRegistro as string;
+        const grupo = patrulla[0].grupoRegistro;
 
         // Editar un campo GENERAL de la patrulla (una nota de coordinación): se aplica a los DOS
         // códigos a la vez, no a uno solo.

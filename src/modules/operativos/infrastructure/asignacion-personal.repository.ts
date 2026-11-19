@@ -21,6 +21,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma, RolDepartamental } from '@prisma/client';
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
+import { ROL_DEL_AREA } from '../../talento-operativo/domain/areas-del-rol';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 /** Asignación con los datos de la persona que la fila del cuadro muestra. */
@@ -67,8 +68,16 @@ export class AsignacionPersonalRepository extends RepositorioPrisma {
     },
     cliente: Prisma.TransactionClient,
   ): Promise<AsignacionConFuncionario> {
+    // APROBACIÓN POR PERSONA (2026-11-19): la asignación guarda el departamento del ÁREA de la
+    // persona en este momento; en un formulario compartido la aprueba ese departamento. Un cambio
+    // de área posterior no la reasigna.
+    const { area } = await cliente.funcionario.findUniqueOrThrow({
+      where: { id: datos.funcionarioId },
+      select: { area: true },
+    });
     return cliente.asignacionPersonal.create({
       data: {
+        departamento: ROL_DEL_AREA[area],
         operativoId: datos.operativoId,
         funcionarioId: datos.funcionarioId,
         asignadoPorRol: datos.asignadoPorRol,

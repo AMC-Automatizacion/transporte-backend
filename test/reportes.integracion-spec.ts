@@ -270,7 +270,13 @@ describe('Reportes · permisos, alcance y conteo · integración', () => {
           modificadoPorRol: rol,
           modificadoPor: 1,
           personal: {
-            create: [{ funcionarioId: persona, asignadoPorRol: rol }],
+            create: [
+              {
+                funcionarioId: persona,
+                asignadoPorRol: rol,
+                departamento: rol,
+              },
+            ],
           },
         },
       });

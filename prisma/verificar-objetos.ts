@@ -61,6 +61,12 @@ const RESTRICCIONES_ESPERADAS = [
   // 2026-09-01. Un rol no se administra a si mismo: la fila seria redundante en el mejor
   // caso y enganiosa en el peor, porque haria creer que es ella la que concede el acceso.
   'ck_rol_direccion_distinta',
+  // 2026-11-13. El tipo del rol y el departamento fijo de cada Aprobador (migracion
+  // 20261113111000): solo un Aprobador lleva departamento, y uno de los tres que llenan.
+  'ck_rol_tipo',
+  'ck_rol_departamento',
+  // 2026-11-14. El hash del PDF firmado del cuadro es hexadecimal de 64.
+  'ck_cuadro_firma_sha256',
   // 2026-09-08. La ventana horaria propia de una persona en un operativo (override
   // opcional): horas en :00/:30 (RN-07), las dos juntas o ambas NULL, e inicio distinto
   // de fin. Protegen la ventana por persona igual que ck_operativo_hora_* protege la del
@@ -107,6 +113,8 @@ const RESTRICCIONES_ESPERADAS = [
  * migración 20260917140000.
  */
 const INDICES_PARCIALES_ESPERADOS = [
+  // 2026-11-14: una sola firma vigente por cuadro.
+  'uq_cuadro_firma_vigente',
   'idx_operativo_conductor',
   'idx_operativo_vehiculo',
   'idx_operativo_alerta',
@@ -170,7 +178,13 @@ const INDICES_PARCIALES_ESPERADOS = [
 // 53 desde el 2026-10-13: t_zonal_formulario -cada formulario con sus propias zonales; t_zonal
 // queda como la zona de la ciudad-.
 // 54 desde el 2026-10-23: t_jornada_laboral, la jornada que reemplaza al tipo de contrato.
-const TABLAS_ESPERADAS = 55;
+// 70 desde el 2026-11-18. El conteo se había quedado en 55 (las migraciones de reportes, firma,
+// aprobación y roles no lo actualizaron); hoy suma t_formulario_tipo_operativo,
+// t_formulario_regla_tipo, t_formulario_regla_institucion y t_contador_id_operativo (Id Operativo
+// con tipo elegible).
+// 71 desde el 2026-11-19: t_jornada_aprobacion_asignacion, la parte de cada persona ante el
+// Aprobador de su departamento (aprobación por persona).
+const TABLAS_ESPERADAS = 71;
 
 // 13: los 11 originales mas e_acceso_formulario (25-AGO) y e_sector_ciudad (31-AGO).
 // El primero tampoco se conto en su momento: este guion llevaba fallando desde entonces.
@@ -180,7 +194,9 @@ const TABLAS_ESPERADAS = 55;
 // e_tipo_ubicacion_vehiculo.
 // 21 desde el 2026-10-06 (Fase 5): e_estado_mantenimiento.
 // 20 desde el 2026-10-23: se dio de baja e_tipo_contrato (la jornada laboral lo reemplaza).
-const ENUMERADOS_ESPERADOS = 20;
+// 30 desde el 2026-11-18 (estaba desactualizado en 20): suma e_modo_id_operativo y
+// e_criterio_tipo_defecto.
+const ENUMERADOS_ESPERADOS = 30;
 
 async function verificar(): Promise<void> {
   const fallos: string[] = [];

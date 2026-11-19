@@ -253,6 +253,7 @@ describe('Eliminar una ficha de personal · integración', () => {
             {
               funcionarioId: id,
               asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+              departamento: RolDepartamental.DMIP_INSPECCIONES,
             },
           ],
         },
@@ -272,8 +273,13 @@ describe('Eliminar una ficha de personal · integración', () => {
     const rechazo = respuesta.body as Rechazo;
     expect(rechazo.codigo).toBe('PERSONAL_CON_REGISTROS');
     expect(rechazo.mensaje).toBe('Tiene 1 operativo. Desactívelo en su lugar.');
-    expect(rechazo.detalles).toMatchObject({ funcionarioId: id, operativos: 1 });
-    expect(await prisma.funcionario.findUnique({ where: { id } })).not.toBeNull();
+    expect(rechazo.detalles).toMatchObject({
+      funcionarioId: id,
+      operativos: 1,
+    });
+    expect(
+      await prisma.funcionario.findUnique({ where: { id } }),
+    ).not.toBeNull();
   });
 
   it('con cuenta de usuario vinculada: apagado con su motivo y el DELETE da 409', async () => {
@@ -306,7 +312,9 @@ describe('Eliminar una ficha de personal · integración', () => {
       .set(como(ADMIN_DMIT))
       .expect(403);
 
-    expect(await prisma.funcionario.findUnique({ where: { id } })).not.toBeNull();
+    expect(
+      await prisma.funcionario.findUnique({ where: { id } }),
+    ).not.toBeNull();
   });
 
   it('el listado de 33 personas calcula `puedeEliminar` en una sola consulta', async () => {

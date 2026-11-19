@@ -36,6 +36,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
+import { registrarRolActivo } from '../../contexto/contexto-peticion';
 import { CODIGOS_ERROR } from '../../errors/codigos-error';
 import { AutorizacionError } from '../../errors/errores-dominio';
 import {
@@ -124,6 +125,7 @@ export class FormularioRolGuard implements CanActivate {
     */
     const escribe = participaciones.find((fila) => fila.acceso === 'ESCRITURA');
     usuario.rol = (escribe ?? participaciones[0]).rol;
+    registrarRolActivo(usuario.rol);
 
     return true;
   }

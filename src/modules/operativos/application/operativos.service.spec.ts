@@ -44,12 +44,17 @@ import type {
 } from '../infrastructure/operativos.repository';
 import type { CalculadorAlertasService } from './calculador-alertas.service';
 import type { GeneradorIdentificadorService } from './generador-identificador.service';
+import { IdOperativoService } from './id-operativo.service';
 import {
   RegistroHerenciaTransporte,
   type ResultadoHerencia,
 } from './herencia-transporte.puerto';
 import { RegistroCompatibilidadCompartir } from './compartir-transporte.puerto';
-import { OperativosService, type DatosRegistro } from './operativos.service';
+import {
+  macroSegunTipo,
+  OperativosService,
+  type DatosRegistro,
+} from './operativos.service';
 
 const CLIENTE = { marca: 'transaccion' };
 const JORNADA = new Date(Date.UTC(2026, 7, 5));
@@ -120,6 +125,8 @@ const CATALOGOS = {
   ],
   capturaLibrePunto: false,
   capturaLibreTipo: true,
+  // Id Operativo (2026-11-18): prefijo fijo; el tipo elegible tiene su propio bloque de pruebas.
+  idOperativo: { modo: 'PREFIJO_FIJO', tipos: [], regla: null },
 };
 
 const REGISTRO_VALIDO: DatosRegistro = {
@@ -235,7 +242,12 @@ const armar = (
      * 2026-08-11: el valor por defecto es el de INSP —tipo sí, punto no—, que es la
      * configuración real del insumo aprobado.
      */
-    catalogos?: { capturaLibrePunto?: boolean; capturaLibreTipo?: boolean };
+    catalogos?: {
+      capturaLibrePunto?: boolean;
+      capturaLibreTipo?: boolean;
+      /** Id Operativo del formulario (2026-11-18). Sin indicar, prefijo fijo. */
+      idOperativo?: Record<string, unknown>;
+    };
     /**
      * Adicional del día · 2026-08-20. Cuántos cuelgan del operativo, y si la ventana de
      * carga del rol está abierta en el momento de crearlo.
@@ -387,6 +399,22 @@ const armar = (
     .mockImplementation(
       (prefijo: string, secuencial: number) =>
         `${prefijo}-${String(secuencial).padStart(3, '0')}-05-AGO-2026`,
+    );
+  // Contador del tipo elegible (2026-11-18): uno por (prefijo, fecha), como la tabla real.
+  const contadores = new Map<string, number>();
+  const claveContador = (clave: { prefijo: string; fechaJornada: Date }) =>
+    `${clave.prefijo}|${clave.fechaJornada.toISOString().slice(0, 10)}`;
+  const siguienteNumeroDelContador = jest
+    .fn()
+    .mockImplementation((clave: { prefijo: string; fechaJornada: Date }) => {
+      const numero = (contadores.get(claveContador(clave)) ?? 0) + 1;
+      contadores.set(claveContador(clave), numero);
+      return Promise.resolve(numero);
+    });
+  const proximoNumeroSinReservar = jest
+    .fn()
+    .mockImplementation((clave: { prefijo: string; fechaJornada: Date }) =>
+      Promise.resolve((contadores.get(claveContador(clave)) ?? 0) + 1),
     );
   const exigirQueAdmitaAdicionales = jest
     .fn()
@@ -612,10 +640,19 @@ const armar = (
     { copiasParaGuardar } as unknown as TramitesInspeccionService,
     registroHerencia,
     registroCompartir,
+    new IdOperativoService(
+      {
+        siguienteNumeroDelContador,
+        proximoNumeroSinReservar,
+      } as unknown as OperativosRepository,
+      { componer } as unknown as GeneradorIdentificadorService,
+    ),
   );
 
   return {
     servicio,
+    siguienteNumeroDelContador,
+    proximoNumeroSinReservar,
     guardarRegistroPrincipal,
     registrosPrincipales,
     moverTramos,
@@ -2023,6 +2060,37 @@ describe('OperativosService · aporte a una patrulla CREA operativo propio (Form
     expect(enviados[0]).toMatchObject({
       rol: RolDepartamental.DMIT_INSTRUCTOR,
     });
+    expect(crearAsignacion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asignadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('multirol (2026-11-16): Instrucción va firmada por el DMIT aunque se actúe como dueño; el código, del dueño', async () => {
+    const { servicio, enviados, crearAsignacion } = armar({
+      existente: patrulla(),
+      funcionario: { area: AreaPersonal.INSTRUCCION },
+    });
+
+    // Caso IGNECU-001-17-NOV-2026: una cuenta con los tres roles departamentales.
+    await servicio.asignarPersonal(
+      700,
+      { funcionarioId: 300 },
+      { usuarioId: 7, rol: RolDepartamental.DMIP_INSPECCIONES },
+      [
+        RolDepartamental.DMIP_OPERATIVOS,
+        RolDepartamental.DMIP_INSPECCIONES,
+        RolDepartamental.DMIT_INSTRUCTOR,
+      ],
+    );
+
+    // Actúa como dueño: `creado_por_rol` no cambia (representante, aprobación, reportes).
+    expect(enviados[0]).toMatchObject({
+      rol: RolDepartamental.DMIP_INSPECCIONES,
+    });
+    // Pero la persona es el aporte del DMIT: así la cuenta el cierre del cuadro.
     expect(crearAsignacion).toHaveBeenCalledWith(
       expect.objectContaining({
         asignadoPorRol: RolDepartamental.DMIT_INSTRUCTOR,
@@ -4706,6 +4774,65 @@ describe('OperativosService · transporte requerido (2026-10-07)', () => {
       expect.anything(),
     );
   });
+
+  /*
+    SOLO MOVILIZACIÓN (2026-11-18): no deja ni retira a nadie, así que es SIEMPRE exclusivo,
+    venga o no la marca. Con él valen todas las reglas del vehículo exclusivo.
+  */
+  it('al registrar con Solo movilización, es exclusivo aunque no venga la marca', async () => {
+    const { servicio, crear } = armar();
+
+    await servicio.registrar(
+      { ...REGISTRO_VALIDO, tipoTransporte: 'SOLO_MOVILIZACION' },
+      AUTOR,
+    );
+
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipoTransporte: 'SOLO_MOVILIZACION',
+        esMacrooperativo: true,
+      }),
+      CLIENTE,
+    );
+  });
+
+  it('al editar de Solo movilización a Completo, la marca vuelve a decidirla quien registra', async () => {
+    const { servicio, actualizar } = armar({
+      existente: operativoGuardado({
+        tipoTransporte: 'SOLO_MOVILIZACION',
+        esMacrooperativo: true,
+      } as Partial<OperativoCompleto>),
+    });
+
+    await servicio.editar(
+      500,
+      { version: 1, tipoTransporte: 'COMPLETO', esMacrooperativo: false },
+      AUTOR,
+    );
+
+    expect(actualizar).toHaveBeenCalledWith(
+      500,
+      expect.anything(),
+      expect.objectContaining({
+        tipoTransporte: 'COMPLETO',
+        esMacrooperativo: false,
+      }),
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('macroSegunTipo: Solo movilización siempre; Completo según la marca; el resto nunca', () => {
+    expect(macroSegunTipo(TipoTransporte.SOLO_MOVILIZACION, false)).toBe(true);
+    expect(macroSegunTipo(TipoTransporte.SOLO_MOVILIZACION, undefined)).toBe(
+      true,
+    );
+    expect(macroSegunTipo(TipoTransporte.COMPLETO, true)).toBe(true);
+    expect(macroSegunTipo(TipoTransporte.COMPLETO, false)).toBe(false);
+    expect(macroSegunTipo(TipoTransporte.INICIO_Y_FIN, true)).toBe(false);
+    expect(macroSegunTipo(undefined, true)).toBe(false);
+  });
 });
 
 describe('OperativosService · ALV-07 se apaga al reasignar (2026-10-07)', () => {
@@ -5030,6 +5157,23 @@ describe('OperativosService · compartir unidad', () => {
             // El macrooperativo solo existe en COMPLETO (2026-10-19).
             tipoTransporte: TipoTransporte.COMPLETO,
             esMacrooperativo: true,
+            compartirConOperativoId: 600,
+          },
+          AUTOR,
+        ),
+      ).rejects.toMatchObject({ code: 'COMPARTIR_CON_EXCLUSIVO' });
+    });
+
+    it('Solo movilización no comparte unidad: 409 COMPARTIR_CON_EXCLUSIVO (2026-11-18)', async () => {
+      const { servicio } = armar({
+        compartir: { paraCompartir: [anfitrion()] },
+      });
+
+      await expect(
+        servicio.registrar(
+          {
+            ...CON_TRANSPORTE,
+            tipoTransporte: TipoTransporte.SOLO_MOVILIZACION,
             compartirConOperativoId: 600,
           },
           AUTOR,
@@ -5885,5 +6029,108 @@ describe('OperativosService · registro por zonas del formulario 8 (2026-10-28)'
       );
       expect(eliminar).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * ID OPERATIVO CON TIPO ELEGIBLE (2026-11-18). El formulario de tipo elegible (el 7: OC/IC) toma el
+ * prefijo del tipo y el número del contador por (formulario, prefijo, fecha); los de prefijo fijo
+ * siguen exactamente por el camino de antes.
+ */
+describe('OperativosService · Id Operativo con tipo elegible', () => {
+  const TIPO_ELEGIBLE = {
+    modo: 'TIPO_ELEGIBLE',
+    tipos: [
+      { codigo: 'OC', nombre: 'Operativo de Control', orden: 1, activo: true },
+      {
+        codigo: 'IC',
+        nombre: 'Intervención de Control',
+        orden: 2,
+        activo: true,
+      },
+    ],
+    regla: null,
+  };
+
+  it('registra con el tipo elegido: prefijo del tipo y número de su contador', async () => {
+    const {
+      servicio,
+      crear,
+      resolverPrefijo,
+      ultimoSecuencialDelFormulario,
+      siguienteNumeroDelContador,
+    } = armar({ catalogos: { idOperativo: TIPO_ELEGIBLE } });
+
+    const operativo = await servicio.registrar(
+      { ...REGISTRO_VALIDO, tipoCodigo: 'IC' },
+      AUTOR,
+    );
+
+    expect(operativo.identificador).toBe('IC-001-05-AGO-2026');
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identificador: 'IC-001-05-AGO-2026',
+        secuencial: 1,
+        tipoCodigo: 'IC',
+      }),
+      CLIENTE,
+    );
+    expect(siguienteNumeroDelContador).toHaveBeenCalledWith(
+      expect.objectContaining({ formularioId: 8, prefijo: 'IC', cuadroId: 9 }),
+      CLIENTE,
+    );
+    // Ni el prefijo del formulario ni su serie intervienen.
+    expect(resolverPrefijo).not.toHaveBeenCalled();
+    expect(ultimoSecuencialDelFormulario).not.toHaveBeenCalled();
+  });
+
+  it('OC e IC del mismo día numeran por separado', async () => {
+    const { servicio } = armar({ catalogos: { idOperativo: TIPO_ELEGIBLE } });
+
+    const ids: string[] = [];
+    for (const tipoCodigo of ['OC', 'OC', 'IC', 'OC']) {
+      ids.push(
+        (await servicio.registrar({ ...REGISTRO_VALIDO, tipoCodigo }, AUTOR))
+          .identificador,
+      );
+    }
+
+    expect(ids).toEqual([
+      'OC-001-05-AGO-2026',
+      'OC-002-05-AGO-2026',
+      'IC-001-05-AGO-2026',
+      'OC-003-05-AGO-2026',
+    ]);
+  });
+
+  it('sin tipo, o con uno inactivo, responde 400 y no escribe nada', async () => {
+    const { servicio, crear } = armar({
+      catalogos: { idOperativo: TIPO_ELEGIBLE },
+    });
+
+    await expect(servicio.registrar(REGISTRO_VALIDO, AUTOR)).rejects.toThrow(
+      ValidacionError,
+    );
+    await expect(
+      servicio.registrar({ ...REGISTRO_VALIDO, tipoCodigo: 'ZZ' }, AUTOR),
+    ).rejects.toThrow('no está disponible');
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('un formulario de prefijo fijo rechaza el tipo (400) y sin él numera como siempre', async () => {
+    const { servicio, crear, siguienteNumeroDelContador } = armar();
+
+    await expect(
+      servicio.registrar({ ...REGISTRO_VALIDO, tipoCodigo: 'OC' }, AUTOR),
+    ).rejects.toThrow('usa un prefijo fijo');
+    expect(crear).not.toHaveBeenCalled();
+
+    const operativo = await servicio.registrar(REGISTRO_VALIDO, AUTOR);
+    expect(operativo.identificador).toBe('INSP-001-05-AGO-2026');
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ tipoCodigo: null }),
+      CLIENTE,
+    );
+    expect(siguienteNumeroDelContador).not.toHaveBeenCalled();
   });
 });

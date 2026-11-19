@@ -32,6 +32,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -41,7 +42,7 @@ import { MAX_ZONAS_POR_REGISTRO } from '../../domain/registro-por-zonas';
 import { PersonaConHorarioDto } from './operativo.dto';
 
 const MENSAJE_TRANSPORTE =
-  'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.';
+  'El transporte admite COMPLETO, SOLO_MOVILIZACION, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.';
 
 /** Una zona del registro: su lugar, su control y cuántos identificadores genera. */
 export class ZonaDelRegistroDto {
@@ -169,8 +170,19 @@ export class ProximoIdentificadorDto {
   @IsNotEmpty({ message: 'Indique el formulario.' })
   formulario: string;
 
-  /** Área del tipo de personal (GENERAL, TECNICO…): decide el prefijo. */
+  /**
+   * Área del tipo de personal (GENERAL, TECNICO…): decide el prefijo en el registro por zonas.
+   * Obligatoria si no viaja `tipo`.
+   */
   @MaxLength(40, { message: 'El tipo de personal no es válido.' })
   @IsNotEmpty({ message: 'Indique el tipo de personal.' })
-  area: string;
+  @ValidateIf(
+    (consulta: ProximoIdentificadorDto) => consulta.tipo === undefined,
+  )
+  area?: string;
+
+  /** Tipo de operativo de un formulario TIPO_ELEGIBLE (2026-11-18): OC, IC… */
+  @Matches(/^[A-Z]{1,12}$/, { message: 'El tipo de operativo no es válido.' })
+  @IsOptional()
+  tipo?: string;
 }

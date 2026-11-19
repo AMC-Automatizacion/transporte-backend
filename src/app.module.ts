@@ -17,6 +17,8 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { SaludRepository } from './common/salud/salud.repository';
 import { AuthModule } from './common/auth/auth.module';
+import { AprobacionModule } from './modules/aprobacion/aprobacion.module';
+import { CampanaModule } from './modules/campana/campana.module';
 import { CommonModule } from './common/common.module';
 import { ConfiguracionModule } from './modules/configuracion/configuracion.module';
 import { CuadroDiarioModule } from './modules/cuadro-diario/cuadro-diario.module';
@@ -78,6 +80,8 @@ import { PrismaModule } from './prisma/prisma.module';
     OperativosModule,
     TransporteModule,
     DocumentosModule,
+    CampanaModule,
+    AprobacionModule,
     // Reportes de solo lectura (2026-11-09).
     ReportesModule,
   ],

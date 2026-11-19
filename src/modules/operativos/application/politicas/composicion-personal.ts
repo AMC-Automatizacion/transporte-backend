@@ -246,6 +246,45 @@ function reglaCupoCompartido(
   return undefined;
 }
 
+// ──────────────── RF-063 · con qué rol se firma a cada persona (multirol) ────────────────
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * LA PERSONA DE UN ÁREA COMPARTIDA SE FIRMA CON EL ROL QUE LA APORTA (2026-11-16).
+ *
+ * Con varios roles, `rolParticipanteEntre` actúa bajo el DUEÑO del formulario, y con él se
+ * firmaba también a la persona de Instrucción que el mismo usuario agregaba a la patrulla.
+ * Caso IGNECU-001-17-NOV-2026: una cuenta con DMIP Inspecciones y DMIT Instrucción armó la
+ * patrulla completa, el INECU quedó con `aper_asignado_por_rol = DMIP_INSPECCIONES` y el cierre
+ * del cuadro reclamó «falta DMIT_INSTRUCTOR» (`faltantesDeAporte` cuenta a quien asignó el rol que
+ * aporta, no a quien sea del área).
+ *
+ * Si la persona es de un área COMPARTIDA y el usuario tiene un rol que APORTA a este formulario,
+ * la asignación lleva ese rol: es el aporte de ese departamento, lo haga quien lo haga. Así cuentan
+ * igual el cierre, el cupo y RF-063 (quien solo es DMIT puede luego cambiarla o quitarla).
+ *
+ * SOLO LA FIRMA DE LA PERSONA. La composición se sigue verificando bajo el rol con que se actúa
+ * (el dueño no tiene tope) y `oper_creado_por_rol` no cambia: de él dependen el representante del
+ * registro, la aprobación por departamento y los reportes. Con un solo rol devuelve el mismo.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export function rolQueFirmaALaPersona(
+  formulario: Pick<FormularioParaComposicion, 'roles' | 'areas'>,
+  area: AreaPersonal,
+  rolEfectivo: RolDepartamental,
+  roles: readonly RolDepartamental[],
+): RolDepartamental {
+  const esCompartida = formulario.areas.some(
+    (fila) => fila.area === area && fila.esCompartida,
+  );
+  if (!esCompartida) return rolEfectivo;
+
+  const queAporta = formulario.roles.find(
+    (fila) => fila.acceso === 'APORTA' && roles.includes(fila.rol),
+  );
+  return queAporta?.rol ?? rolEfectivo;
+}
+
 // ───────────────────── RN-31 y RN-32 · composición de la patrulla ─────────────────────
 
 /** Estado de la composición esperada, para mostrarlo sin bloquear. */

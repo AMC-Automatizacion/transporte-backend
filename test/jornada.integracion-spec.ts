@@ -217,7 +217,7 @@ describe('Jornada del día · integración', () => {
           modificadoPorRol: rol,
           modificadoPor: usuario,
           personal: {
-            create: [{ funcionarioId, asignadoPorRol: rol }],
+            create: [{ funcionarioId, asignadoPorRol: rol, departamento: rol }],
           },
         },
       });

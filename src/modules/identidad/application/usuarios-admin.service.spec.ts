@@ -186,4 +186,42 @@ describe('UsuariosAdminService', () => {
       }),
     ).resolves.toBeDefined();
   });
+
+  // APROBADORES POR DEPARTAMENTO (2026-11-13): el genérico se retiró y no hay departamento aparte.
+  it('rechaza el Aprobador genérico, en el alta y en la edición', async () => {
+    await expect(
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, {
+        ...alta,
+        roles: [RolDepartamental.APROBADOR],
+      }),
+    ).rejects.toThrow('El rol Aprobador genérico se retiró');
+
+    repositorio.buscarPorId.mockResolvedValue(cuenta({ id: 3 }));
+    await expect(
+      servicio.actualizar(1, RolDepartamental.ADMINISTRADOR_DMIP, 3, {
+        roles: [RolDepartamental.APROBADOR],
+      }),
+    ).rejects.toBeInstanceOf(ValidacionError);
+    expect(repositorio.crear).not.toHaveBeenCalled();
+  });
+
+  it('una cuenta puede aprobar dos departamentos con dos roles de Aprobador', async () => {
+    await servicio.crear(1, RolDepartamental.ADMINISTRADOR_DMIP, {
+      ...alta,
+      roles: [
+        RolDepartamental.APROBADOR_DMIP_OPERATIVOS,
+        RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+      ],
+    });
+
+    expect(repositorio.crear).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        roles: [
+          RolDepartamental.APROBADOR_DMIP_OPERATIVOS,
+          RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+        ],
+      }),
+      expect.anything(),
+    );
+  });
 });
