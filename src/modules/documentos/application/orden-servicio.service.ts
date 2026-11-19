@@ -64,6 +64,7 @@ import {
   cifrarArchivo,
   descifrarArchivo,
 } from '../../../common/cifrado/cifrado-archivos';
+import { fechaIsoEnZona } from '../../../common/utilidades/marca-tiempo';
 import {
   FirmaDigitalClient,
   FirmaRechazadaError,
@@ -644,14 +645,22 @@ export class OrdenServicioService {
     configCuadro: ConfigCuadro;
     /** La plantilla (y versión) de la orden: sus datos generales alimentan los tokens «plantilla». */
     plantilla: PlantillaResuelta;
+    /** La fecha de la JORNADA (`@db.Date`). */
     fecha: Date;
+    /**
+     * Cuándo se emitió la orden (2026-11-12): da «Fecha de emisión» y la fecha del encabezado
+     * («Quito, D.M., …»), en hora de Quito. Antes salían de la jornada. Una reemisión es una orden
+     * nueva con su propia fecha. La columna «Fecha» del Apartado Cuarto sigue siendo la jornada.
+     */
+    emitidaEn: Date;
     numeroAnio: number | null;
     numeroSecuencial: number | null;
   }): FuenteTokens {
-    const { editables, firmante, config, configCuadro, plantilla, fecha } =
-      entrada;
+    const { editables, firmante, config, configCuadro, plantilla } = entrada;
     const { datosGenerales, tablaControlLegada } = plantilla;
-    const [anio, mes, dia] = fecha.toISOString().slice(0, 10).split('-');
+    // El día de calendario en Quito: a las 20H00 de Quito ya es mañana en UTC.
+    const diaEmision = fechaIsoEnZona(entrada.emitidaEn);
+    const [anio, mes, dia] = diaEmision.split('-');
     const texto = (valor?: string): string =>
       valor !== undefined && valor.trim() !== '' ? valor.trim() : '';
     return {
@@ -665,9 +674,9 @@ export class OrdenServicioService {
       dependencia: nombreDeDireccion(entrada.direccionFicha),
       fechaEmision: `${dia}/${mes}/${anio}`,
       // La ciudad y la fecha SE CALCULAN y NUNCA faltan: la ciudad es fija «Quito, D.M.» (salvo que
-      // un parámetro la cambie) y la fecha es la de la jornada en lenguaje natural.
+      // un parámetro la cambie) y la fecha es la de EMISIÓN en lenguaje natural (2026-11-12).
       ciudadFecha: `${config.ciudad || CIUDAD_POR_DEFECTO}, ${enLenguajeNatural(
-        fecha,
+        new Date(`${diaEmision}T00:00:00Z`),
       )}`,
       // Dirección responsable, número y fecha del memorando de designación y funcionario designado
       // salen de los DATOS GENERALES de la plantilla (2026-10-02), no de la persona ni de la config.
@@ -999,6 +1008,7 @@ export class OrdenServicioService {
           configCuadro: aConfigCuadro(configCuadroFila),
           plantilla,
           fecha: orden.operativo.cuadro.fecha,
+          emitidaEn: orden.emitidaEn,
           numeroAnio: orden.numeroAnio,
           numeroSecuencial: orden.numeroSecuencial,
         });
@@ -1139,6 +1149,7 @@ export class OrdenServicioService {
         configCuadro: aConfigCuadro(configCuadroFila),
         plantilla,
         fecha,
+        emitidaEn: orden.emitidaEn,
         numeroAnio: orden.numeroAnio,
         numeroSecuencial: orden.numeroSecuencial,
       }),
@@ -1278,6 +1289,7 @@ export class OrdenServicioService {
           CONFIG_CUADRO_VACIA,
         plantilla,
         fecha: orden.operativo.cuadro.fecha,
+        emitidaEn: orden.emitidaEn,
         numeroAnio: orden.numeroAnio,
         numeroSecuencial: orden.numeroSecuencial,
       });
@@ -1335,6 +1347,7 @@ export class OrdenServicioService {
       configCuadro,
       plantilla,
       fecha: fechaCuadro,
+      emitidaEn: borrador.emitidaEn,
       numeroAnio: borrador.numeroAnio,
       numeroSecuencial: borrador.numeroSecuencial,
     });
@@ -2017,6 +2030,7 @@ export class OrdenServicioService {
         configCuadro,
         plantilla,
         fecha: operativo.cuadro.fecha,
+        emitidaEn: creada.emitidaEn,
         numeroAnio: null,
         numeroSecuencial: null,
       });

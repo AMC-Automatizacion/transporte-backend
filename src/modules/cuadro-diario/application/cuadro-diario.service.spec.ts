@@ -30,6 +30,7 @@ import type {
   OperativoSinAporte,
   OperativoSinTransporte,
 } from '../infrastructure/cuadro-diario.repository';
+import type { AprobacionJornadaService } from '../../aprobacion/application/aprobacion-jornada.service';
 import { CuadroDiarioService } from './cuadro-diario.service';
 
 const CLIENTE = { marca: 'transaccion' };
@@ -90,6 +91,13 @@ const armar = (
   const descartarJornada = jest.fn().mockResolvedValue(0);
   const log = jest.fn();
   const warn = jest.fn();
+  // La aprobación de la jornada (2026-11-12): sin bloqueo ni departamentos pendientes, salvo
+  // en las pruebas que lo piden.
+  const exigirEditable = jest.fn().mockResolvedValue(undefined);
+  const pendientesDeCierre = jest.fn().mockResolvedValue([]);
+  // La firma del cuadro (2026-11-14).
+  const anularFirmas = jest.fn().mockResolvedValue(0);
+  const crearFirma = jest.fn().mockResolvedValue({ id: 1 });
 
   // Se devuelven ventanas ACTIVAS: lo que se está probando aquí es el horario, no la
   // desactivación. El caso de la ventana desactivada tiene su propia prueba.
@@ -114,6 +122,9 @@ const armar = (
         .mockResolvedValue(pendientes),
       operativosSinAporteCompartido: jest.fn().mockResolvedValue(sinAporte),
       contarOperativos: jest.fn().mockResolvedValue(3),
+      anularFirmas,
+      crearFirma,
+      firmaVigente: jest.fn().mockResolvedValue(null),
       ejecutarEnTransaccion: jest
         .fn()
         .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>
@@ -127,6 +138,10 @@ const armar = (
     } as unknown as HistorialJornadaService,
     { registrar } as unknown as AuditoriaService,
     { log, warn } as unknown as LoggerService,
+    {
+      exigirEditable,
+      pendientesDeCierre,
+    } as unknown as AprobacionJornadaService,
   );
 
   return {
@@ -136,6 +151,10 @@ const armar = (
     registrar,
     consolidarJornada,
     descartarJornada,
+    exigirEditable,
+    pendientesDeCierre,
+    anularFirmas,
+    crearFirma,
   };
 };
 
@@ -549,6 +568,30 @@ describe('CuadroDiarioService · cierre', () => {
 });
 
 describe('CuadroDiarioService · reapertura', () => {
+  it('reabrir anula la firma vigente en la misma transacción y lo deja en la auditoría (2026-11-14)', async () => {
+    const { servicio, anularFirmas, registrar } = armar({
+      existente: cuadro({
+        estado: EstadoCuadro.CERRADO,
+        cerradoPor: 5,
+        cerradoEn: new Date(),
+        reaperturas: 0,
+      }),
+    });
+    anularFirmas.mockResolvedValue(1);
+
+    await servicio.reabrir(MIERCOLES, 5);
+
+    expect(anularFirmas).toHaveBeenCalledWith(expect.any(Number), 5, CLIENTE);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cambios: expect.arrayContaining([
+          { campo: 'firma', valorNuevo: 'anulada al reabrir' },
+        ]) as unknown,
+      }),
+      CLIENTE,
+    );
+  });
+
   it('caso 9 del plan · vuelve a APROBADO y sube el contador', async () => {
     const { servicio, registrar } = armar({
       existente: cuadro({
@@ -628,5 +671,85 @@ describe('CuadroDiarioService · puedeEscribir (RN-58)', () => {
   it('una jornada que nadie abrió NO admite escritura', async () => {
     const { servicio } = armar();
     expect(await servicio.puedeEscribir(MIERCOLES)).toBe(false);
+  });
+});
+
+/*
+  APROBACIÓN DE LA JORNADA (2026-11-12). Cerrar con departamentos sin aprobar exige un motivo
+  que queda en la auditoría; y cada escritura pregunta si la jornada admite cambios.
+*/
+describe('CuadroDiarioService · aprobación de la jornada', () => {
+  const PENDIENTE = {
+    departamento: RolDepartamental.DMIP_OPERATIVOS,
+    departamentoNombre: 'DMIP · Unidad de Operativos',
+    estado: 'EN_REVISION',
+    aprobadoPor: null,
+    aprobadoEn: null,
+    texto: 'En revisión',
+  };
+
+  it('con departamentos pendientes y sin motivo, no cierra y dice cuáles (409)', async () => {
+    const { servicio, pendientesDeCierre, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+    pendientesDeCierre.mockResolvedValue([PENDIENTE]);
+
+    const fallo: unknown = await servicio
+      .cerrar(MIERCOLES, 5)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).code).toBe('CIERRE_CON_PENDIENTES');
+    expect((fallo as ReglaNegocioError).details).toEqual({
+      pendientes: [
+        {
+          departamento: 'DMIP_OPERATIVOS',
+          nombre: 'DMIP · Unidad de Operativos',
+          estado: 'En revisión',
+        },
+      ],
+    });
+    expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  it('aun con motivo, no cierra: todo departamento con operativos debe estar aprobado (2026-11-17)', async () => {
+    const { servicio, pendientesDeCierre, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+    pendientesDeCierre.mockResolvedValue([PENDIENTE]);
+
+    const fallo: unknown = await servicio
+      .cerrar(MIERCOLES, 5, '  La Unidad no respondió a tiempo  ')
+      .catch((error: unknown) => error);
+
+    expect((fallo as ReglaNegocioError).code).toBe('CIERRE_CON_PENDIENTES');
+    expect((fallo as ReglaNegocioError).message).toBe(
+      'No se puede aprobar y firmar el cuadro: un departamento con operativos no está aprobado (DMIP · Unidad de Operativos: En revisión).',
+    );
+    expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  it('cada escritura pregunta si la jornada admite cambios; el adicional, no', async () => {
+    const { servicio, exigirEditable } = armar({ existente: cuadro() });
+
+    await servicio.exigirEscritura(MIERCOLES);
+    expect(exigirEditable).toHaveBeenCalledTimes(1);
+
+    await servicio.exigirEscritura(MIERCOLES, { adicional: true });
+    expect(exigirEditable).toHaveBeenCalledTimes(1);
+  });
+
+  it('si la aprobación bloquea, la escritura no pasa', async () => {
+    const { servicio, exigirEditable } = armar({ existente: cuadro() });
+    exigirEditable.mockRejectedValue(
+      new ReglaNegocioError(
+        'JORNADA_EN_APROBACION' as never,
+        'En revisión: use «Retirar envío» para editar.',
+      ),
+    );
+
+    await expect(servicio.exigirEscritura(MIERCOLES)).rejects.toThrow(
+      'En revisión: use «Retirar envío» para editar.',
+    );
   });
 });

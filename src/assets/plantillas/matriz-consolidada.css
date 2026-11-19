@@ -1,0 +1,69 @@
+/*
+  Matriz Consolidada del Día · hoja de estilos del PDF (2026-11-17).
+
+  COPIA LITERAL del CSS de las plantillas aprobadas «matriz-pdf-plantilla-referencia.html» (firmada)
+  y «matriz-pdf-plantilla-borrador.html», unidas: la de referencia más las cinco reglas que suma el
+  borrador (.phd, .wm, .bdr). No se reinterpreta: si cambia el diseño, se reemplaza este archivo.
+
+  Las únicas reglas propias van al final, en «AJUSTES DEL GENERADOR», cada una con su motivo.
+*/
+@page { size: A4 landscape; margin: 12mm 10mm 14mm 10mm; }
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#26365f;font-size:8.2pt}
+.top{display:flex;align-items:center;gap:16px;padding-bottom:8px;border-bottom:2px solid #20347d}
+.top img{width:196pt;height:auto}
+.t1{font-size:7.5pt;font-weight:700;letter-spacing:.06em;color:#1b77bb}
+.t2{font-size:16pt;font-weight:800;color:#20347d;letter-spacing:.02em;margin:1px 0}
+.meta{font-size:8pt;color:#26365f} .meta b{color:#20347d}
+.badge{display:inline-block;padding:1px 7px;border-radius:9px;font-size:7.5pt;font-weight:700;border:1px solid}
+.b-ok{background:#e9f8f5;border-color:#6ed0bd;color:#143a34}
+.kpis{display:flex;gap:6px;margin:6px 0 5px}
+.k{flex:1;border:1px solid #d6deef;border-radius:5px;padding:5px 8px}
+.k .v{font-size:11.5pt;font-weight:800;color:#20347d} .k .l{font-size:7pt;color:#5a6d99}
+.k.w{border-color:#f6b98a;background:#fff8f2} .k.w .v{color:#b5560f}
+.apr{display:flex;gap:6px;margin-bottom:8px}
+.ap{flex:1;border-left:3px solid;padding:3px 7px;font-size:7.4pt;background:#f7f9fe}
+.ap b{display:block;font-size:7.6pt}
+table.m{width:100%;border-collapse:collapse;table-layout:fixed}
+thead{display:table-header-group}
+th{background:#20347d;color:#fff;font-size:6.8pt;letter-spacing:.06em;text-transform:uppercase;padding:5px 4px;text-align:left;font-weight:700}
+td{padding:4px 4px;border-bottom:1px solid #e3e8f3;vertical-align:top;font-size:7.6pt;line-height:1.25}
+tr{page-break-inside:avoid}
+tr.band td{background:color-mix(in srgb,var(--c) 55%,white);border-left:4px solid var(--c);padding:5px 6px;border-bottom:none}
+.bn{font-weight:800;color:#20347d;font-size:8pt} .bm{float:right;font-size:7pt;color:#26365f}
+tr.op td{background:#fff}
+tr.op.last td,tr.op td[rowspan]{border-bottom:1px solid #c9d0de}
+.mono{font-family:'DejaVu Sans Mono',Consolas,monospace;font-size:6.6pt;font-weight:700;white-space:nowrap}
+.sint{color:#b5560f;font-style:italic}
+td.al{background:#fff2b3 !important;box-shadow:inset 0 0 0 1px #e0a100;font-weight:700;color:#8c3f06}
+.est{display:inline-block;padding:1px 6px;border-radius:8px;background:#fff4ea;border:1px solid #f6b98a;color:#8c3f06;font-weight:700;font-size:7pt}
+.obs{background:#fffbe6;border:1px solid #f1e3a6;border-radius:3px;padding:2px 4px} .obs small{display:block;font-size:6.4pt;color:#7a6a20}
+.na{color:#9aa6c8} .phd{color:#7a88ab;font-style:italic} .wm{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-20deg);font-size:56pt;font-weight:900;color:rgba(244,138,66,.12);white-space:nowrap;pointer-events:none} .bdr{background:#fff4ea;border-color:#f6b98a;color:#8c3f06}
+h3{font-size:8pt;color:#20347d;margin:8px 0 4px;letter-spacing:.04em}
+table.v{width:100%;border-collapse:collapse} table.v th{background:#eef2fa;color:#20347d} table.v td{font-size:7.4pt}
+.pie{display:flex;gap:18px;align-items:flex-start;page-break-inside:avoid} .vg{display:grid;grid-template-columns:1fr 1fr;gap:4px} .vi{border:1px solid #e3e8f3;border-radius:4px;padding:3px 6px;font-size:7pt} .vi b{color:#20347d} .vi span{color:#5a6d99}
+.sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:0}
+.ley{margin-top:6px;font-size:6.8pt;color:#5a6d99}
+  .firma{width:300px;margin:8px 0 0;flex-shrink:0;text-align:center;font-size:7.6pt;page-break-inside:avoid} .fe{display:flex;align-items:center;justify-content:center;gap:8px} .fe img{width:58px;height:58px} .fe1{font-size:6.6pt;text-align:left} .fe2{font-size:9pt;font-weight:800;text-align:left;line-height:1.15} .fl{border-top:1px solid #26365f;margin:5px 30px 3px}
+  .firmas{display:flex;justify-content:space-around;margin-top:26px;page-break-inside:avoid}
+.f{width:34%;text-align:center;font-size:7.6pt} .f .ln{border-top:1px solid #26365f;margin-bottom:3px} .f b{display:block} .f span{color:#5a6d99}
+
+/* ═══════════════════════ AJUSTES DEL GENERADOR (2026-11-17) ═══════════════════════ */
+
+/*
+  1. LA FRANJA DEL FORMULARIO EN FLEX. Con `.bm{float:right}` un nombre largo empuja el
+     «N operativos» fuera de la franja (criterio de aceptación). El nombre puede partirse; el
+     departamento y el conteo, nunca.
+*/
+.bf{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.bf .bn{min-width:0}
+.bf .bm{float:none;white-space:nowrap;flex-shrink:0}
+
+/*
+  2. EL HUECO DEL SELLO. El QR y «Firmado electrónicamente por: NOMBRE» de la plantilla son el
+     sello de FirmaEC, y lo estampa Auth en este recuadro: 210 × 62 pt, el mismo de las órdenes.
+     Es un enlace a propósito: Chromium lo convierte en una anotación con su rectángulo exacto, y
+     así el servidor sabe dónde va el sello (`exportador-matriz.ts`). La anotación se quita antes
+     de firmar.
+*/
+.sello{display:block;width:210pt;height:62pt;margin:0 auto;text-decoration:none}

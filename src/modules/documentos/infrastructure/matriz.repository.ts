@@ -50,7 +50,7 @@ export type OperativoDeMatriz = Prisma.OperativoGetPayload<{
     tiposControl: { include: { tipo: true } };
     zonales: { include: { zonal: true } };
     instituciones: { include: { institucion: true } };
-    personal: { include: { funcionario: true } };
+    personal: { include: { funcionario: true; aprobacionParte: true } };
     observaciones: true;
     conductor: true;
     vehiculo: true;
@@ -87,7 +87,7 @@ const RELACIONES = {
     orderBy: { institucion: { sigla: 'asc' } },
   },
   personal: {
-    include: { funcionario: true },
+    include: { funcionario: true, aprobacionParte: true },
     orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
   },
   observaciones: { orderBy: { creadoEn: 'asc' } },

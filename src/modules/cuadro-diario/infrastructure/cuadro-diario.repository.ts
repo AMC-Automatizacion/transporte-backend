@@ -30,6 +30,7 @@ import {
   EstadoCuadro,
   EstadoTransporte,
   type CuadroDiario,
+  type CuadroFirma,
   type Prisma,
   type RolDepartamental,
 } from '@prisma/client';
@@ -48,6 +49,8 @@ export interface OperativoSinAporte {
   identificador: string;
   formularioNombre: string;
   rolCompartido: RolDepartamental;
+  creadoPorRol: RolDepartamental;
+  registro: string;
 }
 
 /** Operativo que impide cerrar la jornada. INV-11. */
@@ -96,6 +99,46 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
     cliente: Prisma.TransactionClient,
   ): Promise<CuadroDiario> {
     return cliente.cuadroDiario.update({ where: { fecha }, data: datos });
+  }
+
+  /** La firma vigente del cuadro de esa fecha (2026-11-14), o `null`. */
+  async firmaVigente(fecha: Date): Promise<CuadroFirma | null> {
+    return this.prisma.cuadroFirma.findFirst({
+      where: { vigente: true, cuadro: { fecha } },
+    });
+  }
+
+  /** Guarda la firma del cuadro, dentro de la transacción del cierre. */
+  async crearFirma(
+    datos: {
+      cuadroId: number;
+      pdfCifrado: Buffer;
+      bytes: number;
+      sha256: string;
+      titular: string;
+      firmadoPor: number;
+      firmadoEn: Date;
+      motivo: string | null;
+      pendientes: string | null;
+    },
+    cliente: Prisma.TransactionClient,
+  ): Promise<CuadroFirma> {
+    return cliente.cuadroFirma.create({
+      data: { ...datos, pdfCifrado: new Uint8Array(datos.pdfCifrado) },
+    });
+  }
+
+  /** Anula la firma vigente al reabrir: queda de historia, no se borra. Devuelve cuántas. */
+  async anularFirmas(
+    cuadroId: number,
+    usuarioId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    const { count } = await cliente.cuadroFirma.updateMany({
+      where: { cuadroId, vigente: true },
+      data: { vigente: false, anuladaPor: usuarioId, anuladaEn: new Date() },
+    });
+    return count;
   }
 
   /**
@@ -162,6 +205,7 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
         identificador: true,
         grupoRegistro: true,
         origenId: true,
+        creadoPorRol: true,
         formulario: {
           select: {
             nombre: true,

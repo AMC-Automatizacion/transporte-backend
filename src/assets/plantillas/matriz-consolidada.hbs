@@ -1,0 +1,24 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>{{titulo}}</title><style>{{{css}}}</style></head><body>
+{{!--
+  Matriz Consolidada del Día · marcado del PDF (2026-11-17).
+  El de las plantillas aprobadas, con los textos de ejemplo cambiados por variables. Todo lo que
+  llega va escapado ({{ }}); solo el CSS, que es nuestro, va sin escapar ({{{ }}}).
+  Los datos los arma `vista-matriz-pdf.ts`; aquí no se decide nada.
+--}}
+<div class="top">{{#if logo}}<img src="{{logo}}" alt="">{{/if}}<div style="flex:1"><div class="t1">AGENCIA METROPOLITANA DE CONTROL · DIRECCIÓN METROPOLITANA DE INSPECCIÓN</div><div class="t2">MATRIZ CONSOLIDADA DEL DÍA</div>
+<div class="meta"><b>{{cuadro}}</b> · {{fecha}} · Semana {{semana}} · Estado del cuadro <span class="badge {{insignia.clase}}">{{insignia.texto}}</span></div></div>
+</div>
+<div class="kpis">{{#each indicadores}}<div class="k{{#if aviso}} w{{/if}}"><div class="v">{{valor}}</div><div class="l">{{rotulo}}</div></div>{{/each}}</div>
+<div class="apr">{{#each aprobaciones}}<div class="ap" style="border-color:{{borde}}"><b>{{departamento}}</b>{{texto}}</div>{{/each}}</div>
+{{#if secciones.length}}
+<table class="m"><colgroup><col style="width:12%"><col style="width:6%"><col style="width:13%"><col style="width:6.5%"><col style="width:7%"><col style="width:9.5%"><col style="width:12%"><col style="width:4.5%"><col style="width:7%"><col style="width:6%"><col style="width:6%"><col style="width:10.5%"></colgroup>
+<thead><tr><th>Identificador</th><th>Horario</th><th>Personal</th><th>Teléfono</th><th>Zonal</th><th>Punto</th><th>Tipo de control</th><th>Inst.</th><th>Conductor</th><th>Placa</th><th>Estado</th><th>Observaciones</th></tr></thead>
+<tbody>{{#each secciones}}<tr class="band"><td colspan="12" style="--c:{{color}}"><div class="bf"><span class="bn">{{numero}}. {{nombre}}</span><span class="bm">{{responsable}} · {{conteo}}</span></div></td></tr>{{#each filas}}<tr class="{{clase}}">{{#each celdas}}<td{{#if rowspan}} rowspan="{{rowspan}}"{{/if}}{{#if clase}} class="{{clase}}"{{/if}}>{{#if notas}}{{#each notas}}<div class="obs">{{texto}}{{#if pie}}<small>{{pie}}</small>{{/if}}</div>{{/each}}{{else}}{{#if marca}}<span class="{{marca}}">{{texto}}</span>{{else}}{{texto}}{{/if}}{{/if}}</td>{{/each}}</tr>{{/each}}{{/each}}</tbody></table>
+{{/if}}
+<div class="pie"><div style="flex:1">{{#if sinInformacion.length}}<h3>FORMULARIOS SIN INFORMACIÓN ({{sinInformacion.length}})</h3>
+<div class="vg">{{#each sinInformacion}}<div class="vi"><span class="sw" style="background:{{color}}"></span><b>{{numero}}. {{nombre}}</b><br><span>{{detalle}}</span></div>{{/each}}</div>{{/if}}
+<div class="ley">Celdas en amarillo con borde: asignación logística pendiente (conductor o placa sin asignar). Estado en naranja: operativo pendiente de validación. Los registros agrupados (patrulla o por zonas) cuentan como un operativo.</div>
+</div>{{#if firma}}<div class="firma"><div style="font-size:7.6pt;margin-bottom:6px">Aprobado por,</div><a class="sello" href="{{firma.marcaSello}}"></a>
+<div class="fl"></div><b>{{firma.nombre}}</b><div>{{firma.cargo}}</div><div style="font-size:6.8pt;color:#5a6d99">{{firma.dependencia}}</div><div style="font-size:6.6pt;color:#5a6d99;margin-top:2px">Cuadro aprobado y firmado el {{firma.fecha}} · Validar únicamente con FirmaEC</div></div>{{/if}}
+</div>{{#unless firma}}<div class="wm">BORRADOR · SIN FIRMA</div>{{/unless}}
+</body></html>

@@ -32,9 +32,17 @@ WORKDIR /app
 # del motor de consultas cae a "debian-openssl-1.1.x" mientras la etapa de construccion
 # genero el motor para "debian-openssl-3.0.x". El contenedor arranca y entra en bucle de
 # reinicio al primer acceso a datos. Es la variante mas comun del riesgo RT-04.
+#
+# CHROMIUM PARA EL PDF DE LA MATRIZ (2026-11-17, autorizado; +~400 MB de imagen). La Matriz
+# Consolidada se imprime desde su plantilla HTML con `puppeteer-core`, que NO descarga ningun
+# navegador: usa este (`CHROMIUM_PATH`). Las fuentes son parte del diseño: fonts-liberation
+# tiene las mismas medidas que Arial (la letra de la plantilla) y fonts-dejavu-core trae la
+# DejaVu Sans Mono de los identificadores. Sin ellas el PDF sale con otra letra y otro ancho.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     dumb-init openssl \
+    chromium fonts-liberation fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
+ENV CHROMIUM_PATH=/usr/bin/chromium
 
 COPY package*.json ./
 
@@ -65,7 +73,8 @@ COPY --from=builder /app/dist ./dist
 # (matriz y orden de servicio corta), que traen sus fuentes incrustadas. La nueva Orden de
 # Servicio en formato memorando usa **pdfmake**, que exige registrar los .ttf desde disco
 # (ver reports/motor-documento.ts). Sin este COPY, ese documento falla en produccion por
-# fuente ausente. La matriz y la orden corta siguen en pdfkit y no dependen de esto.
+# fuente ausente. La orden corta sigue en pdfkit y no depende de esto; la matriz se imprime
+# con Chromium desde el 2026-11-17 (ver arriba) y tampoco.
 COPY fonts ./fonts
 #
 # EL LOGOTIPO INSTITUCIONAL VIVE AQUI, Y ESTA LINEA ES LA UNICA QUE LO METE EN LA IMAGEN.

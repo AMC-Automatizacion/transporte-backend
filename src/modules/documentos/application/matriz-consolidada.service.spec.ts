@@ -8,6 +8,20 @@
  * Fecha: 2026-08-06
  */
 
+import * as ExcelJS from 'exceljs';
+
+/*
+  El PDF lo imprime Chromium (`exportador-matriz-pdf.ts`) y tiene sus propias pruebas, con el
+  navegador de verdad. Aquí se prueba el SERVICIO: qué documento entrega, con qué nombre y cuándo
+  entrega el firmado guardado (2026-11-17).
+*/
+jest.mock('./exportador-matriz-pdf', () => ({
+  exportarMatriz: jest.fn(() =>
+    Promise.resolve(
+      Buffer.concat([Buffer.from('%PDF-1.7 '), Buffer.alloc(4096)]),
+    ),
+  ),
+}));
 import {
   EstadoCuadro,
   PoliticaVehiculo,
@@ -25,6 +39,8 @@ import type {
   OperativoDeMatriz,
 } from '../infrastructure/matriz.repository';
 import { aMatrizResponse } from '../presentation/dto/matriz.dto';
+import type { AprobacionJornadaService } from '../../aprobacion/application/aprobacion-jornada.service';
+import { cifrarArchivo } from '../../../common/cifrado/cifrado-archivos';
 import { MatrizConsolidadaService } from './matriz-consolidada.service';
 
 const JORNADA = new Date(Date.UTC(2026, 6, 31));
@@ -62,9 +78,11 @@ const formulario = (
         : []),
     ],
     esPatrulla: false,
+    variosPorPersona: false,
     politicaVehiculo: PoliticaVehiculo.REQUERIDO,
     orden: numero,
     areas: [],
+    prefijos: [],
   }) as unknown as FormularioDeMatriz;
 
 const operativo = (
@@ -92,6 +110,18 @@ const operativo = (
     vehiculo: null,
     puntoEncuentro: null,
     tipoControl: null,
+    // Lo que lee la fila de la matriz (`filas-matriz.ts`), que se compone en `componer` desde el
+    // 2026-11-12 para agrupar y contar por bloque.
+    grupoRegistro: `registro-${id}`,
+    origenId: null,
+    formulario: { politicaVehiculo: PoliticaVehiculo.REQUERIDO },
+    tiposControl: [],
+    creadoPor: 1,
+    creadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+    creadoEn: new Date('2026-07-31T13:00:00.000Z'),
+    compartirCon: null,
+    compartirSolicitadoPor: null,
+    compartirSolicitadoEn: null,
   }) as unknown as OperativoDeMatriz;
 
 const armar = (
@@ -105,6 +135,8 @@ const armar = (
       hayAdvertencia: boolean;
     } | null;
     sinCuadro?: Error;
+    /** El estado de aprobación de los departamentos sujetos al flujo (2026-11-12). */
+    aprobaciones?: unknown[];
   } = {},
 ) => {
   const {
@@ -113,6 +145,7 @@ const armar = (
     ventana = { activo: true, abierta: false, horaCierre: '15:00' },
     flota = { declarados: 15, requeridos: 18, hayAdvertencia: true },
     sinCuadro,
+    aprobaciones = [],
   } = opciones;
 
   const listarFormularios = jest.fn().mockResolvedValue(formularios);
@@ -141,6 +174,7 @@ const armar = (
         }
       : null,
   });
+  const firmaVigente = jest.fn().mockResolvedValue(null);
   const obtenerPorFecha = jest
     .fn()
     .mockImplementation(() =>
@@ -154,10 +188,18 @@ const armar = (
       listarOperativos,
       buscarCuadro: jest.fn().mockResolvedValue(CUADRO),
     } as unknown as MatrizRepository,
-    { obtenerPorFecha } as unknown as CuadroDiarioService,
+    {
+      obtenerPorFecha,
+      // Sin firma vigente: el PDF es la vista previa (2026-11-14).
+      firmaVigente,
+    } as unknown as CuadroDiarioService,
     { obtenerEstado } as unknown as VentanaCargaService,
     { verificarDemanda } as unknown as CapacidadFlotaService,
     { log } as unknown as LoggerService,
+    // La aprobación (2026-11-12): sin departamentos sujetos al flujo, salvo que la prueba lo diga.
+    {
+      estadosDelCuadro: jest.fn().mockResolvedValue(aprobaciones),
+    } as unknown as AprobacionJornadaService,
   );
 
   return {
@@ -167,6 +209,7 @@ const armar = (
     obtenerEstado,
     verificarDemanda,
     log,
+    firmaVigente,
   };
 };
 
@@ -186,18 +229,74 @@ describe('MatrizConsolidadaService · composición', () => {
   });
 
   it('la cabecera trae la fecha en lenguaje natural y los totales', async () => {
+    // Desde el 2026-11-12 la alerta se cuenta por OPERATIVO y solo la logística (conductor o
+    // placa): el de personal pendiente no suma, y conductor + placa del mismo operativo suman uno.
     const { servicio } = armar({
       operativos: [
-        operativo(10, 1, [{ codigo: 'ALV-01' }, { codigo: 'ALV-02' }]),
-        operativo(11, 1, [{ codigo: 'ALV-03' }]),
+        operativo(10, 1, [
+          { codigo: 'ALV-02', campo: 'conductor' },
+          { codigo: 'ALV-03', campo: 'placa' },
+        ] as never),
+        operativo(11, 1, [{ codigo: 'ALV-03', campo: 'placa' }] as never),
+        operativo(12, 1, [{ codigo: 'ALV-01', campo: 'personal' }] as never),
       ],
     });
 
     const matriz = await servicio.componer(JORNADA);
 
     expect(matriz.fechaNatural).toBe('viernes 31 de julio de 2026');
+    expect(matriz.totales.operativos).toBe(3);
+    expect(matriz.totales.alertas).toBe(2);
+  });
+
+  it('una patrulla de tres códigos cuenta como UN operativo (2026-11-12)', async () => {
+    const patrulla = (id: number, funcionarioId: number) =>
+      ({
+        ...operativo(id, 1, [
+          { codigo: 'ALV-02', campo: 'conductor' },
+        ] as never),
+        grupoRegistro: 'patrulla-1',
+        formulario: {
+          politicaVehiculo: PoliticaVehiculo.REQUERIDO,
+          variosPorPersona: true,
+        },
+        personal: [
+          {
+            funcionarioId,
+            esResponsable: false,
+            horaInicio: null,
+            horaFin: null,
+            funcionario: {
+              apellidos: `P${funcionarioId}`,
+              nombres: 'X',
+              telefono: null,
+              cargo: null,
+            },
+          },
+        ],
+      }) as unknown as OperativoDeMatriz;
+    const { servicio } = armar({
+      formularios: [
+        {
+          ...formulario(5, 'PATRULLA'),
+          id: 1,
+          variosPorPersona: true,
+        } as FormularioDeMatriz,
+      ],
+      operativos: [
+        patrulla(1, 1),
+        patrulla(2, 2),
+        patrulla(3, 3),
+        operativo(4, 1),
+      ],
+    });
+
+    const matriz = await servicio.componer(JORNADA);
+
+    expect(matriz.secciones[0].bloques).toHaveLength(2);
+    expect(matriz.secciones[0].bloques[0].operativo).toBe('OP-001 a OP-003');
     expect(matriz.totales.operativos).toBe(2);
-    expect(matriz.totales.alertas).toBe(3);
+    expect(matriz.totales.alertas).toBe(1);
   });
 
   it('nombra al rol compartido junto al dueño', async () => {
@@ -350,6 +449,81 @@ describe('MatrizConsolidadaService · exportación', () => {
     expect(documento.contenido.byteLength).toBeGreaterThan(1000);
   });
 
+  it('en xlsx devuelve un libro de Excel con nombre y tipo propios (2026-11-12)', async () => {
+    const { servicio } = armar({
+      formularios: [formulario(1, 'UNO')],
+      operativos: [operativo(10, 1)],
+    });
+
+    const documento = await servicio.exportar(JORNADA, 'xlsx');
+
+    expect(documento.nombre).toBe('Matriz_Consolidada_AMC-2026-JUL-31.xlsx');
+    expect(documento.tipo).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    // `PK`: un .xlsx es un zip.
+    expect(documento.contenido.subarray(0, 2).toString()).toBe('PK');
+  });
+
+  it('con formulario, el Excel trae solo esa sección; con todos, las del día', async () => {
+    const { servicio } = armar({
+      formularios: [formulario(1, 'UNO'), formulario(2, 'DOS')],
+      operativos: [operativo(10, 1), operativo(11, 2)],
+    });
+    const hojas = async (formularioFiltrado?: string) => {
+      const documento = await servicio.exportar(JORNADA, 'xlsx', {
+        formulario: formularioFiltrado,
+      });
+      const libro = new ExcelJS.Workbook();
+      await libro.xlsx.load(documento.contenido as unknown as ArrayBuffer);
+      return libro;
+    };
+
+    const todos = await hojas();
+    expect(todos.getWorksheet('Resumen')?.getCell('A5').text).toBe('2. DOS');
+    expect(todos.getWorksheet('Datos')?.rowCount).toBe(3);
+
+    const uno = await hojas('F2');
+    expect(uno.getWorksheet('Resumen')?.getCell('A4').text).toBe('2. DOS');
+    expect(uno.getWorksheet('Resumen')?.getCell('A5').text).not.toBe('2. DOS');
+    expect(uno.getWorksheet('Datos')?.rowCount).toBe(2);
+    expect(uno.getWorksheet('Datos')?.getCell('F2').text).toBe('OP-0011');
+  });
+
+  it('el TOTAL del Resumen dice lo mismo que la cabecera de la pantalla', async () => {
+    const conAlerta = (id: number, formularioId: number) =>
+      operativo(id, formularioId, [
+        { codigo: 'ALV-02', campo: 'conductor' },
+      ] as never);
+    const { servicio } = armar({
+      formularios: [formulario(1, 'UNO'), formulario(2, 'DOS')],
+      operativos: [conAlerta(10, 1), operativo(11, 1), conAlerta(12, 2)],
+    });
+
+    const { cabecera } = aMatrizResponse(await servicio.componer(JORNADA));
+    const documento = await servicio.exportar(JORNADA, 'xlsx');
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load(documento.contenido as unknown as ArrayBuffer);
+    const total = (columna: string) =>
+      (
+        libro.getWorksheet('Resumen')?.getCell(`${columna}3`)
+          .value as ExcelJS.CellFormulaValue
+      ).result;
+
+    expect(total('B')).toBe(cabecera.totalOperativos);
+    expect(total('E')).toBe(cabecera.totalAlertas);
+    expect(cabecera.totalOperativos).toBe(3);
+    expect(cabecera.totalAlertas).toBe(2);
+  });
+
+  it('un formulario que no está en la matriz es un 400 con palabras', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.exportar(JORNADA, 'xlsx', { formulario: 'NO-EXISTE' }),
+    ).rejects.toThrow('El formulario «NO-EXISTE» no está en la matriz.');
+  });
+
   it('exporta también una jornada sin operativos, con sus evidencias', async () => {
     const { servicio } = armar({
       formularios: [formulario(1, 'UNO'), formulario(7, 'SIETE')],
@@ -427,5 +601,39 @@ describe('MatrizConsolidadaService · notas de la celda Observaciones', () => {
     ]);
     expect(fila?.notas[1].operativoRelacionadoId).toBe(1);
     expect(fila?.observaciones).toEqual(['Pruebas tecnicas 3']);
+  });
+});
+
+/*
+  CUADRO APROBADO Y FIRMADO (2026-11-14): «Exportar PDF» entrega el PDF firmado guardado, byte a
+  byte, sin componer la matriz otra vez. Sin firma, la vista previa con la marca de borrador.
+*/
+describe('MatrizConsolidadaService · el PDF firmado', () => {
+  it('con firma vigente devuelve el guardado, sin regenerarlo', async () => {
+    const { servicio, firmaVigente, listarOperativos } = armar();
+    const firmado = Buffer.from(
+      '%PDF-1.7 el documento firmado por la Dirección',
+    );
+    firmaVigente.mockResolvedValue({
+      pdfCifrado: cifrarArchivo(firmado),
+      sha256: 'a'.repeat(64),
+    });
+
+    const documento = await servicio.exportar(JORNADA, 'pdf');
+
+    expect(documento.contenido.equals(firmado)).toBe(true);
+    expect(documento.nombre).toBe('matriz-2026-07-31-firmada.pdf');
+    expect(listarOperativos).not.toHaveBeenCalled();
+  });
+
+  it('el Excel se sigue generando aunque el cuadro esté firmado', async () => {
+    const { servicio, firmaVigente } = armar();
+    firmaVigente.mockResolvedValue({
+      pdfCifrado: cifrarArchivo(Buffer.from('x')),
+    });
+
+    const documento = await servicio.exportar(JORNADA, 'xlsx');
+
+    expect(documento.nombre).toMatch(/\.xlsx$/);
   });
 });

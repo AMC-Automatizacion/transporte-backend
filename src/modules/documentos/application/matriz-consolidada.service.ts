@@ -31,17 +31,31 @@
 import { Injectable } from '@nestjs/common';
 import { EstadoCuadro, type CuadroDiario } from '@prisma/client';
 
+import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { CapacidadFlotaService } from '../../transporte/application/capacidad-flota.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
-import type { Alerta } from '../../operativos/application/politicas/alertas-operativo';
 import {
   MatrizRepository,
   type FormularioDeMatriz,
   type OperativoDeMatriz,
 } from '../infrastructure/matriz.repository';
-import { exportarMatriz } from './exportador-matriz';
+import {
+  bloquesDeFilas,
+  tieneAlertaLogistica,
+  type BloqueMatriz,
+} from './agrupacion-matriz';
+import {
+  AprobacionJornadaService,
+  type EstadoDepartamento,
+} from '../../aprobacion/application/aprobacion-jornada.service';
+import { contextoDe } from '../../aprobacion/domain/estado-compartido';
+import { descifrarArchivo } from '../../../common/cifrado/cifrado-archivos';
+import { exportarMatriz } from './exportador-matriz-pdf';
+import { exportarMatrizXlsx } from './exportador-matriz-xlsx';
+import { aFilaMatriz, type FilaMatriz } from './filas-matriz';
+import type { QuienExporta } from './libro-cuadro-xlsx';
 import {
   componerEvidencia,
   correspondeEvidencia,
@@ -49,14 +63,40 @@ import {
   nombreDeDireccion,
   type FilaEvidencia,
 } from './reglas-matriz';
+import { aprobacionDeSeccion } from './aprobacion-por-persona';
+
+/** Los formatos en que se descarga la matriz: el PDF para firmar, el Excel para trabajar (2026-11-11). */
+export type FormatoMatriz = 'pdf' | 'xlsx';
+
+const TIPO_DE_FORMATO: Record<FormatoMatriz, string> = {
+  pdf: 'application/pdf',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
 
 /** Una sección de la matriz: un formulario con sus filas o su evidencia. */
 export interface SeccionMatriz {
   formulario: FormularioDeMatriz;
   responsable: string;
   operativos: OperativoDeMatriz[];
+  /** Una fila por operativo, como la pinta P-04 (2026-11-12). */
+  filas: FilaMatriz[];
+  /** Los operativos tal como se leen: la patrulla, el registro por zonas y las copias del 8 son UNO. */
+  bloques: BloqueMatriz[];
   /** RN-53. Presente solo si el formulario quedó vacío y su ventana venció. */
   evidencia: FilaEvidencia | null;
+  /**
+   * La ventana de carga del dueño, solo en un formulario VACÍO (2026-11-17): el PDF dice «ventana
+   * abierta hasta HH:MM» o «cierre HH:MM». `null` si el formulario tiene operativos.
+   */
+  ventana: VentanaDeSeccion | null;
+}
+
+/** La ventana de carga de un formulario vacío, como la lee el PDF. */
+export interface VentanaDeSeccion {
+  /** `false`: la ventana no está activa (sin restricción horaria, M-08). */
+  activa: boolean;
+  abierta: boolean;
+  horaCierre: string | null;
 }
 
 /** La matriz completa, tal como la pinta P-04 y la imprime el PDF. */
@@ -66,6 +106,7 @@ export interface MatrizCompuesta {
   secciones: SeccionMatriz[];
   totales: {
     operativos: number;
+    /** Operativos (bloques) con conductor o placa pendientes: la «alerta logística» (2026-11-12). */
     alertas: number;
     formulariosSinCarga: number;
   };
@@ -75,6 +116,11 @@ export interface MatrizCompuesta {
     requeridos: number;
     hayAdvertencia: boolean;
   } | null;
+  /**
+   * La aprobación de cada departamento sujeto al flujo (2026-11-12): la franja de cada formulario
+   * dice la de su dueño, y «Cerrar cuadro» avisa las que faltan.
+   */
+  aprobaciones: EstadoDepartamento[];
 }
 
 @Injectable()
@@ -85,6 +131,7 @@ export class MatrizConsolidadaService {
     private readonly ventanas: VentanaCargaService,
     private readonly capacidad: CapacidadFlotaService,
     private readonly logger: LoggerService,
+    private readonly aprobaciones: AprobacionJornadaService,
   ) {}
 
   /**
@@ -97,23 +144,35 @@ export class MatrizConsolidadaService {
     const inicio = Date.now();
     const cuadro = await this.cuadros.obtenerPorFecha(fecha);
 
-    const [formularios, operativos, flota] = await Promise.all([
+    const [formularios, operativos, flota, aprobaciones] = await Promise.all([
       this.repositorio.listarFormularios(),
       this.repositorio.listarOperativos(fecha),
       this.capacidad.verificarDemanda(fecha),
+      this.aprobaciones.estadosDelCuadro(fecha),
     ]);
 
     const porFormulario = agruparPorFormulario(operativos);
     const secciones: SeccionMatriz[] = [];
+    // Quién tiene Aprobador y el estado de cada jornada: el estado de cada registro (2026-11-19).
+    const contexto = contextoDe(aprobaciones);
 
     for (const formulario of formularios) {
       const suyos = porFormulario.get(formulario.id) ?? [];
+      const aprobacion = aprobacionDeSeccion(suyos, formulario.roles, contexto);
+      const filas = suyos.map((operativo) =>
+        aFilaMatriz(operativo, formulario, aprobacion),
+      );
 
+      const ventana =
+        suyos.length > 0 ? null : await this.ventanaDe(formulario);
       secciones.push({
         formulario,
         responsable: this.responsableDe(formulario),
         operativos: suyos,
-        evidencia: await this.evidenciaDe(formulario, suyos.length > 0),
+        filas,
+        bloques: bloquesDeFilas(filas, formulario.numero),
+        evidencia: this.evidenciaDe(formulario, ventana),
+        ventana,
       });
     }
 
@@ -121,13 +180,7 @@ export class MatrizConsolidadaService {
       cuadro,
       fechaNatural: enLenguajeNatural(cuadro.fecha),
       secciones,
-      totales: {
-        operativos: operativos.length,
-        alertas: contarAlertas(operativos),
-        formulariosSinCarga: secciones.filter(
-          (seccion) => seccion.evidencia !== null,
-        ).length,
-      },
+      totales: contarTotales(secciones),
       flota: flota.veredicto
         ? {
             declarados: flota.veredicto.vehiculos.declarados,
@@ -135,6 +188,7 @@ export class MatrizConsolidadaService {
             hayAdvertencia: flota.veredicto.hayAdvertencia,
           }
         : null,
+      aprobaciones,
     };
 
     // Caso 9 del plan: la matriz de un día completo se compone en menos de tres
@@ -156,20 +210,66 @@ export class MatrizConsolidadaService {
    * Horizontal, con los banners de color de cada formulario y el bloque de firmas. **Sin
    * ningún control de interfaz**: no es una captura de la pantalla, es el documento que
    * se archiva y se firma.
+   *
+   * En `xlsx` (2026-11-12) es el libro de tres hojas —Resumen, Matriz y Datos— de
+   * `exportador-matriz-xlsx.ts`, con el filtro de formulario de la pantalla (`formulario`, por
+   * código; sin él, todos). El PDF no se filtra: es el documento que se archiva y se firma.
    */
-  async exportar(fecha: Date): Promise<{ contenido: Buffer; nombre: string }> {
+  async exportar(
+    fecha: Date,
+    formato: FormatoMatriz = 'pdf',
+    opciones: {
+      formulario?: string;
+      quien?: QuienExporta;
+    } = {},
+  ): Promise<{ contenido: Buffer; nombre: string; tipo: string }> {
+    /*
+      EL PDF DE UN CUADRO APROBADO Y FIRMADO ES EL GUARDADO (2026-11-14), byte a byte: regenerarlo
+      daría otro documento —sin la firma, o con otra fecha— y el hash dejaría de coincidir. Sin
+      firma vigente sale la vista previa con la marca «BORRADOR · SIN FIRMA».
+    */
+    if (formato === 'pdf') {
+      const firma = await this.cuadros.firmaVigente(fecha);
+      if (firma) {
+        const firmado = descifrarArchivo(Buffer.from(firma.pdfCifrado));
+        this.logger.log('Matriz consolidada firmada descargada', {
+          fecha: comoFecha(fecha),
+          sha256: firma.sha256,
+          bytes: firmado.byteLength,
+        });
+        return {
+          contenido: firmado,
+          nombre: `matriz-${comoFecha(fecha)}-firmada.pdf`,
+          tipo: TIPO_DE_FORMATO.pdf,
+        };
+      }
+    }
+
+    // Entera: solo la Dirección la exporta (MatrizAccesoGuard, 2026-11-13).
     const matriz = await this.componer(fecha);
-    const contenido = await exportarMatriz(matriz);
+    const contenido =
+      formato === 'xlsx'
+        ? await exportarMatrizXlsx(
+            soloFormulario(matriz, opciones.formulario),
+            opciones.quien ?? { nombre: 'Sin identificar', rol: '' },
+          )
+        : await exportarMatriz(matriz);
 
     this.logger.log('Matriz consolidada exportada', {
       fecha: comoFecha(fecha),
       ordenTrabajo: matriz.cuadro.ordenTrabajo,
+      formato,
+      formulario: opciones.formulario ?? null,
       bytes: contenido.byteLength,
     });
 
     return {
       contenido,
-      nombre: `matriz-${comoFecha(fecha)}.pdf`,
+      nombre:
+        formato === 'xlsx'
+          ? `Matriz_Consolidada_${matriz.cuadro.ordenTrabajo}.xlsx`
+          : `matriz-${comoFecha(fecha)}.pdf`,
+      tipo: TIPO_DE_FORMATO[formato],
     };
   }
 
@@ -181,22 +281,32 @@ export class MatrizConsolidadaService {
    * Se pregunta a M-08 **solo por los formularios vacíos**: consultar la ventana de los
    * nueve cuando ocho tienen carga sería trabajo que nadie mira.
    */
-  private async evidenciaDe(
+  private evidenciaDe(
     formulario: FormularioDeMatriz,
-    tieneOperativos: boolean,
-  ): Promise<FilaEvidencia | null> {
-    if (tieneOperativos) return null;
+    ventana: VentanaDeSeccion | null,
+  ): FilaEvidencia | null {
+    if (!ventana) return null;
 
+    const estado = {
+      activo: ventana.activa,
+      abierta: ventana.abierta,
+      horaCierre: ventana.horaCierre,
+    };
+    if (!correspondeEvidencia(false, estado)) return null;
+
+    return componerEvidencia(this.responsableDe(formulario), estado);
+  }
+
+  /** La ventana del dueño de un formulario vacío (M-08). Sirve a la evidencia y al PDF. */
+  private async ventanaDe(
+    formulario: FormularioDeMatriz,
+  ): Promise<VentanaDeSeccion> {
     const estado = await this.ventanas.obtenerEstado(formulario.rolDueno);
-    const ventana = {
-      activo: estado.activo,
+    return {
+      activa: estado.activo,
       abierta: estado.abierta,
       horaCierre: estado.horaCierre,
     };
-
-    if (!correspondeEvidencia(false, ventana)) return null;
-
-    return componerEvidencia(this.responsableDe(formulario), ventana);
   }
 
   /**
@@ -242,17 +352,46 @@ function agruparPorFormulario(
 }
 
 /**
- * Cuántas alertas hay en la jornada. Es el segundo distintivo de la cabecera de P-04.
- *
- * Se cuentan las alertas guardadas, no se recalculan: `oper_alertas` es la proyección que
- * M-15 mantiene coherente ante cualquier cambio, y volver a derivarlas aquí daría un
- * segundo cálculo que podría discrepar del que muestra la pantalla de registro.
+ * La matriz con una sola sección, la del filtro de la pantalla. Sin código, entera. Los totales
+ * se recalculan sobre lo que queda, para que el Excel filtrado no cuente lo que no muestra.
  */
-function contarAlertas(operativos: OperativoDeMatriz[]): number {
-  return operativos.reduce((suma, operativo) => {
-    const alertas = (operativo.alertas as unknown as Alerta[] | null) ?? [];
-    return suma + alertas.length;
-  }, 0);
+function soloFormulario(
+  matriz: MatrizCompuesta,
+  codigo: string | undefined,
+): MatrizCompuesta {
+  if (!codigo) return matriz;
+
+  const secciones = matriz.secciones.filter(
+    (seccion) => seccion.formulario.codigo === codigo,
+  );
+  if (secciones.length === 0) {
+    throw new ValidacionError(
+      `El formulario «${codigo}» no está en la matriz.`,
+      { formulario: codigo },
+    );
+  }
+
+  return {
+    ...matriz,
+    secciones,
+    totales: contarTotales(secciones),
+  };
+}
+
+/**
+ * Los totales de la cabecera de P-04, con el criterio del Excel (2026-11-12): un bloque agrupado
+ * (patrulla, registro por zonas, copias del 8) es UN operativo, y la alerta es la logística
+ * —conductor o placa pendientes— contada por operativo, no por celda.
+ */
+function contarTotales(secciones: SeccionMatriz[]): MatrizCompuesta['totales'] {
+  return {
+    operativos: secciones.reduce((suma, s) => suma + s.bloques.length, 0),
+    alertas: secciones.reduce(
+      (suma, s) => suma + s.bloques.filter(tieneAlertaLogistica).length,
+      0,
+    ),
+    formulariosSinCarga: secciones.filter((s) => s.evidencia !== null).length,
+  };
 }
 
 function comoFecha(fecha: Date): string {

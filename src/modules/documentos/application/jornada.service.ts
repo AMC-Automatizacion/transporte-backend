@@ -41,13 +41,28 @@
  */
 
 import { Injectable } from '@nestjs/common';
-import type {
-  AreaPersonal,
-  CuadroDiario,
+import {
   RolDepartamental,
+  type AreaPersonal,
+  type CuadroDiario,
 } from '@prisma/client';
 
+import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
+import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
+import {
+  DEPARTAMENTOS_QUE_LLENAN,
+  departamentosQueAprueba,
+  departamentosQueLlena,
+  esRolAprobador,
+  NOMBRE_ROL,
+  rolAprobadorDe,
+} from '../../../common/roles/catalogo-roles';
+import { esDelDepartamento } from '../../aprobacion/domain/atribucion';
+import {
+  contextoDe,
+  type ContextoAprobacion,
+} from '../../aprobacion/domain/estado-compartido';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type { Alerta } from '../../operativos/application/politicas/alertas-operativo';
@@ -57,6 +72,15 @@ import {
   type OperativoDeJornada,
 } from '../infrastructure/jornada.repository';
 import {
+  AprobacionJornadaService,
+  textoDeAprobacion,
+  type EstadoAprobacionVista,
+  type ResumenDepartamentoJornada,
+} from '../../aprobacion/application/aprobacion-jornada.service';
+import { exportarJornadaXlsx } from './exportador-jornada-xlsx';
+import { filasDeJornada, operativosVisibles } from './filas-jornada';
+import {
+  comoHoraInstitucional,
   componerEvidencia,
   correspondeEvidencia,
   enLenguajeNatural,
@@ -107,11 +131,33 @@ export interface SeccionJornada {
   evidencia: FilaEvidencia | null;
 }
 
+/**
+ * Bajo qué departamento y con qué roles se compone la jornada de un usuario (2026-11-13).
+ *
+ * `comoAprobador`: la mira como Aprobador de `departamento`, sin llenarlo: solo lectura, solo
+ * los formularios de ese departamento y, en los compartidos, solo sus operativos.
+ */
+export interface PerspectivaJornada {
+  departamento: RolDepartamental | null;
+  roles: RolDepartamental[];
+  soloLectura: boolean;
+  comoAprobador: boolean;
+  /**
+   * Los departamentos entre los que elige: los que aprueba y los que llena (2026-11-18: también
+   * los que llena sin Aprobador, para que sus formularios no desaparezcan de la Jornada).
+   */
+  departamentos: RolDepartamental[];
+  /** ¿El departamento elegido tiene Aprobador? Sin él no hay barra de aprobación. */
+  conAprobador: boolean;
+}
+
 /** La jornada completa, tal como la pinta P-13. */
 export interface JornadaCompuesta {
   cuadro: CuadroDiario;
   fechaNatural: string;
   secciones: SeccionJornada[];
+  /** Quién tiene Aprobador y el estado de cada jornada: el estado de cada registro (2026-11-19). */
+  contexto?: ContextoAprobacion;
   totales: {
     operativos: number;
     alertas: number;
@@ -126,7 +172,142 @@ export class JornadaService {
     private readonly cuadros: CuadroDiarioService,
     private readonly ventanas: VentanaCargaService,
     private readonly logger: LoggerService,
+    private readonly aprobaciones: AprobacionJornadaService,
   ) {}
+
+  /**
+   * Bajo qué departamento y con qué roles se compone la jornada de este usuario, y si la ve SOLO
+   * EN LECTURA (2026-11-12; por departamento desde el 2026-11-13).
+   *
+   * El Aprobador la ve con el alcance de SU departamento (RN-48) y no edita nada. Quien aprueba dos
+   * departamentos elige cuál con `pedido` (`?departamento=`): son dos aprobaciones independientes.
+   * Si además LLENA el departamento elegido, la ve y la edita como quien llena.
+   *
+   * MULTIROL: TODO SIGUE AL DEPARTAMENTO ELEGIDO (2026-11-18). Quien llena varios departamentos
+   * recibía la UNIÓN de sus roles —y con DIRECTOR, los nueve formularios— aunque eligiera
+   * «DMIT · Instrucción»: la barra decía Instrucción y la tabla mostraba el 1 y el 2 editables.
+   * Ahora la jornada se compone con ESE departamento: sus formularios propios y aquellos a los que
+   * aporta. La Dirección pura, sin roles que llenan, sigue viendo los nueve en lectura.
+   */
+  async perspectivaDe(
+    usuario: Pick<UsuarioAutenticado, 'roles'>,
+    pedido?: RolDepartamental | null,
+  ): Promise<PerspectivaJornada> {
+    const alcance = await this.aprobaciones.alcance();
+    const aprueba = departamentosQueAprueba(usuario.roles);
+    const llena = departamentosQueLlena(usuario.roles);
+    const departamentos = [...new Set([...aprueba, ...llena])];
+    // Un pedido ajeno nunca amplía el alcance: se ignora y decide el orden de siempre.
+    const departamento =
+      pedido && departamentos.includes(pedido)
+        ? pedido
+        : (aprueba.find((d) => alcance.has(d)) ??
+          llena.find((d) => alcance.has(d)) ??
+          llena[0] ??
+          null);
+    const base = {
+      departamento,
+      departamentos,
+      conAprobador: departamento !== null && alcance.has(departamento),
+    };
+
+    if (
+      departamento &&
+      aprueba.includes(departamento) &&
+      !llena.includes(departamento)
+    ) {
+      return {
+        ...base,
+        roles: [departamento],
+        soloLectura: true,
+        comoAprobador: true,
+      };
+    }
+    if (departamento && llena.includes(departamento)) {
+      return {
+        ...base,
+        roles: [departamento],
+        soloLectura: false,
+        comoAprobador: false,
+      };
+    }
+    const propios = usuario.roles.filter(
+      (rol) => !esRolAprobador(rol) && rol !== RolDepartamental.APROBADOR,
+    );
+    // Solo Aprobador, y ningún departamento suyo sujeto al flujo: mira lo suyo, sin editar.
+    if (propios.length === 0) {
+      return {
+        ...base,
+        roles: aprueba,
+        soloLectura: true,
+        comoAprobador: false,
+      };
+    }
+    // Sin departamento que llene (la Dirección o la DAF «puras»): sus roles, como siempre.
+    return {
+      ...base,
+      roles: propios,
+      soloLectura: false,
+      comoAprobador: false,
+    };
+  }
+
+  /**
+   * La jornada de P-13 para este usuario, con el estado de aprobación de su departamento.
+   *
+   * EN REVISIÓN o APROBADA —y para el Aprobador, siempre— nada es editable desde aquí: el
+   * servidor lo rechazaría igual (`exigirEditable`), y la pantalla no ofrece lo que daría 409.
+   */
+  async componerPara(
+    fecha: Date,
+    usuario: Pick<UsuarioAutenticado, 'roles'>,
+    pedido?: RolDepartamental | null,
+  ): Promise<{
+    jornada: JornadaCompuesta;
+    aprobacion: EstadoAprobacionVista | null;
+    perspectiva: PerspectivaJornada;
+    /** Las pestañas: cada departamento con el estado de su jornada (2026-11-18). */
+    departamentos: ResumenDepartamentoJornada[];
+    /** Las tarjetas: los tres departamentos que llenan, con su estado (2026-11-19). */
+    jornadasDelDia: ResumenDepartamentoJornada[];
+  }> {
+    const perspectiva = await this.perspectivaDe(usuario, pedido);
+    const compuesta = await this.componer(fecha, perspectiva.roles);
+    const jornada =
+      perspectiva.comoAprobador && perspectiva.departamento
+        ? soloDelDepartamento(compuesta, perspectiva.departamento)
+        : compuesta;
+    const [aprobacion, departamentos, jornadasDelDia] = await Promise.all([
+      perspectiva.departamento && perspectiva.conAprobador
+        ? this.aprobaciones.vista(fecha, perspectiva.departamento)
+        : null,
+      this.aprobaciones.resumenes(fecha, perspectiva.departamentos),
+      this.aprobaciones.resumenes(fecha, DEPARTAMENTOS_QUE_LLENAN),
+    ]);
+
+    if (!perspectiva.soloLectura && !aprobacion?.motivoBloqueo) {
+      return {
+        jornada,
+        aprobacion,
+        perspectiva,
+        departamentos,
+        jornadasDelDia,
+      };
+    }
+    return {
+      jornada: {
+        ...jornada,
+        secciones: jornada.secciones.map((seccion) => ({
+          ...seccion,
+          puedeEditarPersonal: false,
+        })),
+      },
+      aprobacion,
+      perspectiva,
+      departamentos,
+      jornadasDelDia,
+    };
+  }
 
   /**
    * Compone la jornada para un rol.
@@ -142,9 +323,10 @@ export class JornadaService {
     const inicio = Date.now();
     const cuadro = await this.cuadros.obtenerPorFecha(fecha);
 
-    const [formularios, operativos] = await Promise.all([
+    const [formularios, operativos, estados] = await Promise.all([
       this.repositorio.listarFormularios(),
       this.repositorio.listarOperativos(fecha),
+      this.aprobaciones.estadosDelCuadro(fecha),
     ]);
 
     const porFormulario = agruparPorFormulario(operativos);
@@ -160,7 +342,11 @@ export class JornadaService {
       // ajeno se recortaba. El negocio revirtió esa apertura: cada rol ve ÚNICAMENTE los
       // formularios que escribe o aporta (por `t_formulario_rol`); el resto ni siquiera aparece.
       // Es más aislamiento (RN-48), a costa de ver el volumen ajeno.
-      if (acceso === 'LECTURA') continue;
+      // La DIRECCIÓN (2026-11-13) es la excepción: ve los nueve formularios, en lectura (no tiene
+      // `frol_edita_desde_jornada`, así que `puedeEditarPersonal` sale falso).
+      if (acceso === 'LECTURA' && !roles.includes(RolDepartamental.DIRECTOR)) {
+        continue;
+      }
 
       secciones.push({
         formulario,
@@ -186,6 +372,7 @@ export class JornadaService {
       cuadro,
       fechaNatural: enLenguajeNatural(cuadro.fecha),
       secciones,
+      contexto: contextoDe(estados),
       totales: {
         operativos: operativosVisibles.length,
         alertas: contarAlertas(operativosVisibles),
@@ -211,7 +398,103 @@ export class JornadaService {
     return jornada;
   }
 
+  /**
+   * La jornada en Excel (2026-11-12): el libro de la Matriz con el alcance del rol.
+   *
+   * Lo compone con `componer`, así que lleva EXACTAMENTE las secciones que P-13 muestra a esos
+   * roles (RN-48), y con `formulario` (código) solo la del filtro de la pantalla. Un código que no
+   * está en su jornada es un 400 que no dice si el formulario existe: no se confirma lo ajeno.
+   *
+   * Las COMPARTIDAS se ocultan contra TODA la jornada del rol, no contra la sección filtrada: filtrar
+   * no debe esconder un operativo que la pantalla sí deja nombrar.
+   */
+  async exportar(
+    fecha: Date,
+    usuario: Pick<UsuarioAutenticado, 'nombre' | 'rol' | 'roles'>,
+    formulario?: string,
+    exportadoEn: Date = new Date(),
+    pedido?: RolDepartamental | null,
+  ): Promise<{ contenido: Buffer; nombre: string; tipo: string }> {
+    const { jornada, aprobacion, perspectiva } = await this.componerPara(
+      fecha,
+      usuario,
+      pedido,
+    );
+    const visibles = operativosVisibles(jornada);
+
+    const filtradas = formulario
+      ? jornada.secciones.filter(
+          (seccion) => seccion.formulario.codigo === formulario,
+        )
+      : jornada.secciones;
+    if (formulario && filtradas.length === 0) {
+      throw new ValidacionError(
+        `El formulario «${formulario}» no está en su Jornada del Día.`,
+        { formulario },
+      );
+    }
+
+    const participa = (rol: RolDepartamental) =>
+      jornada.secciones.some((seccion) =>
+        seccion.formulario.roles.some((fila) => fila.rol === rol),
+      );
+    const suyos = perspectiva.roles.filter(participa);
+    // El Aprobador se presenta como tal: «Aprobador · DMIP · Unidad de Operativos».
+    const rolAprobador =
+      perspectiva.comoAprobador && perspectiva.departamento
+        ? rolAprobadorDe(perspectiva.departamento)
+        : null;
+    const perfil = rolAprobador
+      ? NOMBRE_ROL[rolAprobador]
+      : (suyos.length > 0 ? suyos : [usuario.rol])
+          .map((rol) => NOMBRE_ROL[rol])
+          .join(' + ');
+
+    const contenido = await exportarJornadaXlsx(
+      jornada,
+      filtradas.map((seccion) => ({
+        seccion,
+        filas: filasDeJornada(seccion, visibles, jornada.contexto),
+      })),
+      {
+        perfil,
+        aprobacion: aprobacion ? textoDeAprobacion(aprobacion) : null,
+        ventana: suyos.length > 0 ? await this.textoDeVentana(suyos[0]) : null,
+        editables: jornada.secciones.filter((s) => s.puedeEditarPersonal)
+          .length,
+        visibles: jornada.secciones.length,
+        nombre: usuario.nombre,
+        exportadoEn,
+      },
+    );
+
+    this.logger.log('Jornada del día exportada', {
+      fecha: comoFecha(fecha),
+      ordenTrabajo: jornada.cuadro.ordenTrabajo,
+      roles: usuario.roles,
+      formulario: formulario ?? null,
+      bytes: contenido.byteLength,
+    });
+
+    return {
+      contenido,
+      nombre: `Jornada_del_Dia_${jornada.cuadro.ordenTrabajo}.xlsx`,
+      tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
+
+  /** La ventana del departamento para el encabezado: «ventana activa hasta 14H21». */
+  private async textoDeVentana(rol: RolDepartamental): Promise<string> {
+    const estado = await this.ventanas.obtenerEstado(rol);
+    if (estado.abierta) {
+      return estado.horaCierre
+        ? `ventana activa hasta ${comoHoraInstitucional(estado.horaCierre)}`
+        : 'ventana activa';
+    }
+    return estado.activo ? 'ventana cerrada' : 'sin ventana de carga';
+  }
 
   /**
    * RN-53. Decide si al formulario vacío le corresponde fila de evidencia.
@@ -339,6 +622,45 @@ function responsableDe(formulario: FormularioDeJornada): string {
     .map((fila) => fila.rol);
 
   return [...escriben, ...aportan].map(nombreDeDireccion).join(' + ');
+}
+
+/**
+ * La jornada que ve el Aprobador de un departamento (2026-11-13): en los formularios compartidos,
+ * los operativos con personal de ese departamento (`esDelDepartamento`; por persona desde el
+ * 2026-11-19, antes por quien lo registró). Cada persona dice de quién es. Los totales se cuentan
+ * sobre lo que queda, como en `componer`: un conteo con lo ajeno lo filtraría por detrás.
+ */
+export function soloDelDepartamento(
+  jornada: JornadaCompuesta,
+  departamento: RolDepartamental,
+): JornadaCompuesta {
+  const secciones = jornada.secciones.map((seccion) => {
+    // Por REGISTRO: en la patrulla del 6 el Aprobador ve la patrulla entera, con cada persona
+    // marcada con su departamento, aunque solo apruebe a la suya.
+    const registros = new Set(
+      seccion.operativos
+        .filter((operativo) =>
+          esDelDepartamento(operativo, departamento, seccion.formulario.roles),
+        )
+        .map((operativo) => operativo.grupoRegistro),
+    );
+    return {
+      ...seccion,
+      operativos: seccion.operativos.filter((operativo) =>
+        registros.has(operativo.grupoRegistro),
+      ),
+    };
+  });
+  const visibles = secciones.flatMap((seccion) => seccion.operativos);
+  return {
+    ...jornada,
+    secciones,
+    totales: {
+      ...jornada.totales,
+      operativos: visibles.length,
+      alertas: contarAlertas(visibles),
+    },
+  };
 }
 
 /** Agrupa en memoria lo que ya se trajo: sin una consulta por formulario. */

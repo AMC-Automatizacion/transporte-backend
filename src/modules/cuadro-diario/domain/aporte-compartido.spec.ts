@@ -32,6 +32,7 @@ const operativo = (
   identificador,
   grupoRegistro,
   origenId,
+  creadoPorRol: roles[0] ?? 'DMIP_INSPECCIONES',
   formulario,
   personal: roles.map((asignadoPorRol) => ({ asignadoPorRol })),
 });
@@ -63,11 +64,15 @@ describe('faltantesDeAporte · el aporte se mide por registro (2026-10-27)', () 
         identificador: 'IGNECU-001',
         formularioNombre: 'PATRULLA ECU NOCTURNA',
         rolCompartido: 'DMIT_INSTRUCTOR',
+        creadoPorRol: 'DMIP_INSPECCIONES',
+        registro: 'p1',
       },
       {
         identificador: 'ITNECU-001',
         formularioNombre: 'PATRULLA ECU NOCTURNA',
         rolCompartido: 'DMIT_INSTRUCTOR',
+        creadoPorRol: 'DMIP_INSPECCIONES',
+        registro: 'p1',
       },
     ]);
   });

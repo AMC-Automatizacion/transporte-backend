@@ -17,107 +17,23 @@
  * que ve el departamento en su propia pantalla.
  */
 
-import type {
-  EstadoCuadro,
-  EstadoTransporte,
-  TipoTransporte,
-} from '@prisma/client';
-import { PoliticaVehiculo } from '@prisma/client';
+import type { EstadoCuadro } from '@prisma/client';
 
-import {
-  notasDeOperativo,
-  type NotaOperativo,
-} from '../../../../common/notas/notas-operativo';
-import type { Alerta } from '../../../operativos/application/politicas/alertas-operativo';
+import type { FilaMatriz } from '../../application/filas-matriz';
 import type { MatrizCompuesta } from '../../application/matriz-consolidada.service';
-import { textoDeTipoControl } from '../../application/tipo-control-texto';
-import { celdasDeOtraInstitucion } from '../../application/transporte-otra-institucion';
-import type { OperativoDeMatriz } from '../../infrastructure/matriz.repository';
-import { esLoteDeRegistro } from '../../../operativos/domain/registro-operativo';
-import { esZonaPrincipal } from '../../../operativos/domain/zona-principal';
-import { comoHoraInstitucional } from '../../application/reglas-matriz';
+import type { EstadoDepartamento } from '../../../aprobacion/application/aprobacion-jornada.service';
 
-/** Una fila de la matriz: las nueve columnas más observaciones. */
-export interface FilaMatrizDto {
-  id: number;
-  identificador: string;
-  /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
-  grupoRegistro: string;
-  /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
-  esLote: boolean;
-  /** Registro por zonas del 8 (2026-10-28): de la zona principal. `null` en los demás. */
-  esZonaPrincipal: boolean | null;
-  /**
-   * ═══════════════════════════════════════════════════════════════════════════════
-   * DE QUÉ OPERATIVO NACE, SI ES UN ADICIONAL. Agregado el 2026-08-20.
-   *
-   * AMPLÍA UN DOCUMENTO APROBADO, y por eso vale la pena decir por qué. La matriz se
-   * firma y se distribuye, y desde que la Dirección puede sumar un adicional a un cuadro
-   * ya cerrado, **existen dos versiones del mismo documento**. Quien compare la de las
-   * 16H00 con la de las 18H00 tiene que ver qué se añadió y de dónde salió.
-   *
-   * El prefijo `OCAPMO` ya lo delata a quien lo conozca; esto lo dice con palabras, que
-   * es lo que exige la regla 6: ninguna información depende de un detalle que hay que
-   * saber interpretar.
-   * ═══════════════════════════════════════════════════════════════════════════════
-   */
-  esAdicional: boolean;
-  /** Identificador del operativo del que nace. Nulo en un operativo ordinario. */
-  origen: string | null;
-  horario: string;
-  /**
-   * ═══════════════════════════════════════════════════════════════════════════════
-   * CON TELÉFONO DESDE EL 2026-08-27, y no es un capricho de pantalla.
-   *
-   * `FASE2 §16.1` verifica contra la Hoja2 del Excel que la columna 3 del cuadro es
-   * **PERSONAL ASIGNADO / TELÉFONO**, y RF-015 lo pide con prioridad alta: «recuperar el
-   * teléfono desde el maestro sin permitir su edición». HU-07 explica para qué —a un
-   * funcionario lo llamaron un domingo por un operativo que no era el suyo—.
-   *
-   * NO CUESTA NI UNA CONSULTA: `matriz.repository` ya carga `funcionario: true` entero.
-   *
-   * SALE DEL MAESTRO EN CADA LECTURA, no de una copia guardada en la asignación. Es
-   * RN-34: un teléfono corregido en P-07 tiene que corregirse en el cuadro, y una copia
-   * en `t_asignacion_personal` dejaría el número viejo en la fila para siempre.
-   *
-   * `null` ES UN CASO REAL, no teórico: hay fichas del maestro sin teléfono. La pantalla
-   * lo dice con palabras; aquí viaja tal cual, sin inventar un guion.
-   * ═══════════════════════════════════════════════════════════════════════════════
-   */
-  personal: {
-    funcionarioId: number;
-    nombre: string;
-    telefono: string | null;
-    /** El cargo ACTUAL del Maestro (`func_cargo`, 2026-10-30), como en Mis operativos; `null` sin cargo. */
-    cargo: string | null;
-    esResponsable: boolean;
-    /**
-     * Horario EFECTIVO de la persona (2026-09-08): su ventana propia si la tiene, o la del
-     * operativo. Permite que la fila muestre turnos distintos para quienes comparten operativo.
-     */
-    horaInicio: string;
-    horaFin: string;
-  }[];
-  zonales: string[];
-  puntoEncuentro: string;
-  tipoControl: string;
-  instituciones: string[];
-  conductor: string | null;
-  placa: string | null;
-  /** Notas del operativo (bitácora, 2026-09-09): los textos, en orden. La matriz las pinta separadas. */
-  observaciones: string[];
-  /**
-   * Las notas de la celda Observaciones (2026-10-19, plan «notas-jornada-matriz»): la bitácora con
-   * su autor y la tarjeta COMPARTIDA, la más reciente primero. La Dirección ve el día entero, así
-   * que la COMPARTIDA va siempre completa.
-   */
-  notas: NotaOperativo[];
-  estadoTransporte: EstadoTransporte;
-  /** Transporte pedido (2026-10-23): con OTRA_INSTITUCION el distintivo no dice «Pendiente». */
-  tipoTransporte: TipoTransporte;
-  esNocturno: boolean;
-  /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
-  alertas: Alerta[];
+/**
+ * Una fila de la matriz (`filas-matriz.ts`) con su bloque (2026-11-12).
+ *
+ * LA AGRUPACIÓN LA DECIDE EL SERVIDOR (`agrupacion-matriz.ts`): las filas con el mismo `grupo` se
+ * pintan como UN operativo, igual que en el Excel y en los totales. La pantalla no calcula claves.
+ */
+export interface FilaMatrizDto extends FilaMatriz {
+  /** El bloque al que pertenece: `<n.º de formulario>-<orden>`. */
+  grupo: string;
+  /** Los identificadores del bloque, compactados («IGECU-001 a IGECU-003»). */
+  operativoGrupo: string;
 }
 
 export interface SeccionMatrizDto {
@@ -149,6 +65,16 @@ export interface SeccionMatrizDto {
     responsable: string;
     horaCierre: string | null;
   } | null;
+  /**
+   * La aprobación del departamento dueño del formulario (2026-11-12): «Aprobado por Pablo Osorio
+   * · 09:40». `null` si ese departamento no tiene Aprobador.
+   */
+  aprobacion: EstadoDepartamento | null;
+  /**
+   * La aprobación de CADA departamento que llena el formulario (2026-11-19): en el 4 y el 6 son
+   * dos, porque cada uno aprueba a su personal. En los demás, la misma de `aprobacion`.
+   */
+  aprobaciones: EstadoDepartamento[];
 }
 
 export interface MatrizResponseDto {
@@ -168,6 +94,8 @@ export interface MatrizResponseDto {
       requeridos: number;
       hayAdvertencia: boolean;
     } | null;
+    /** La aprobación de cada departamento sujeto al flujo: «Cerrar cuadro» avisa las que faltan. */
+    aprobaciones: EstadoDepartamento[];
   };
   secciones: SeccionMatrizDto[];
 }
@@ -185,6 +113,7 @@ export function aMatrizResponse(matriz: MatrizCompuesta): MatrizResponseDto {
       totalAlertas: matriz.totales.alertas,
       formulariosSinCarga: matriz.totales.formulariosSinCarga,
       flota: matriz.flota,
+      aprobaciones: matriz.aprobaciones,
     },
     secciones: matriz.secciones.map((seccion) => ({
       numero: seccion.formulario.numero,
@@ -198,67 +127,37 @@ export function aMatrizResponse(matriz: MatrizCompuesta): MatrizResponseDto {
       admiteAdicionales: seccion.formulario.prefijos.some(
         (prefijo) => prefijo.esAdicional,
       ),
-      totalOperativos: seccion.operativos.length,
-      filas: seccion.operativos.map((operativo) =>
-        aFilaMatriz(operativo, seccion.formulario),
-      ),
+      // Bloques, no códigos (2026-11-12): una patrulla de tres es UN operativo.
+      totalOperativos: seccion.bloques.length,
+      filas: conSuBloque(seccion),
       evidencia: seccion.evidencia,
+      aprobacion:
+        matriz.aprobaciones.find(
+          (fila) => fila.departamento === seccion.formulario.rolDueno,
+        ) ?? null,
+      aprobaciones: matriz.aprobaciones.filter((fila) =>
+        seccion.formulario.roles.some((rol) => rol.rol === fila.departamento),
+      ),
     })),
   };
 }
 
-function aFilaMatriz(
-  operativo: OperativoDeMatriz,
-  formulario: { variosPorPersona: boolean },
-): FilaMatrizDto {
-  return {
-    id: operativo.id,
-    identificador: operativo.identificador,
-    grupoRegistro: operativo.grupoRegistro,
-    esLote: esLoteDeRegistro({ origenId: operativo.origenId, formulario }),
-    esZonaPrincipal: esZonaPrincipal(operativo),
-    // Se deriva de `origenId`, que es la columna, y no de la relación cargada: los dos
-    // dicen lo mismo, pero la columna es la fuente y la relación su reflejo.
-    esAdicional: operativo.origenId !== null,
-    origen: operativo.origen?.identificador ?? null,
-    horario: `${comoHoraInstitucional(operativo.horaInicio)} A ${comoHoraInstitucional(operativo.horaFin)}`,
-    personal: operativo.personal.map((fila) => ({
-      funcionarioId: fila.funcionarioId,
-      nombre: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
-      telefono: fila.funcionario.telefono,
-      cargo: fila.funcionario.cargo?.trim() || null,
-      esResponsable: fila.esResponsable,
-      horaInicio: fila.horaInicio ?? operativo.horaInicio,
-      horaFin: fila.horaFin ?? operativo.horaFin,
-    })),
-    zonales: operativo.zonales.map((fila) => fila.zonal.nombre),
-    puntoEncuentro:
-      operativo.puntoEncuentro?.nombre ?? operativo.puntoLibre ?? '',
-    tipoControl: textoDeTipoControl(operativo),
-    instituciones: operativo.instituciones.map(
-      (fila) => fila.institucion.sigla,
+/** Las filas en el orden en que llegan, cada una con la clave y los identificadores de su bloque. */
+function conSuBloque(
+  seccion: MatrizCompuesta['secciones'][number],
+): FilaMatrizDto[] {
+  const bloqueDe = new Map(
+    seccion.bloques.flatMap((bloque) =>
+      bloque.filas.map((fila) => [fila.id, bloque] as const),
     ),
-    // RN-41 y RN-42. Un formulario `NO_APLICA` opera por PROPIOS MEDIOS: no lleva conductor ni
-    // placa por definición. Se dice con palabras, como en P-02: «Propios medios» / «No se activa»,
-    // en vez de dejar la celda en blanco. Solo cuando no hay conductor/placa asignados.
-    // Vehículo de otra institución (2026-10-23): «Otra institución» / «No se activa», como propios medios.
-    conductor:
-      operativo.conductor?.nombreCompleto ??
-      celdasDeOtraInstitucion(operativo)?.conductor ??
-      (operativo.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
-        ? 'Propios medios'
-        : null),
-    placa:
-      operativo.vehiculo?.placa ??
-      celdasDeOtraInstitucion(operativo)?.placa ??
-      (operativo.formulario.politicaVehiculo === PoliticaVehiculo.NO_APLICA
-        ? 'No se activa'
-        : null),
-    tipoTransporte: operativo.tipoTransporte,
-    observaciones: operativo.observaciones.map((nota) => nota.texto),
-    notas: notasDeOperativo(operativo, operativo.autores ?? {}),
-    estadoTransporte: operativo.estadoTransporte,
-    esNocturno: operativo.esNocturno,
-    alertas: (operativo.alertas as unknown as Alerta[] | null) ?? [],
-  };
+  );
+
+  return seccion.filas.map((fila) => {
+    const bloque = bloqueDe.get(fila.id);
+    return {
+      ...fila,
+      grupo: bloque?.clave ?? `${seccion.formulario.numero}-op${fila.id}`,
+      operativoGrupo: bloque?.operativo ?? fila.identificador,
+    };
+  });
 }

@@ -76,18 +76,11 @@ export class CuadrosController {
     );
   }
 
-  /** CU-10. Solo la Dirección. */
-  @Post(':fecha/cerrar')
-  @RequierePermiso('cuadro:cerrar-reabrir')
-  @HttpCode(HttpStatus.OK)
-  async cerrar(
-    @Param('fecha') fecha: string,
-    @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<CuadroResponseDto> {
-    return aCuadroResponse(
-      await this.cuadros.cerrar(exigirFecha(fecha), usuario.usuarioId),
-    );
-  }
+  /*
+    CU-10. «Cerrar cuadro» SE RETIRÓ EL 2026-11-14: lo reemplaza «Aprobar cuadro»
+    (`POST /cuadros/:fecha/aprobar-firmar`, en `documentos/presentation/aprobacion-cuadro.controller.ts`),
+    que cierra el cuadro con la firma electrónica de la Dirección. Un cierre sin firma ya no existe.
+  */
 
   /** PV-11. Endpoint con verificación de rol, sin flujo de autorización adicional. */
   @Post(':fecha/reabrir')

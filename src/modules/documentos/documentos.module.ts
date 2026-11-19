@@ -39,6 +39,7 @@
 import { Module } from '@nestjs/common';
 
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
+import { AprobacionModule } from '../aprobacion/aprobacion.module';
 import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { TransporteModule } from '../transporte/transporte.module';
 import { JornadaService } from './application/jornada.service';
@@ -54,15 +55,29 @@ import { JornadaRepository } from './infrastructure/jornada.repository';
 import { MatrizRepository } from './infrastructure/matriz.repository';
 import { JornadaController } from './presentation/jornada.controller';
 import { MatrizController } from './presentation/matriz.controller';
+import { AprobacionCuadroController } from './presentation/aprobacion-cuadro.controller';
+import { AprobacionCuadroService } from './application/aprobacion-cuadro.service';
 import { DirectorGuard } from './presentation/director.guard';
 import { OrdenesServicioController } from './presentation/ordenes-servicio.controller';
 import { OrdenServicioRepository } from './infrastructure/orden-servicio.repository';
 
 @Module({
-  imports: [CuadroDiarioModule, ConfiguracionModule, TransporteModule],
-  controllers: [MatrizController, JornadaController, OrdenesServicioController],
+  imports: [
+    CuadroDiarioModule,
+    ConfiguracionModule,
+    TransporteModule,
+    AprobacionModule,
+  ],
+  controllers: [
+    MatrizController,
+    JornadaController,
+    OrdenesServicioController,
+    AprobacionCuadroController,
+  ],
   providers: [
     MatrizConsolidadaService,
+    // «Aprobar cuadro» con la firma de la Dirección (2026-11-14).
+    AprobacionCuadroService,
     JornadaService,
     OrdenServicioService,
     FirmaLoteService,
