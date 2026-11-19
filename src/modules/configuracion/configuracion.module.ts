@@ -34,6 +34,7 @@ import { PermisosAdminService } from './application/permisos-admin.service';
 import { VentanaCargaService } from './application/ventana-carga.service';
 import { ZonasCiudadService } from './application/zonas-ciudad.service';
 import { CatalogosRepository } from './infrastructure/catalogos.repository';
+import { RolesAuthCentralClient } from './infrastructure/roles-auth-central.client';
 import { RolesAuthRepository } from './infrastructure/roles-auth.repository';
 import { JornadasLaboralesRepository } from './infrastructure/jornadas-laborales.repository';
 import { FormulariosRepository } from './infrastructure/formularios.repository';
@@ -89,6 +90,7 @@ import { ZonasCiudadController } from './presentation/zonas-ciudad.controller';
     VentanasRepository,
     RolesAuthService,
     RolesAuthRepository,
+    RolesAuthCentralClient,
     JornadasLaboralesService,
     JornadasLaboralesRepository,
     ZonasCiudadService,

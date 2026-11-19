@@ -45,8 +45,10 @@ import {
   Matches,
   Max,
   MaxLength,
+  Equals,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -74,6 +76,27 @@ const MENSAJE_HORA_INICIO =
   'La hora de inicio debe ser una hora en punto o y media, escrita como HH:MM.';
 const MENSAJE_HORA_FIN =
   'La hora de fin debe ser una hora en punto o y media, escrita como HH:MM.';
+
+/** El código de un tipo de operativo es un prefijo: de una a doce letras mayúsculas (2026-11-18). */
+const PATRON_TIPO_OPERATIVO = /^[A-Z]{1,12}$/;
+
+/**
+ * El Id Operativo queda FIJO desde el registro (2026-11-18, RN-13): ni el tipo ni el Id se cambian
+ * al editar. Para corregirlo se elimina el operativo y se registra de nuevo.
+ */
+export const MENSAJE_ID_FIJO =
+  'El tipo y el Id Operativo no cambian al editar: para corregirlos, elimine el operativo y regístrelo de nuevo.';
+
+/**
+ * Rechaza con 400 y un motivo claro un campo que no se puede enviar. Sin esto,
+ * `forbidNonWhitelisted` también lo rechazaría, pero con «property X should not exist».
+ */
+function CampoDelIdFijo(): PropertyDecorator {
+  return (objetivo, propiedad) => {
+    Equals(undefined, { message: MENSAJE_ID_FIJO })(objetivo, propiedad);
+    ValidateIf((_objeto, valor) => valor !== undefined)(objetivo, propiedad);
+  };
+}
 
 /**
  * El trámite de Inspección que el operador eligió para un inspector (2026-10-07).
@@ -331,7 +354,7 @@ export class CrearOperativoDto {
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
+      'El transporte admite COMPLETO, SOLO_MOVILIZACION, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -373,6 +396,17 @@ export class CrearOperativoDto {
   })
   @IsOptional()
   justificacionExclusivo?: string | null;
+
+  /**
+   * Tipo de operativo (2026-11-18). Obligatorio en los formularios TIPO_ELEGIBLE (OC/IC en el 7)
+   * y debe ser uno de sus tipos activos; en los de prefijo fijo se rechaza con 400. Lo comprueba
+   * `IdOperativoService` contra la configuración del formulario.
+   */
+  @Matches(PATRON_TIPO_OPERATIVO, {
+    message: 'El tipo de operativo no es válido.',
+  })
+  @IsOptional()
+  tipoCodigo?: string;
 }
 
 /**
@@ -501,7 +535,7 @@ export class CrearAdicionalDto {
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
+      'El transporte admite COMPLETO, SOLO_MOVILIZACION, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -519,6 +553,19 @@ export class CrearAdicionalDto {
  * operativo se sobrescribirían en silencio y el último ganaría sin saberlo.
  */
 export class ActualizarOperativoDto {
+  /** El tipo y el Id quedan fijos desde el registro (2026-11-18): 400 con el motivo. */
+  @CampoDelIdFijo()
+  tipoCodigo?: unknown;
+
+  @CampoDelIdFijo()
+  identificador?: unknown;
+
+  @CampoDelIdFijo()
+  prefijoUsado?: unknown;
+
+  @CampoDelIdFijo()
+  secuencial?: unknown;
+
   @Min(1, { message: 'La versión del operativo no es válida.' })
   @IsInt({ message: 'La versión del operativo no es válida.' })
   @IsNotEmpty({
@@ -615,7 +662,7 @@ export class ActualizarOperativoDto {
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
+      'El transporte admite COMPLETO, SOLO_MOVILIZACION, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -864,7 +911,7 @@ export class EditarPatrullaDto {
    */
   @IsEnum(TipoTransporte, {
     message:
-      'El transporte admite COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
+      'El transporte admite COMPLETO, SOLO_MOVILIZACION, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.',
   })
   @IsOptional()
   tipoTransporte?: TipoTransporte;
@@ -1178,6 +1225,11 @@ export interface OperativoResponseDto {
   id: number;
   identificador: string;
   secuencial: number;
+  /**
+   * Tipo elegido al registrar en un formulario TIPO_ELEGIBLE (2026-11-18): OC/IC en el 7. `null`
+   * en los de prefijo fijo. Es una columna del operativo: no agrega consultas al listar.
+   */
+  tipoCodigo: string | null;
   /** Id único del registro (2026-10-27): siempre presente; lo comparten los operativos que nacen de él. */
   grupoRegistro: string;
   /** Se agrupa con su registro (patrulla 5/6 u 8). Lo decide `esLoteDeRegistro`, no el id. */
@@ -1315,6 +1367,7 @@ export function aOperativoResponse(
     id: operativo.id,
     identificador: operativo.identificador,
     secuencial: operativo.secuencial,
+    tipoCodigo: operativo.tipoCodigo,
     grupoRegistro: operativo.grupoRegistro,
     esLote: esLoteDeRegistro(operativo),
     cuadroFecha: operativo.cuadro.fecha.toISOString().slice(0, 10),

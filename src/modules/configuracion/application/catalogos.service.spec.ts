@@ -404,6 +404,10 @@ const armar = (opciones: Opciones = {}) => {
       { prefijo: 'IG', areaAplica: 'GENERAL', esAdicional: false },
       { prefijo: 'IGA', areaAplica: 'GENERAL', esAdicional: true },
     ]),
+    // Id Operativo (2026-11-18): prefijo fijo, como los formularios 1 a 4.
+    obtenerConfiguracionId: jest
+      .fn()
+      .mockResolvedValue({ modo: 'PREFIJO_FIJO', tipos: [], regla: null }),
   } as unknown as FormulariosService;
 
   const auditoria = {

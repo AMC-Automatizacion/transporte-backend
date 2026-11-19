@@ -47,6 +47,10 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
+import {
+  motivoDeRechazo,
+  type ConfiguracionIdOperativo,
+} from '../domain/configuracion-id-operativo';
 import { esColorDePaleta } from '../domain/paleta-formularios';
 import {
   FormulariosRepository,
@@ -65,6 +69,8 @@ import {
   CrearFormularioDto,
   ActualizarFormularioDto,
 } from '../presentation/dto/administrar-formularios.dto';
+import type { ConfiguracionIdOperativoDto } from '../presentation/dto/configuracion-id-operativo.dto';
+import { aConfiguracionId } from './configuracion-id';
 
 /** Lo que se dice tras dar de baja: que quedó inactivo y cuántos operativos conserva. */
 export interface ResultadoBajaFormulario {
@@ -557,6 +563,118 @@ export class FormulariosAdminService {
         { codigo },
       );
     }
+  }
+
+  /**
+   * ID OPERATIVO DEL FORMULARIO (2026-11-18): prefijo fijo o tipo elegible, sus tipos y la regla
+   * del tipo por defecto. Solo administración (`catalogos:administrar`). Aplica a los operativos
+   * NUEVOS: los ya registrados conservan su Id (está escrito en cada fila).
+   *
+   * En PREFIJO_FIJO solo cambia el modo; los tipos y la regla se conservan para volver a ellos.
+   * En TIPO_ELEGIBLE se valida todo con `motivoDeRechazo`: 400 por forma, 409 si un código lo usa
+   * otro formulario (FORMULARIO_DUPLICADO) o si se quita un tipo que llevan operativos
+   * (CATALOGO_EN_USO). Escritura y auditoría en una transacción.
+   */
+  async actualizarConfiguracionId(
+    codigo: string,
+    dto: ConfiguracionIdOperativoDto,
+    usuarioId: number,
+  ): Promise<FormularioCompleto> {
+    const formulario = await this.exigirFormulario(codigo);
+    const actual = aConfiguracionId(formulario);
+
+    const pedido: ConfiguracionIdOperativo =
+      dto.modo === 'PREFIJO_FIJO'
+        ? { ...actual, modo: 'PREFIJO_FIJO' }
+        : {
+            modo: 'TIPO_ELEGIBLE',
+            tipos: (dto.tipos ?? []).map((tipo) => ({
+              codigo: tipo.codigo,
+              nombre: tipo.nombre.trim().replace(/\s+/g, ' '),
+              orden: tipo.orden,
+              activo: tipo.activo,
+            })),
+            regla: dto.regla
+              ? {
+                  criterio: dto.regla.criterio,
+                  institucionIds: [...new Set(dto.regla.institucionIds)].sort(
+                    (a, b) => a - b,
+                  ),
+                  tipoSiCumple: dto.regla.tipoSiCumple,
+                  tipoEnOtroCaso: dto.regla.tipoEnOtroCaso,
+                }
+              : null,
+          };
+
+    if (pedido.modo === 'TIPO_ELEGIBLE') {
+      const [enUso, institucionIds, codigosEnUso] = await Promise.all([
+        this.repositorio.prefijosEnUso(),
+        this.repositorio.institucionesDe(formulario.id),
+        this.repositorio.codigosDeTipoEnUso(formulario.id),
+      ]);
+      const rechazo = motivoDeRechazo(pedido, {
+        nombreFormulario: formulario.nombre,
+        // Elegir por área (5, 6, 8) o registrar por zonas ya decide el prefijo: no se mezclan.
+        numeraPorArea:
+          formulario.variosPorPersona ||
+          formulario.cantidadPorZona ||
+          formulario.elegirUnaArea ||
+          formulario.prefijos.some(
+            (fila) => fila.areaAplica !== null && !fila.esAdicional,
+          ),
+        institucionIds,
+        prefijosDeOtros: enUso
+          .filter((fila) => fila.formularioId !== formulario.id)
+          .map((fila) => normalizarPrefijo(fila.prefijo)),
+        codigosEnUso,
+      });
+      if (rechazo?.motivo === 'VALIDACION') {
+        throw new ValidacionError(rechazo.mensaje, { codigo });
+      }
+      if (rechazo) {
+        throw new ReglaNegocioError(
+          rechazo.motivo === 'DUPLICADO'
+            ? CODIGOS_ERROR.FORMULARIO_DUPLICADO
+            : CODIGOS_ERROR.CATALOGO_EN_USO,
+          rechazo.mensaje,
+          { codigo },
+        );
+      }
+    }
+
+    const anterior = JSON.stringify(actual);
+    const nuevo = JSON.stringify(pedido);
+    if (anterior !== nuevo) {
+      await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+        await this.repositorio.guardarConfiguracionId(
+          formulario.id,
+          pedido,
+          cliente,
+        );
+        await this.auditoria.registrar(
+          {
+            entidad: 't_formulario',
+            entidadId: formulario.id,
+            accion: AccionAuditoria.ACTUALIZAR,
+            cambios: [
+              {
+                campo: 'form_modo_id',
+                valorAnterior: anterior,
+                valorNuevo: nuevo,
+              },
+            ],
+            usuario: usuarioId,
+          },
+          cliente,
+        );
+      });
+      this.logger.log('Id Operativo del formulario actualizado', {
+        codigo: formulario.codigo,
+        modo: pedido.modo,
+      });
+    }
+
+    return this.exigirFormulario(codigo);
   }
 
   /** 409 si el prefijo ya lo usa otro formulario (`formularioId` es `null` en un alta). */
