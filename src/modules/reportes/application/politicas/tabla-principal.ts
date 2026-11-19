@@ -43,6 +43,7 @@ export const SIN_DATO = '—';
 /** Los mismos nombres que `OPCIONES_TRANSPORTE` del frontend (`utils/tipoTransporte.util.ts`). */
 export const NOMBRE_TIPO_TRANSPORTE: Record<TipoTransporteValor, string> = {
   COMPLETO: 'Completo',
+  SOLO_MOVILIZACION: 'Solo movilización',
   SOLO_INICIO: 'Solo dejar',
   SOLO_FIN: 'Solo retirar',
   INICIO_Y_FIN: 'Dejar y retirar',

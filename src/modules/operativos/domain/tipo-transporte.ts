@@ -22,7 +22,17 @@ export type TipoTransporteValor =
   | 'SOLO_FIN'
   | 'INICIO_Y_FIN'
   | 'PROPIOS_MEDIOS'
-  | 'OTRA_INSTITUCION';
+  | 'OTRA_INSTITUCION'
+  | 'SOLO_MOVILIZACION';
+
+/**
+ * SOLO MOVILIZACIÓN (2026-11-18, decisión del negocio): el conductor y el vehículo acompañan al
+ * equipo de inicio a fin solo para movilizarse. No dejan ni retiran a nadie —ni al propio equipo
+ * ni a otros operativos— y la unidad nunca se comparte: es SIEMPRE exclusiva. Ocupa al conductor
+ * como COMPLETO (un tramo de inicio a fin).
+ */
+export const esExclusivoPorTipo = (tipo: TipoTransporteValor): boolean =>
+  tipo === 'SOLO_MOVILIZACION';
 
 /** Tipos con los que la DAF no asigna vehículo: no generan tramos ni alertas de transporte. */
 export const TIPOS_SIN_VEHICULO_DAF = [

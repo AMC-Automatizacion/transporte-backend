@@ -496,6 +496,17 @@ describe('plan de tramos por tipo de transporte', () => {
       }),
     ]);
   });
+  it('SOLO_MOVILIZACION: el mismo tramo de inicio a fin, sin dejar ni retirar (2026-11-18)', () => {
+    expect(
+      planificarTramos({ ...op, tipoTransporte: 'SOLO_MOVILIZACION' }, D30),
+    ).toEqual([
+      expect.objectContaining({
+        tipo: 'COMPLETO',
+        horaInicio: '08:00',
+        horaFin: '14:00',
+      }),
+    ]);
+  });
   it('SOLO_INICIO, SOLO_FIN e INICIO_Y_FIN generan tramos cortos', () => {
     expect(
       planificarTramos({ ...op, tipoTransporte: 'SOLO_INICIO' }, D30)[0],
