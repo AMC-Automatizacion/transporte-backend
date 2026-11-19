@@ -22,8 +22,9 @@
 import { RolDepartamental } from '@prisma/client';
 
 import {
-  ValidacionError,
+  ReglaNegocioError,
   RecursoNoEncontradoError,
+  ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { RolesAuthService } from './roles-auth.service';
 
@@ -55,10 +56,20 @@ describe('RolesAuthService', () => {
     ejecutarEnTransaccion: jest.fn(),
   };
   const auditoria = { registrar: jest.fn() };
+  // Auth sin leer, salvo en las pruebas que lo simulan (2026-11-12).
+  const parametros = {
+    obtenerTextoOpcional: jest.fn().mockResolvedValue('Transporte - '),
+  };
+  const authCentral = {
+    listar: jest.fn(),
+    buscar: jest.fn(),
+  };
 
   const servicio = new RolesAuthService(
     repositorio as never,
     auditoria as never,
+    parametros as never,
+    authCentral as never,
   );
 
   beforeEach(() => {
@@ -68,6 +79,10 @@ describe('RolesAuthService', () => {
     repositorio.ejecutarEnTransaccion.mockImplementation(
       (operacion: (cliente: unknown) => Promise<unknown>) => operacion({}),
     );
+    authCentral.buscar.mockResolvedValue({
+      disponible: false,
+      motivo: 'sin configurar',
+    });
   });
 
   it('informa qué roles del módulo no tienen rol en Auth', async () => {
@@ -81,7 +96,7 @@ describe('RolesAuthService', () => {
     expect(panorama.sinCorrespondencia).toEqual([RolDepartamental.FUNCIONARIO]);
   });
 
-  it('rechaza un identificador de Auth que ya está registrado', async () => {
+  it('rechaza con 409 un identificador de Auth que ya está registrado', async () => {
     repositorio.buscarPorIdAuth.mockResolvedValue(fila());
 
     await expect(
@@ -91,7 +106,7 @@ describe('RolesAuthService', () => {
         rol: RolDepartamental.DIRECTOR,
         subsistema: 11,
       }),
-    ).rejects.toBeInstanceOf(ValidacionError);
+    ).rejects.toBeInstanceOf(ReglaNegocioError);
 
     expect(repositorio.crear).not.toHaveBeenCalled();
   });
@@ -167,5 +182,245 @@ describe('RolesAuthService', () => {
         activo: false,
       }),
     ).rejects.toBeInstanceOf(RecursoNoEncontradoError);
+  });
+});
+
+/*
+  ROLES DE AUTH DESDE SU BASE (2026-11-12): el listado de disponibles, el veredicto del id manual,
+  el nombre que pone Auth y el departamento del Aprobador.
+*/
+describe('RolesAuthService · roles de Auth central (API, 2026-11-13)', () => {
+  const TOKEN = 'token-del-administrador';
+  const rolAuth = (id: number, nombre: string, subsistemaId = 11) => ({
+    id,
+    nombre,
+    subsistemaId,
+  });
+  const armar = () => {
+    const repositorio = {
+      listar: jest.fn().mockResolvedValue([
+        {
+          idAuth: 53,
+          nombreAuth: 'Transporte - Operativos',
+          rol: RolDepartamental.DMIP_OPERATIVOS,
+          subsistema: 11,
+          activo: true,
+        },
+      ]),
+      buscarPorIdAuth: jest.fn().mockResolvedValue(null),
+      crear: jest.fn((datos: unknown) => Promise.resolve(datos)),
+      actualizar: jest.fn(),
+      ejecutarEnTransaccion: jest.fn(
+        (operacion: (cliente: unknown) => Promise<unknown>) => operacion({}),
+      ),
+    };
+    const authCentral = {
+      listar: jest.fn().mockResolvedValue({
+        disponible: true,
+        datos: [
+          rolAuth(53, 'Transporte - Operativos'),
+          rolAuth(122, 'Transporte - Operativos Conductor'),
+          rolAuth(126, 'Transporte - Aprobador Operativos'),
+          rolAuth(40, 'Administrador SIGOC'),
+          rolAuth(117, 'Ejecución (Dev) - Dir. Metrop. de Ejecución', 9),
+          rolAuth(131, 'Transporte - Homónimo de otro subsistema', 12),
+        ],
+      }),
+      buscar: jest.fn(),
+    };
+    const servicio = new RolesAuthService(
+      repositorio as never,
+      { registrar: jest.fn() } as never,
+      { obtenerTextoOpcional: jest.fn().mockResolvedValue('') } as never,
+      authCentral as never,
+    );
+    return { servicio, repositorio, authCentral };
+  };
+  const alta = (
+    idAuth: number,
+    rol: RolDepartamental = RolDepartamental.DAF,
+  ) => ({
+    idAuth,
+    nombreAuth: 'escrito a mano',
+    rol,
+    subsistema: 11,
+  });
+
+  it('lista solo los de Transporte del subsistema 11, sin los ya mapeados, del más nuevo al más antiguo', async () => {
+    const { servicio, authCentral } = armar();
+
+    const disponibles = await servicio.disponibles(TOKEN);
+
+    expect(authCentral.listar).toHaveBeenCalledWith(TOKEN, false);
+    expect(disponibles).toEqual({
+      disponible: true,
+      motivo: null,
+      roles: [
+        { id: 126, nombre: 'Transporte - Aprobador Operativos' },
+        { id: 122, nombre: 'Transporte - Operativos Conductor' },
+      ],
+    });
+  });
+
+  it('«Actualizar» pide saltar la caché', async () => {
+    const { servicio, authCentral } = armar();
+
+    await servicio.disponibles(TOKEN, true);
+
+    expect(authCentral.listar).toHaveBeenCalledWith(TOKEN, true);
+  });
+
+  it('si Auth no se lee, lo dice y no lista nada', async () => {
+    const { servicio, authCentral } = armar();
+    authCentral.listar.mockResolvedValue({
+      disponible: false,
+      motivo: 'No se pudo leer la lista de roles de Auth central.',
+    });
+
+    expect(await servicio.disponibles(TOKEN)).toEqual({
+      disponible: false,
+      motivo: 'No se pudo leer la lista de roles de Auth central.',
+      roles: [],
+    });
+  });
+
+  it('el id manual: ya registrado, inexistente, de otro subsistema, sin prefijo o libre', async () => {
+    const { servicio, repositorio, authCentral } = armar();
+
+    repositorio.buscarPorIdAuth.mockResolvedValueOnce({
+      idAuth: 53,
+      nombreAuth: 'Transporte - Operativos',
+      rol: RolDepartamental.DMIP_OPERATIVOS,
+    });
+    expect(await servicio.verificar(53, TOKEN)).toMatchObject({
+      estado: 'registrado',
+      rol: 'DMIP_OPERATIVOS',
+    });
+
+    authCentral.buscar.mockResolvedValueOnce({ disponible: true, datos: null });
+    expect(await servicio.verificar(999, TOKEN)).toEqual({
+      estado: 'inexistente',
+    });
+
+    authCentral.buscar.mockResolvedValueOnce({
+      disponible: true,
+      datos: rolAuth(123, 'Inspección - Admin', 12),
+    });
+    expect(await servicio.verificar(123, TOKEN)).toEqual({
+      estado: 'otro-modulo',
+      nombre: 'Inspección - Admin',
+    });
+
+    authCentral.buscar.mockResolvedValueOnce({
+      disponible: true,
+      datos: rolAuth(40, 'Administrador SIGOC'),
+    });
+    expect(await servicio.verificar(40, TOKEN)).toEqual({
+      estado: 'sin-prefijo',
+      nombre: 'Administrador SIGOC',
+    });
+
+    authCentral.buscar.mockResolvedValueOnce({
+      disponible: true,
+      datos: rolAuth(126, 'Transporte - Aprobador Operativos'),
+    });
+    expect(await servicio.verificar(126, TOKEN)).toEqual({
+      estado: 'disponible',
+      nombre: 'Transporte - Aprobador Operativos',
+    });
+    expect(authCentral.buscar).toHaveBeenLastCalledWith(TOKEN, 126);
+  });
+
+  it('al crear, el nombre es el de Auth y el Aprobador es el del departamento (2026-11-13)', async () => {
+    const { servicio, repositorio, authCentral } = armar();
+    authCentral.buscar.mockResolvedValue({
+      disponible: true,
+      datos: rolAuth(126, 'Transporte - Aprobador Operativos'),
+    });
+
+    await servicio.crear(
+      1,
+      RolDepartamental.ADMINISTRADOR,
+      alta(126, RolDepartamental.APROBADOR_DMIP_OPERATIVOS),
+      TOKEN,
+    );
+
+    expect(authCentral.buscar).toHaveBeenCalledWith(TOKEN, 126);
+    expect(repositorio.crear).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idAuth: 126,
+        nombreAuth: 'Transporte - Aprobador Operativos',
+        rol: 'APROBADOR_DMIP_OPERATIVOS',
+      }),
+      {},
+    );
+  });
+
+  it('al guardar rechaza con 400 y su motivo: inexistente, otro subsistema, sin prefijo', async () => {
+    const { servicio, repositorio, authCentral } = armar();
+
+    await expect(
+      servicio.crear(
+        1,
+        RolDepartamental.ADMINISTRADOR,
+        alta(126, RolDepartamental.APROBADOR),
+      ),
+    ).rejects.toThrow('El rol Aprobador genérico se retiró');
+
+    authCentral.buscar.mockResolvedValueOnce({ disponible: true, datos: null });
+    await expect(
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR, alta(999), TOKEN),
+    ).rejects.toThrow(ValidacionError);
+
+    authCentral.buscar.mockResolvedValueOnce({
+      disponible: true,
+      datos: rolAuth(123, 'Inspección - Admin', 12),
+    });
+    await expect(
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR, alta(123), TOKEN),
+    ).rejects.toThrow('es de otro subsistema de Auth');
+
+    authCentral.buscar.mockResolvedValueOnce({
+      disponible: true,
+      datos: rolAuth(40, 'Administrador SIGOC'),
+    });
+    await expect(
+      servicio.crear(1, RolDepartamental.ADMINISTRADOR, alta(40), TOKEN),
+    ).rejects.toThrow('su nombre no empieza por «Transporte - »');
+
+    expect(repositorio.crear).not.toHaveBeenCalled();
+  });
+
+  it('el duplicado se rechaza con 409 y el código propio', async () => {
+    const { servicio, repositorio } = armar();
+    repositorio.buscarPorIdAuth.mockResolvedValue({
+      idAuth: 53,
+      rol: RolDepartamental.DMIP_OPERATIVOS,
+    });
+
+    const error = await servicio
+      .crear(1, RolDepartamental.ADMINISTRADOR, alta(53), TOKEN)
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ReglaNegocioError);
+    expect(error).toMatchObject({
+      statusCode: 409,
+      code: 'ROL_AUTH_YA_REGISTRADO',
+    });
+  });
+
+  it('si Auth no se lee al guardar, guarda con el control de duplicados y el nombre escrito', async () => {
+    const { servicio, repositorio, authCentral } = armar();
+    authCentral.buscar.mockResolvedValue({
+      disponible: false,
+      motivo: 'caído',
+    });
+
+    await servicio.crear(1, RolDepartamental.ADMINISTRADOR, alta(140), TOKEN);
+
+    expect(repositorio.crear).toHaveBeenCalledWith(
+      expect.objectContaining({ idAuth: 140, nombreAuth: 'escrito a mano' }),
+      {},
+    );
   });
 });
