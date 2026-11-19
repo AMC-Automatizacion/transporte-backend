@@ -24,23 +24,18 @@ import { EstadoEjecucionReporte } from '@prisma/client';
 
 import { LoggerService } from '../../../common/logger/logger.service';
 import { appConfig } from '../../../config/app.config';
+import {
+  hastaLaProximaCorrida as msHastaLaHora,
+  UN_DIA_MS,
+} from '../../../common/utilidades/proxima-corrida';
 import { AlmacenReportes } from '../infrastructure/almacen-reportes';
 import { EjecucionesRepository } from '../infrastructure/ejecuciones.repository';
 
-const UN_DIA_MS = 24 * 60 * 60 * 1000;
-/** Quito: UTC−5 todo el año. */
-const DESFASE_QUITO_MS = -5 * 60 * 60 * 1000;
 const HORA_DE_CORRIDA = 2;
 
 /** Milisegundos desde `ahora` hasta la próxima 02:00 de Quito. */
 export function hastaLaProximaCorrida(ahora: Date): number {
-  const enQuito = new Date(ahora.getTime() + DESFASE_QUITO_MS);
-  const objetivo = new Date(enQuito);
-  objetivo.setUTCHours(HORA_DE_CORRIDA, 0, 0, 0);
-  if (objetivo.getTime() <= enQuito.getTime()) {
-    objetivo.setUTCDate(objetivo.getUTCDate() + 1);
-  }
-  return objetivo.getTime() - enQuito.getTime();
+  return msHastaLaHora(ahora, HORA_DE_CORRIDA);
 }
 
 @Injectable()
