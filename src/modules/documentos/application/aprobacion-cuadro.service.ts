@@ -24,6 +24,17 @@
  *      su SHA-256 y la auditoría (firmante, titular, hash, motivo y pendientes).
  *
  * Si Auth rechaza la clave o no responde, el cuadro no cambia y el motivo vuelve tal cual.
+ *
+ * EL RESUMEN SE PONE AL DÍA CON LAS VENTANAS (2026-11-23). Leía el estado guardado: con la Matriz
+ * abierta desde antes del cierre de las ventanas, el cuadro seguía en «Borrador» y el modal no
+ * dejaba firmar aunque ya estuviera listo. Ahora `resumen` llama antes a `sincronizarConVentanas`,
+ * como `GET /cuadros/:fecha` y `prepararCierre`.
+ *
+ * EL MODAL SEGÚN EL PROTOTIPO (2026-11-23, `docs/PLAN-aprobar-cuadro-modal.md` B1-B3): `pendientes`
+ * sale de `pendientesDeCierre`, la misma regla del 409 `CIERRE_CON_PENDIENTES` (antes el resumen
+ * bloqueaba también por un departamento sin Aprobador y el servidor no). Cada departamento trae
+ * `conAprobador`, quién aprobó y cuándo, sus Aprobadores, quién devolvió y si bloquea; el resumen,
+ * `requeridos` (con Aprobador y con operativos), `aprobados` y el total de `operativos`.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
@@ -82,9 +93,24 @@ export interface ResumenAprobacionCuadro {
     /** «Aprobado por Pablo Osorio · 09:40», «En revisión», «Sin información registrada»… */
     texto: string;
     operativos: number;
+    /** Tiene Aprobador: sin él no cuenta ni bloquea (2026-11-23). */
+    conAprobador: boolean;
+    /** Sus Aprobadores, para «Enviado a Salazar». */
+    aprobadores: string[];
+    aprobadoPor: string | null;
+    aprobadoEn: string | null;
+    devueltoPor: string | null;
+    /** Impide firmar: con Aprobador, con operativos y sin aprobar (la regla del 409). */
+    pendiente: boolean;
   }[];
-  /** Departamentos con operativos que no están APROBADOS: con alguno no se firma (2026-11-17). */
+  /** Departamentos que impiden firmar: los de `pendientesDeCierre` (2026-11-23). */
   pendientes: number;
+  /** M de «N de M aprobados»: con Aprobador y con operativos. */
+  requeridos: number;
+  /** N de «N de M aprobados». */
+  aprobados: number;
+  /** Operativos del cuadro (la primera tarjeta del modal). */
+  operativos: number;
   /**
    * Operativos compartidos con aprobación parcial (2026-11-19): el modal los advierte. Con alguno
    * siempre hay un departamento sin aprobar, así que tampoco se firma.
@@ -120,10 +146,17 @@ export class AprobacionCuadroService {
 
   /** El resumen del modal: departamentos, formularios sin información y alertas. */
   async resumen(fecha: Date): Promise<ResumenAprobacionCuadro> {
-    const [matriz, firma] = await Promise.all([
+    // Primero el estado al día: si las ventanas ya cerraron, el cuadro pasa a «Listo para aprobar».
+    await this.cuadros.sincronizarConVentanas(fecha);
+    const [matriz, firma, jornadas, pendientesDeCierre] = await Promise.all([
       this.matriz.componer(fecha),
       this.firmaVigente(fecha),
+      this.cuadros.jornadasDelCuadro(fecha),
+      this.cuadros.pendientesDeCierre(fecha),
     ]);
+    const bloquean = new Set(
+      pendientesDeCierre.map((fila) => fila.departamento),
+    );
 
     // Por persona desde el 2026-11-19: cuenta el departamento que solo aporta en un compartido.
     const operativosDe = (departamento: RolDepartamental): number =>
@@ -133,36 +166,50 @@ export class AprobacionCuadroService {
       const aprobacion = matriz.aprobaciones.find(
         (fila) => fila.departamento === departamento,
       );
+      const jornada = jornadas.find(
+        (fila) => fila.departamento === departamento,
+      );
+      const conAprobador = jornada?.conAprobador ?? false;
       const operativos = operativosDe(departamento);
-      const estado: EstadoDepartamentoResumen = aprobacion
-        ? aprobacion.estado
-        : operativos === 0
+      const estado: EstadoDepartamentoResumen =
+        operativos === 0
           ? 'SIN_INFORMACION'
-          : 'SIN_APROBADOR';
+          : !conAprobador
+            ? 'SIN_APROBADOR'
+            : (jornada?.estado ??
+              aprobacion?.estado ??
+              EstadoAprobacion.BORRADOR);
       const texto = aprobacion
         ? aprobacion.texto
         : operativos === 0
           ? 'Sin información registrada'
-          : 'Sin Aprobador asignado: no se puede firmar';
+          : 'Sin Aprobador asignado';
       return {
         departamento,
         nombre: NOMBRE_ROL[departamento],
         estado,
         texto,
         operativos,
+        conAprobador,
+        aprobadores: jornada?.aprobadores ?? [],
+        aprobadoPor: jornada?.aprobadoPor ?? null,
+        aprobadoEn: jornada?.aprobadoEn ?? null,
+        devueltoPor: jornada?.devueltoPor ?? null,
+        pendiente: bloquean.has(departamento),
       };
     });
+    const requeridos = departamentos.filter(
+      (fila) => fila.conAprobador && fila.operativos > 0,
+    );
 
     return {
       estadoCuadro: matriz.cuadro.estado,
       listo: matriz.cuadro.estado === EstadoCuadro.APROBADO && firma === null,
       departamentos,
-      // Desde el 2026-11-17: los departamentos CON operativos que no están aprobados (también los
-      // que no tienen Aprobador). Con alguno, no se firma.
-      pendientes: departamentos.filter(
-        (fila) =>
-          fila.operativos > 0 && fila.estado !== EstadoAprobacion.APROBADO,
-      ).length,
+      pendientes: pendientesDeCierre.length,
+      requeridos: requeridos.length,
+      aprobados: requeridos.filter((fila) => !fila.pendiente).length,
+      operativos: matriz.totales.operativos,
       operativosParciales: operativosParciales(matriz.secciones),
       formulariosSinInformacion: matriz.totales.formulariosSinCarga,
       operativosConAlerta: matriz.totales.alertas,

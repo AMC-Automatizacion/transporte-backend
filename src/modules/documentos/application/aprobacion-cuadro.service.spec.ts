@@ -22,6 +22,18 @@ jest.mock('./exportador-matriz-pdf', () => ({
     }),
   ),
 }));
+/*
+  Cuántos operativos tiene cada departamento (2026-11-23): la cuenta real recorre las secciones de la
+  matriz, que aquí van vacías. Cada prueba fija la suya en `mockOperativos`.
+*/
+const mockOperativos: Record<string, number> = {};
+jest.mock('./aprobacion-por-persona', () => ({
+  ...jest.requireActual<object>('./aprobacion-por-persona'),
+  operativosDelDepartamento: jest.fn(
+    (_secciones: unknown, departamento: string) =>
+      mockOperativos[departamento] ?? 0,
+  ),
+}));
 import type { ExecutionContext } from '@nestjs/common';
 import { EstadoCuadro, RolDepartamental } from '@prisma/client';
 
@@ -90,6 +102,25 @@ const MATRIZ = {
 const firmarComoAuth = (_s: unknown, _c: string, pdf: Buffer) =>
   Promise.resolve(Buffer.concat([pdf, Buffer.from('%firmado')]));
 
+/** La jornada de un departamento, como la devuelve `jornadasDelCuadro`. */
+const jornada = (
+  departamento: RolDepartamental,
+  datos: Record<string, unknown> = {},
+) => ({
+  departamento,
+  departamentoNombre: '',
+  conAprobador: true,
+  estado: 'APROBADO',
+  estadoNombre: null,
+  situacion: null,
+  aprobadores: [],
+  enviadoEn: null,
+  aprobadoPor: null,
+  aprobadoEn: null,
+  devueltoPor: null,
+  ...datos,
+});
+
 const armar = (
   opciones: { pendientes?: number; falloPreparar?: Error } = {},
 ) => {
@@ -98,7 +129,24 @@ const armar = (
     texto: 'En revisión',
   }));
   const guardarFirma = jest.fn().mockResolvedValue({ id: 1 });
+  const componer = jest.fn().mockResolvedValue(MATRIZ);
   const cuadros = {
+    sincronizarConVentanas: jest.fn().mockResolvedValue(CUADRO),
+    jornadasDelCuadro: jest.fn().mockResolvedValue([
+      jornada(RolDepartamental.DMIP_OPERATIVOS, {
+        aprobadores: ['Navarrete Jungal Franklin Fernando'],
+        aprobadoPor: 'Navarrete Jungal Franklin Fernando',
+        aprobadoEn: '2026-11-13T21:13:00.000Z',
+      }),
+      jornada(RolDepartamental.DMIP_INSPECCIONES, {
+        conAprobador: false,
+        estado: null,
+      }),
+      jornada(RolDepartamental.DMIT_INSTRUCTOR, {
+        aprobadores: ['Salazar Villavicencio Daniela Shantale'],
+      }),
+    ]),
+    pendientesDeCierre: jest.fn().mockResolvedValue([]),
     prepararCierre: jest.fn(() =>
       opciones.falloPreparar
         ? Promise.reject(opciones.falloPreparar)
@@ -124,9 +172,7 @@ const armar = (
   };
   const servicio = new AprobacionCuadroService(
     cuadros as unknown as CuadroDiarioService,
-    {
-      componer: jest.fn().mockResolvedValue(MATRIZ),
-    } as unknown as MatrizConsolidadaService,
+    { componer } as unknown as MatrizConsolidadaService,
     firma as unknown as FirmaDigitalClient,
     {
       obtenerTextoOpcional: jest.fn((clave: string) =>
@@ -139,7 +185,7 @@ const armar = (
     } as unknown as ParametroPoliticaService,
     { log: jest.fn() } as unknown as LoggerService,
   );
-  return { servicio, cuadros, firma, guardarFirma };
+  return { servicio, cuadros, firma, guardarFirma, componer };
 };
 
 const fallo = async (promesa: Promise<unknown>): Promise<unknown> => {
@@ -265,12 +311,29 @@ describe('AprobacionCuadroService · aprobar y firmar', () => {
     expect(guardarFirma).not.toHaveBeenCalled();
   });
 
+  it('el resumen pone el cuadro al día con las ventanas antes de leerlo (2026-11-23)', async () => {
+    const { servicio, cuadros, componer } = armar();
+
+    await servicio.resumen(FECHA);
+
+    expect(cuadros.sincronizarConVentanas).toHaveBeenCalledWith(FECHA);
+    expect(
+      cuadros.sincronizarConVentanas.mock.invocationCallOrder[0],
+    ).toBeLessThan(componer.mock.invocationCallOrder[0]);
+  });
+
   it('el resumen cuenta departamentos, formularios sin información y alertas', async () => {
+    Object.assign(mockOperativos, {
+      DMIP_OPERATIVOS: 3,
+      DMIP_INSPECCIONES: 0,
+      DMIT_INSTRUCTOR: 0,
+    });
     const { servicio } = armar();
 
     const resumen = await servicio.resumen(FECHA);
 
     expect(resumen.listo).toBe(true);
+    expect(resumen.operativos).toBe(4);
     expect(resumen.formulariosSinInformacion).toBe(6);
     expect(resumen.operativosConAlerta).toBe(2);
     expect(resumen.pendientes).toBe(0);
@@ -281,6 +344,72 @@ describe('AprobacionCuadroService · aprobar y firmar', () => {
       [RolDepartamental.DMIP_INSPECCIONES, 'SIN_INFORMACION'],
       [RolDepartamental.DMIT_INSTRUCTOR, 'SIN_INFORMACION'],
     ]);
+    expect(resumen.departamentos[0]).toMatchObject({
+      conAprobador: true,
+      aprobadoPor: 'Navarrete Jungal Franklin Fernando',
+      aprobadoEn: '2026-11-13T21:13:00.000Z',
+      pendiente: false,
+      operativos: 3,
+    });
+  });
+
+  it('«N de M»: un departamento sin Aprobador no cuenta ni bloquea aunque tenga operativos (2026-11-23)', async () => {
+    Object.assign(mockOperativos, {
+      DMIP_OPERATIVOS: 3,
+      DMIP_INSPECCIONES: 2,
+      DMIT_INSTRUCTOR: 0,
+    });
+    const { servicio } = armar();
+
+    const resumen = await servicio.resumen(FECHA);
+
+    expect(resumen.departamentos[1]).toMatchObject({
+      estado: 'SIN_APROBADOR',
+      conAprobador: false,
+      pendiente: false,
+    });
+    expect(resumen).toMatchObject({
+      requeridos: 1,
+      aprobados: 1,
+      pendientes: 0,
+    });
+  });
+
+  it('un departamento con Aprobador en revisión bloquea: sale de la regla del 409', async () => {
+    Object.assign(mockOperativos, {
+      DMIP_OPERATIVOS: 3,
+      DMIP_INSPECCIONES: 0,
+      DMIT_INSTRUCTOR: 1,
+    });
+    const { servicio, cuadros } = armar();
+    cuadros.jornadasDelCuadro.mockResolvedValue([
+      jornada(RolDepartamental.DMIP_OPERATIVOS),
+      jornada(RolDepartamental.DMIP_INSPECCIONES, { conAprobador: false }),
+      jornada(RolDepartamental.DMIT_INSTRUCTOR, {
+        estado: 'EN_REVISION',
+        aprobadores: ['Salazar Villavicencio Daniela Shantale'],
+      }),
+    ]);
+    cuadros.pendientesDeCierre.mockResolvedValue([
+      {
+        departamento: RolDepartamental.DMIT_INSTRUCTOR,
+        departamentoNombre: 'DMIT · Instrucción',
+        texto: 'En revisión',
+      },
+    ]);
+
+    const resumen = await servicio.resumen(FECHA);
+
+    expect(resumen.departamentos[2]).toMatchObject({
+      estado: 'EN_REVISION',
+      pendiente: true,
+      aprobadores: ['Salazar Villavicencio Daniela Shantale'],
+    });
+    expect(resumen).toMatchObject({
+      requeridos: 2,
+      aprobados: 1,
+      pendientes: 1,
+    });
   });
 });
 

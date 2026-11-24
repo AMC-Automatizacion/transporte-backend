@@ -69,7 +69,9 @@ import { CuadroDiarioRepository } from '../infrastructure/cuadro-diario.reposito
 import {
   AprobacionJornadaService,
   type EstadoDepartamento,
+  type ResumenDepartamentoJornada,
 } from '../../aprobacion/application/aprobacion-jornada.service';
+import { DEPARTAMENTOS_QUE_LLENAN } from '../../../common/roles/catalogo-roles';
 
 /** Roles cuya ventana marca el fin de la carga departamental. */
 const ROLES_DEPARTAMENTALES: RolDepartamental[] = [
@@ -483,6 +485,22 @@ export class CuadroDiarioService {
     }
 
     return { cuadro, pendientes, motivo: motivoLimpio };
+  }
+
+  /**
+   * Los departamentos con operativos que no están aprobados: la MISMA regla del 409
+   * `CIERRE_CON_PENDIENTES` (2026-11-23, modal «Aprobar cuadro»). Los sin Aprobador no cuentan.
+   */
+  async pendientesDeCierre(fecha: Date): Promise<EstadoDepartamento[]> {
+    return this.aprobaciones.pendientesDeCierre(fecha);
+  }
+
+  /**
+   * El estado de la jornada de cada departamento que llena (2026-11-23): Aprobadores, quién aprobó
+   * y cuándo, quién devolvió. Lo usa el modal «Aprobar cuadro».
+   */
+  async jornadasDelCuadro(fecha: Date): Promise<ResumenDepartamentoJornada[]> {
+    return this.aprobaciones.resumenes(fecha, DEPARTAMENTOS_QUE_LLENAN);
   }
 
   /** La firma vigente del cuadro de esa fecha (2026-11-14), o `null`. */
