@@ -12,6 +12,11 @@
  *
  * CICLO DE VIDA (2026-11-19): `GET /campana` devuelve el panel (7 días, máx. 50, con `sinLeer` y
  * `masAntiguas`); `GET /campana/todas` pagina todos los del usuario.
+ *
+ * PANEL COMPACTO (2026-11-23, `docs/PLAN-notificaciones-panel-compacto.md` §2.3 a §2.5): `GET /campana`
+ * devuelve `{ atencion, hoy, anteriores, masEnVerTodas, sinLeer }`; `GET /campana/todas` filtra por
+ * tipo, departamento, estado y fecha de jornada y agrupa por semana; marcar leídas pasa a `PATCH`
+ * (`/campana/:id/leida`, una; `/campana/leidas`, todas o `ids`). El `POST /campana/leidas` se retiró.
  */
 
 import {
@@ -19,7 +24,9 @@ import {
   Controller,
   Get,
   HttpCode,
-  Post,
+  Param,
+  ParseIntPipe,
+  Patch,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -29,11 +36,11 @@ import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { MarcarLeidasDto } from './dto/marcar-leidas.dto';
 import { PaginaCampanaDto } from './dto/pagina-campana.dto';
-import {
-  NotificacionesService,
-  type PaginaCampana,
-  type PanelCampana,
-} from '../application/notificaciones.service';
+import type {
+  PaginaCampana,
+  PanelCampana,
+} from '../application/agrupacion-campana';
+import { NotificacionesService } from '../application/notificaciones.service';
 
 @Controller('campana')
 @UseGuards(IdentidadGuard)
@@ -52,14 +59,17 @@ export class CampanaController {
     @UsuarioActual() usuario: UsuarioAutenticado,
     @Query() consulta: PaginaCampanaDto,
   ): Promise<PaginaCampana> {
+    const { pagina, tamano, tipo, departamento, estado, fechaJornada } =
+      consulta;
     return this.notificaciones.todas(
       usuario.usuarioId,
-      consulta.pagina,
-      consulta.tamano,
+      { tipo, departamento, estado, fechaJornada },
+      pagina,
+      tamano,
     );
   }
 
-  @Post('leidas')
+  @Patch('leidas')
   @HttpCode(200)
   async marcarLeidas(
     @UsuarioActual() usuario: UsuarioAutenticado,
@@ -67,5 +77,15 @@ export class CampanaController {
   ): Promise<{ marcadas: number }> {
     // Sin `ids`, todas; con `ids`, solo esas, y siempre del propio usuario (2026-11-13).
     return this.notificaciones.marcarLeidas(usuario.usuarioId, cuerpo?.ids);
+  }
+
+  /** Una, del propio usuario: la de la fila pulsada (2026-11-23). Ajena o inexistente: 404. */
+  @Patch(':id/leida')
+  @HttpCode(200)
+  async marcarLeida(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<{ marcadas: number }> {
+    return this.notificaciones.marcarLeida(usuario.usuarioId, id);
   }
 }

@@ -7,7 +7,7 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-11-13
  *
- * Sin `ids`, todos los del usuario («Marcar todas como leídas»). Con `ids`, solo esos: el clic en
+ * `PATCH /campana/leidas` (2026-11-23; antes `POST`). Sin `ids`, todos los del usuario («Marcar todas como leídas»). Con `ids`, solo esos: el clic en
  * un aviso marca su jornada (el aviso y sus anteriores agrupados). Cada usuario marca solo los
  * suyos: el repositorio filtra por `usua_id`, así que un id ajeno no se toca.
  */

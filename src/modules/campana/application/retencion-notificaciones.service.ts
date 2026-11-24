@@ -3,15 +3,20 @@
  * Módulo: Cuadro de Colores
  * Feature: Campana de notificaciones
  * Archivo: retencion-notificaciones.service.ts
- * Responsabilidad: La tarea diaria que borra los avisos de la campana con más de 90 días.
+ * Responsabilidad: La tarea diaria que borra los avisos cerrados de la campana pasada la retención.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-11-19
  *
  * RETENCIÓN (plan `docs/PLAN-notificaciones-ciclo-de-vida.md` §3). El panel muestra 7 días y «Ver
- * todas» el resto; pasados 90 días el aviso se borra. Corre a las 03:00 de Quito y al arrancar (por
+ * todas» el resto; pasada la retención el aviso se borra. Corre a las 03:00 de Quito y al arrancar (por
  * si el servidor estuvo apagado a esa hora), con el mismo patrón que la caducidad de reportes: un
  * `setTimeout` hasta la próxima corrida y luego cada 24 h, sin dependencias nuevas. El borrado es
  * idempotente, así que puede correr en todas las instancias.
+ *
+ * 30 DÍAS Y SIN PENDIENTES (2026-11-23, `docs/PLAN-notificaciones-panel-compacto.md` §2.6): los días
+ * salen del parámetro `NOTIFICACIONES_RETENCION_DIAS` (siembra 30), leído en cada corrida, y nunca se
+ * borra un aviso sin leer que pide una acción: sigue en «Requiere su atención» hasta resolverse. El
+ * Historial de la jornada (`t_jornada_aprobacion_evento`) es la auditoría y no se toca.
  */
 
 import {
@@ -26,15 +31,14 @@ import {
   UN_DIA_MS,
 } from '../../../common/utilidades/proxima-corrida';
 import { NotificacionesRepository } from '../infrastructure/notificaciones.repository';
+import { NotificacionesService } from './notificaciones.service';
 
-/** Días que se conserva un aviso. */
-export const DIAS_DE_RETENCION = 90;
 /** Hora de Quito a la que corre. */
 export const HORA_DE_RETENCION = 3;
 
-/** El instante antes del cual un aviso ya se borra. */
-export function limiteDeRetencion(ahora: Date): Date {
-  return new Date(ahora.getTime() - DIAS_DE_RETENCION * UN_DIA_MS);
+/** El instante antes del cual un aviso cerrado ya se borra. */
+export function limiteDeRetencion(ahora: Date, dias: number): Date {
+  return new Date(ahora.getTime() - dias * UN_DIA_MS);
 }
 
 @Injectable()
@@ -45,6 +49,7 @@ export class RetencionNotificacionesService
 
   constructor(
     private readonly repositorio: NotificacionesRepository,
+    private readonly notificaciones: NotificacionesService,
     private readonly logger: LoggerService,
   ) {}
 
@@ -63,9 +68,10 @@ export class RetencionNotificacionesService
     if (this.temporizador) clearTimeout(this.temporizador);
   }
 
-  /** Borra los avisos con más de 90 días. Devuelve cuántos. */
+  /** Borra los avisos cerrados pasada la retención. Devuelve cuántos. */
   async borrarVencidas(ahora = new Date()): Promise<number> {
-    return this.repositorio.borrarAnterioresA(limiteDeRetencion(ahora));
+    const dias = await this.notificaciones.retencionDias();
+    return this.repositorio.borrarVencidas(limiteDeRetencion(ahora, dias));
   }
 
   private async correr(): Promise<void> {

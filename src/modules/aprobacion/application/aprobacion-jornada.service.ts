@@ -62,6 +62,7 @@ import {
   departamentosQueAprueba,
   NOMBRE_ROL,
   rolAprobadorDe,
+  SUJETO_DEPARTAMENTO,
 } from '../../../common/roles/catalogo-roles';
 import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
@@ -391,13 +392,6 @@ function identificadorCorto(registro: {
 const diaCorto = (fecha: Date): string => {
   const iso = fecha.toISOString().slice(0, 10);
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
-};
-
-/** «Instrucción», el sujeto corto de los avisos de la campana (2026-11-19). */
-const SUJETO: Partial<Record<RolDepartamental, string>> = {
-  DMIP_OPERATIVOS: 'Operativos',
-  DMIP_INSPECCIONES: 'Inspecciones',
-  DMIT_INSTRUCTOR: 'Instrucción',
 };
 
 /** Partículas que forman parte del primer apellido: «De La Guerra», «Del Pozo», «San Martín». */
@@ -1099,6 +1093,8 @@ export class AprobacionJornadaService {
           tipo: 'CAMBIO',
           enlace: enlaceDeJornada(fecha, aprobacion.departamento),
           clave: claveDeJornada(fecha, aprobacion.departamento),
+          // Su parte vuelve a revisión: pide algo a cada Aprobador (2026-11-23).
+          requiereAccionPara: aprobadores.map((a) => a.id),
         },
       );
     }
@@ -1227,6 +1223,7 @@ export class AprobacionJornadaService {
             tipo: completo ? 'APROBADO' : 'PARCIAL',
             enlace: enlaceDeJornada(fecha, departamento),
             clave: `compartido:${fecha.toISOString().slice(0, 10)}:${clave}`,
+            departamento,
             excluir: usuario.usuarioId,
             obsoletarDelActor: true,
           },
@@ -1405,11 +1402,15 @@ export class AprobacionJornadaService {
    *   · envío, reenvío y retiro → los Aprobadores del departamento; el envío y el reenvío RESUELVEN
    *     antes las devueltas y reabiertas (de todos los que las recibieron, decisión D1); el retiro
    *     RESUELVE el envío y nace ya resuelto: nunca suma a la campana (2026-11-19, prototipo);
-   *   · aprobar → quien llena, la Dirección, los demás Aprobadores del departamento y los
-   *     Aprobadores de los departamentos que comparten operativos con él;
-   *   · devolver y reabrir → quien llena, la Dirección y los demás Aprobadores del departamento;
+   *   · aprobar → quien llena, la Dirección y los Aprobadores de los departamentos que comparten
+   *     operativos con él;
+   *   · devolver y reabrir → quien llena y la Dirección;
    *   · aprobar y devolver RESUELVEN antes los envíos, también el del Aprobador que actuó, que lo
    *     sigue viendo como «Resuelta» (no recibe aviso de su propia acción).
+   * PANEL COMPACTO (2026-11-23, `docs/PLAN-notificaciones-panel-compacto.md` D1 y D2): los demás
+   * Aprobadores del mismo departamento ya no reciben la decisión (su envío les queda «Resuelta»), y
+   * el aviso pide acción (`requiereAccionPara`) al Aprobador ante un envío y a quien llena ante una
+   * devolución o reapertura; a la Dirección, nunca.
    */
   private async avisar(
     cuadroId: number,
@@ -1452,6 +1453,8 @@ export class AprobacionJornadaService {
           clave,
           excluir,
           cerradaCon: accion === 'RETIRAR' ? 'RESUELTA' : null,
+          requiereAccionPara:
+            accion === 'RETIRAR' ? [] : aprobadores.map((a) => a.id),
         },
       );
       return;
@@ -1470,16 +1473,13 @@ export class AprobacionJornadaService {
             ),
           ]
         : [];
-    const [quienes, aprobadores, direccion, deVecinos] = await Promise.all([
+    const [quienes, direccion, deVecinos] = await Promise.all([
       this.repositorio.quienesLlenan(departamento),
-      this.repositorio.aprobadoresDe(departamento),
       this.repositorio.direccion(),
       Promise.all(vecinos.map((d) => this.repositorio.aprobadoresDe(d))),
     ]);
     await this.notificaciones.notificar(
-      [...quienes, ...direccion, ...aprobadores, ...deVecinos.flat()].map(
-        (p) => p.id,
-      ),
+      [...quienes, ...direccion, ...deVecinos.flat()].map((p) => p.id),
       {
         texto: textoAvisoDecision(accion, usuario.nombre),
         detalle,
@@ -1492,6 +1492,8 @@ export class AprobacionJornadaService {
         enlace,
         clave,
         excluir,
+        requiereAccionPara:
+          accion === 'APROBAR' ? [] : quienes.map((p) => p.id),
       },
     );
   }
@@ -1542,7 +1544,7 @@ export function textoAvisoAprobador(
   departamento: RolDepartamental,
   envios = 1,
 ): string {
-  const sujeto = SUJETO[departamento] ?? NOMBRE_ROL[departamento];
+  const sujeto = SUJETO_DEPARTAMENTO[departamento] ?? NOMBRE_ROL[departamento];
   if (accion === 'RETIRAR') return `${sujeto} retiró el envío`;
   if (envios > 1) return `${sujeto} reenvió la jornada · envío ${envios}`;
   return `${sujeto} envió la jornada`;

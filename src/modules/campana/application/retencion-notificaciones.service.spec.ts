@@ -3,15 +3,19 @@
  * Módulo: Cuadro de Colores
  * Feature: Campana de notificaciones
  * Archivo: retencion-notificaciones.service.spec.ts
- * Responsabilidad: Fijar que el job diario borra los avisos de más de 90 días y corre a las 03:00
- *   de Quito.
+ * Responsabilidad: Fijar que el job diario usa los días del parámetro de retención y corre a las
+ *   03:00 de Quito.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-11-19
+ *
+ * Que conserve los pendientes de acción y no toque el Historial lo fija
+ * `notificaciones.service.spec.ts`, con el repositorio real sobre la tabla en memoria.
  */
 
 import type { LoggerService } from '../../../common/logger/logger.service';
 import { hastaLaProximaCorrida } from '../../../common/utilidades/proxima-corrida';
 import type { NotificacionesRepository } from '../infrastructure/notificaciones.repository';
+import type { NotificacionesService } from './notificaciones.service';
 import {
   HORA_DE_RETENCION,
   limiteDeRetencion,
@@ -22,28 +26,23 @@ const UN_DIA = 24 * 60 * 60 * 1000;
 const HORA = 60 * 60 * 1000;
 const AHORA = new Date('2026-11-19T15:00:00.000Z');
 
-describe('RetencionNotificacionesService (2026-11-19)', () => {
-  it('borra lo creado hace más de 90 días y conserva lo de 89', async () => {
-    const creadas = [
-      new Date(AHORA.getTime() - 91 * UN_DIA),
-      new Date(AHORA.getTime() - 90 * UN_DIA - 1),
-      new Date(AHORA.getTime() - 89 * UN_DIA),
-      new Date(AHORA.getTime() - UN_DIA),
-    ];
-    const borrarAnterioresA = jest.fn((limite: Date) =>
-      Promise.resolve(creadas.filter((c) => c < limite).length),
-    );
+describe('RetencionNotificacionesService (2026-11-23)', () => {
+  it('borra con el límite de los días del parámetro (30)', async () => {
+    const borrarVencidas = jest.fn(() => Promise.resolve(3));
     const servicio = new RetencionNotificacionesService(
-      { borrarAnterioresA } as unknown as NotificacionesRepository,
+      { borrarVencidas } as unknown as NotificacionesRepository,
+      {
+        retencionDias: () => Promise.resolve(30),
+      } as unknown as NotificacionesService,
       { log: jest.fn(), error: jest.fn() } as unknown as LoggerService,
     );
 
-    expect(await servicio.borrarVencidas(AHORA)).toBe(2);
-    expect(borrarAnterioresA).toHaveBeenCalledWith(
-      new Date(AHORA.getTime() - 90 * UN_DIA),
+    expect(await servicio.borrarVencidas(AHORA)).toBe(3);
+    expect(borrarVencidas).toHaveBeenCalledWith(
+      new Date(AHORA.getTime() - 30 * UN_DIA),
     );
-    expect(limiteDeRetencion(AHORA)).toEqual(
-      new Date('2026-08-21T15:00:00.000Z'),
+    expect(limiteDeRetencion(AHORA, 30)).toEqual(
+      new Date('2026-10-20T15:00:00.000Z'),
     );
   });
 

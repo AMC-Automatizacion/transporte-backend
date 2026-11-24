@@ -5,23 +5,31 @@
  * Archivo: notificaciones.service.spec.ts
  * Responsabilidad: Fijar que cada aviso es de un usuario, sin repetir, que un fallo no propaga, y el
  *   ciclo de vida: leída, obsoleta por jornada + departamento, resuelta, reemplazo por operativo,
- *   panel de 7 días y «Ver todas».
+ *   panel en tres secciones (15 filas, pendientes de cualquier antigüedad), «Ver todas» por semana con
+ *   filtros y la retención de 30 días que conserva los pendientes.
  * Desarrollador: Jose Sosa
  * Fecha: 2026-11-12
  *
  * CICLO DE VIDA (2026-11-19): el servicio corre con el repositorio REAL sobre una tabla en memoria
  * (`prismaEnMemoria`), así cada prueba mira el estado final de los avisos y no las llamadas.
+ *
+ * PANEL COMPACTO (2026-11-23, `docs/PLAN-notificaciones-panel-compacto.md` §4): los casos del pedido.
  */
 
 import type { Notificacion, Prisma } from '@prisma/client';
 
 import type { LoggerService } from '../../../common/logger/logger.service';
 import type { PrismaService } from '../../../prisma/prisma.service';
+import type { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
 import { NotificacionesRepository } from '../infrastructure/notificaciones.repository';
 import {
   anterioresPorAviso,
-  NotificacionesService,
-} from './notificaciones.service';
+  semanaIso,
+  type ItemCampana,
+  type PanelCampana,
+} from './agrupacion-campana';
+import { NotificacionesService } from './notificaciones.service';
+import { RetencionNotificacionesService } from './retencion-notificaciones.service';
 
 type Filtro = Prisma.NotificacionWhereInput;
 
@@ -30,11 +38,13 @@ const AHORA = new Date('2026-11-19T15:00:00.000Z');
 
 /** ¿La fila cumple el filtro? Solo las formas que usa el repositorio. */
 function cumple(fila: Notificacion, filtro: Filtro): boolean {
+  const todas = Array.isArray(filtro.AND) ? filtro.AND : [];
+  if (!todas.every((f) => cumple(fila, f))) return false;
   if (filtro.OR && !filtro.OR.some((o) => cumple(fila, o))) {
     return false;
   }
   for (const [campo, condicion] of Object.entries(filtro)) {
-    if (campo === 'OR') continue;
+    if (campo === 'OR' || campo === 'AND') continue;
     const valor = fila[campo as keyof Notificacion] as unknown;
     if (condicion === null) {
       if (valor !== null) return false;
@@ -86,6 +96,9 @@ function prismaEnMemoria() {
           detalle: d.detalle ?? null,
           clave: d.clave ?? null,
           reemplazadaPorId: null,
+          requiereAccion: d.requiereAccion ?? false,
+          fechaJornada: d.fechaJornada ?? null,
+          departamento: d.departamento ?? null,
         };
         filas.push(fila);
         creadas.push({ ...fila });
@@ -133,6 +146,7 @@ function prismaEnMemoria() {
     usuarioId: number,
     creadaEn: Date,
     clave: string | null = null,
+    extra: Partial<Notificacion> = {},
   ) => {
     filas.push({
       id: siguiente++,
@@ -146,6 +160,10 @@ function prismaEnMemoria() {
       detalle: null,
       clave,
       reemplazadaPorId: null,
+      requiereAccion: false,
+      fechaJornada: null,
+      departamento: null,
+      ...extra,
     });
   };
   return { prisma: prisma as unknown as PrismaService, filas, sembrar };
@@ -155,9 +173,13 @@ const armar = () => {
   const memoria = prismaEnMemoria();
   const repositorio = new NotificacionesRepository(memoria.prisma);
   const error = jest.fn();
-  const servicio = new NotificacionesService(repositorio, {
-    error,
-  } as unknown as LoggerService);
+  const servicio = new NotificacionesService(
+    repositorio,
+    {
+      obtenerEntero: () => Promise.resolve(30),
+    } as unknown as ParametroPoliticaService,
+    { error, log: jest.fn() } as unknown as LoggerService,
+  );
   return { ...memoria, repositorio, servicio, error };
 };
 
@@ -167,6 +189,13 @@ const OTRO_DEPARTAMENTO = 'jornada:2026-11-20:DMIP_OPERATIVOS';
 const LLENA = 10;
 const DIRECCION = 90;
 const APROBADOR = 50;
+
+/** Las filas del panel, en el orden en que se ven. */
+const items = (panel: PanelCampana): ItemCampana[] => [
+  ...panel.atencion,
+  ...panel.hoy,
+  ...panel.anteriores.items,
+];
 
 describe('NotificacionesService · emitir', () => {
   it('un aviso por usuario, sin repetir destinatarios', async () => {
@@ -229,8 +258,8 @@ describe('NotificacionesService · ciclo de vida (2026-11-19)', () => {
 
     const panel = await servicio.listar(LLENA, AHORA);
     expect(panel.sinLeer).toBe(1);
-    expect(panel.avisos).toHaveLength(2);
-    expect(panel.avisos.find((a) => a.texto === 'a')).toMatchObject({
+    expect(items(panel)).toHaveLength(2);
+    expect(items(panel).find((a) => a.texto === 'a')).toMatchObject({
       leida: true,
       motivoCierre: 'LEIDA',
     });
@@ -272,10 +301,10 @@ describe('NotificacionesService · ciclo de vida (2026-11-19)', () => {
 
     // En el panel, la obsoleta no va suelta: va bajo la nueva como «anterior».
     const panel = await servicio.listar(LLENA, AHORA);
-    expect(panel.avisos.map((a) => a.texto)).not.toContain(
+    expect(items(panel).map((a) => a.texto)).not.toContain(
       'Salazar devolvió la jornada',
     );
-    const reabierta = panel.avisos.find(
+    const reabierta = items(panel).find(
       (a) => a.texto === 'Salazar reabrió la jornada',
     );
     expect(reabierta?.anteriores.map((a) => a.texto)).toEqual([
@@ -321,7 +350,7 @@ describe('NotificacionesService · ciclo de vida (2026-11-19)', () => {
     expect(devueltas.every((f) => f.leidaEn !== null)).toBe(true);
     expect(filas.find((f) => f.texto === 'aprobada antes')?.leidaEn).toBeNull();
     expect(
-      (await servicio.listar(LLENA, AHORA)).avisos.find(
+      items(await servicio.listar(LLENA, AHORA)).find(
         (a) => a.tipo === 'DEVUELTO',
       ),
     ).toMatchObject({ motivoCierre: 'RESUELTA', leida: true });
@@ -394,39 +423,213 @@ describe('NotificacionesService · ciclo de vida (2026-11-19)', () => {
     expect((await servicio.listar(60, AHORA)).sinLeer).toBe(0);
   });
 
-  it('panel de 7 días, como mucho 50; las más antiguas se cuentan aparte', async () => {
+  it('panel: 7 días; lo de hoy en «Hoy», lo previo en «Anteriores»', async () => {
     const { servicio, sembrar } = armar();
     sembrar(LLENA, new Date(AHORA.getTime() - 8 * UN_DIA));
-    sembrar(LLENA, new Date(AHORA.getTime() - 30 * UN_DIA));
     sembrar(LLENA, new Date(AHORA.getTime() - 6 * UN_DIA));
+    sembrar(LLENA, new Date(AHORA.getTime() - 60_000));
     sembrar(DIRECCION, new Date(AHORA.getTime() - UN_DIA));
 
     const panel = await servicio.listar(LLENA, AHORA);
-    expect(panel.avisos).toHaveLength(1);
-    expect(panel.masAntiguas).toBe(2);
-    // Las sin leer de más de 7 días no cuentan en la campana (decisión D3).
-    expect(panel.sinLeer).toBe(1);
-
-    for (let i = 0; i < 60; i += 1) {
-      sembrar(LLENA, new Date(AHORA.getTime() - i * 60_000));
-    }
-    expect((await servicio.listar(LLENA, AHORA)).avisos).toHaveLength(50);
+    expect(panel.atencion).toHaveLength(0);
+    expect(panel.hoy).toHaveLength(1);
+    expect(panel.anteriores).toMatchObject({ total: 1, sinLeer: 1 });
+    // Las sin leer de más de 7 días que no piden acción no cuentan en la campana.
+    expect(panel.sinLeer).toBe(2);
   });
 
-  it('«Ver todas» pagina todo lo del usuario, obsoletas incluidas', async () => {
+  it('panel con 25 avisos: como mucho 15 filas y el resto en «Ver todas»', async () => {
+    const { servicio, sembrar } = armar();
+    for (let i = 0; i < 25; i += 1) {
+      sembrar(LLENA, new Date(AHORA.getTime() - (i + 1) * 3 * 60 * 60_000));
+    }
+
+    const panel = await servicio.listar(LLENA, AHORA);
+    expect(items(panel)).toHaveLength(15);
+    expect(panel.masEnVerTodas).toBe(10);
+    expect(panel.hoy.length + panel.anteriores.total).toBe(25);
+  });
+
+  it('«Requiere su atención» no se corta y desplaza a lo demás del límite', async () => {
+    const { servicio, sembrar } = armar();
+    for (let i = 0; i < 3; i += 1) {
+      sembrar(APROBADOR, new Date(AHORA.getTime() - (i + 1) * 60_000), null, {
+        requiereAccion: true,
+        tipo: 'ENVIO',
+      });
+    }
+    for (let i = 0; i < 20; i += 1) {
+      sembrar(APROBADOR, new Date(AHORA.getTime() - (i + 10) * 60_000));
+    }
+
+    const panel = await servicio.listar(APROBADOR, AHORA);
+    expect(panel.atencion).toHaveLength(3);
+    expect(items(panel)).toHaveLength(15);
+    expect(panel.masEnVerTodas).toBe(8);
+  });
+
+  it('una pendiente de 35 días sigue en «Requiere su atención» y cuenta en la campana', async () => {
+    const { servicio, sembrar } = armar();
+    sembrar(LLENA, new Date(AHORA.getTime() - 35 * UN_DIA), JORNADA, {
+      requiereAccion: true,
+      tipo: 'DEVUELTO',
+    });
+
+    const panel = await servicio.listar(LLENA, AHORA);
+    expect(panel.atencion.map((a) => a.tipo)).toEqual(['DEVUELTO']);
+    expect(panel.sinLeer).toBe(1);
+  });
+
+  it('solo pide acción a quien se indica: la devuelta va a «atención» de quien llena, no de la Dirección', async () => {
+    const { servicio } = armar();
+    await servicio.notificar([LLENA, DIRECCION], {
+      texto: 'Navarrete devolvió la jornada',
+      tipo: 'DEVUELTO',
+      clave: OTRO_DEPARTAMENTO,
+      requiereAccionPara: [LLENA],
+    });
+
+    const llena = await servicio.listar(LLENA, AHORA);
+    expect(llena.atencion.map((a) => a.texto)).toEqual([
+      'Navarrete devolvió la jornada',
+    ]);
+    expect(llena.atencion[0]).toMatchObject({
+      fechaJornada: '2026-11-20',
+      departamento: 'DMIP_OPERATIVOS',
+      departamentoCorto: 'Operativos',
+      eventos: 1,
+    });
+    expect((await servicio.listar(DIRECCION, AHORA)).atencion).toHaveLength(0);
+  });
+
+  it('un aviso que nace cerrado nunca pide acción', async () => {
+    const { servicio, filas } = armar();
+    await servicio.notificar([APROBADOR], {
+      texto: 'Operativos retiró el envío',
+      tipo: 'RETIRO',
+      clave: JORNADA,
+      cerradaCon: 'RESUELTA',
+      requiereAccionPara: [APROBADOR],
+    });
+    expect(filas[0].requiereAccion).toBe(false);
+  });
+
+  it('«Ver todas»: una fila por jornada con ×N, por semana ISO y de a `tamano`', async () => {
     const { servicio, sembrar } = armar();
     for (let i = 0; i < 7; i += 1) {
-      sembrar(LLENA, new Date(AHORA.getTime() - i * 10 * UN_DIA));
+      sembrar(LLENA, new Date(AHORA.getTime() - i * 4 * UN_DIA));
     }
+    sembrar(LLENA, new Date(AHORA.getTime() - 31 * UN_DIA), null, {
+      leidaEn: AHORA,
+    });
     sembrar(DIRECCION, AHORA);
+    // Una jornada con dos eventos: el obsoleto cuenta bajo el último.
+    await servicio.notificar([LLENA], { texto: 'envío', clave: JORNADA });
+    await servicio.notificar([LLENA], { texto: 'reenvío', clave: JORNADA });
 
-    const primera = await servicio.todas(LLENA, 1, 3);
-    expect(primera).toMatchObject({ total: 7, pagina: 1, paginas: 3 });
-    expect(primera.items).toHaveLength(3);
-    const tercera = await servicio.todas(LLENA, 3, 3);
-    expect(tercera.items).toHaveLength(1);
+    const primera = await servicio.todas(LLENA, {}, 1, 3, AHORA);
+    expect(primera).toMatchObject({
+      total: 8,
+      pagina: 1,
+      paginas: 3,
+      retencionDias: 30,
+    });
+    const filasPrimera = primera.semanas.flatMap((s) => s.items);
+    expect(filasPrimera).toHaveLength(3);
+    // Lo de más de 30 días no entra; la página se reparte en semanas ISO.
+    const todas = await servicio.todas(LLENA, {}, 1, 50, AHORA);
+    const filasTodas = todas.semanas.flatMap((s) => s.items);
+    expect(filasTodas).toHaveLength(8);
+    expect(filasTodas.find((i) => i.texto === 'reenvío')?.eventos).toBe(2);
+    expect(todas.semanas[0]).toMatchObject({
+      numero: 47,
+      desde: '2026-11-16',
+      hasta: '2026-11-22',
+    });
     // El tamaño se acota a 50.
-    expect((await servicio.todas(LLENA, 1, 500)).paginas).toBe(1);
+    expect((await servicio.todas(LLENA, {}, 1, 500, AHORA)).paginas).toBe(1);
+  });
+
+  it('«Ver todas» filtra por tipo, departamento, estado y fecha de jornada', async () => {
+    const { servicio } = armar();
+    await servicio.notificar([LLENA], {
+      texto: 'Navarrete devolvió la jornada',
+      tipo: 'DEVUELTO',
+      clave: OTRO_DEPARTAMENTO,
+    });
+    await servicio.notificar([LLENA], {
+      texto: 'Salazar aprobó la jornada',
+      tipo: 'APROBADO',
+      clave: OTRA_JORNADA,
+    });
+    await servicio.notificar([LLENA], {
+      texto: 'Salazar reabrió la jornada',
+      tipo: 'REABIERTO',
+      clave: OTRA_JORNADA,
+    });
+
+    const textos = async (filtros: Parameters<typeof servicio.todas>[1]) =>
+      (await servicio.todas(LLENA, filtros, 1, 50, AHORA)).semanas
+        .flatMap((s) => s.items)
+        .map((i) => i.texto);
+
+    expect(await textos({ tipo: 'DEVUELTO' })).toEqual([
+      'Navarrete devolvió la jornada',
+    ]);
+    expect(await textos({ departamento: 'DMIT_INSTRUCTOR' })).toEqual([
+      'Salazar reabrió la jornada',
+    ]);
+    expect(await textos({ fechaJornada: '2026-11-20' })).toEqual([
+      'Navarrete devolvió la jornada',
+    ]);
+    expect(await textos({ estado: 'OBSOLETA' })).toEqual([
+      'Salazar aprobó la jornada',
+    ]);
+    expect(await textos({ estado: 'SIN_LEER' })).toHaveLength(2);
+  });
+
+  it('retención: leída de 31 días se borra, de 29 se conserva y la pendiente de 35 sigue', async () => {
+    const { servicio, repositorio, sembrar, filas } = armar();
+    const hace = (dias: number) => new Date(AHORA.getTime() - dias * UN_DIA);
+    sembrar(LLENA, hace(31), null, { leidaEn: hace(30), texto: 'leída 31' });
+    sembrar(LLENA, hace(29), null, { leidaEn: hace(28), texto: 'leída 29' });
+    sembrar(LLENA, hace(35), JORNADA, {
+      requiereAccion: true,
+      tipo: 'DEVUELTO',
+      texto: 'pendiente 35',
+    });
+    sembrar(LLENA, hace(40), null, { texto: 'informativa 40' });
+    const retencion = new RetencionNotificacionesService(
+      repositorio,
+      servicio,
+      { log: jest.fn(), error: jest.fn() } as unknown as LoggerService,
+    );
+
+    expect(await retencion.borrarVencidas(AHORA)).toBe(2);
+    expect(filas.map((f) => f.texto).sort()).toEqual([
+      'leída 29',
+      'pendiente 35',
+    ]);
+    // Resuelta, la pendiente ya se puede borrar.
+    await servicio.resolver(JORNADA, ['DEVUELTO']);
+    expect(await retencion.borrarVencidas(AHORA)).toBe(1);
+  });
+
+  it('marcar una: la del usuario; ajena o inexistente responde 404', async () => {
+    const { servicio, filas } = armar();
+    await servicio.notificar([LLENA, DIRECCION], { texto: 'a' });
+    const propia = filas.find((f) => f.usuarioId === LLENA)?.id as number;
+    const ajena = filas.find((f) => f.usuarioId === DIRECCION)?.id as number;
+
+    await expect(servicio.marcarLeida(LLENA, propia)).resolves.toEqual({
+      marcadas: 1,
+    });
+    await expect(servicio.marcarLeida(LLENA, ajena)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    await expect(servicio.marcarLeida(LLENA, 999)).rejects.toMatchObject({
+      statusCode: 404,
+    });
   });
 
   it('con ids marca solo esos y siempre del propio usuario', async () => {
@@ -448,6 +651,7 @@ describe('NotificacionesService · el caso de Navarrete (prototipo, 2026-11-19)'
     tipo: 'ENVIO' as const,
     clave: JORNADA,
     excluir: LLENA,
+    requiereAccionPara: [NAVARRETE],
   });
   /** Lo que hace la aprobación al retirar: resuelve el envío y el retiro nace resuelto. */
   const retirar = async (servicio: NotificacionesService) => {
@@ -472,14 +676,16 @@ describe('NotificacionesService · el caso de Navarrete (prototipo, 2026-11-19)'
 
     const panel = await servicio.listar(NAVARRETE, AHORA);
     expect(panel.sinLeer).toBe(0);
-    expect(panel.avisos).toHaveLength(1);
-    expect(panel.avisos[0]).toMatchObject({
+    expect(items(panel)).toHaveLength(1);
+    expect(items(panel)[0]).toMatchObject({
       texto: 'Operativos retiró el envío',
       tipo: 'RETIRO',
       motivoCierre: 'RESUELTA',
       leida: true,
     });
-    expect(panel.avisos[0].anteriores.map((a) => a.texto)).toEqual([
+    expect(panel.atencion).toHaveLength(0);
+    expect(items(panel)[0].eventos).toBe(3);
+    expect(items(panel)[0].anteriores.map((a) => a.texto)).toEqual([
       'Operativos reenvió la jornada · envío 2',
       'Operativos envió la jornada',
     ]);
@@ -506,13 +712,14 @@ describe('NotificacionesService · el caso de Navarrete (prototipo, 2026-11-19)'
 
     const panel = await servicio.listar(NAVARRETE, AHORA);
     expect(panel.sinLeer).toBe(1);
-    expect(panel.avisos).toHaveLength(1);
-    expect(panel.avisos[0]).toMatchObject({
+    expect(items(panel)).toHaveLength(1);
+    expect(items(panel)[0]).toMatchObject({
       texto: 'Operativos reenvió la jornada · envío 3',
       leida: false,
       motivoCierre: null,
     });
-    expect(panel.avisos[0].anteriores).toHaveLength(3);
+    expect(items(panel)[0].anteriores).toHaveLength(3);
+    expect(panel.atencion.map((a) => a.eventos)).toEqual([4]);
   });
 
   it('aprobar resuelve el envío y Navarrete lo sigue viendo como «Resuelta», sin aviso propio', async () => {
@@ -528,9 +735,22 @@ describe('NotificacionesService · el caso de Navarrete (prototipo, 2026-11-19)'
 
     const panel = await servicio.listar(NAVARRETE, AHORA);
     expect(panel.sinLeer).toBe(0);
-    expect(panel.avisos.map((a) => [a.texto, a.motivoCierre])).toEqual([
+    expect(items(panel).map((a) => [a.texto, a.motivoCierre])).toEqual([
       ['Operativos envió la jornada', 'RESUELTA'],
     ]);
+  });
+});
+
+describe('semanaIso', () => {
+  it('lunes a domingo, con el número ISO', () => {
+    expect(semanaIso('2026-11-23')).toEqual({
+      numero: 48,
+      desde: '2026-11-23',
+      hasta: '2026-11-29',
+    });
+    expect(semanaIso('2026-11-22').numero).toBe(47);
+    // El 1 de enero de 2027 (viernes) es de la semana 53 de 2026.
+    expect(semanaIso('2027-01-01').numero).toBe(53);
   });
 });
 

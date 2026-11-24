@@ -2294,6 +2294,13 @@ model Notificacion {
   clave            String?                   @map("noti_clave") @db.VarChar(120)
   /// El aviso que dejó obsoleto a este (2026-11-19): la cadena de «N anteriores de esta jornada».
   reemplazadaPorId Int?                      @map("noti_reemplazada_por")
+  /// El aviso pide algo a SU destinatario (2026-11-23): va en «Requiere su atención» mientras siga sin leer y
+  /// la retención no lo borra. Depende del destinatario: la Dirección recibe la devuelta, pero no tiene que hacer nada.
+  requiereAccion   Boolean                   @default(false) @map("noti_requiere_accion")
+  /// La jornada del aviso (2026-11-23): la fila compacta («20/11 · Operativos») y los filtros de «Ver todas».
+  fechaJornada     DateTime?                 @map("noti_fecha_jornada") @db.Date
+  /// El departamento de la jornada (2026-11-23); NULL en los avisos que no son de un departamento.
+  departamento     RolDepartamental?         @map("noti_departamento")
 
   usuario        Usuario        @relation(fields: [usuarioId], references: [id], onDelete: Cascade, map: "fk_notificacion_usuario")
   reemplazadaPor Notificacion?  @relation("NotificacionReemplazo", fields: [reemplazadaPorId], references: [id], onDelete: SetNull, map: "fk_notificacion_reemplazada_por")
@@ -2302,5 +2309,6 @@ model Notificacion {
   @@index([usuarioId, creadaEn(sort: Desc)], map: "idx_notificacion_usuario")
   @@index([creadaEn], map: "idx_notificacion_creada")
   @@index([reemplazadaPorId], map: "idx_notificacion_reemplazada_por")
+  @@index([usuarioId, fechaJornada], map: "idx_notificacion_jornada")
   @@map("t_notificacion")
 }

@@ -436,6 +436,7 @@ function ultimoAviso(notificar: jest.Mock): {
   tipo?: string | null;
   enlace?: string | null;
   clave?: string | null;
+  requiereAccionPara?: readonly number[];
 } {
   const [ids, aviso] = notificar.mock.calls[
     notificar.mock.calls.length - 1
@@ -1271,7 +1272,7 @@ describe('AprobacionJornadaService · multirol y varios Aprobadores (2026-11-18)
     expect(error).toBeInstanceOf(AutorizacionError);
   });
 
-  it('basta con que apruebe uno: el otro Aprobador recibe quién aprobó', async () => {
+  it('basta con que apruebe uno: el otro Aprobador ya no recibe la decisión (2026-11-23, D1)', async () => {
     const { servicio, notificar } = conDos();
     await servicio.ejecutar(FECHA, DMIT, 'enviar', null, MULTIROL);
 
@@ -1284,11 +1285,14 @@ describe('AprobacionJornadaService · multirol y varios Aprobadores (2026-11-18)
     );
 
     expect(vista.estado).toBe('APROBADO');
-    // El otro Aprobador, quien llena y la Dirección; nunca ella misma (2026-11-19).
+    // Quien llena y la Dirección; ni ella misma ni el otro Aprobador, a quien su envío le queda
+    // «Resuelta» (panel compacto, D1).
     const aviso = ultimoAviso(notificar);
     expect(aviso.texto).toBe('Salazar aprobó la jornada');
-    expect(aviso.para).toEqual(expect.arrayContaining([17, 90]));
+    expect(aviso.para).toContain(90);
+    expect(aviso.para).not.toContain(17);
     expect(aviso.para).not.toContain(8);
+    expect(aviso.requiereAccionPara).toEqual([]);
   });
 
   it('devuelta: la vista dice quién la devolvió', async () => {
@@ -1900,6 +1904,34 @@ describe('AprobacionJornadaService · ciclo de vida de los avisos (2026-11-19)',
       texto: 'Operativos reenvió la jornada · envío 2',
       cerradaCon: null,
     });
+  });
+
+  it('«Requiere su atención»: el envío al Aprobador; la devolución a quien llena, no a la Dirección (2026-11-23)', async () => {
+    const { servicio, notificar } = armar();
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    expect(ultimoAviso(notificar)).toMatchObject({
+      para: [50],
+      requiereAccionPara: [50],
+    });
+
+    await servicio.ejecutar(
+      FECHA,
+      OPS,
+      'devolver',
+      'Falta conductor',
+      APROBADOR,
+    );
+    const devuelta = ultimoAviso(notificar);
+    // Quien llena y la Dirección; el propio Aprobador no.
+    expect([...devuelta.para].sort()).toEqual([10, 11, 90]);
+    expect(devuelta.requiereAccionPara).toEqual([10, 11]);
+  });
+
+  it('el retiro no pide acción a nadie', async () => {
+    const { servicio, notificar } = armar();
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    await servicio.ejecutar(FECHA, OPS, 'retirar', null, LLENA);
+    expect(ultimoAviso(notificar).requiereAccionPara).toEqual([]);
   });
 
   it('los avisos de la jornada no dejan obsoleto el envío del Aprobador que actuó', async () => {

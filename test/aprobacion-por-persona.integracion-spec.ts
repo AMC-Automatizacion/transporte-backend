@@ -520,30 +520,63 @@ describe('Aprobación por persona · OCECU-001 (integración)', () => {
     );
     expect(sinLeer.map((a) => a.usuarioId)).not.toContain(10);
 
-    // El panel de Navarrete: nada sin leer de esta jornada, y la forma nueva del endpoint.
+    // La devuelta pedía corregir a quien llena (panel compacto, 2026-11-23); el envío, revisar a
+    // Navarrete. Los dos quedaron cerrados.
+    expect(
+      avisos.find((a) => a.tipo === 'DEVUELTO' && a.usuarioId === llena.id)
+        ?.requiereAccion,
+    ).toBe(true);
+    expect(envios[0].requiereAccion).toBe(true);
+
+    // El panel de Navarrete en tres secciones: nada de esta jornada le pide atención y su envío
+    // sigue a la vista como «Resuelta».
+    type Item = {
+      clave?: string;
+      leida: boolean;
+      motivoCierre: string | null;
+      eventos: number;
+    };
     const panel = await request(servidor())
       .get(`${API}/campana`)
       .set(como(NAVARRETE))
       .expect(200);
     const cuerpo = panel.body as {
-      avisos: { clave?: string; leida: boolean; motivoCierre: string | null }[];
+      atencion: Item[];
+      hoy: Item[];
+      anteriores: { total: number; items: Item[] };
+      masEnVerTodas: number;
       sinLeer: number;
-      masAntiguas: number;
     };
     expect(typeof cuerpo.sinLeer).toBe('number');
-    expect(cuerpo.masAntiguas).toBe(0);
+    expect(typeof cuerpo.masEnVerTodas).toBe('number');
     expect(
-      cuerpo.avisos.some((a) => a.motivoCierre === 'RESUELTA' && a.leida),
+      [...cuerpo.hoy, ...cuerpo.anteriores.items].some(
+        (a) => a.motivoCierre === 'RESUELTA' && a.leida && a.eventos >= 1,
+      ),
     ).toBe(true);
 
     const todas = await request(servidor())
-      .get(`${API}/campana/todas?pagina=1&tamano=2`)
+      .get(`${API}/campana/todas?pagina=1&tamano=2&estado=RESUELTA`)
       .set(como(NAVARRETE))
       .expect(200);
-    expect(todas.body).toMatchObject({ pagina: 1 });
-    expect(
-      (todas.body as { items: unknown[] }).items.length,
-    ).toBeLessThanOrEqual(2);
+    const pagina = todas.body as {
+      pagina: number;
+      retencionDias: number;
+      semanas: { items: Item[] }[];
+    };
+    expect(pagina).toMatchObject({ pagina: 1, retencionDias: 30 });
+    const filas = pagina.semanas.flatMap((s) => s.items);
+    expect(filas.length).toBeLessThanOrEqual(2);
+    expect(filas.every((a) => a.motivoCierre === 'RESUELTA')).toBe(true);
+
+    // Marcar: la propia con PATCH; la ajena, 404.
+    const propia = avisos.find(
+      (a) => a.tipo === 'APROBADO' && a.usuarioId === llena.id,
+    ) as { id: number };
+    await request(servidor())
+      .patch(`${API}/campana/${propia.id}/leida`)
+      .set(como(NAVARRETE))
+      .expect(404);
     await request(servidor())
       .get(`${API}/campana/todas?tamano=500`)
       .set(como(NAVARRETE))

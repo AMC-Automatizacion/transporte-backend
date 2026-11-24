@@ -51,6 +51,16 @@ export const NOMBRE_ROL: Record<RolDepartamental, string> = {
 };
 
 /**
+ * El nombre corto de los departamentos que llenan la Jornada: el sujeto de los avisos de la campana
+ * («Operativos envió la jornada», 2026-11-19) y su fila compacta («20/11 · Operativos», 2026-11-23).
+ */
+export const SUJETO_DEPARTAMENTO: Partial<Record<RolDepartamental, string>> = {
+  DMIP_OPERATIVOS: 'Operativos',
+  DMIP_INSPECCIONES: 'Inspecciones',
+  DMIT_INSTRUCTOR: 'Instrucción',
+};
+
+/**
  * ═══════════════════════════════════════════════════════════════════════════════
  * CADA APROBADOR TRAE SU DEPARTAMENTO FIJO (2026-11-13).
  *

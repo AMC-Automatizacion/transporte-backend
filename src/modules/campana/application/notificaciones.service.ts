@@ -14,12 +14,18 @@
  *
  * CICLO DE VIDA (2026-11-19, `docs/PLAN-notificaciones-ciclo-de-vida.md`):
  *   · leída: el clic o «Marcar todas» guarda `leidaEn` (motivo LEIDA); no se borra;
- *   · obsoleta: un aviso nuevo con la misma clave deja obsoletos los anteriores sin leer de ese
- *     usuario (solo queda sin leer el más reciente); en el panel van bajo el nuevo como «anteriores»;
+ *   · obsoleta: un aviso nuevo con la misma clave deja obsoletos los anteriores de ese usuario (solo
+ *     queda a la vista el más reciente); en el panel cuentan como sus eventos (×N);
  *   · resuelta: `resolver` cierra los que ya no piden acción (la devuelta al reenviar, el envío al
- *     aprobar o devolver);
- *   · retención: el panel muestra 7 días (máx. 50), «Ver todas» pagina el resto y el job de
- *     `RetencionNotificacionesService` borra lo de más de 90 días.
+ *     aprobar o devolver).
+ *
+ * PANEL COMPACTO (2026-11-23, `docs/PLAN-notificaciones-panel-compacto.md`):
+ *   · cada aviso guarda si pide algo a SU destinatario (`requiereAccionPara`), su jornada y su
+ *     departamento (de la clave, o explícito);
+ *   · el panel (`listar`) tiene tres secciones y como mucho 15 filas (`armarPanel`);
+ *   · «Ver todas» (`todas`) agrupa por semana, filtra y pagina (`armarPagina`) sobre lo que conserva
+ *     la retención (`NOTIFICACIONES_RETENCION_DIAS`, siembra 30);
+ *   · `marcarLeida` marca un aviso del usuario (404 si no es suyo).
  *
  * Emitir no debe tumbar la acción que lo origina: quien llama lo hace DESPUÉS de confirmar su
  * transacción, y un fallo aquí se registra y se sigue.
@@ -28,70 +34,39 @@
 import { Injectable } from '@nestjs/common';
 import type {
   MotivoCierreNotificacion,
-  Notificacion,
   Prisma,
+  RolDepartamental,
   TipoNotificacion,
 } from '@prisma/client';
 
+import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
+import { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
 import { NotificacionesRepository } from '../infrastructure/notificaciones.repository';
+import {
+  armarPagina,
+  armarPanel,
+  datosDeClave,
+  type FiltrosCampana,
+  type PaginaCampana,
+  type PanelCampana,
+} from './agrupacion-campana';
 
 /** Días que muestra el panel de la campana. */
 export const DIAS_DEL_PANEL = 7;
-/** Avisos que muestra el panel, como mucho. */
-export const LIMITE_DEL_PANEL = 50;
 /** Avisos por página de «Ver todas», como mucho. */
 export const TAMANO_MAXIMO_PAGINA = 50;
+/** El parámetro de la retención (2026-11-23). */
+export const CLAVE_RETENCION = 'NOTIFICACIONES_RETENCION_DIAS';
+/** Su valor de siembra: rige si el parámetro aún no existe. */
+export const RETENCION_POR_DEFECTO = 30;
 
 const UN_DIA_MS = 24 * 60 * 60 * 1000;
-
-/** Un aviso anterior de la misma clave, ya obsoleto, bajo el aviso que lo reemplazó. */
-export interface AvisoAnterior {
-  id: number;
-  texto: string;
-  tipo: TipoNotificacion | null;
-  creadaEn: string;
-}
-
-/** Un aviso de la campana, tal como lo lee la pantalla. */
-export interface AvisoCampana {
-  id: number;
-  texto: string;
-  enlace: string | null;
-  /** `leidaEn !== null`. */
-  leida: boolean;
-  leidaEn: string | null;
-  /** Por qué dejó de estar sin leer (2026-11-19); `null` si sigue sin leer. */
-  motivoCierre: MotivoCierreNotificacion | null;
-  creadaEn: string;
-  /** El icono y el color (2026-11-19); `null` en los avisos anteriores. */
-  tipo: TipoNotificacion | null;
-  /** La segunda línea: «DMIT · Instrucción · jornada 20/11 · «motivo»». */
-  detalle: string | null;
-  /** Solo en el panel: los obsoletos de la misma clave, del más reciente al más antiguo. */
-  anteriores: AvisoAnterior[];
-}
-
-/** `GET /campana`: los avisos de 7 días, cuántos sin leer y cuántos más antiguos. */
-export interface PanelCampana {
-  avisos: AvisoCampana[];
-  sinLeer: number;
-  masAntiguas: number;
-}
-
-/** `GET /campana/todas`: una página de todos los avisos del usuario. */
-export interface PaginaCampana {
-  items: AvisoCampana[];
-  total: number;
-  pagina: number;
-  paginas: number;
-}
 
 /**
  * Un aviso nuevo (2026-11-19). `excluir`: quien hizo la acción no recibe su propio aviso. `clave`:
  * agrupa los avisos de una jornada y departamento («jornada:<fecha>:<dep>») o de un operativo
- * compartido; el nuevo deja obsoletos los anteriores sin leer de esa clave, también los de quien
- * hizo la acción.
+ * compartido; el nuevo deja obsoletos los anteriores de esa clave del mismo usuario.
  */
 export interface AvisoNuevo {
   texto: string;
@@ -108,6 +83,13 @@ export interface AvisoNuevo {
   obsoletarDelActor?: boolean;
   /** Nace cerrado con este motivo: el retiro nace RESUELTO y nunca suma a la campana (2026-11-19). */
   cerradaCon?: MotivoCierreNotificacion | null;
+  /**
+   * Los destinatarios a quienes el aviso les pide algo (2026-11-23): el Aprobador ante un envío,
+   * quien llena ante una devolución. Para ellos va en «Requiere su atención».
+   */
+  requiereAccionPara?: readonly number[];
+  /** El departamento, si la clave no lo dice (el aviso de un operativo compartido). */
+  departamento?: RolDepartamental | null;
 }
 
 /** El instante desde el que cuenta el panel. */
@@ -115,60 +97,11 @@ export function inicioDelPanel(ahora: Date): Date {
   return new Date(ahora.getTime() - DIAS_DEL_PANEL * UN_DIA_MS);
 }
 
-/**
- * Cada obsoleto va bajo el aviso más antiguo del panel, de su misma clave, creado después que él:
- * el que lo reemplazó, o uno posterior si ese también quedó obsoleto. Pura.
- */
-export function anterioresPorAviso(
-  panel: readonly Pick<Notificacion, 'id' | 'clave' | 'creadaEn'>[],
-  obsoletos: readonly Notificacion[],
-): Map<number, Notificacion[]> {
-  const resultado = new Map<number, Notificacion[]>();
-  for (const obsoleto of obsoletos) {
-    const destino = panel
-      .filter(
-        (aviso) =>
-          aviso.clave === obsoleto.clave &&
-          (aviso.creadaEn.getTime() > obsoleto.creadaEn.getTime() ||
-            (aviso.creadaEn.getTime() === obsoleto.creadaEn.getTime() &&
-              aviso.id > obsoleto.id)),
-      )
-      .sort(
-        (a, b) => a.creadaEn.getTime() - b.creadaEn.getTime() || a.id - b.id,
-      )[0];
-    if (!destino) continue;
-    resultado.set(destino.id, [...(resultado.get(destino.id) ?? []), obsoleto]);
-  }
-  return resultado;
-}
-
-function aAviso(
-  fila: Notificacion,
-  anteriores: readonly Notificacion[] = [],
-): AvisoCampana {
-  return {
-    id: fila.id,
-    texto: fila.texto,
-    enlace: fila.enlace,
-    leida: fila.leidaEn !== null,
-    leidaEn: fila.leidaEn?.toISOString() ?? null,
-    motivoCierre: fila.motivoCierre ?? null,
-    creadaEn: fila.creadaEn.toISOString(),
-    tipo: fila.tipo ?? null,
-    detalle: fila.detalle ?? null,
-    anteriores: anteriores.map((a) => ({
-      id: a.id,
-      texto: a.texto,
-      tipo: a.tipo ?? null,
-      creadaEn: a.creadaEn.toISOString(),
-    })),
-  };
-}
-
 @Injectable()
 export class NotificacionesService {
   constructor(
     private readonly repositorio: NotificacionesRepository,
+    private readonly parametros: ParametroPoliticaService,
     private readonly logger: LoggerService,
   ) {}
 
@@ -185,6 +118,12 @@ export class NotificacionesService {
     const unicos = [...new Set(usuarioIds)].filter(
       (id) => id !== datos.excluir,
     );
+    const piden = new Set(datos.requiereAccionPara ?? []);
+    const deClave = datosDeClave(datos.clave);
+    const fechaJornada = deClave.fechaJornada
+      ? new Date(`${deClave.fechaJornada}T00:00:00.000Z`)
+      : null;
+    const departamento = datos.departamento ?? deClave.departamento;
     try {
       // Quien hizo la acción no recibe el aviso nuevo; con `obsoletarDelActor`, su anterior con la
       // misma clave ya no corresponde: Salazar completó el operativo y su «parcial» queda obsoleto.
@@ -201,6 +140,9 @@ export class NotificacionesService {
           detalle: datos.detalle ?? null,
           clave: datos.clave ?? null,
           cerradaCon: datos.cerradaCon ?? null,
+          requiereAccion: !datos.cerradaCon && piden.has(usuarioId),
+          fechaJornada,
+          departamento,
         })),
         cliente,
         delActor,
@@ -233,45 +175,46 @@ export class NotificacionesService {
     }
   }
 
-  /** El panel: 7 días, como mucho 50, sin obsoletos sueltos (van como `anteriores`). */
+  /** El panel: «Requiere su atención», «Hoy» y «Anteriores», como mucho 15 filas. */
   async listar(usuarioId: number, ahora = new Date()): Promise<PanelCampana> {
-    const desde = inicioDelPanel(ahora);
-    const [filas, sinLeer, masAntiguas] = await Promise.all([
-      this.repositorio.panel(usuarioId, desde, LIMITE_DEL_PANEL),
-      this.repositorio.contarSinLeer(usuarioId, desde),
-      this.repositorio.contarAnteriores(usuarioId, desde),
-    ]);
+    const filas = await this.repositorio.panel(
+      usuarioId,
+      inicioDelPanel(ahora),
+    );
     const claves = [
       ...new Set(filas.map((f) => f.clave).filter((c): c is string => !!c)),
     ];
     const obsoletos = await this.repositorio.obsoletosDe(usuarioId, claves);
-    const anteriores = anterioresPorAviso(filas, obsoletos);
-    return {
-      avisos: filas.map((fila) => aAviso(fila, anteriores.get(fila.id))),
-      sinLeer,
-      masAntiguas,
-    };
+    return armarPanel(filas, obsoletos, ahora, DIAS_DEL_PANEL);
   }
 
-  /** «Ver todas»: una página de todos los avisos (90 días), con su estado. */
+  /** «Ver todas»: lo que conserva la retención, por semana, con filtros y de 50 en 50. */
   async todas(
     usuarioId: number,
+    filtros: FiltrosCampana = {},
     pagina = 1,
     tamano = TAMANO_MAXIMO_PAGINA,
+    ahora = new Date(),
   ): Promise<PaginaCampana> {
-    const porPagina = Math.min(Math.max(1, tamano), TAMANO_MAXIMO_PAGINA);
-    const numero = Math.max(1, pagina);
-    const { filas, total } = await this.repositorio.pagina(
+    const retencionDias = await this.retencionDias();
+    const filas = await this.repositorio.historial(
       usuarioId,
-      (numero - 1) * porPagina,
-      porPagina,
+      new Date(ahora.getTime() - retencionDias * UN_DIA_MS),
     );
-    return {
-      items: filas.map((fila) => aAviso(fila)),
-      total,
-      pagina: numero,
-      paginas: Math.max(1, Math.ceil(total / porPagina)),
-    };
+    const porPagina = Math.min(Math.max(1, tamano), TAMANO_MAXIMO_PAGINA);
+    return armarPagina(filas, filtros, pagina, porPagina, retencionDias);
+  }
+
+  /** Marca un aviso del usuario. Uno ajeno o inexistente responde 404 (2026-11-23). */
+  async marcarLeida(
+    usuarioId: number,
+    id: number,
+  ): Promise<{ marcadas: number }> {
+    const aviso = await this.repositorio.delUsuario(usuarioId, id);
+    if (!aviso) {
+      throw new RecursoNoEncontradoError('La notificación no existe.', { id });
+    }
+    return this.marcarLeidas(usuarioId, [id]);
   }
 
   /** Todas las del usuario, o solo `ids` (de las suyas) si llegan (2026-11-13). */
@@ -280,5 +223,15 @@ export class NotificacionesService {
     ids?: readonly number[],
   ): Promise<{ marcadas: number }> {
     return { marcadas: await this.repositorio.marcarLeidas(usuarioId, ids) };
+  }
+
+  /** Los días que se conserva un aviso cerrado (`NOTIFICACIONES_RETENCION_DIAS`). */
+  async retencionDias(): Promise<number> {
+    try {
+      return await this.parametros.obtenerEntero(CLAVE_RETENCION);
+    } catch {
+      // Sin la migración aplicada el parámetro no existe: rige su valor de siembra.
+      return RETENCION_POR_DEFECTO;
+    }
   }
 }

@@ -15,6 +15,11 @@
  * nuevo deja obsoletos TODOS los anteriores de su clave y usuario (leídos y resueltos incluidos, D2),
  * cada uno con `reemplazadaPorId`; resolver alcanza también a los ya leídos; y un aviso puede nacer
  * cerrado (el retiro nace RESUELTO y nunca suma a la campana).
+ *
+ * PANEL COMPACTO (2026-11-23, `docs/PLAN-notificaciones-panel-compacto.md`): cada aviso guarda si pide
+ * algo a su destinatario (`requiereAccion`), su jornada y su departamento. El panel lee los 7 días
+ * MÁS los pendientes de acción de cualquier antigüedad; «Ver todas», lo que conserva la retención; y
+ * la retención (`borrarVencidas`) nunca borra un pendiente de acción.
  */
 
 import { Injectable } from '@nestjs/common';
@@ -22,6 +27,7 @@ import {
   MotivoCierreNotificacion,
   type Notificacion,
   type Prisma,
+  type RolDepartamental,
   type TipoNotificacion,
 } from '@prisma/client';
 
@@ -40,7 +46,17 @@ export interface FilaAvisoNuevo {
   clave?: string | null;
   /** Nace cerrado con este motivo (el retiro: RESUELTA). */
   cerradaCon?: MotivoCierreNotificacion | null;
+  /** Pide algo a este destinatario (2026-11-23). */
+  requiereAccion?: boolean;
+  fechaJornada?: Date | null;
+  departamento?: RolDepartamental | null;
 }
+
+/** Lo que sigue pidiendo una acción: sin leer y con `requiereAccion` (2026-11-23). */
+const PENDIENTE_DE_ACCION: Prisma.NotificacionWhereInput = {
+  requiereAccion: true,
+  leidaEn: null,
+};
 
 /** Lo que no es obsoleto: sin motivo (sin leer) o leído / resuelto. */
 const NO_OBSOLETA: Prisma.NotificacionWhereInput = {
@@ -162,16 +178,20 @@ export class NotificacionesRepository extends RepositorioPrisma {
     return count;
   }
 
-  /** El panel: desde `desde`, sin los obsoletos, los más recientes primero, como mucho `limite`. */
-  async panel(
-    usuarioId: number,
-    desde: Date,
-    limite: number,
-  ): Promise<Notificacion[]> {
+  /**
+   * El panel: lo no obsoleto desde `desde` y los pendientes de acción de cualquier antigüedad
+   * (2026-11-23), los más recientes primero. Sin tope: el servicio arma las secciones y corta.
+   */
+  async panel(usuarioId: number, desde: Date): Promise<Notificacion[]> {
     return this.prisma.notificacion.findMany({
-      where: { usuarioId, creadaEn: { gte: desde }, ...NO_OBSOLETA },
+      where: {
+        usuarioId,
+        AND: [
+          NO_OBSOLETA,
+          { OR: [{ creadaEn: { gte: desde } }, PENDIENTE_DE_ACCION] },
+        ],
+      },
       orderBy: [{ creadaEn: 'desc' }, { id: 'desc' }],
-      take: limite,
     });
   }
 
@@ -191,36 +211,30 @@ export class NotificacionesRepository extends RepositorioPrisma {
     });
   }
 
-  /** Cuántos sin leer tiene el usuario desde `desde` (el número de la campana). */
-  async contarSinLeer(usuarioId: number, desde: Date): Promise<number> {
-    return this.prisma.notificacion.count({
-      where: { usuarioId, leidaEn: null, creadaEn: { gte: desde } },
+  /**
+   * «Ver todas» (2026-11-23): todo lo del usuario desde `desde` (lo que conserva la retención) más
+   * los pendientes de acción más antiguos, obsoletos incluidos. El servicio agrupa, filtra y pagina.
+   */
+  async historial(usuarioId: number, desde: Date): Promise<Notificacion[]> {
+    return this.prisma.notificacion.findMany({
+      where: {
+        usuarioId,
+        OR: [{ creadaEn: { gte: desde } }, PENDIENTE_DE_ACCION],
+      },
+      orderBy: [{ creadaEn: 'desc' }, { id: 'desc' }],
     });
   }
 
-  /** Cuántos tiene el usuario antes de `desde`: los que solo se ven en «Ver todas». */
-  async contarAnteriores(usuarioId: number, desde: Date): Promise<number> {
-    return this.prisma.notificacion.count({
-      where: { usuarioId, creadaEn: { lt: desde } },
-    });
-  }
-
-  /** «Ver todas»: una página de todos los del usuario, obsoletos incluidos. */
-  async pagina(
+  /** Un aviso del usuario; `null` si no existe o es de otro. */
+  async delUsuario(
     usuarioId: number,
-    salto: number,
-    tamano: number,
-  ): Promise<{ filas: Notificacion[]; total: number }> {
-    const [filas, total] = await Promise.all([
-      this.prisma.notificacion.findMany({
-        where: { usuarioId },
-        orderBy: [{ creadaEn: 'desc' }, { id: 'desc' }],
-        skip: salto,
-        take: tamano,
-      }),
-      this.prisma.notificacion.count({ where: { usuarioId } }),
-    ]);
-    return { filas, total };
+    id: number,
+  ): Promise<Notificacion | null> {
+    const [fila] = await this.prisma.notificacion.findMany({
+      where: { id, usuarioId },
+      take: 1,
+    });
+    return fila ?? null;
   }
 
   /** Las sin leer del usuario; con `ids`, solo esas (y siempre suyas: un id ajeno no se toca). */
@@ -242,10 +256,16 @@ export class NotificacionesRepository extends RepositorioPrisma {
     return count;
   }
 
-  /** Retención: borra los avisos creados antes de `limite`. Devuelve cuántos. */
-  async borrarAnterioresA(limite: Date): Promise<number> {
+  /**
+   * Retención (2026-11-23): borra lo creado antes de `limite` salvo los pendientes de acción, que
+   * siguen hasta resolverse. No toca el Historial de la jornada (otra tabla, sin FK a esta).
+   */
+  async borrarVencidas(limite: Date): Promise<number> {
     const { count } = await this.prisma.notificacion.deleteMany({
-      where: { creadaEn: { lt: limite } },
+      where: {
+        creadaEn: { lt: limite },
+        OR: [{ requiereAccion: false }, { leidaEn: { not: null } }],
+      },
     });
     return count;
   }
