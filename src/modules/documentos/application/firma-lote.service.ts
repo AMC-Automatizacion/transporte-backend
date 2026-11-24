@@ -34,8 +34,10 @@ import {
   ReglaNegocioError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
+import { comoHoraInstitucional } from '../../../common/utilidades/hora';
 import { pideVehiculoDaf } from '../../operativos/domain/tipo-transporte';
 import { nombreDeFormato } from '../domain/formato-orden';
+import { verificarClaveP12 } from '../infrastructure/clave-p12';
 import { FirmaLoteRepository } from '../infrastructure/firma-lote.repository';
 import {
   FirmaRechazadaError,
@@ -52,6 +54,9 @@ import { OrdenServicioService } from './orden-servicio.service';
 export const MAXIMO_ORDENES_POR_LOTE = 300;
 
 export const MOTIVO_INTERRUMPIDO = 'Se interrumpió: vuelva a intentar.';
+/** La clave no abre el `.p12`: se dice ANTES de firmar la primera (2026-11-23). */
+export const MOTIVO_CLAVE_INCORRECTA =
+  'Clave incorrecta. No se firmó ninguna orden.';
 const MOTIVO_YA_FIRMADA = 'Esta orden ya está firmada.';
 const MOTIVO_NO_EXISTE = 'Esta orden ya no existe.';
 const MOTIVO_GENERICO = 'No se pudo firmar esta orden. Inténtelo de nuevo.';
@@ -68,6 +73,12 @@ export interface OrdenPendienteDeFirma {
   formato: string;
   /** Con conductor y vehículo (o sin pedirlos a la DAF). Sin ellos sale «Por asignar». */
   conTransporte: boolean;
+  /** «OCPMO-001»: el operativo sin la fecha (2026-11-23, modal «Firmar órdenes»). */
+  operativoCorto: string;
+  /** «08H00 a 16H30»: el turno de la persona (o el del operativo). */
+  horario: string;
+  conductor: string | null;
+  placa: string | null;
 }
 
 export interface ItemDeLote {
@@ -123,6 +134,9 @@ export class FirmaLoteService implements OnModuleInit {
     const candidatas =
       await this.repositorioOrdenes.vigentesSinFirmaEnFecha(fecha);
     const faltantes = await this.ordenes.faltantesPorCodigo(candidatas);
+    const datos = await this.repositorioOrdenes.datosParaFirma(
+      candidatas.map((orden) => orden.operativoId),
+    );
     return candidatas
       .filter(
         (orden) =>
@@ -146,6 +160,8 @@ export class FirmaLoteService implements OnModuleInit {
           ? nombreDeFormato(orden.plantilla.departamento)
           : 'Sin formato',
         conTransporte: tieneTransporte(orden),
+        operativoCorto: codigoCorto(orden.operativo.identificador),
+        ...detalleDeFirma(datos.get(orden.operativoId), orden.funcionarioId),
       }));
   }
 
@@ -166,6 +182,11 @@ export class FirmaLoteService implements OnModuleInit {
     }
     const unicas = [...new Set(ordenIds)];
     const sesion = await this.ordenes.sesionDeFirma(usuario.tokenAuth);
+    // La clave contra el `.p12` en memoria, ANTES de crear el lote y firmar la primera (B1, D2):
+    // si no corresponde, no se firma ninguna. Si no se puede verificar aquí, decide Auth como antes.
+    if (verificarClaveP12(sesion.certificado, contrasena) === 'INCORRECTA') {
+      throw new FirmaRechazadaError(MOTIVO_CLAVE_INCORRECTA);
+    }
     const loteId = await this.lotes.crear(usuario.usuarioId, unicas);
 
     // En segundo plano, con el contexto de la petición (la auditoría toma de ahí el rol).
@@ -182,6 +203,40 @@ export class FirmaLoteService implements OnModuleInit {
       });
     });
     return { loteId, total: unicas.length };
+  }
+
+  /**
+   * Reintenta SOLO las órdenes que fallaron en un lote terminado (2026-11-23, plan B3): un lote nuevo
+   * con ellas, la clave verificada otra vez (no se guarda). Ajeno o inexistente: 404; en curso o sin
+   * fallidas: 409.
+   */
+  async reintentar(
+    loteId: string,
+    contrasena: string,
+    usuario: { usuarioId: number; tokenAuth: string | null },
+  ): Promise<{ loteId: string; total: number }> {
+    const lote = await this.lotes.buscar(loteId);
+    if (!lote || lote.usuarioId !== usuario.usuarioId) {
+      throw new RecursoNoEncontradoError('No existe ese lote de firma.', {
+        loteId,
+      });
+    }
+    if (lote.terminadoEn === null) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.FIRMA_LOTE_EN_CURSO,
+        'El lote todavía se está firmando. Espere a que termine.',
+      );
+    }
+    const fallidas = lote.items
+      .filter((item) => item.estado === 'FALLIDA')
+      .map((item) => item.ordenId);
+    if (fallidas.length === 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.FIRMA_LOTE_SIN_FALLIDAS,
+        'Este lote no tiene órdenes fallidas que reintentar.',
+      );
+    }
+    return this.iniciar(fallidas, contrasena, usuario);
   }
 
   /** El avance de un lote. Solo lo ve quien lo firma: para los demás no existe (404). */
@@ -314,6 +369,38 @@ export class FirmaLoteService implements OnModuleInit {
       return rechazo?.statusCode === 400 ? rechazo.message : null;
     }
   }
+}
+
+/** «OCPMO-001-24-NOV-2026» → «OCPMO-001»: el código sin la fecha de la jornada. */
+export function codigoCorto(identificador: string): string {
+  return identificador.replace(/-\d{2}-[A-Z]{3}-\d{4}$/, '');
+}
+
+/** Horario de la persona (o del operativo), conductor y placa de la orden. */
+function detalleDeFirma(
+  operativo:
+    | {
+        horaInicio: string;
+        horaFin: string;
+        conductor: string | null;
+        placa: string | null;
+        turnos: Map<
+          number,
+          { horaInicio: string | null; horaFin: string | null }
+        >;
+      }
+    | undefined,
+  funcionarioId: number,
+): { horario: string; conductor: string | null; placa: string | null } {
+  if (!operativo) return { horario: '', conductor: null, placa: null };
+  const turno = operativo.turnos.get(funcionarioId);
+  const inicio = turno?.horaInicio ?? operativo.horaInicio;
+  const fin = turno?.horaFin ?? operativo.horaFin;
+  return {
+    horario: `${comoHoraInstitucional(inicio)} a ${comoHoraInstitucional(fin)}`,
+    conductor: operativo.conductor,
+    placa: operativo.placa,
+  };
 }
 
 /** ¿La orden saldrá con conductor y placa? Sin pedir vehículo a la DAF, no le falta nada. */

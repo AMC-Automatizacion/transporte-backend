@@ -62,7 +62,7 @@ import {
 } from '../application/orden-servicio.service';
 import type { EstadoFirma } from '../infrastructure/firma-digital.client';
 import { FirmarOrdenesDto } from './dto/firmar-ordenes.dto';
-import { FirmarLoteDto } from './dto/firmar-lote.dto';
+import { FirmarLoteDto, ReintentarLoteDto } from './dto/firmar-lote.dto';
 import { EnviarCorreoDto } from './dto/enviar-correo.dto';
 import {
   EnvioCorreoService,
@@ -199,6 +199,22 @@ export class OrdenesServicioController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<{ loteId: string; total: number }> {
     return this.lotes.iniciar(pedido.ordenes, pedido.contrasena, usuario);
+  }
+
+  /**
+   * Reintenta SOLO las fallidas de un lote terminado (2026-11-23): 202 con el lote nuevo. Pide la
+   * clave otra vez: no se guarda.
+   */
+  @Post('ordenes-servicio/firmar-lote/:loteId/reintentar')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequierePermiso('ordenes:gestionar')
+  @UseGuards(DirectorGuard, PermisosGuard)
+  reintentarLote(
+    @Param('loteId', ParseUUIDPipe) loteId: string,
+    @Body() pedido: ReintentarLoteDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ loteId: string; total: number }> {
+    return this.lotes.reintentar(loteId, pedido.contrasena, usuario);
   }
 
   /** El avance de un lote: solo para quien lo firma (si no, 404). */

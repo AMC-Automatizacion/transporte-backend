@@ -130,7 +130,11 @@ describe('Jerarquía de errores', () => {
     // Los cuatro de la aprobación de la jornada son del 2026-11-12 (`politica-aprobacion.ts`).
     // `ROL_AUTH_YA_REGISTRADO` es del 2026-11-13: alta duplicada de un rol de Auth (409).
     // `PARTE_CAMBIO` es del 2026-11-19 (aprobación por persona): la parte cambió mientras se revisaba (409).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(51);
+    // `FIRMA_LOTE_SIN_FALLIDAS` es del 2026-11-23: reintentar un lote sin fallidas (409).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(52);
+    expect(CODIGOS_ERROR.FIRMA_LOTE_SIN_FALLIDAS).toBe(
+      'FIRMA_LOTE_SIN_FALLIDAS',
+    );
     expect(CODIGOS_ERROR.JORNADA_EN_APROBACION).toBe('JORNADA_EN_APROBACION');
     expect(CODIGOS_ERROR.CIERRE_CON_PENDIENTES).toBe('CIERRE_CON_PENDIENTES');
     expect(CODIGOS_ERROR.FIRMA_LOTE_EN_CURSO).toBe('FIRMA_LOTE_EN_CURSO');
