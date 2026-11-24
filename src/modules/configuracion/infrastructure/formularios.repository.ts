@@ -98,6 +98,8 @@ export interface DatosNuevoFormulario {
   rolDueno: RolDepartamental;
   politicaVehiculo: PoliticaVehiculo;
   tipoTransporteDefecto: TipoTransporte;
+  transportesPermitidos: TipoTransporte[];
+  nombreCorto: string | null;
   condicionanteNoct: boolean;
   esPatrulla: boolean;
   capturaLibrePunto: boolean;

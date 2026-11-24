@@ -66,6 +66,16 @@ const FORMULARIO = {
   id: 8,
   codigo: 'INSP',
   nombre: 'INSPECCIONES',
+  // Registro configurable (2026-11-24, B6): los siete tipos, salvo en la prueba del 400.
+  transportesPermitidos: [
+    'COMPLETO',
+    'SOLO_MOVILIZACION',
+    'SOLO_INICIO',
+    'SOLO_FIN',
+    'INICIO_Y_FIN',
+    'PROPIOS_MEDIOS',
+    'OTRA_INSTITUCION',
+  ],
   numero: 8,
   rolDueno: RolDepartamental.DMIP_INSPECCIONES,
   // Desde el 2026-08-25 la participación son filas de `t_formulario_rol`.
@@ -389,6 +399,18 @@ const armar = (
     );
   // Desde el 2026-09-17 el servicio resuelve el prefijo ANTES de contar (numeración por
   // prefijo en las patrullas) y compone aparte. Los dobles reproducen el formato de `generar`.
+  // Vista previa del Id (2026-11-24, B7): prefijos por área y las dos series.
+  const obtenerPrefijos = jest.fn().mockResolvedValue([
+    { prefijo: 'IGNECU', areaAplica: AreaPersonal.GENERAL, esAdicional: false },
+    {
+      prefijo: 'INECU',
+      areaAplica: AreaPersonal.INSTRUCCION,
+      esAdicional: false,
+    },
+  ]);
+  const obtenerPorFecha = jest.fn().mockResolvedValue({ id: 5 });
+  const secuencialVigenteDelFormulario = jest.fn().mockResolvedValue(7);
+  const secuencialVigenteDelPrefijo = jest.fn().mockResolvedValue(2);
   const resolverPrefijo = jest
     .fn()
     .mockImplementation((_formulario, esAdicional: boolean) =>
@@ -582,6 +604,8 @@ const armar = (
       guardarRegistroPrincipal,
       registrosPrincipales,
       moverTramos,
+      secuencialVigenteDelFormulario,
+      secuencialVigenteDelPrefijo,
     } as unknown as OperativosRepository,
     {
       crear: crearAsignacion,
@@ -594,12 +618,14 @@ const armar = (
     {
       exigirEscritura,
       asegurarParaRegistro,
+      obtenerPorFecha,
     } as unknown as CuadroDiarioService,
     {
       obtenerDefinicion: jest
         .fn()
         .mockResolvedValue({ ...FORMULARIO, ...formularioParcial }),
       obtenerPermitidos,
+      obtenerPrefijos,
     } as unknown as FormulariosService,
     {
       obtenerCatalogos: jest
@@ -651,6 +677,9 @@ const armar = (
 
   return {
     servicio,
+    resolverPrefijo,
+    secuencialVigenteDelFormulario,
+    secuencialVigenteDelPrefijo,
     siguienteNumeroDelContador,
     proximoNumeroSinReservar,
     guardarRegistroPrincipal,
@@ -4505,6 +4534,120 @@ describe('OperativosService · tipo de transporte por defecto del formulario (20
 
   it('si el registro lo indica, manda el registro', async () => {
     expect(await conDefecto('COMPLETO')).toBe('COMPLETO');
+  });
+});
+
+describe('OperativosService · vista previa del Id sin área (2026-11-24, B7)', () => {
+  const consulta = {
+    fecha: new Date('2026-11-25T05:00:00Z'),
+    formularioCodigo: 'INSP',
+  };
+
+  it('sin área toma la primera área del formulario con prefijo y la serie del formulario', async () => {
+    const { servicio, resolverPrefijo, secuencialVigenteDelFormulario } =
+      armar();
+
+    const vista = await servicio.proximoIdentificador(consulta, AUTOR);
+
+    expect(resolverPrefijo).toHaveBeenCalledWith(expect.anything(), false, [
+      AreaPersonal.GENERAL,
+    ]);
+    expect(secuencialVigenteDelFormulario).toHaveBeenCalledWith(5, 8);
+    expect(vista.siguiente).toBe(8);
+  });
+
+  it('la patrulla cuenta la serie de su prefijo, como al registrar', async () => {
+    const {
+      servicio,
+      secuencialVigenteDelPrefijo,
+      secuencialVigenteDelFormulario,
+    } = armar({ formulario: { esPatrulla: true } });
+
+    const vista = await servicio.proximoIdentificador(
+      { ...consulta, area: 'INSTRUCCION' },
+      AUTOR,
+    );
+
+    expect(secuencialVigenteDelPrefijo).toHaveBeenCalledWith(5, 8, 'INSP');
+    expect(secuencialVigenteDelFormulario).not.toHaveBeenCalled();
+    expect(vista.siguiente).toBe(3);
+  });
+
+  it('un área que no existe sigue siendo 400', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.proximoIdentificador({ ...consulta, area: 'OTRA' }, AUTOR),
+    ).rejects.toMatchObject({ statusCode: 400 });
+  });
+});
+
+describe('OperativosService · transportes permitidos del formulario (2026-11-24, B6)', () => {
+  const conPermitidos = async <T>(prueba: () => Promise<T>): Promise<T> => {
+    const original = FORMULARIO.transportesPermitidos;
+    FORMULARIO.transportesPermitidos = ['COMPLETO', 'SOLO_INICIO'];
+    try {
+      return await prueba();
+    } finally {
+      FORMULARIO.transportesPermitidos = original;
+    }
+  };
+
+  it('registrar con un tipo no permitido es 400 y no crea nada', async () => {
+    const { fallo, crear } = await conPermitidos(async () => {
+      const armado = armar();
+      return {
+        crear: armado.crear,
+        fallo: await capturar(
+          armado.servicio.registrar(
+            { ...REGISTRO_VALIDO, tipoTransporte: 'PROPIOS_MEDIOS' },
+            AUTOR,
+          ),
+        ),
+      };
+    });
+
+    expect(fallo).toMatchObject({
+      statusCode: 400,
+      message:
+        '«Propios medios» no está permitido en el formulario INSPECCIONES.',
+    });
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('editar un operativo anterior sin cambiar su tipo no se juzga', async () => {
+    const { servicio, actualizar } = armar({
+      existente: operativoGuardado({
+        tipoTransporte: 'PROPIOS_MEDIOS',
+      } as Partial<OperativoCompleto>),
+    });
+
+    await conPermitidos(() =>
+      servicio.editar(
+        500,
+        { version: 1, tipoTransporte: 'PROPIOS_MEDIOS' },
+        AUTOR,
+      ),
+    );
+
+    expect(actualizar).toHaveBeenCalled();
+  });
+
+  it('editar hacia un tipo no permitido es 400', async () => {
+    const { servicio, actualizar } = armar({
+      existente: operativoGuardado({
+        tipoTransporte: 'COMPLETO',
+      } as Partial<OperativoCompleto>),
+    });
+
+    const fallo = await conPermitidos(() =>
+      capturar(
+        servicio.editar(500, { version: 1, tipoTransporte: 'SOLO_FIN' }, AUTOR),
+      ),
+    );
+
+    expect(fallo).toMatchObject({ statusCode: 400 });
+    expect(actualizar).not.toHaveBeenCalled();
   });
 });
 

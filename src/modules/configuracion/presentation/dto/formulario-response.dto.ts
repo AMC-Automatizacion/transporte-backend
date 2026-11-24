@@ -53,6 +53,8 @@ export interface FormularioResponseDto {
   numero: number;
   codigo: string;
   nombre: string;
+  /** Nombre de «Recientes» en el registro (2026-11-24); sin nombre corto, el código. */
+  nombreCorto: string;
   colorFondo: string;
   colorAcento: string;
   colorNombre: string;
@@ -81,6 +83,8 @@ export interface FormularioResponseDto {
    * registro caía siempre en «Completo» aunque el formulario sugiriera Propios medios.
    */
   tipoTransportePorDefecto: TipoTransporte;
+  /** Tipos que admite el formulario (2026-11-24, plan registro configurable D2). */
+  transportesPermitidos: TipoTransporte[];
   orden: number;
   areas: AreaFormularioDto[];
   acceso: AccesoFormulario;
@@ -95,6 +99,7 @@ export function aFormularioResponse({
     numero: formulario.numero,
     codigo: formulario.codigo,
     nombre: formulario.nombre,
+    nombreCorto: formulario.nombreCorto?.trim() || formulario.codigo,
     colorFondo: formulario.colorFondo,
     colorAcento: formulario.colorAcento,
     colorNombre: formulario.colorNombre,
@@ -110,6 +115,7 @@ export function aFormularioResponse({
     capturaLibrePunto: formulario.capturaLibrePunto,
     capturaLibreTipo: formulario.capturaLibreTipo,
     tipoTransportePorDefecto: formulario.tipoTransporteDefecto,
+    transportesPermitidos: formulario.transportesPermitidos,
     orden: formulario.orden,
     areas: areasDe(formulario),
     acceso,

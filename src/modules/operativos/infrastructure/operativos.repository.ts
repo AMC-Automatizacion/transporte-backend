@@ -600,6 +600,27 @@ export class OperativosRepository extends RepositorioPrisma {
   }
 
   /**
+   * El máximo secuencial de un PREFIJO, fuera de transacción y sin candado: la vista previa de las
+   * patrullas, que numeran por prefijo (2026-11-24, plan registro configurable B7). Cuenta lo mismo
+   * que `ultimoSecuencialDelPrefijo`.
+   */
+  async secuencialVigenteDelPrefijo(
+    cuadroId: number,
+    formularioId: number,
+    prefijo: string,
+  ): Promise<number> {
+    const { _max } = await this.prisma.operativo.aggregate({
+      where: {
+        cuadroId,
+        formularioId,
+        identificador: { startsWith: `${prefijo}-` },
+      },
+      _max: { secuencial: true },
+    });
+    return _max.secuencial ?? 0;
+  }
+
+  /**
    * Los tramos de transporte de un registro por zonas pasan a su NUEVO representante (2026-10-28):
    * el anterior se retira o deja de ser el primero de la zona principal. Solo cambia de quién
    * cuelgan; la asignación de la DAF se conserva (RN-40 intacta).

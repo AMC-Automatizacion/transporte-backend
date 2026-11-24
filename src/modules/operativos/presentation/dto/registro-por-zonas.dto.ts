@@ -32,7 +32,6 @@ import {
   Max,
   MaxLength,
   Min,
-  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -171,14 +170,12 @@ export class ProximoIdentificadorDto {
   formulario: string;
 
   /**
-   * Área del tipo de personal (GENERAL, TECNICO…): decide el prefijo en el registro por zonas.
-   * Obligatoria si no viaja `tipo`.
+   * Área del tipo de personal (GENERAL, TECNICO…): decide el prefijo cuando el formulario numera
+   * por área. Opcional desde el 2026-11-24 (plan registro configurable B7): sin ella, el prefijo
+   * predeterminado o el de la primera área del formulario.
    */
   @MaxLength(40, { message: 'El tipo de personal no es válido.' })
-  @IsNotEmpty({ message: 'Indique el tipo de personal.' })
-  @ValidateIf(
-    (consulta: ProximoIdentificadorDto) => consulta.tipo === undefined,
-  )
+  @IsOptional()
   area?: string;
 
   /** Tipo de operativo de un formulario TIPO_ELEGIBLE (2026-11-18): OC, IC… */

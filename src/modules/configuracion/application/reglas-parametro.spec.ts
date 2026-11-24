@@ -10,7 +10,11 @@
 
 import { TipoParametro, type ParametroPolitica } from '@prisma/client';
 
-import { motivoDeRechazo, opcionesDe } from './reglas-parametro';
+import {
+  horariosFrecuentesDe,
+  motivoDeRechazo,
+  opcionesDe,
+} from './reglas-parametro';
 
 const parametro = (parcial: Partial<ParametroPolitica>): ParametroPolitica =>
   ({
@@ -197,5 +201,32 @@ describe('motivoDeRechazo · parámetros de turnos de la DAF (2026-10-07)', () =
     expect(motivoDeRechazo(p, 'no')).toBeUndefined();
     expect(motivoDeRechazo(p, 'SIN_CONFIGURAR')).toBeUndefined();
     expect(motivoDeRechazo(p, 'TAL VEZ')).toMatch(/SI, NO/);
+  });
+});
+
+describe('HORARIOS_FRECUENTES · atajos del registro (2026-11-24)', () => {
+  const p = parametro({
+    clave: 'HORARIOS_FRECUENTES',
+    tipo: TipoParametro.TEXTO,
+  });
+
+  it('lee de 1 a 6 pares inicio-fin, también los que cruzan la medianoche', () => {
+    expect(horariosFrecuentesDe('08:00-16:00, 20:00-04:00')).toEqual([
+      { inicio: '08:00', fin: '16:00' },
+      { inicio: '20:00', fin: '04:00' },
+    ]);
+    expect(motivoDeRechazo(p, '08:00-16:30')).toBeUndefined();
+    expect(horariosFrecuentesDe('')).toBeNull();
+  });
+
+  it.each([
+    '08:00',
+    '8:00-16:00',
+    '08:00-08:00',
+    '08:00-16:00-18:00',
+    '08:00-16:00,'.repeat(7),
+  ])('rechaza «%s»', (valor) => {
+    expect(horariosFrecuentesDe(valor)).toBeNull();
+    expect(motivoDeRechazo(p, valor)).toMatch(/de 1 a 6 horarios/);
   });
 });

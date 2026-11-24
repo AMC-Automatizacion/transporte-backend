@@ -441,6 +441,12 @@ model Formulario {
   /// indica (2026-10-07). El PMO pide solo dejar y retirar: INICIO_Y_FIN. Es un dato; se cambia en
   /// la administración de formularios, no por despliegue.
   tipoTransporteDefecto TipoTransporte  @default(PROPIOS_MEDIOS) @map("form_tipo_transporte_defecto")
+  /// Tipos de transporte que admite el formulario (2026-11-24, plan registro configurable D2). Con
+  /// vehículo obligatorio no incluye los tipos sin vehículo de la DAF; el servidor lo valida al
+  /// registrar y al guardar la configuración.
+  transportesPermitidos TipoTransporte[] @default([COMPLETO, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS, OTRA_INSTITUCION, SOLO_MOVILIZACION]) @map("form_transportes_permitidos")
+  /// Nombre corto para «Recientes» (2026-11-24). Sin él, la pantalla usa el código.
+  nombreCorto           String?          @map("form_nombre_corto") @db.VarChar(30)
   /// Cómo se arma el prefijo del Id Operativo (2026-11-18). Es un dato: se cambia en
   /// Administración > Formularios del cuadro y aplica solo a los operativos nuevos.
   modoIdOperativo       ModoIdOperativo @default(PREFIJO_FIJO) @map("form_modo_id")

@@ -70,6 +70,10 @@ interface FormularioResponseDto {
   politicaVehiculo: string;
   /** Tipo de transporte de un operativo nuevo que no lo indica (2026-10-07). */
   tipoTransportePorDefecto: string;
+  /** Tipos que admite (2026-11-24, plan registro configurable B5). */
+  transportesPermitidos: string[];
+  /** Nombre de «Recientes»; `null` si no tiene. */
+  nombreCorto: string | null;
   condicionanteNoct: boolean;
   esPatrulla: boolean;
   capturaLibrePunto: boolean;
@@ -123,6 +127,8 @@ function aRespuesta(formulario: FormularioCompleto): FormularioResponseDto {
     rolDueno: formulario.rolDueno,
     politicaVehiculo: formulario.politicaVehiculo,
     tipoTransportePorDefecto: formulario.tipoTransporteDefecto,
+    transportesPermitidos: formulario.transportesPermitidos,
+    nombreCorto: formulario.nombreCorto,
     condicionanteNoct: formulario.condicionanteNoct,
     esPatrulla: formulario.esPatrulla,
     capturaLibrePunto: formulario.capturaLibrePunto,

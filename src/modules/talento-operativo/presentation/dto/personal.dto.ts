@@ -76,6 +76,15 @@ export type OrigenDeAlta =
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const MENSAJE_FECHA = 'La fecha se escribe como AAAA-MM-DD.';
 
+/**
+ * Un cargo de verdad (2026-11-24, plan registro configurable B8): vacío, o al menos 3 caracteres con
+ * dos letras seguidas. Datos como «ok» llegaban a las tarjetas del registro; la migración
+ * `20261124090000` limpió los que había con la misma regla.
+ */
+const PATRON_CARGO = /^\s*$|^(?=.*\p{L}{2}).{3,}$/u;
+const MENSAJE_CARGO =
+  'Escriba el cargo completo (por ejemplo, Agente de control) o déjelo vacío.';
+
 export class CrearFuncionarioDto {
   @Matches(PATRON_CEDULA, {
     message: `La cédula son ${LONGITUD_CEDULA} dígitos, sin guiones ni espacios.`,
@@ -119,6 +128,7 @@ export class CrearFuncionarioDto {
   @IsOptional()
   correoPersonal?: string | null;
 
+  @Matches(PATRON_CARGO, { message: MENSAJE_CARGO })
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
   @IsOptional()
@@ -228,6 +238,7 @@ export class ActualizarFuncionarioDto {
   @IsOptional()
   correoPersonal?: string | null;
 
+  @Matches(PATRON_CARGO, { message: MENSAJE_CARGO })
   @MaxLength(90, { message: 'El cargo no supera los 90 caracteres.' })
   @IsString({ message: 'El cargo debe ser texto.' })
   @IsOptional()

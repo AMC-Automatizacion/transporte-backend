@@ -84,12 +84,12 @@ describe('ProximoIdentificadorDto · vista previa con tipo (2026-11-18)', () => 
     ).toEqual([]);
   });
 
-  it('sin tipo sigue exigiendo el tipo de personal, como antes', () => {
+  it('2026-11-24 · sin tipo ni área también vale: el Id se muestra en todos los formularios (B7)', () => {
     expect(
       errores(ProximoIdentificadorDto, {
         fecha: '2026-08-27',
         formulario: 'INSP',
       }),
-    ).toContain('Indique el tipo de personal.');
+    ).toEqual([]);
   });
 });

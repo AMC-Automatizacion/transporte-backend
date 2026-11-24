@@ -27,7 +27,11 @@ import {
   RolDepartamental,
 } from '@prisma/client';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   Equals,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsInt,
@@ -116,6 +120,26 @@ export class CrearFormularioDto {
   })
   @IsOptional()
   tipoTransportePorDefecto?: TipoTransporte;
+
+  /** Tipos de transporte que admite el formulario (2026-11-24, plan registro configurable B5). */
+  @IsArray({ message: 'Los transportes permitidos van en una lista.' })
+  @ArrayMinSize(1, {
+    message: 'Elija al menos un tipo de transporte permitido.',
+  })
+  @ArrayMaxSize(7, { message: 'Hay siete tipos de transporte.' })
+  @ArrayUnique({ message: 'Un tipo de transporte permitido está repetido.' })
+  @IsEnum(TipoTransporte, {
+    each: true,
+    message: 'Un tipo de transporte permitido no existe.',
+  })
+  @IsOptional()
+  transportesPermitidos?: TipoTransporte[];
+
+  /** Nombre de «Recientes» en el registro (2026-11-24). */
+  @IsString({ message: 'El nombre corto debe ser texto.' })
+  @MaxLength(30, { message: 'El nombre corto admite hasta 30 caracteres.' })
+  @IsOptional()
+  nombreCorto?: string;
 
   @IsInt({ message: 'El orden es un entero.' })
   @IsOptional()
@@ -248,6 +272,26 @@ export class ActualizarFormularioDto {
   })
   @IsOptional()
   tipoTransportePorDefecto?: TipoTransporte;
+
+  /** Tipos de transporte que admite el formulario (2026-11-24, plan registro configurable B5). */
+  @IsArray({ message: 'Los transportes permitidos van en una lista.' })
+  @ArrayMinSize(1, {
+    message: 'Elija al menos un tipo de transporte permitido.',
+  })
+  @ArrayMaxSize(7, { message: 'Hay siete tipos de transporte.' })
+  @ArrayUnique({ message: 'Un tipo de transporte permitido está repetido.' })
+  @IsEnum(TipoTransporte, {
+    each: true,
+    message: 'Un tipo de transporte permitido no existe.',
+  })
+  @IsOptional()
+  transportesPermitidos?: TipoTransporte[];
+
+  /** Nombre de «Recientes» en el registro (2026-11-24). */
+  @IsString({ message: 'El nombre corto debe ser texto.' })
+  @MaxLength(30, { message: 'El nombre corto admite hasta 30 caracteres.' })
+  @IsOptional()
+  nombreCorto?: string;
 
   @IsInt({ message: 'El orden es un entero.' })
   @IsOptional()

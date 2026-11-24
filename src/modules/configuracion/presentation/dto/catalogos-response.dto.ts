@@ -27,6 +27,7 @@ import type {
 import type {
   CatalogosAdminDeFormulario,
   CatalogosDeFormulario,
+  ConfiguracionDelRegistro,
   DatosDeAdministracion,
   ZonalAdmin,
 } from '../../application/catalogos.service';
@@ -131,6 +132,12 @@ export interface CatalogosFormularioResponseDto {
    */
   areasAdmitidas: string[];
   esPatrulla: boolean;
+  /**
+   * La matriz del registro configurable (2026-11-24): grupos, transporte sugerido y permitidos,
+   * OC/IC, varias zonas, una persona, prefijos, franja nocturna y atajos de horario. La pantalla de
+   * registro se arma solo con esto.
+   */
+  configuracion: ConfiguracionDelRegistro;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -214,6 +221,7 @@ export function aCatalogosResponse(
     maxPersonas: catalogos.maxPersonas,
     elegirUnaArea: catalogos.elegirUnaArea,
     cantidadPorZona: catalogos.cantidadPorZona,
+    configuracion: catalogos.configuracion,
   };
 }
 
@@ -242,6 +250,7 @@ export interface CatalogosAdminResponseDto extends Omit<
   | 'instituciones'
   | 'prefijosPorArea'
   | 'idOperativo'
+  | 'configuracion'
 > {
   puntos: PuntoAdminResponseDto[];
   tiposControl: TipoControlAdminResponseDto[];

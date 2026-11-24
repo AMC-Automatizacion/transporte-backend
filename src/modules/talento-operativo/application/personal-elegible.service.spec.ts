@@ -53,6 +53,13 @@ const CANDIDATOS = [
   persona(3, AreaPersonal.GENERAL, 'YUNDA'),
 ];
 
+/** Tres personas del mismo puesto: una sola cuota justa. */
+const MISMO_PUESTO = [
+  persona(1, AreaPersonal.GENERAL, 'BENAVIDES'),
+  persona(2, AreaPersonal.GENERAL, 'SEGOVIA'),
+  persona(3, AreaPersonal.GENERAL, 'YUNDA'),
+];
+
 const armar = (
   opciones: {
     areas?: AreaPersonal[];
@@ -453,7 +460,9 @@ describe('PersonalElegibleService · señales de fatiga y equidad', () => {
   it('la señal de EQUIDAD sitúa a cada persona frente a la cuota justa (media del grupo)', async () => {
     // Cargas {2, 8, 4} → cuota justa = 14/3 ≈ 4.7. Con margen 0.25 (banda [0.75, 1.25]·cuota):
     // 2 muy por debajo → DEBAJO; 8 muy por encima → ENCIMA; 4 dentro de la banda → EQUILIBRADO.
+    // Los tres del MISMO puesto: desde el 2026-11-24 la cuota es por puesto.
     const { servicio } = armar({
+      candidatos: MISMO_PUESTO,
       cargas: new Map([
         [1, carga(2, 'VERDE')],
         [2, carga(8, 'VERDE')],
@@ -470,6 +479,113 @@ describe('PersonalElegibleService · señales de fatiga y equidad', () => {
     // La cuota es la misma para todos; la desviación es carga − cuota.
     expect(persona(1)?.cuotaJusta).toBe(4.7);
     expect(persona(2)?.desviacionCarga).toBe(3.3);
+  });
+
+  it('2026-11-24 · sin ningún elegible, la cuota sale de todos y cada uno trae su nivel (B9)', async () => {
+    const { servicio } = armar({
+      candidatos: MISMO_PUESTO,
+      ausentes: [1, 2, 3],
+      cargas: new Map([
+        [1, carga(2, 'VERDE')],
+        [2, carga(8, 'VERDE')],
+        [3, carga(4, 'VERDE')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+
+    expect(candidatos.every((quien) => !quien.elegible)).toBe(true);
+    expect(candidatos.map((quien) => quien.nivelEquidad)).toEqual([
+      'DEBAJO',
+      'ENCIMA',
+      'EQUILIBRADO',
+    ]);
+    expect(candidatos[0].cuotaJusta).toBe(4.7);
+  });
+
+  it('2026-11-24 · la cuota es POR PUESTO y cuenta también a quien no es elegible (B1, D4)', async () => {
+    // General: {2, 4} → cuota 3. Técnico: {10} → cuota 10. Una sola cuota habría dado 5,3.
+    const { servicio } = armar({
+      ausentes: [3],
+      cargas: new Map([
+        [1, carga(2, 'VERDE')],
+        [2, carga(10, 'VERDE')],
+        [3, carga(4, 'VERDE')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+    const persona = (id: number) => candidatos.find((quien) => quien.id === id);
+
+    expect(persona(1)?.cuotaJusta).toBe(3);
+    expect(persona(3)?.cuotaJusta).toBe(3);
+    expect(persona(2)?.cuotaJusta).toBe(10);
+    expect(persona(2)?.nivelEquidad).toBe('EQUILIBRADO');
+    expect(persona(1)?.nivelEquidad).toBe('DEBAJO');
+    expect(persona(3)?.nivelEquidad).toBe('ENCIMA');
+  });
+
+  it('2026-11-24 · banda ±20 %: 0,8 y 1,2 de la cuota son «en su parte»', async () => {
+    // Cuota 10 (8 + 12 + 10); con margen 0.20, 8 y 12 quedan EQUILIBRADO; 7,9 sería DEBAJO.
+    const { servicio } = armar({
+      candidatos: MISMO_PUESTO,
+      margen: 0.2,
+      cargas: new Map([
+        [1, carga(8, 'VERDE')],
+        [2, carga(12, 'VERDE')],
+        [3, carga(10, 'VERDE')],
+      ]),
+    });
+
+    const candidatos = await servicio.consultar(CONSULTA);
+
+    expect(candidatos.map((quien) => quien.nivelEquidad)).toEqual([
+      'EQUILIBRADO',
+      'EQUILIBRADO',
+      'EQUILIBRADO',
+    ]);
+  });
+
+  it('2026-11-24 · Aguirre (8,5) da el mismo estado con solo su puesto o con cuatro puestos', async () => {
+    const operativos = [
+      persona(11, AreaPersonal.OPERATIVOS, 'AGUIRRE'),
+      persona(12, AreaPersonal.OPERATIVOS, 'YUNDA'),
+      persona(13, AreaPersonal.OPERATIVOS, 'BAUTISTA'),
+      persona(14, AreaPersonal.OPERATIVOS, 'ABAD'),
+    ];
+    const otros = [
+      persona(21, AreaPersonal.GENERAL, 'CAIZA'),
+      persona(22, AreaPersonal.TECNICO, 'LEMA'),
+      persona(23, AreaPersonal.INSTRUCCION, 'ESCOBAR'),
+    ];
+    const cargas = new Map([
+      [11, carga(8.5, 'VERDE')],
+      [12, carga(8.5, 'VERDE')],
+      [13, carga(11.5, 'VERDE')],
+      [14, carga(16.5, 'VERDE')],
+      [21, carga(0, 'VERDE')],
+      [22, carga(4, 'VERDE')],
+      [23, carga(4, 'VERDE')],
+    ]);
+    const nivelDeAguirre = async (candidatos: typeof operativos) => {
+      const { servicio } = armar({
+        candidatos,
+        cargas,
+        margen: 0.2,
+        ausentes: [14],
+      });
+      const lista = await servicio.consultar(CONSULTA);
+      return lista.find((quien) => quien.id === 11);
+    };
+
+    const enElUno = await nivelDeAguirre(operativos);
+    const enElSiete = await nivelDeAguirre([...operativos, ...otros]);
+
+    // Cuota de Operativos = 11,25 en los dos (Abad, ausente, también cuenta): 8,5 / 11,25 = 0,76.
+    expect(enElUno?.cuotaJusta).toBe(11.3);
+    expect(enElSiete?.cuotaJusta).toBe(enElUno?.cuotaJusta);
+    expect(enElUno?.nivelEquidad).toBe('DEBAJO');
+    expect(enElSiete?.nivelEquidad).toBe(enElUno?.nivelEquidad);
   });
 
   it('si todos cargan lo mismo, todos quedan EQUILIBRADO (barras del reparto)', async () => {

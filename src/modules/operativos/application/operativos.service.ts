@@ -67,6 +67,7 @@ import {
   type CatalogosDeFormulario,
 } from '../../configuracion/application/catalogos.service';
 import { FormulariosService } from '../../configuracion/application/formularios.service';
+import { motivoTransporteNoPermitido } from '../../configuracion/domain/matriz-registro';
 import { ParametroPoliticaService } from '../../configuracion/application/parametro-politica.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import { ElegibilidadService } from '../../talento-operativo/application/elegibilidad.service';
@@ -1018,6 +1019,7 @@ export class OperativosService {
     // COMPARTIR UNIDAD (2026-10-19): la intención se valida ANTES de abrir la transacción, como el
     // personal: si el destino no coincide, no se escribe nada. Propios medios la limpia, y sin
     // vehículo exclusivo la justificación sobra. Ver `evaluarDestinoCompartir`.
+    exigirTransportePermitido(datos.tipoTransporte, null, formulario);
     const tipoTransporte =
       datos.tipoTransporte ?? formulario.tipoTransporteDefecto;
     const esMacrooperativo = macroSegunTipo(
@@ -1161,6 +1163,7 @@ export class OperativosService {
 
     const principal =
       datos.zonas[indiceZonaPrincipal(datos.zonas, persona.zonalId)];
+    exigirTransportePermitido(datos.tipoTransporte, null, formulario);
     const tipoTransporte =
       datos.tipoTransporte ?? formulario.tipoTransporteDefecto;
     const esMacrooperativo = macroSegunTipo(
@@ -1401,6 +1404,11 @@ export class OperativosService {
     const seLibera =
       (cambiaPrincipal && conTransporte) ||
       [...liberacion.values()].some((valor) => valor.conTransporte);
+    exigirTransportePermitido(
+      datos.tipoTransporte,
+      primero.tipoTransporte,
+      primero.formulario,
+    );
     const tipoTransporte = datos.tipoTransporte ?? primero.tipoTransporte;
 
     await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
@@ -1607,23 +1615,43 @@ export class OperativosService {
       };
     }
 
+    // B7 (2026-11-24): el área es opcional. Sin ella, el prefijo predeterminado del formulario o,
+    // si numera por área, el de su primera área (el registro manda la de la persona cuando la hay).
     const area = Object.values(AreaPersonal).find(
       (valor) => valor === consulta.area,
     );
-    if (!area) {
+    if (consulta.area !== undefined && !area) {
       throw new ValidacionError('El tipo de personal indicado no es válido.', {
         area: consulta.area,
       });
     }
-    const prefijo = await this.generador.resolverPrefijo(formulario, false, [
-      area,
-    ]);
-    const ultimo = cuadro
-      ? await this.repositorio.secuencialVigenteDelFormulario(
-          cuadro.id,
-          formulario.id,
-        )
-      : 0;
+    const prefijos = await this.formularios.obtenerPrefijos(formulario.id);
+    const areaConPrefijo = formulario.areas
+      .map((fila) => fila.area)
+      .find((candidata) =>
+        prefijos.some(
+          (fila) => !fila.esAdicional && fila.areaAplica === candidata,
+        ),
+      );
+    const areas = area ? [area] : areaConPrefijo ? [areaConPrefijo] : [];
+    const prefijo = await this.generador.resolverPrefijo(
+      formulario,
+      false,
+      areas,
+    );
+    // Las patrullas numeran por prefijo, como al registrar (`idConPrefijoFijo`).
+    const ultimo = !cuadro
+      ? 0
+      : formulario.esPatrulla
+        ? await this.repositorio.secuencialVigenteDelPrefijo(
+            cuadro.id,
+            formulario.id,
+            prefijo,
+          )
+        : await this.repositorio.secuencialVigenteDelFormulario(
+            cuadro.id,
+            formulario.id,
+          );
     return {
       prefijo,
       siguiente: ultimo + 1,
@@ -1845,6 +1873,11 @@ export class OperativosService {
     );
     await this.adjuntarTramites(personal, padre.cuadro.fecha, tokenAuth);
 
+    exigirTransportePermitido(
+      datos.tipoTransporte,
+      padre.tipoTransporte,
+      formulario,
+    );
     const ventana = await this.estadoDeLaVentana(autorEfectivo.rol);
 
     const adicional = await this.registrarConSecuencial(
@@ -2370,6 +2403,11 @@ export class OperativosService {
       institucionIds,
     );
 
+    exigirTransportePermitido(
+      datos.tipoTransporte,
+      actual.tipoTransporte,
+      actual.formulario,
+    );
     const cambios: CambiosOperativo = {
       horaInicio: rango.horaInicio,
       horaFin: rango.horaFin,
@@ -6086,6 +6124,21 @@ export interface AsignacionSolicitada {
  * todas las reglas del vehículo exclusivo: 409 COMPARTIR_CON_EXCLUSIVO, el optimizador no la usa
  * para otros y no contiene dejar ni retirar ajenos.
  */
+/** B6 (2026-11-24): 400 si el tipo pedido no está entre los permitidos del formulario. */
+function exigirTransportePermitido(
+  pedido: TipoTransporte | undefined,
+  actual: TipoTransporte | null,
+  formulario: { nombre: string; transportesPermitidos: TipoTransporte[] },
+): void {
+  const motivo = motivoTransporteNoPermitido(pedido, actual, formulario);
+  if (motivo) {
+    throw new ValidacionError(motivo, {
+      tipoTransporte: pedido,
+      permitidos: formulario.transportesPermitidos,
+    });
+  }
+}
+
 export function macroSegunTipo(
   tipo: TipoTransporte | undefined,
   macro: boolean | undefined,

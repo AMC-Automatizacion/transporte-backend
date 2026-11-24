@@ -53,6 +53,12 @@ import {
 } from '../domain/configuracion-id-operativo';
 import { esColorDePaleta } from '../domain/paleta-formularios';
 import {
+  exigeVehiculo,
+  motivoConfiguracionInvalida,
+  TIPOS_TRANSPORTE,
+  TIPOS_SIN_VEHICULO,
+} from '../domain/matriz-registro';
+import {
   FormulariosRepository,
   type DatosNuevoFormulario,
   type FormularioCompleto,
@@ -112,6 +118,24 @@ export class FormulariosAdminService {
     await this.exigirPrefijoLibre(prefijo, null);
     this.exigirColorDePaleta(dto.colorFondo, dto.colorAcento, dto.colorNombre);
 
+    const politicaVehiculo =
+      dto.politicaVehiculo ?? PoliticaVehiculo.CONDICIONAL;
+    const obligatorio = exigeVehiculo(politicaVehiculo);
+    // Sin permitidos, los siete (o los que piden vehículo si es obligatorio), como la migración.
+    const transportesPermitidos =
+      dto.transportesPermitidos ??
+      TIPOS_TRANSPORTE.filter(
+        (tipo) => !obligatorio || !TIPOS_SIN_VEHICULO.includes(tipo),
+      );
+    const tipoTransporteDefecto =
+      dto.tipoTransportePorDefecto ??
+      (obligatorio ? TipoTransporte.COMPLETO : TipoTransporte.PROPIOS_MEDIOS);
+    this.exigirTransporteCoherente(
+      politicaVehiculo,
+      tipoTransporteDefecto,
+      transportesPermitidos,
+    );
+
     const datos: DatosNuevoFormulario = {
       numero: dto.numero,
       codigo,
@@ -120,11 +144,12 @@ export class FormulariosAdminService {
       colorAcento: dto.colorAcento.toUpperCase(),
       colorNombre: dto.colorNombre.trim(),
       rolDueno: dto.rolDueno,
-      politicaVehiculo: dto.politicaVehiculo ?? PoliticaVehiculo.CONDICIONAL,
+      politicaVehiculo,
       // Transporte requerido (2026-10-07): un formulario nuevo sugiere PROPIOS_MEDIOS salvo que el
-      // administrador configure otro. Es solo la sugerencia del combo; quien registra decide.
-      tipoTransporteDefecto:
-        dto.tipoTransportePorDefecto ?? TipoTransporte.PROPIOS_MEDIOS,
+      // administrador configure otro; con vehículo obligatorio, COMPLETO (2026-11-24).
+      tipoTransporteDefecto,
+      transportesPermitidos,
+      nombreCorto: dto.nombreCorto?.trim() || null,
       condicionanteNoct: dto.condicionanteNoct ?? false,
       esPatrulla: dto.esPatrulla ?? false,
       capturaLibrePunto: dto.capturaLibrePunto ?? false,
@@ -223,6 +248,13 @@ export class FormulariosAdminService {
       );
     }
 
+    // B5 (2026-11-24): la configuración de transporte que quedaría tras el cambio, completa.
+    this.exigirTransporteCoherente(
+      dto.politicaVehiculo ?? formulario.politicaVehiculo,
+      dto.tipoTransportePorDefecto ?? formulario.tipoTransporteDefecto,
+      dto.transportesPermitidos ?? formulario.transportesPermitidos,
+    );
+
     const prefijo = decidirCambioDePrefijo(formulario.prefijos, dto.prefijo);
     if (prefijo.accion === 'rechazar') {
       throw new ValidacionError(prefijo.mensaje, { codigo });
@@ -319,6 +351,29 @@ export class FormulariosAdminService {
         valorAnterior: formulario.tipoTransporteDefecto,
         valorNuevo: dto.tipoTransportePorDefecto,
       });
+    }
+    if (dto.transportesPermitidos !== undefined) {
+      const antes = [...formulario.transportesPermitidos].sort().join(',');
+      const despues = [...dto.transportesPermitidos].sort().join(',');
+      if (antes !== despues) {
+        data.transportesPermitidos = dto.transportesPermitidos;
+        cambios.push({
+          campo: 'form_transportes_permitidos',
+          valorAnterior: antes,
+          valorNuevo: despues,
+        });
+      }
+    }
+    if (dto.nombreCorto !== undefined) {
+      const nombreCorto = dto.nombreCorto.trim() || null;
+      if (nombreCorto !== formulario.nombreCorto) {
+        data.nombreCorto = nombreCorto;
+        cambios.push({
+          campo: 'form_nombre_corto',
+          valorAnterior: formulario.nombreCorto ?? '',
+          valorNuevo: nombreCorto ?? '',
+        });
+      }
     }
     if (dto.orden !== undefined && dto.orden !== formulario.orden) {
       data.orden = dto.orden;
@@ -525,6 +580,20 @@ export class FormulariosAdminService {
   }
 
   // ─────────────────────────── Puertas ───────────────────────────
+
+  /** B5: vehículo obligatorio sin tipos sin vehículo y el sugerido entre los permitidos (400). */
+  private exigirTransporteCoherente(
+    politicaVehiculo: PoliticaVehiculo,
+    transporteSugerido: TipoTransporte,
+    transportesPermitidos: readonly TipoTransporte[],
+  ): void {
+    const motivo = motivoConfiguracionInvalida({
+      politicaVehiculo,
+      transporteSugerido,
+      transportesPermitidos,
+    });
+    if (motivo) throw new ValidacionError(motivo, { transportesPermitidos });
+  }
 
   private exigirColorDePaleta(
     fondo: string,

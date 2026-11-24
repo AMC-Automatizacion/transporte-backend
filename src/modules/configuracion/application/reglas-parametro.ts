@@ -47,6 +47,33 @@ export function opcionesDe(clave: string): string[] | null {
 
 const PATRON_HORA = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 
+/** Un atajo de horario del registro: inicio y fin `HH:MM`. */
+export interface HorarioFrecuente {
+  inicio: string;
+  fin: string;
+}
+
+/**
+ * Lee `HORARIOS_FRECUENTES` («08:00-16:00,20:00-04:00»): de 1 a 6 pares con inicio distinto del
+ * fin. `null` si el texto no tiene esa forma. Lo usan la validación y la matriz del registro.
+ */
+export function horariosFrecuentesDe(valor: string): HorarioFrecuente[] | null {
+  const partes = valor
+    .split(',')
+    .map((parte) => parte.trim())
+    .filter((parte) => parte.length > 0);
+  if (partes.length === 0 || partes.length > 6) return null;
+  const horarios: HorarioFrecuente[] = [];
+  for (const parte of partes) {
+    const [inicio, fin, sobra] = parte.split('-').map((hora) => hora.trim());
+    if (sobra !== undefined || !inicio || !fin) return null;
+    if (!PATRON_HORA.test(inicio) || !PATRON_HORA.test(fin) || inicio === fin)
+      return null;
+    horarios.push({ inicio, fin });
+  }
+  return horarios;
+}
+
 /** Siete enteros ≥ 0 separados por comas (L,M,X,J,V,S,D), o SIN_CONFIGURAR. 2026-10-07. */
 const PATRON_MINIMOS = /^\d{1,3}(,\d{1,3}){6}$/;
 
@@ -82,6 +109,12 @@ const DOMINIO_TEXTO: Record<
   FRANJA_NOCTURNA_FIN: {
     valido: (valor) => PATRON_HORA.test(valor),
     mensaje: 'El fin de la franja nocturna se escribe en formato HH:MM.',
+  },
+  // Registro de operativo configurable (2026-11-24): atajos de horario, hasta seis pares.
+  HORARIOS_FRECUENTES: {
+    valido: (valor) => horariosFrecuentesDe(valor) !== null,
+    mensaje:
+      'Escriba de 1 a 6 horarios inicio-fin separados por comas, por ejemplo 08:00-16:00,20:00-04:00.',
   },
   // Cobertura por turnos (Instrucción), 2026-10-05: ¿se admite diurno tras nocturno? Solo avisa.
   COBERTURA_PERMITE_NOCTURNO_A_DIURNO: {

@@ -473,7 +473,7 @@ function conVeredicto(
  * ═══════════════════════════════════════════════════════════════════════════════
  * SEÑAL DE EQUIDAD Y SUGERENCIA DE REPARTO (2026-09-29).
  *
- * Calcula la CUOTA JUSTA del grupo de elegibles —la MEDIA de sus cargas— y sitúa a cada persona
+ * Calcula la CUOTA JUSTA de cada puesto —la MEDIA de sus cargas— y sitúa a cada persona
  * frente a ella con `clasificarEquidad`: DEBAJO / EQUILIBRADO / ENCIMA de su parte. Alimenta las
  * barras del reparto de carga. Desde el 2026-10-30 YA NO marca `sugerido`: lo hace
  * `marcarSugeridos`, por operativos. No cambia `elegible` ni el orden: es advisory.
@@ -485,23 +485,36 @@ function conVeredicto(
  * rojo). Separarlas resuelve las dos preguntas sin que una contamine a la otra.
  *
  * SI NADIE CARGA (cuota 0), no hay parte que repartir: `clasificarEquidad` deja a todos
- * EQUILIBRADO. La cuota se toma solo de los ELEGIBLES —entre quienes de verdad se reparte—; a un
- * no elegible se le informa su nivel.
+ * EQUILIBRADO.
+ *
+ * POR PUESTO DESDE EL 2026-11-24 (plan `docs/PLAN-registro-ajustes-prototipo.md`, B1 y D4): la cuota
+ * es la media de cada ÁREA de la persona (Unidad de Operativos, Instrucción, Inspector General,
+ * Técnico), no del formulario entero, y cuenta a TODAS las personas del área en la lista —también
+ * las ocupadas o no convocables—. Así el estado de alguien no depende del formulario ni de quién
+ * está libre ese día. La banda la fija `EQUIDAD_MARGEN` (0,20 desde la misma fecha).
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 function equilibrar(
   personas: PersonaElegible[],
   margen: number,
 ): PersonaElegible[] {
-  const cargasElegibles = personas
-    .filter((persona) => persona.elegible && persona.indiceCarga !== undefined)
-    .map((persona) => persona.indiceCarga as number);
-
-  const cuotaJusta = cuotaJustaDe(cargasElegibles);
-  if (cuotaJusta === null) return personas;
+  const cuotaPorArea = new Map<string, number | null>();
+  for (const area of new Set(personas.map((persona) => persona.area))) {
+    cuotaPorArea.set(
+      area,
+      cuotaJustaDe(
+        personas
+          .filter((persona) => persona.area === area)
+          .map((persona) => persona.indiceCarga)
+          .filter((carga): carga is number => carga !== undefined),
+      ),
+    );
+  }
 
   return personas.map((persona) => {
-    if (persona.indiceCarga === undefined) return persona;
+    const cuotaJusta = cuotaPorArea.get(persona.area) ?? null;
+    if (persona.indiceCarga === undefined || cuotaJusta === null)
+      return persona;
 
     const equidad = clasificarEquidad(persona.indiceCarga, cuotaJusta, margen);
     return {
