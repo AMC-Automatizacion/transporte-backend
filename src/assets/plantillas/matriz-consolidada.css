@@ -4,6 +4,8 @@
   COPIA LITERAL del CSS de las plantillas aprobadas «matriz-pdf-plantilla-referencia.html» (firmada)
   y «matriz-pdf-plantilla-borrador.html», unidas: la de referencia más las cinco reglas que suma el
   borrador (.phd, .wm, .bdr). No se reinterpreta: si cambia el diseño, se reemplaza este archivo.
+  Desde el 2026-11-24 la tabla sigue «matriz-pdf-plantilla-columnas.html» (anchos, partición del
+  texto, identificador de 6,2 pt, Estado verde y un tbody por formulario; docs/PLAN-matriz-pdf-columnas.md).
 
   Las únicas reglas propias van al final, en «AJUSTES DEL GENERADOR», cada una con su motivo.
 */
@@ -26,17 +28,18 @@ body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#26365f;font-size:8.2
 .ap b{display:block;font-size:7.6pt}
 table.m{width:100%;border-collapse:collapse;table-layout:fixed}
 thead{display:table-header-group}
+th,td{overflow-wrap:anywhere;word-break:break-word;hyphens:auto;overflow:hidden} th{hyphens:manual;overflow-wrap:normal;word-break:normal}
 th{background:#20347d;color:#fff;font-size:6.8pt;letter-spacing:.06em;text-transform:uppercase;padding:5px 4px;text-align:left;font-weight:700}
 td{padding:4px 4px;border-bottom:1px solid #e3e8f3;vertical-align:top;font-size:7.6pt;line-height:1.25}
-tr{page-break-inside:avoid}
+tr{page-break-inside:avoid} tbody.fg{break-inside:avoid;page-break-inside:avoid} tr.band{break-after:avoid;page-break-after:avoid}
 tr.band td{background:color-mix(in srgb,var(--c) 55%,white);border-left:4px solid var(--c);padding:5px 6px;border-bottom:none}
 .bn{font-weight:800;color:#20347d;font-size:8pt} .bm{float:right;font-size:7pt;color:#26365f}
 tr.op td{background:#fff}
 tr.op.last td,tr.op td[rowspan]{border-bottom:1px solid #c9d0de}
-.mono{font-family:'DejaVu Sans Mono',Consolas,monospace;font-size:6.6pt;font-weight:700;white-space:nowrap}
+.mono{font-family:'DejaVu Sans Mono',Consolas,monospace;font-size:6.2pt;font-weight:700;white-space:nowrap;overflow-wrap:normal;word-break:normal}
 .sint{color:#b5560f;font-style:italic}
-td.al{background:#fff2b3 !important;box-shadow:inset 0 0 0 1px #e0a100;font-weight:700;color:#8c3f06}
-.est{display:inline-block;padding:1px 6px;border-radius:8px;background:#fff4ea;border:1px solid #f6b98a;color:#8c3f06;font-weight:700;font-size:7pt}
+td.al{background:#fff2b3 !important;box-shadow:inset 0 0 0 1px #e0a100;overflow-wrap:normal;word-break:normal;font-weight:700;color:#8c3f06}
+.est{display:inline-block;padding:1px 6px;border-radius:8px;background:#fff4ea;border:1px solid #f6b98a;color:#8c3f06;font-weight:700;font-size:7pt;white-space:nowrap} .est.ok{background:#e9f8f5;border-color:#6ed0bd;color:#143a34}
 .obs{background:#fffbe6;border:1px solid #f1e3a6;border-radius:3px;padding:2px 4px} .obs small{display:block;font-size:6.4pt;color:#7a6a20}
 .na{color:#9aa6c8} .phd{color:#7a88ab;font-style:italic} .wm{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-20deg);font-size:56pt;font-weight:900;color:rgba(244,138,66,.12);white-space:nowrap;pointer-events:none} .bdr{background:#fff4ea;border-color:#f6b98a;color:#8c3f06}
 h3{font-size:8pt;color:#20347d;margin:8px 0 4px;letter-spacing:.04em}

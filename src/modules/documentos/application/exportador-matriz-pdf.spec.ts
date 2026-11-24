@@ -680,3 +680,272 @@ describe('Matriz · operativo compartido con aprobación parcial (2026-11-19)', 
     );
   });
 });
+
+// ─────────────── Columnas corregidas (2026-11-24, docs/PLAN-matriz-pdf-columnas.md) ───────────────
+
+/** Una palabra del PDF con su caja, de `pdftotext -bbox-layout`. */
+interface PalabraPdf {
+  pagina: number;
+  texto: string;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+}
+
+/** Las palabras de cada página con su posición; `null` si no hay `pdftotext`. */
+function palabrasDelPdf(pdf: Buffer, nombre: string): PalabraPdf[] | null {
+  if (process.env.MATRIZ_PDF_SALIDA) {
+    writeFileSync(path.join(process.env.MATRIZ_PDF_SALIDA, nombre), pdf);
+  }
+  const carpeta = mkdtempSync(path.join(tmpdir(), 'matriz-'));
+  const archivo = path.join(carpeta, 'matriz.pdf');
+  writeFileSync(archivo, pdf);
+  try {
+    const html = execFileSync(
+      'pdftotext',
+      ['-bbox-layout', '-enc', 'UTF-8', archivo, '-'],
+      { encoding: 'utf8' },
+    );
+    const palabras: PalabraPdf[] = [];
+    html
+      .split('<page ')
+      .slice(1)
+      .forEach((pagina, indice) => {
+        for (const coincidencia of pagina.matchAll(
+          /<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="[\d.]+">([^<]*)<\/word>/g,
+        )) {
+          palabras.push({
+            pagina: indice + 1,
+            xMin: Number(coincidencia[1]),
+            yMin: Number(coincidencia[2]),
+            xMax: Number(coincidencia[3]),
+            texto: coincidencia[4],
+          });
+        }
+      });
+    return palabras;
+  } catch {
+    return null;
+  } finally {
+    rmSync(carpeta, { recursive: true, force: true });
+  }
+}
+
+/** Pone las filas en la sección de ese número, cada persona del departamento dueño. */
+function conFilas(
+  matriz: MatrizCompuesta,
+  numero: number,
+  filas: FilaMatriz[],
+): void {
+  const indice = matriz.secciones.findIndex(
+    (s) => s.formulario.numero === numero,
+  );
+  const dueno = matriz.secciones[indice].formulario.rolDueno;
+  const propias = filas.map((f) => ({
+    ...f,
+    personal: f.personal.map((p) => ({ departamento: dueno, ...p })),
+  }));
+  matriz.secciones[indice] = {
+    ...matriz.secciones[indice],
+    filas: propias,
+    operativos: propias.map((f) => ({ id: f.id, creadoPorRol: dueno })),
+    bloques: bloquesDeFilas(propias, numero),
+    ventana: null,
+  } as unknown as (typeof matriz.secciones)[number];
+}
+
+/** El cuadro del 25/11 con los textos largos del caso. */
+const matrizDel25 = (): MatrizCompuesta => {
+  const matriz = matrizDel18();
+  conFilas(matriz, 2, [
+    fila(201, {
+      identificador: 'OCPMO-001-25-NOV-2026',
+      personal: [persona(201, 'VELASQUEZ ARIAS CHRISTIAN GUSTAVO', null)],
+      puntoEncuentro: 'PMO Centro Histórico',
+      tipoControl: 'CONTROL CONFORME A LAS COMPETENCIAS DE AMC',
+      conductor: 'Jose Luis Sosa',
+      placa: 'PMA-3370',
+      estadoTransporte: 'ASIGNADO',
+      estadoVisible: 'ASIGNADO',
+    }),
+  ]);
+  conFilas(matriz, 7, [
+    fila(701, {
+      identificador: 'OC-002-25-NOV-2026',
+      personal: [persona(701, 'CAIZA CHASIPANTA JUAN CARLOS', null)],
+      puntoEncuentro: 'AZ Calderón',
+      tipoControl: 'ACCIONES OPERATIVAS Y DE CONTROL EN EL DMQ',
+      instituciones: ['Administración Seguridad'],
+      alertas: ALERTAS_DAF,
+    }),
+    fila(702, {
+      identificador: 'OC-003-25-NOV-2026',
+      personal: [
+        persona(702, 'MARTINEZ CORDERO BRYAN ALEXANDER', '0989801469'),
+      ],
+      puntoEncuentro: 'Ingreso de la Estación El Recreo',
+      tipoControl: 'CONTROL ESPACIO PÚBLICO (TODAS LAS FACULTADES)',
+      instituciones: ['SecretaríaMetropolitanaDeSeguridadYGobernabilidad'],
+      alertas: ALERTAS_DAF,
+    }),
+  ]);
+  return matriz;
+};
+
+describe('htmlDeMatriz · columnas corregidas (2026-11-24)', () => {
+  const html = htmlDeMatriz(matrizDel25(), null).html;
+
+  it('los anchos de la referencia suman 100 % y el encabezado dice «Institución»', () => {
+    const anchos = [...html.matchAll(/<col style="width:([\d.]+)%">/g)].map(
+      (c) => Number(c[1]),
+    );
+    expect(anchos).toEqual([12, 5.5, 13, 6.5, 6.5, 8.5, 11, 9, 7, 6, 6, 9]);
+    expect(anchos.reduce((suma, ancho) => suma + ancho, 0)).toBeCloseTo(100);
+    expect(html).toContain('<th>Institución</th>');
+    expect(html).not.toContain('<th>Inst.</th>');
+  });
+
+  it('cada formulario va en su propio tbody: franja y filas juntas', () => {
+    // 1 (OCF-001), 2 (OCPMO), 4 (OCECU) y 7 (OC-002 y OC-003).
+    expect(html.match(/<tbody class="fg"><tr class="band">/g)).toHaveLength(4);
+  });
+
+  it('un formulario que no cabe en una página no se agrupa: si no, dejaría la anterior en blanco', () => {
+    const matriz = matrizDel25();
+    conFilas(
+      matriz,
+      1,
+      Array.from({ length: 30 }, (_, i) =>
+        fila(400 + i, {
+          identificador: `OCF-${String(i + 1).padStart(3, '0')}-25-NOV-2026`,
+          personal: [persona(400 + i, `PERSONA ${i + 1}`, '0991234567')],
+        }),
+      ),
+    );
+    const conLargo = htmlDeMatriz(matriz, null).html;
+
+    expect(conLargo).toContain(
+      '<tbody><tr class="band"><td colspan="12" style="--c:#a7cbcb">',
+    );
+    expect(conLargo.match(/<tbody class="fg">/g)).toHaveLength(3);
+  });
+
+  it('«Asignado» en verde y «Pendiente» en naranja; «Propios medios» sin distintivo (D1 = A)', () => {
+    expect(html).toContain('<span class="est ok">Asignado</span>');
+    expect(html).toContain('<span class="est">Pendiente</span>');
+    expect(html).not.toContain('<span class="est">Propios medios</span>');
+  });
+});
+
+conChromium(
+  'exportarMatriz · columnas corregidas en el PDF (2026-11-24)',
+  () => {
+    jest.setTimeout(120_000);
+
+    /** El borde izquierdo de cada columna: el inicio de su encabezado en la página. */
+    const bordes = (palabras: PalabraPdf[], pagina: number) => {
+      const del = (titulo: string) =>
+        palabras.find((p) => p.pagina === pagina && p.texto === titulo)?.xMin ??
+        NaN;
+      return {
+        horario: del('HORARIO'),
+        tipo: del('TIPO'),
+        institucion: del('INSTITUCIÓN'),
+        conductor: del('CONDUCTOR'),
+      };
+    };
+    /** Las palabras del PDF que son pedazos (3+ letras) de un texto, partido o no. */
+    const pedazosDe = (palabras: PalabraPdf[], texto: string) =>
+      palabras.filter((p) => {
+        const limpio = p.texto.replace(/[-‐]$/, '');
+        return limpio.length >= 3 && texto.includes(limpio);
+      });
+
+    it('los textos largos y la institución sin espacios quedan dentro de su columna', async () => {
+      const palabras = palabrasDelPdf(
+        await exportarMatriz(matrizDel25()),
+        'matriz-2026-11-25.pdf',
+      );
+      if (palabras === null) return;
+      const col = bordes(palabras, 1);
+      expect(col.institucion).toBeGreaterThan(col.tipo);
+      expect(col.conductor).toBeGreaterThan(col.institucion);
+
+      for (const institucion of [
+        'Administración Seguridad',
+        'SecretaríaMetropolitanaDeSeguridadYGobernabilidad',
+      ]) {
+        const pedazos = pedazosDe(palabras, institucion);
+        expect(pedazos.length).toBeGreaterThan(0);
+        for (const pedazo of pedazos) {
+          expect(pedazo.xMin).toBeGreaterThanOrEqual(col.institucion - 1);
+          expect(pedazo.xMax).toBeLessThan(col.conductor);
+        }
+      }
+      for (const tipo of [
+        'ACCIONES OPERATIVAS Y DE CONTROL EN EL DMQ',
+        'CONTROL ESPACIO PÚBLICO (TODAS LAS FACULTADES)',
+      ]) {
+        const pedazos = pedazosDe(palabras, tipo).filter(
+          (p) => p.xMin >= col.tipo - 1 && p.xMin < col.conductor,
+        );
+        expect(pedazos.length).toBeGreaterThan(0);
+        for (const pedazo of pedazos) {
+          expect(pedazo.xMax).toBeLessThan(col.institucion);
+        }
+      }
+    });
+
+    it('«OCPMO-001-25-NOV-2026» no invade Horario', async () => {
+      const palabras = palabrasDelPdf(
+        await exportarMatriz(matrizDel25()),
+        'matriz-2026-11-25-id.pdf',
+      );
+      if (palabras === null) return;
+      const id = palabras.find((p) => p.texto === 'OCPMO-001-25-NOV-2026');
+      expect(id).toBeDefined();
+      expect(id?.xMax ?? Infinity).toBeLessThan(
+        bordes(palabras, id?.pagina ?? 1).horario,
+      );
+    });
+
+    it.each([16, 19, 22])(
+      'con %i operativos antes, la franja del siguiente formulario nunca queda sola al pie',
+      async (cuantos) => {
+        const matriz = matrizDel25();
+        conFilas(
+          matriz,
+          1,
+          Array.from({ length: cuantos }, (_, i) =>
+            fila(300 + i, {
+              identificador: `OCF-${String(i + 1).padStart(3, '0')}-25-NOV-2026`,
+              personal: [persona(300 + i, `PERSONA ${i + 1}`, '0991234567')],
+            }),
+          ),
+        );
+
+        const palabras = palabrasDelPdf(
+          await exportarMatriz(matriz),
+          `matriz-franjas-${cuantos}.pdf`,
+        );
+        if (palabras === null) return;
+        // La franja del 2 y la del 7: en su página, debajo, al menos un identificador de sus filas.
+        for (const [inicio, prefijo] of [
+          ['PUNTO', 'OCPMO-'],
+          ['INTERVENCIONES', 'OC-'],
+        ] as const) {
+          const franja = palabras.find((p) => p.texto === inicio);
+          expect(franja).toBeDefined();
+          if (!franja) continue;
+          const debajo = palabras.some(
+            (p) =>
+              p.pagina === franja.pagina &&
+              p.yMin > franja.yMin &&
+              p.texto.startsWith(prefijo),
+          );
+          expect(debajo).toBe(true);
+        }
+      },
+    );
+  },
+);

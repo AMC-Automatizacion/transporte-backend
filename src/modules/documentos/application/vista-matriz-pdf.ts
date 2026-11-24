@@ -77,7 +77,16 @@ export interface SeccionPdf {
   responsable: string;
   conteo: string;
   filas: FilaPdf[];
+  /**
+   * Franja y filas en un bloque que no se parte (`tbody.fg`, 2026-11-24): solo si el formulario
+   * cabe en una página. Uno más largo, indivisible, se iría entero a la página siguiente y dejaría
+   * la anterior en blanco; se parte, y su franja sigue pegada a la primera fila (`break-after`).
+   */
+  juntas: boolean;
 }
+
+/** Filas de tabla que caben de sobra en una página A4 horizontal bajo el encabezado. */
+export const FILAS_QUE_CABEN_JUNTAS = 15;
 
 /** Lo que pinta `matriz-consolidada.hbs`. */
 export interface VistaMatrizPdf {
@@ -192,6 +201,11 @@ function celda(columna: number, texto: string, alertada: boolean): CeldaPdf {
   }
   if (columna === COL.estado && texto === 'Pendiente') {
     return { texto, marca: 'est' };
+  }
+  // Asignado en verde (2026-11-24, plan de columnas D1 = opción A); Propios medios y Otra
+  // institución quedan en texto neutro: no hay nada que la DAF tenga que resolver.
+  if (columna === COL.estado && texto === 'Asignado') {
+    return { texto, marca: 'est ok' };
   }
   if (texto === '—' || texto === '') return { texto: '—', marca: 'na' };
   return { texto };
@@ -331,6 +345,10 @@ export function vistaMatrizPdf(
       responsable: seccion.responsable,
       conteo: operativos(seccion.bloques.length),
       filas: seccion.bloques.flatMap(filasPdfDelBloque),
+    }))
+    .map((seccion) => ({
+      ...seccion,
+      juntas: seccion.filas.length <= FILAS_QUE_CABEN_JUNTAS,
     }));
 
   const fechaFirma = firma ? fechaHoraLarga(firma.firmadoEn) : '';
