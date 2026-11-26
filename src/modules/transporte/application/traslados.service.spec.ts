@@ -57,6 +57,8 @@ const armar = (
       minutos: number;
     }[];
     tramos?: ReturnType<typeof tramoDelRango>[];
+    /** La base Matriz sin confirmar (2026-11-24). */
+    conBase?: boolean;
   } = {},
 ) => {
   const registrar = jest.fn().mockResolvedValue(undefined);
@@ -66,9 +68,47 @@ const armar = (
     .mockResolvedValue(opciones.tramos ?? []);
   const repositorio = {
     zonalesActivas: jest.fn().mockResolvedValue([
-      { id: 2, nombre: 'La Delicia', sector: 'NORTE', esDmq: false },
-      { id: 3, nombre: 'Calderón', sector: 'NORTE', esDmq: false },
+      {
+        id: 2,
+        nombre: 'La Delicia',
+        sector: 'NORTE',
+        esDmq: false,
+        codigo: 'LA_DELICIA',
+        esBase: false,
+        confirmada: true,
+        direccion: null,
+      },
+      {
+        id: 3,
+        nombre: 'Calderón',
+        sector: 'NORTE',
+        esDmq: false,
+        codigo: 'CALDERON',
+        esBase: false,
+        confirmada: true,
+        direccion: null,
+      },
+      ...(opciones.conBase
+        ? [
+            {
+              id: 9,
+              nombre: 'Matriz',
+              sector: 'CENTRO',
+              esDmq: false,
+              codigo: 'MATRIZ',
+              esBase: true,
+              confirmada: false,
+              direccion: 'Alpallana y Francisco Flor, Quito',
+            },
+          ]
+        : []),
     ]),
+    puntosConZonalDmq: jest
+      .fn()
+      .mockResolvedValue([
+        { id: 7, nombre: 'Todo el distrito', formulario: 'FIJOS' },
+      ]),
+    confirmarZonal: jest.fn().mockResolvedValue(undefined),
     traslados: jest.fn().mockResolvedValue(opciones.traslados ?? []),
     guardarTraslados,
     tramosAsignadosEnRango,
@@ -91,7 +131,13 @@ const armar = (
     parametros as unknown as ParametrosTransporteService,
     { registrar } as unknown as AuditoriaService,
   );
-  return { servicio, registrar, guardarTraslados, tramosAsignadosEnRango };
+  return {
+    servicio,
+    registrar,
+    guardarTraslados,
+    tramosAsignadosEnRango,
+    repositorio,
+  };
 };
 
 describe('TrasladosService · guardar', () => {
@@ -183,5 +229,40 @@ describe('TrasladosService · verificarImpacto', () => {
         { zonalOrigenId: 3, zonalDestinoId: 3, minutos: 20 },
       ]),
     ).rejects.toBeInstanceOf(ValidacionError);
+  });
+});
+
+describe('TrasladosService · base Matriz y DMQ (2026-11-24)', () => {
+  it('la matriz marca la base, sin confirmar, y lista los puntos con zonal DMQ', async () => {
+    const { servicio } = armar({ conBase: true });
+
+    const matriz = await servicio.matriz();
+
+    expect(matriz.zonales.find((z) => z.id === 9)).toMatchObject({
+      esBase: true,
+      confirmada: false,
+      direccion: 'Alpallana y Francisco Flor, Quito',
+    });
+    expect(matriz.puntosSinZonal).toEqual([
+      { id: 7, nombre: 'Todo el distrito', formulario: 'FIJOS' },
+    ]);
+  });
+
+  it('confirmar la base la marca confirmada y deja su traza; sin base, 404', async () => {
+    const { servicio, repositorio, registrar } = armar({ conBase: true });
+
+    await servicio.confirmarBase(AUTOR);
+
+    expect(repositorio.confirmarZonal).toHaveBeenCalledWith(
+      9,
+      expect.anything(),
+    );
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ entidad: 't_zonal', entidadId: 9 }),
+      expect.anything(),
+    );
+    await expect(armar().servicio.confirmarBase(AUTOR)).rejects.toMatchObject({
+      statusCode: 404,
+    });
   });
 });

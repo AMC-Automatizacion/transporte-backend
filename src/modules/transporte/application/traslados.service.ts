@@ -16,7 +16,10 @@ import { Injectable } from '@nestjs/common';
 import { AccionAuditoria } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
-import { ValidacionError } from '../../../common/errors/errores-dominio';
+import {
+  RecursoNoEncontradoError,
+  ValidacionError,
+} from '../../../common/errors/errores-dominio';
 import type { Autor } from '../../operativos/application/operativos.service';
 import { PlanificacionTransporteRepository } from '../infrastructure/planificacion-transporte.repository';
 import { ParametrosTransporteService } from './parametros-transporte.service';
@@ -28,6 +31,7 @@ import {
 } from './politicas/impacto-traslados';
 import { franjaDe, institucional } from './politicas/linea-de-tiempo';
 import {
+  CODIGOS_FUERA_DEL_MAXIMO,
   claveTraslado,
   paresSinTiempo,
   type Lugar,
@@ -96,7 +100,16 @@ export class TrasladosService {
         sector: z.sector,
         descripcion: describirZonal(z.nombre, z.sector, z.esDmq),
         esTodoElDistrito: esTodoElDistrito(z.nombre, z.sector, z.esDmq),
+        // 2026-11-24 (plan de Traslados): la base Matriz, si la DAF ya confirmó su zonal, su
+        // dirección y si cuenta para el máximo estimado de DMQ.
+        codigo: z.codigo,
+        esBase: z.esBase,
+        confirmada: z.confirmada,
+        direccion: z.direccion,
+        fueraDelMaximo: CODIGOS_FUERA_DEL_MAXIMO.includes(z.codigo),
       })),
+      // Puntos de encuentro activos cuya zonal es DMQ: para completarlos (D4).
+      puntosSinZonal: await this.repositorio.puntosConZonalDmq(),
       pares,
       reglaGeneral: parametros.asignacion.traslado,
       // Para reportarlos en pantalla: una zonal sin sector usa siempre la regla de OTRO sector.
@@ -115,6 +128,43 @@ export class TrasladosService {
         pares,
       ),
     };
+  }
+
+  /**
+   * La DAF confirma la zonal de la base Matriz (2026-11-24, D1): se apaga el chip «confirmar zonal».
+   * 404 si no hay base.
+   */
+  async confirmarBase(autor: Autor): Promise<{ confirmada: true }> {
+    const base = (await this.repositorio.zonalesActivas()).find(
+      (z) => z.esBase,
+    );
+    if (!base) {
+      throw new RecursoNoEncontradoError(
+        'No hay una base registrada en las zonales.',
+        {},
+      );
+    }
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.confirmarZonal(base.id, cliente);
+      await this.auditoria.registrar(
+        {
+          entidad: 't_zonal',
+          entidadId: base.id,
+          accion: AccionAuditoria.ACTUALIZAR,
+          cambios: [
+            {
+              campo: 'zona_confirmada',
+              valorAnterior: String(base.confirmada),
+              valorNuevo: 'true',
+            },
+          ],
+          usuario: autor.usuarioId,
+          rol: autor.rol,
+        },
+        cliente,
+      );
+    });
+    return { confirmada: true };
   }
 
   async guardar(

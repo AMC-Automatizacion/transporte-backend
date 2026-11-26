@@ -203,7 +203,7 @@ export const NOMBRE_TRANSPORTE: Record<TipoTransporteMatriz, string> = {
   SOLO_MOVILIZACION: 'Solo movilización',
   SOLO_INICIO: 'Solo dejar',
   SOLO_FIN: 'Solo retirar',
-  INICIO_Y_FIN: 'Dejar y retirar',
+  INICIO_Y_FIN: 'Solo traslado',
   PROPIOS_MEDIOS: 'Propios medios',
   OTRA_INSTITUCION: 'Vehículo de otra institución',
 };

@@ -21,6 +21,11 @@
  * la zonal pero no el sector, se toma el caso CONSERVADOR (otro sector), porque subestimar un
  * traslado deja a un funcionario esperando.
  *
+ * DMQ (TODO EL DISTRITO, 2026-11-24, plan de Traslados D3): no tiene tiempos propios. Al crear los
+ * tramos, un operativo DMQ toma la zonal de su punto de encuentro si no es DMQ. Si no hay otra, su
+ * traslado es el MAYOR tiempo propio desde la otra zonal (sin las que están `fueraDelMaximo`, el
+ * Chocó Andino), un tiempo ESTIMADO: `tablaConEstimadosDmq` lo pone en la tabla como un par más.
+ *
  * ES PURA.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
@@ -99,4 +104,70 @@ export function paresSinTiempo(
       .map((p) => claveTraslado(p.zonalOrigenId, p.zonalDestinoId)),
   );
   return { posibles, sinTiempo: posibles - conTiempo.size };
+}
+
+/** Las zonales que no cuentan para el máximo estimado de DMQ: el Chocó Andino (su tiempo es atípico). */
+export const CODIGOS_FUERA_DEL_MAXIMO: readonly string[] = ['CHOCO_ANDINO'];
+
+/**
+ * La tabla con los pares ESTIMADOS de DMQ (2026-11-24, D3): para cada zonal Z con tiempos propios,
+ * Z → DMQ y DMQ → Z valen el mayor tiempo propio desde Z hacia una zonal que no sea DMQ ni esté
+ * fuera del máximo. Un par explícito de DMQ (no debería haberlo) se respeta.
+ */
+export function tablaConEstimadosDmq(
+  tabla: TablaTraslados,
+  zonales: readonly { id: number; esDmq: boolean; codigo: string }[],
+): Map<string, number> {
+  return new Map([...tabla, ...paresEstimadosDmq(tabla, zonales)]);
+}
+
+/**
+ * SOLO los pares que `tablaConEstimadosDmq` agrega a la tabla, con su valor (2026-11-25, plan
+ * `PLAN-planificar-dia-pasos-1-2.md`, B4). Es lectura: la propuesta del optimizador marca con ellos
+ * un traslado como «estimado (DMQ)». Las claves no chocan entre sí (una por zonal y sentido) y
+ * nunca reemplazan un par de `tabla`.
+ */
+export function paresEstimadosDmq(
+  tabla: TablaTraslados,
+  zonales: readonly { id: number; esDmq: boolean; codigo: string }[],
+): Map<string, number> {
+  const resultado = new Map<string, number>();
+  const dmq = zonales.filter((z) => z.esDmq).map((z) => z.id);
+  if (dmq.length === 0) return resultado;
+  const excluidas = new Set(
+    zonales
+      .filter((z) => z.esDmq || CODIGOS_FUERA_DEL_MAXIMO.includes(z.codigo))
+      .map((z) => z.id),
+  );
+  for (const zonal of zonales) {
+    if (excluidas.has(zonal.id)) continue;
+    let mayor: number | null = null;
+    for (const otra of zonales) {
+      if (otra.id === zonal.id || excluidas.has(otra.id)) continue;
+      const minutos = tabla.get(claveTraslado(zonal.id, otra.id));
+      if (minutos !== undefined && (mayor === null || minutos > mayor))
+        mayor = minutos;
+    }
+    if (mayor === null) continue;
+    for (const id of dmq) {
+      if (!tabla.has(claveTraslado(zonal.id, id)))
+        resultado.set(claveTraslado(zonal.id, id), mayor);
+      if (!tabla.has(claveTraslado(id, zonal.id)))
+        resultado.set(claveTraslado(id, zonal.id), mayor);
+    }
+  }
+  return resultado;
+}
+
+/**
+ * La zonal de traslado de un operativo (2026-11-24, D3 a): la suya, salvo que sea DMQ y su punto
+ * de encuentro tenga otra zonal (no DMQ): entonces la del punto.
+ */
+export function zonalDeTraslado(
+  zonal: { id: number; esDmq: boolean } | null,
+  zonalDelPunto: { id: number; esDmq: boolean } | null,
+): number | null {
+  if (zonal?.esDmq && zonalDelPunto && !zonalDelPunto.esDmq)
+    return zonalDelPunto.id;
+  return zonal?.id ?? null;
 }

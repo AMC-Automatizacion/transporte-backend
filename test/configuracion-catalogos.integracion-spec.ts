@@ -312,14 +312,15 @@ describe('Formularios y catálogos · integración', () => {
   });
 
   describe('GET /zonales', () => {
-    it('caso 5 · devuelve las once filas, completas', async () => {
+    it('caso 5 · devuelve las once filas sembradas y la base Matriz, completas', async () => {
       const respuesta = await request(servidor())
         .get(`${API}/zonales`)
         .set(como(OPERATIVOS))
         .expect(200);
 
       const zonales = respuesta.body as { esDmq: boolean }[];
-      expect(zonales.length).toBe(11);
+      // Las once sembradas más la base Matriz (2026-11-24, migración 20261124220000).
+      expect(zonales.length).toBe(12);
       expect(zonales.filter((z) => z.esDmq)).toHaveLength(1);
     });
   });
