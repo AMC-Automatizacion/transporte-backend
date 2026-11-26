@@ -33,6 +33,10 @@ const armar = (
       hasta: Date;
     }[];
     estadoMes?: EstadoCoberturaMes;
+    /** La copia publicada (2026-11-24). */
+    publicados?: { conductorId: number; fecha: Date; turno: string }[];
+    /** Operativos del mes para los requeridos (2026-11-24). */
+    operativos?: unknown[];
     reglas?: Partial<ReglasRotacion>;
     patron?: string | null;
   } = {},
@@ -56,6 +60,12 @@ const armar = (
       },
     ]),
     turnosEnRango: jest.fn().mockResolvedValue(opciones.turnos ?? []),
+    turnosDeLaCopiaPublicada: jest
+      .fn()
+      .mockResolvedValue(opciones.publicados ?? []),
+    operativosParaCobertura: jest
+      .fn()
+      .mockResolvedValue(opciones.operativos ?? []),
     ausenciasConductoresEnRango: jest
       .fn()
       .mockResolvedValue(opciones.ausencias ?? []),
@@ -106,11 +116,13 @@ describe('Turnos de conductores · matriz', () => {
       fecha: '2026-10-01',
       estado: 'DIA',
       esAusencia: false,
+      publicado: null,
     });
     expect(matriz.conductores[1].celdas[0]).toEqual({
       fecha: '2026-10-01',
       estado: 'VACACIONES',
       esAusencia: true,
+      publicado: null,
     });
     expect(matriz.totales[0]).toMatchObject({
       dia: 1,
@@ -118,6 +130,66 @@ describe('Turnos de conductores · matriz', () => {
       sinTurno: 0,
     });
     expect(matriz.totales[2]).toMatchObject({ sinTurno: 2 });
+  });
+});
+
+describe('Turnos de conductores · copia publicada y requeridos (2026-11-24)', () => {
+  it('cada celda trae el turno publicado para contar los cambios sin publicar', async () => {
+    const { servicio } = armar({
+      turnos: [{ conductorId: 7, fecha: dia(1), turno: TurnoConductor.NOCHE }],
+      publicados: [
+        { conductorId: 7, fecha: dia(1), turno: TurnoConductor.DIA },
+      ],
+    });
+
+    const matriz = await servicio.matriz('2026-10');
+
+    expect(matriz.conductores[0].celdas[0]).toMatchObject({
+      estado: 'NOCHE',
+      publicado: 'DIA',
+    });
+  });
+
+  it('los requeridos cuentan una solicitud por registro que pide vehículo a la DAF', async () => {
+    const op = (id: number, extra: Record<string, unknown> = {}) => ({
+      id,
+      fecha: '2026-10-05',
+      esLote: false,
+      grupoRegistro: null,
+      tipoTransporte: 'COMPLETO',
+      estadoTransporte: 'PENDIENTE',
+      formulario: { politicaVehiculo: 'OPCIONAL' },
+      ...extra,
+    });
+    const { servicio } = armar({
+      operativos: [
+        op(1),
+        // Dos códigos del mismo registro: una solicitud.
+        op(2, { esLote: true, grupoRegistro: 'g1' }),
+        op(3, { esLote: true, grupoRegistro: 'g1' }),
+        // No piden vehículo a la DAF.
+        op(4, { tipoTransporte: 'PROPIOS_MEDIOS' }),
+        op(5, { formulario: { politicaVehiculo: 'NO_APLICA' } }),
+        op(6, { fecha: '2026-10-06' }),
+      ],
+    });
+
+    const matriz = await servicio.matriz('2026-10');
+
+    expect(matriz.requeridos).toEqual({ '2026-10-05': 2, '2026-10-06': 1 });
+  });
+
+  it('publicar reemplaza la copia publicada del mes entero', async () => {
+    const { servicio, repositorio } = armar();
+
+    await servicio.publicarMes('2026-10', AUTOR);
+
+    expect(repositorio.publicarMes).toHaveBeenCalledWith(
+      '2026-10',
+      AUTOR.usuarioId,
+      dia(1),
+      dia(31),
+    );
   });
 });
 

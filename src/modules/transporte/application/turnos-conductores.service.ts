@@ -56,12 +56,18 @@ import {
   type ResultadoPropuestaMes,
 } from './politicas/propuesta-turnos.policy';
 import { estaPublicado } from './politicas/publicacion-turnos';
+import { solicitudesPorDia } from './politicas/cobertura-turnos-conductores';
 
 export interface CeldaTurnoConductor {
   fecha: string;
   /** DIA | NOCHE | ECU_NOCHE | LIBRE | ADMINISTRATIVO | ausencia (VACACIONES…) | null. */
   estado: string | null;
   esAusencia: boolean;
+  /**
+   * El turno de la copia PUBLICADA ese día (2026-11-24, D1): la pantalla cuenta como cambio sin
+   * publicar la celda cuyo `estado` difiere. `null` = sin turno publicado.
+   */
+  publicado: TurnoConductor | null;
 }
 
 export interface FilaConductor {
@@ -94,6 +100,10 @@ export interface MatrizTurnosConductores {
   estadoMes: EstadoCoberturaMes;
   /** Mínimos por día de la semana (L..D) de DAF_MIN_CONDUCTORES_DIA/NOCHE; null = sin configurar. */
   minimos: { dia: number[] | null; noche: number[] | null };
+  /** Solicitudes de transporte DAF por día (2026-11-24, D4): los «requeridos» de la cobertura. */
+  requeridos: Record<string, number>;
+  /** DAF_MAX_DIAS_SIN_LIBRE (2026-11-24, D3); null = no se evalúa. */
+  maxDiasSinLibre: number | null;
 }
 
 export type FormatoReporte = 'xlsx' | 'pdf';
@@ -129,12 +139,21 @@ export class TurnosConductoresService {
     const { desde, hasta } = limitesMes(mes);
     const previo = sumarDias(desde, -DIAS_PREVIOS);
     const dias = rangoDeFechas(desde, hasta);
-    const [conductores, resueltos, estadoMes, reglas] = await Promise.all([
-      this.repositorio.conductoresActivos(),
-      this.resolverDias(previo, hasta),
-      this.repositorio.estadoMes(mes),
-      this.parametros.leerRotacion(),
-    ]);
+    const [conductores, resueltos, estadoMes, reglas, copia, operativos] =
+      await Promise.all([
+        this.repositorio.conductoresActivos(),
+        this.resolverDias(previo, hasta),
+        this.repositorio.estadoMes(mes),
+        this.parametros.leerRotacion(),
+        this.repositorio.turnosDeLaCopiaPublicada(desde, hasta),
+        this.repositorio.operativosParaCobertura(desde, hasta),
+      ]);
+    const publicado = new Map(
+      copia.map((t) => [
+        `${t.conductorId}:${t.fecha.toISOString().slice(0, 10)}`,
+        t.turno,
+      ]),
+    );
 
     const totales: TotalDiaConductores[] = dias.map((fecha) => ({
       fecha,
@@ -158,9 +177,15 @@ export class TurnosConductoresService {
         celdas: dias.map((fecha, indice) => {
           const dia = delMes[indice] ?? { fecha, turno: null, ausencia: null };
           const total = totales[indice];
+          const enCopia = publicado.get(`${c.id}:${fecha}`) ?? null;
           if (dia.ausencia) {
             total.ausencias += 1;
-            return { fecha, estado: dia.ausencia, esAusencia: true };
+            return {
+              fecha,
+              estado: dia.ausencia,
+              esAusencia: true,
+              publicado: enCopia,
+            };
           }
           switch (dia.turno) {
             case TurnoConductor.DIA:
@@ -181,7 +206,12 @@ export class TurnosConductoresService {
             default:
               total.sinTurno += 1;
           }
-          return { fecha, estado: dia.turno, esAusencia: false };
+          return {
+            fecha,
+            estado: dia.turno,
+            esAusencia: false,
+            publicado: enCopia,
+          };
         }),
       };
     });
@@ -204,6 +234,8 @@ export class TurnosConductoresService {
       totales,
       estadoMes,
       minimos: { dia: reglas.minimosDia, noche: reglas.minimosNoche },
+      requeridos: solicitudesPorDia(operativos),
+      maxDiasSinLibre: reglas.maxDiasSinLibre,
     };
   }
 
@@ -391,8 +423,8 @@ export class TurnosConductoresService {
     mes: string,
     autor: Autor,
   ): Promise<{ estadoMes: EstadoCoberturaMes; celdasVacias: number }> {
-    limitesMes(mes);
-    await this.repositorio.publicarMes(mes, autor.usuarioId);
+    const { desde, hasta } = limitesMes(mes);
+    await this.repositorio.publicarMes(mes, autor.usuarioId, desde, hasta);
     const matriz = await this.matriz(mes);
     return {
       estadoMes: matriz.estadoMes,

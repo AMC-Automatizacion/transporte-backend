@@ -19,6 +19,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Patch,
   Put,
   Query,
   Res,
@@ -198,6 +199,14 @@ export class TurnosConductoresController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<{ guardados: number }> {
     return this.traslados.guardar(dto.pares, comoAutor(usuario));
+  }
+
+  /** La DAF confirma la zonal de la base Matriz (2026-11-24, plan de Traslados D1). */
+  @Patch('administracion/traslados/base/confirmar')
+  async confirmarBaseTraslados(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ confirmada: true }> {
+    return this.traslados.confirmarBase(comoAutor(usuario));
   }
 
   /**
