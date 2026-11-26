@@ -636,6 +636,70 @@ PDFKit sigue instalado: lo usan la orden corta y los reportes.
 
 **Columnas corregidas (2026-11-24, plan `docs/PLAN-matriz-pdf-columnas.md`, referencia `docs/matriz-pdf-plantilla-columnas.html` de `sigoc-cco`).** `<colgroup>` de 12 · 5,5 · 13 · 6,5 · 6,5 · 8,5 · 11 · 9 · 7 · 6 · 6 · 9 % con «Institución» completo; las celdas parten el texto (`overflow-wrap:anywhere`, `hyphens:auto`, con `lang="es"`) y los encabezados no; identificador a 6,2 pt en una línea; «Sin asignar» sin partir palabras; Estado en una línea, «Pendiente» naranja y «Asignado» verde (`est ok`, D1 = opción A: el contenido sigue siendo el estado de transporte). Cada formulario que cabe en una página (`FILAS_QUE_CABEN_JUNTAS` = 15 filas, `SeccionPdf.juntas`) va en su `tbody.fg` indivisible; uno más largo se parte (si no, Chromium lo pasaba entero a la página siguiente y dejaba la anterior en blanco) y su franja queda pegada a la primera fila (`tr.band { break-after: avoid }`). Pruebas con `pdftotext -bbox-layout`: los textos largos del 25/11 y una institución de 49 caracteres sin espacios quedan dentro de su columna, el OCPMO no entra en Horario y ninguna franja queda sola al pie.
 
+### Flota y garajes según el prototipo (2026-11-24)
+
+Plan `docs/PLAN-flota-garajes-prototipo.md` (D1–D6), migración `20261124180000_flota_garajes_prototipo`.
+
+| Tema | Qué fija |
+|---|---|
+| Datos | `vehi_marca`, `vehi_modelo`, `vehi_anio` (`ck_vehiculo_anio` 1980–2100), `vehi_km_anterior`; `cond_licencia_vencimiento`; `ubic_direccion`, `ubic_capacidad` (`ck_ubicacion_capacidad` 1–999). Parámetros `DAF_KM_UMBRAL_MANTENIMIENTO` (250 000) y `DAF_KM_SALTO_CONFIRMAR` (100 000) |
+| Kilometraje | Al editar, subir más que el salto sin `confirmarSaltoKm` da 409 `KM_SALTO_SIN_CONFIRMAR`; al guardar, el valor previo pasa a `vehi_km_anterior`. La respuesta trae `revisionKm` (`revisionDeKilometraje`: salto inusual o umbral de mantenimiento) |
+| Resumen | `vehiculos.cubiertos` y `conductores.licenciasPorVencer` / `licenciasSinFecha` (`estadoLicencia`). La licencia no vuelve incompleto al conductor |
+| Disponibilidad | `ASIGNADO` cuando el vehículo tiene tramos ese día (`vehiculosConTramosEn`); En taller gana |
+| Garajes | `usos` = el destino más reciente por vehículo de hoy − 45 días a mañana y `ocupadosHoy` (solo hoy), en `politicas/uso-garajes.ts` |
+
+### Eliminar de la flota sin historial (2026-11-25)
+
+Plan `docs/PLAN-flota-acciones-eliminar.md` (D1-D6). La baja lógica (`DELETE /:id`) no cambia; el borrado físico es para el alta equivocada que nunca se usó.
+
+| Pieza | Qué fija |
+|---|---|
+| **Regla** | `transporte/application/politicas/eliminacion-flota.ts` (pura): conductor con operativos, traslados, turnos publicados, hojas de ruta, guardas, checklists, kilometrajes, vales o libres activados; vehículo con operativos, traslados, paradas de taller, uso de garaje, salidas confirmadas, checklists, kilometrajes, vales o habitual de algún conductor (D4); garaje con usos. Las ausencias y los turnos sin publicar del conductor no impiden (caen en cascada) |
+| **Rutas** | `DELETE /administracion/conductores/:id/permanente`, `…/vehiculos/:id/permanente` y `…/ubicaciones-flota/:id/permanente`, permiso `flota:administrar` |
+| **Escritura** | Transacción con `FOR UPDATE`, recuento y borrado; con historial, **409 `FLOTA_CON_HISTORIAL`** con el motivo y los conteos en `detalles`; traza `ELIMINAR` en la misma transacción (cédula y teléfono como `[dato personal]`) |
+| **Listados** | Cada fila suma `eliminable` y `motivoNoEliminable` (`FlotaService.motivosParaEliminar`, UNA consulta `_count` por lista) |
+| **Pruebas** | `application/eliminacion-flota.spec.ts` y `test/flota-eliminar.integracion-spec.ts` |
+
+### Turnos de conductores según el prototipo (2026-11-24)
+
+Plan `docs/PLAN-turnos-conductores-prototipo.md`, migración `20261124200000_turnos_conductores_publicado`.
+
+- **Copia de lo publicado (D1).** `t_turno_conductor_publicado`: publicar reemplaza la copia del mes con lo vivo en una transacción y la asignación lee la copia (`turnosPublicadosEnRango`). Las celdas siguen guardándose al instante; cada celda de la matriz trae `publicado` para que la pantalla cuente los cambios sin publicar.
+- **Regla única de oferta (D2).** En un mes publicado, sin turno ese día es DURO `SIN_TURNO` (`ConductorEvaluado.mesPublicado`, `DatosDelDia.mesPublicado`); LIBRE sin activar y la ausencia siguen igual; activar un libre es la excepción explícita. En un mes sin publicar no se aplica.
+- **Matriz.** `requeridos` por día (`solicitudesPorDia`: una por registro que pide vehículo de la DAF) y `maxDiasSinLibre`. `DAF_MAX_DIAS_SIN_LIBRE` pasó de 0 a 6.
+
+### Traslados entre zonales según el prototipo (2026-11-24)
+
+Plan `docs/PLAN-traslados-zonales-prototipo.md`, migración `20261124220000_traslados_base_matriz`.
+
+- **Base Matriz (D1).** `t_zonal` suma `zona_es_base`, `zona_confirmada` y `zona_direccion`; la zonal `MATRIZ` (Centro, Alpallana y Francisco Flor, orden 100) queda sin confirmar hasta `PATCH administracion/traslados/base/confirmar`. El garaje «Matriz» toma esa zonal y su dirección. `GET /zonales` devuelve ahora doce filas.
+- **DMQ (D3).** Al crear los tramos, un operativo DMQ toma la zonal de su punto si no es DMQ (`zonalDeTraslado`); si no, su traslado es el mayor tiempo propio desde la otra zonal sin Chocó Andino (`tablaConEstimadosDmq`, `CODIGOS_FUERA_DEL_MAXIMO`). Los garajes con zonal DMQ no se sugieren (`garajesAutorizados`). `matriz()` suma `puntosSinZonal` (puntos con zonal DMQ).
+- **Pares.** 5 a 240 minutos en el DTO (D5). La hora pico (D6) queda pendiente del negocio.
+
+### Planificar el día: campos de lectura nuevos (2026-11-25)
+
+Plan `docs/PLAN-planificar-dia-pasos-1-2.md` (B1–B4, D1 = A). Sumamos solo campos opcionales al resumen de `GET /transporte/jornada-daf/:fecha` y a la propuesta de `POST /transporte/optimizar`. No cambian el optimizador, los candidatos, `armarRequisitos` / `listos` / `pendientes`, `derivarPaso`, la ventana ni ninguna escritura. Sin migración.
+
+| Campo | Qué es |
+|---|---|
+| **`totales.conductoresConTurno`** (B1) | Conductores con turno DIA, NOCHE o ECU_NOCHE: el mismo conteo del texto de TURNOS |
+| **`totales.conductoresDemanda`** (B1) | `vehiculosRequeridos` de `CapacidadFlotaService.verificarDemanda` (POL-07): la demanda que ya compara la capacidad |
+| **`vehiculos.lista[].conConductorHabitual`** y **`totales.vehiculosConHabitual`** (B2) | Algún conductor activo lo tiene como `vehiculoHabitualId`; el total cuenta solo los que salen (el mismo conjunto de `vehiculosDisponibles`) |
+| **`preparacion.licencias: { sinFecha, vencidas }`** (B3) | `{ id, nombre }[]` con `estadoLicencia` a la fecha de la jornada (`licenciasDeConductores`, `politicas/jornada-daf.ts`). Es un aviso: no entra en los requisitos (D2) |
+| **`asignaciones[].llegada`** (B4) | `{ desde, minutos, estimadoDmq, motivo }`. `desde`: el garaje o «Domicilio del conductor» donde amanece su vehículo, o la zonal de su tramo anterior (`origenDeLlegada`, la misma selección de `trasladoPrevioMin`). `estimadoDmq`: el par salió de `paresEstimadosDmq`. `motivo`: `HABITUAL` (vehículo habitual), `CONTINUIDAD` (frente al segundo decidió el traslado o el hueco) o `MENOR_COSTO`; se calcula después de elegir |
+| **«Solo traslado»** (D1) | Etiqueta de `INICIO_Y_FIN` en `matriz-registro.ts` y en los reportes. El valor guardado no cambia |
+
+Las pruebas comprueban que las asignaciones elegidas son las mismas con y sin las marcas DMQ (`optimizador-transporte.spec.ts`) y que las licencias no cambian `listos` (`jornada-daf.service.spec.ts`).
+
+**«Vehículos de hoy» (2026-11-26, plan `docs/PLAN-planificar-vehiculos-de-hoy.md`, D1 = A).** Dos campos de lectura más en `vehiculos.lista[]`, sin migración:
+
+| Campo | Qué es |
+|---|---|
+| **`conductorHabitual: { id, nombre } \| null`** (B1) | El primer conductor activo cuyo `vehiculoHabitualId` es ese vehículo (el mismo dato de `conConductorHabitual`) |
+| **`parada: { id, desde, hasta, motivo } \| null`** (B2) | La parada de mantenimiento que lo deja en taller esa fecha: `PlanificacionTransporteRepository.paradasEnTaller`, el mismo filtro de `vehiculosEnTaller` (sin las LISTO). Solo si `enTaller` |
+
+«En taller» desde el paso 1 no tiene endpoint propio: el frontend usa `POST /transporte/vehiculos/:id/mantenimiento` (parada de un día, permiso `flota:mantenimiento`) y `DELETE …/mantenimiento/:id` antes del `PUT /transporte/vehiculos-jornada/:fecha`, que no cambia.
+
 ### Roles de Auth central leídos de Auth (2026-11-12; por API desde el 2026-11-13)
 
 El alta de una correspondencia lee los roles de **`GET {AUTH_API_URL}/roles/bySubsystem`** del API de Auth, con el token Auth del administrador conectado (igual que `GET /users` del directorio: Auth no tiene token de servicio). No hay conexión a la base de Auth: la variante `AUTH_DB_URL` del 2026-11-12 se retiró. Esa ruta devuelve todos los subsistemas con sus roles `{ id, name }`, ya sin los borrados, y **no trae `can_be_selected` ni `created_at`**: no hay fecha en el combo y el orden (más nuevo primero) lo da el id. Si se necesitan, los agrega el equipo de Auth en `roles.service.ts` (`getRolesBySubsystem`).
