@@ -140,3 +140,18 @@ export function estadoDocumentos(
     dias: critica.dias,
   };
 }
+
+/**
+ * La licencia del conductor (2026-11-24): VENCIDO, POR_VENCER (hoy o dentro de `diasAviso` días),
+ * AL_DIA o SIN_FECHA. Misma regla que la matrícula y el SOAT.
+ */
+export function estadoLicencia(
+  vencimiento: Date | null,
+  hoy: string,
+  diasAviso: number,
+): 'VENCIDO' | 'POR_VENCER' | 'AL_DIA' | 'SIN_FECHA' {
+  if (!vencimiento) return 'SIN_FECHA';
+  const dias = diasEntre(hoy, claveDia(vencimiento));
+  if (dias < 0) return 'VENCIDO';
+  return dias <= diasAviso ? 'POR_VENCER' : 'AL_DIA';
+}

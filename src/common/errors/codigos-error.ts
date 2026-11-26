@@ -242,10 +242,21 @@ export const CODIGOS_ERROR = {
    */
   PERSONAL_CON_REGISTROS: 'PERSONAL_CON_REGISTROS',
   /**
+   * 409 · Flota y garajes (2026-11-25) · se intentó ELIMINAR un conductor, un vehículo o un garaje
+   * con historial (operativos, traslados, taller, uso de garaje…). Se da de baja en su lugar. El
+   * motivo y los conteos van en `detalles`. Ver `transporte/application/politicas/eliminacion-flota.ts`.
+   */
+  FLOTA_CON_HISTORIAL: 'FLOTA_CON_HISTORIAL',
+  /**
    * 409 · Aprobación por persona (2026-11-19) · el Aprobador aprobó o devolvió con una lista de
    * personal que ya no es la de su parte: alguien la editó mientras revisaba. Vuelve a cargar.
    */
   PARTE_CAMBIO: 'PARTE_CAMBIO',
+  /**
+   * 409 · Flota y garajes (2026-11-24) · el kilometraje sube más que DAF_KM_SALTO_CONFIRMAR y no
+   * llegó `confirmarSaltoKm`. La pantalla pregunta y reenvía con la confirmación.
+   */
+  KM_SALTO_SIN_CONFIRMAR: 'KM_SALTO_SIN_CONFIRMAR',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

@@ -11,6 +11,9 @@
  * (PROGRAMADO si la cita aún no lo declara —las paradas anteriores a la Fase 5 no lo tenían—,
  * EN_TALLER o LISTO) con su motivo; un día sin cita, `null`. Si dos citas se pisan, gana la que
  * empezó después (la más reciente). Pura.
+ *
+ * «HOY» DE FLOTA (2026-11-24): En taller gana; si no, ASIGNADO cuando el vehículo tiene tramos ese
+ * día (`asignados`, de `t_tramo_transporte`); si no, DISPONIBLE. Uno de baja es DE_BAJA.
  */
 
 export type EstadoDiaTaller = 'PROGRAMADO' | 'EN_TALLER' | 'LISTO';
@@ -40,7 +43,11 @@ export function diasDeSemana(desde: Date): string[] {
 }
 
 /** La disponibilidad de un vehículo en la fecha elegida de Flota (2026-10-20, D3). */
-export type DisponibilidadVehiculo = 'DISPONIBLE' | 'EN_TALLER' | 'DE_BAJA';
+export type DisponibilidadVehiculo =
+  | 'DISPONIBLE'
+  | 'ASIGNADO'
+  | 'EN_TALLER'
+  | 'DE_BAJA';
 
 /** Una parada de la semana, tal como la pinta la pestaña Vehículos. */
 export interface ParadaDeLaSemana {
@@ -77,6 +84,7 @@ export function disponibilidadDeFlota(
     taller: string | null;
     hora: string | null;
   })[],
+  asignados: ReadonlySet<number> = new Set(),
 ): DisponibilidadDeVehiculo[] {
   const dia = iso(fecha);
   const fin = diasDeSemana(fecha)[6];
@@ -101,7 +109,9 @@ export function disponibilidadDeFlota(
       ? 'DE_BAJA'
       : cubre
         ? 'EN_TALLER'
-        : 'DISPONIBLE';
+        : asignados.has(vehiculo.id)
+          ? 'ASIGNADO'
+          : 'DISPONIBLE';
     return {
       vehiculoId: vehiculo.id,
       placa: vehiculo.placa,

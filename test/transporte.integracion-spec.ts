@@ -1071,7 +1071,8 @@ describe('Asignación de transporte · integración', () => {
       expect(cuerpo.hasta).toBe('2026-12-08');
       expect(
         cuerpo.vehiculos.find((v) => v.vehiculoId === vehiculo)?.disponibilidad,
-      ).toBe('DISPONIBLE');
+        // Las pruebas de arriba le asignaron tramos ese día: «Asignado» (2026-11-24, Flota).
+      ).toBe('ASIGNADO');
 
       await request(servidor())
         .get(

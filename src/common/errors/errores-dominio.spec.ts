@@ -131,7 +131,11 @@ describe('Jerarquía de errores', () => {
     // `ROL_AUTH_YA_REGISTRADO` es del 2026-11-13: alta duplicada de un rol de Auth (409).
     // `PARTE_CAMBIO` es del 2026-11-19 (aprobación por persona): la parte cambió mientras se revisaba (409).
     // `FIRMA_LOTE_SIN_FALLIDAS` es del 2026-11-23: reintentar un lote sin fallidas (409).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(52);
+    // `KM_SALTO_SIN_CONFIRMAR` es del 2026-11-24 (Flota y garajes): un salto de km sin confirmar (409).
+    // `FLOTA_CON_HISTORIAL` es del 2026-11-25 (Flota y garajes): eliminar con historial (409).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(54);
+    expect(CODIGOS_ERROR.FLOTA_CON_HISTORIAL).toBe('FLOTA_CON_HISTORIAL');
+    expect(CODIGOS_ERROR.KM_SALTO_SIN_CONFIRMAR).toBe('KM_SALTO_SIN_CONFIRMAR');
     expect(CODIGOS_ERROR.FIRMA_LOTE_SIN_FALLIDAS).toBe(
       'FIRMA_LOTE_SIN_FALLIDAS',
     );

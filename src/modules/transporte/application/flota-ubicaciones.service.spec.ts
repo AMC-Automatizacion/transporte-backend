@@ -105,7 +105,12 @@ describe('FlotaService · nombre único de ubicación (2026-10-06)', () => {
     expect(crearUbicacion).toHaveBeenCalledWith(
       'Eloy Alfaro',
       expect.anything(),
-      { garajeAutorizado: true, zonalId: undefined },
+      {
+        garajeAutorizado: true,
+        zonalId: undefined,
+        direccion: null,
+        capacidad: null,
+      },
     );
   });
 
@@ -117,6 +122,8 @@ describe('FlotaService · nombre único de ubicación (2026-10-06)', () => {
     expect(crearUbicacion).toHaveBeenCalledWith('Bodega', expect.anything(), {
       garajeAutorizado: true,
       zonalId: null,
+      direccion: null,
+      capacidad: null,
     });
   });
 

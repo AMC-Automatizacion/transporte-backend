@@ -30,7 +30,9 @@
  *     enciende (D2). Vigente = activo y autorizado (`esGarajeVigente`).
  *   · La placa nueva o cambiada tiene que ser AAA-999 / AAA-9999 (D4) y siempre se guarda con
  *     `normalizarPlaca` (A1): la unicidad compara la placa normalizada.
- *   · El kilometraje no supera DAF_KM_MAXIMO (A2, 2026-10-15).
+ *   · El kilometraje no supera DAF_KM_MAXIMO (A2, 2026-10-15). Si al editar sube más que
+ *     DAF_KM_SALTO_CONFIRMAR, pide `confirmarSaltoKm` (409 KM_SALTO_SIN_CONFIRMAR) y guarda el
+ *     valor anterior en `vehi_km_anterior` para explicar el «Revisar» (2026-11-24).
  *   · El nombre del garaje se guarda tal cual se escribió, sin espacios sobrantes (A3); la
  *     unicidad sigue sin distinguir mayúsculas ni tildes.
  *
@@ -41,8 +43,8 @@
  *   · Lo que impide la baja lo decide `politicas/baja-flota.ts` (D2): traslados que aún no
  *     terminan, un mantenimiento abierto (vehículo) o vehículos que duermen en el garaje desde hoy.
  *     El aviso previo (`impacto-baja`) usa la misma regla y devuelve el mismo `motivo`.
- *   · `disponibilidad(fecha)` (D3): cada vehículo DISPONIBLE / EN_TALLER / DE_BAJA en la fecha y
- *     sus paradas de la semana, en dos consultas.
+ *   · `disponibilidad(fecha)` (D3): cada vehículo DISPONIBLE / ASIGNADO / EN_TALLER / DE_BAJA en
+ *     la fecha y sus paradas de la semana, en tres consultas (ASIGNADO desde el 2026-11-24).
  */
 
 import { Injectable } from '@nestjs/common';
@@ -60,6 +62,12 @@ import {
   horaEnZona,
 } from '../../../common/utilidades/marca-tiempo';
 import { normalizarParaComparar } from '../../../common/utilidades/texto';
+import type { CambioCampo } from '../../../common/auditoria/auditoria.service';
+import {
+  motivoNoEliminableConductor,
+  motivoNoEliminableGaraje,
+  motivoNoEliminableVehiculo,
+} from './politicas/eliminacion-flota';
 import {
   tieneFormatoCedula,
   esTelefonoValido,
@@ -85,8 +93,14 @@ import {
   kilometrajeExcedeTope,
   normalizarPlaca as normalizarFormaPlaca,
   resumenDeFlota,
+  saltoDeKmSinConfirmar,
   type ResumenFlota,
 } from './politicas/datos-flota';
+import {
+  MS_DIA,
+  usosRecientes,
+  VENTANA_USO_DIAS,
+} from './politicas/uso-garajes';
 import {
   disponibilidadDeFlota,
   diasDeSemana,
@@ -120,6 +134,25 @@ export interface ImpactoBaja {
 /** Un registro de la flota con el NOMBRE de quien lo dio de baja (`null` si está activo). */
 export type ConNombreDeBaja<T> = T & { bajaPorNombre: string | null };
 
+/** Qué se puede eliminar de la flota (2026-11-25). */
+export type TipoEliminableFlota = 'conductor' | 'vehiculo' | 'garaje';
+
+/** La cédula y el teléfono del conductor no se copian a la traza del borrado (como en Personal). */
+const VALOR_OCULTO = '[dato personal]';
+
+/** Los datos del registro borrado, campo a campo, sin vacíos. */
+function trazaDeBorrado(
+  campos: readonly [string, string | number | boolean | null][],
+  ocultos: readonly string[] = [],
+): CambioCampo[] {
+  return campos
+    .filter(([, valor]) => valor !== null && valor !== '')
+    .map(([campo, valor]) => ({
+      campo,
+      valorAnterior: ocultos.includes(campo) ? VALOR_OCULTO : String(valor),
+    }));
+}
+
 const MENSAJE_PLACA_REPETIDA = 'Ya existe un vehículo con esa placa.';
 
 /** `vehi_placa` admite diez caracteres. */
@@ -132,6 +165,161 @@ export class FlotaService {
     private readonly auditoria: AuditoriaService,
     private readonly parametros: ParametrosTransporteService,
   ) {}
+
+  // ─────────── Eliminar sin historial (2026-11-25, eliminacion-flota.ts) ───────────
+
+  /**
+   * El motivo por el que no se puede eliminar cada registro (`null` = se puede), en UNA consulta
+   * para toda la lista. Es la misma regla que el 409 de `eliminar*`.
+   */
+  async motivosParaEliminar(
+    tipo: TipoEliminableFlota,
+    ids: readonly number[],
+  ): Promise<Map<number, string | null>> {
+    const motivos = new Map<number, string | null>();
+    if (tipo === 'conductor') {
+      for (const [id, h] of await this.repositorio.historialDeConductores(
+        ids,
+      )) {
+        motivos.set(id, motivoNoEliminableConductor(h));
+      }
+    } else if (tipo === 'vehiculo') {
+      for (const [id, h] of await this.repositorio.historialDeVehiculos(ids)) {
+        motivos.set(id, motivoNoEliminableVehiculo(h));
+      }
+    } else {
+      for (const [id, h] of await this.repositorio.historialDeUbicaciones(
+        ids,
+      )) {
+        motivos.set(id, motivoNoEliminableGaraje(h));
+      }
+    }
+    return motivos;
+  }
+
+  /**
+   * Borra un conductor SIN historial. En una transacción: bloquea la fila, vuelve a contar (alguien
+   * pudo asignarlo mientras tanto) y, con historial, 409 `FLOTA_CON_HISTORIAL` con el motivo. La
+   * traza `ELIMINAR` va en la misma transacción.
+   */
+  async eliminarConductor(
+    id: number,
+    usuarioId: number,
+  ): Promise<{ id: number; nombre: string }> {
+    const conductor = await this.exigirConductor(id);
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.bloquearConductor(id, cliente);
+      const historial = (
+        await this.repositorio.historialDeConductores([id], cliente)
+      ).get(id);
+      const motivo = historial ? motivoNoEliminableConductor(historial) : null;
+      if (historial && motivo) {
+        throw new ReglaNegocioError(CODIGOS_ERROR.FLOTA_CON_HISTORIAL, motivo, {
+          conductorId: id,
+          ...historial,
+        });
+      }
+      await this.repositorio.eliminarConductor(id, cliente);
+      await this.auditoria.registrar(
+        {
+          entidad: 't_conductor',
+          entidadId: id,
+          accion: AccionAuditoria.ELIMINAR,
+          usuario: usuarioId,
+          cambios: trazaDeBorrado(
+            [
+              ['cond_cedula', conductor.cedula],
+              ['cond_nombre_completo', conductor.nombreCompleto],
+              ['cond_telefono', conductor.telefono],
+              ['cond_licencia_tipo', conductor.licenciaTipo],
+              ['cond_activo', conductor.activo],
+            ],
+            ['cond_cedula', 'cond_telefono'],
+          ),
+        },
+        cliente,
+      );
+      return { id, nombre: conductor.nombreCompleto };
+    });
+  }
+
+  /** Borra un vehículo SIN historial (misma conducta que `eliminarConductor`). */
+  async eliminarVehiculo(
+    id: number,
+    usuarioId: number,
+  ): Promise<{ id: number; nombre: string }> {
+    const vehiculo = await this.exigirVehiculo(id);
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.bloquearVehiculo(id, cliente);
+      const historial = (
+        await this.repositorio.historialDeVehiculos([id], cliente)
+      ).get(id);
+      const motivo = historial ? motivoNoEliminableVehiculo(historial) : null;
+      if (historial && motivo) {
+        throw new ReglaNegocioError(CODIGOS_ERROR.FLOTA_CON_HISTORIAL, motivo, {
+          vehiculoId: id,
+          ...historial,
+        });
+      }
+      await this.repositorio.eliminarVehiculo(id, cliente);
+      await this.auditoria.registrar(
+        {
+          entidad: 't_vehiculo',
+          entidadId: id,
+          accion: AccionAuditoria.ELIMINAR,
+          usuario: usuarioId,
+          cambios: trazaDeBorrado([
+            ['vehi_placa', vehiculo.placa],
+            ['vehi_descripcion', vehiculo.descripcion],
+            ['vehi_tipo', vehiculo.tipo],
+            ['vehi_asientos', vehiculo.asientos],
+            ['vehi_kilometraje', vehiculo.kilometraje],
+            ['vehi_activo', vehiculo.activo],
+          ]),
+        },
+        cliente,
+      );
+      return { id, nombre: vehiculo.placa };
+    });
+  }
+
+  /** Borra un garaje SIN usos registrados (misma conducta que `eliminarConductor`). */
+  async eliminarUbicacion(
+    id: number,
+    usuarioId: number,
+  ): Promise<{ id: number; nombre: string }> {
+    const ubicacion = await this.exigirUbicacion(id);
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.bloquearUbicacion(id, cliente);
+      const historial = (
+        await this.repositorio.historialDeUbicaciones([id], cliente)
+      ).get(id);
+      const motivo = historial ? motivoNoEliminableGaraje(historial) : null;
+      if (historial && motivo) {
+        throw new ReglaNegocioError(CODIGOS_ERROR.FLOTA_CON_HISTORIAL, motivo, {
+          ubicacionId: id,
+          ...historial,
+        });
+      }
+      await this.repositorio.eliminarUbicacion(id, cliente);
+      await this.auditoria.registrar(
+        {
+          entidad: 't_ubicacion_flota',
+          entidadId: id,
+          accion: AccionAuditoria.ELIMINAR,
+          usuario: usuarioId,
+          cambios: trazaDeBorrado([
+            ['ubic_nombre', ubicacion.nombre],
+            ['ubic_direccion', ubicacion.direccion],
+            ['zona_id', ubicacion.zonalId],
+            ['ubic_activo', ubicacion.activo],
+          ]),
+        },
+        cliente,
+      );
+      return { id, nombre: ubicacion.nombre };
+    });
+  }
 
   // ─────────────────────────── Conductores ───────────────────────────
 
@@ -386,6 +574,7 @@ export class FlotaService {
     id: number,
     cambios: CambiosVehiculo,
     usuarioId: number,
+    opciones: { confirmarSaltoKm?: boolean } = {},
   ): Promise<Vehiculo> {
     const actual = await this.exigirVehiculo(id);
     // La misma placa que ya tiene, escrita de otra forma, no es un cambio.
@@ -410,6 +599,26 @@ export class FlotaService {
       cambios.kilometraje !== actual.kilometraje
     ) {
       await this.exigirKilometraje(cambios.kilometraje);
+      const { saltoConfirmar } = await this.parametros.leerUmbralesKm();
+      if (
+        !opciones.confirmarSaltoKm &&
+        saltoDeKmSinConfirmar(
+          actual.kilometraje,
+          cambios.kilometraje,
+          saltoConfirmar,
+        )
+      ) {
+        throw new ReglaNegocioError(
+          CODIGOS_ERROR.KM_SALTO_SIN_CONFIRMAR,
+          `El kilometraje sube más de ${saltoConfirmar.toLocaleString('es-EC')} km. Confirme el dato para guardarlo.`,
+          {
+            anterior: actual.kilometraje,
+            kilometraje: cambios.kilometraje,
+            saltoConfirmar,
+          },
+        );
+      }
+      cambios = { ...cambios, kilometrajeAnterior: actual.kilometraje };
     }
 
     const propuesta = { ...cambios, placa: placa ?? actual.placa };
@@ -614,17 +823,23 @@ export class FlotaService {
   }> {
     const dia = new Date(`${fecha}T00:00:00.000Z`);
     const hasta = diasDeSemana(dia)[6];
-    const [vehiculos, citas] = await Promise.all([
+    const [vehiculos, citas, asignados] = await Promise.all([
       this.repositorio.listarVehiculos(false),
       this.repositorio.mantenimientosEnRango(
         dia,
         new Date(`${hasta}T00:00:00.000Z`),
       ),
+      this.repositorio.vehiculosConTramosEn(dia),
     ]);
     return {
       fecha,
       hasta,
-      vehiculos: disponibilidadDeFlota(dia, vehiculos, citas),
+      vehiculos: disponibilidadDeFlota(
+        dia,
+        vehiculos,
+        citas,
+        new Set(asignados),
+      ),
     };
   }
 
@@ -761,7 +976,11 @@ export class FlotaService {
   async crearUbicacion(
     nombre: string,
     usuarioId: number,
-    extra: { zonalId?: number | null } = {},
+    extra: {
+      zonalId?: number | null;
+      direccion?: string | null;
+      capacidad?: number | null;
+    } = {},
   ): Promise<UbicacionConZonal> {
     const limpio = nombre.trim();
 
@@ -776,6 +995,8 @@ export class FlotaService {
       // garajes «vigentes sin autorizar». Sin zonal es válido (la Matriz).
       const creada = await this.repositorio.crearUbicacion(limpio, cliente, {
         zonalId: extra.zonalId,
+        direccion: extra.direccion?.trim() || null,
+        capacidad: extra.capacidad ?? null,
         garajeAutorizado: true,
       });
 
@@ -820,10 +1041,15 @@ export class FlotaService {
       activo?: boolean;
       garajeAutorizado?: boolean;
       zonalId?: number | null;
+      direccion?: string | null;
+      capacidad?: number | null;
     },
     usuarioId: number,
   ): Promise<UbicacionConZonal> {
     const actual = await this.exigirUbicacion(id);
+    if (cambios.direccion !== undefined) {
+      cambios = { ...cambios, direccion: cambios.direccion?.trim() || null };
+    }
 
     const nombre =
       cambios.nombre === undefined ? undefined : cambios.nombre.trim();
@@ -846,6 +1072,8 @@ export class FlotaService {
         ubic_activo: actual.activo,
         ubic_garaje_autorizado: actual.garajeAutorizado,
         zona_id: actual.zonalId,
+        ubic_direccion: actual.direccion,
+        ubic_capacidad: actual.capacidad,
       },
       {
         ubic_nombre: nombre ?? actual.nombre,
@@ -854,6 +1082,14 @@ export class FlotaService {
           cambios.garajeAutorizado ?? actual.garajeAutorizado,
         zona_id:
           cambios.zonalId === undefined ? actual.zonalId : cambios.zonalId,
+        ubic_direccion:
+          cambios.direccion === undefined
+            ? actual.direccion
+            : cambios.direccion,
+        ubic_capacidad:
+          cambios.capacidad === undefined
+            ? actual.capacidad
+            : cambios.capacidad,
       },
     );
 
@@ -948,8 +1184,23 @@ export class FlotaService {
   }
 
   /** «Vehículos que lo usan»: la última fecha de cada vehículo en cada garaje. */
-  async usosDeUbicaciones(ubicacionIds?: readonly number[]) {
-    return this.repositorio.usosDeUbicaciones(ubicacionIds);
+  /**
+   * «Uso reciente» y «X de N hoy» (2026-11-24): los destinos de hoy − VENTANA_USO_DIAS a mañana,
+   * el más reciente por vehículo, y cuántos vehículos quedan HOY en cada garaje.
+   */
+  async usosDeUbicaciones(
+    ubicacionIds?: readonly number[],
+    hoy = fechaIsoEnZona(),
+  ) {
+    const dia = new Date(`${hoy}T00:00:00.000Z`);
+    const desde = new Date(dia.getTime() - VENTANA_USO_DIAS * MS_DIA);
+    const hasta = new Date(dia.getTime() + MS_DIA);
+    const destinos = await this.repositorio.destinosDeUbicaciones(
+      desde,
+      hasta,
+      ubicacionIds,
+    );
+    return usosRecientes(destinos, dia);
   }
 
   /** La zonal del garaje tiene que existir (404); hoy solo la protegía la FK, con un 500. */
@@ -1041,6 +1292,7 @@ function columnasDeConductor(conductor: {
   nombreCompleto: string;
   telefono: string | null;
   licenciaTipo: string | null;
+  licenciaVencimiento?: Date | null;
   sector?: string | null;
   parqueaderoAutorizado?: boolean;
   jornadaLaboralId?: number | null;
@@ -1053,6 +1305,7 @@ function columnasDeConductor(conductor: {
     // con saber que cambió. Mismo criterio que el maestro de personal (M-10).
     cond_telefono: conductor.telefono ? '[dato personal]' : null,
     cond_licencia_tipo: conductor.licenciaTipo,
+    cond_licencia_vencimiento: diaONulo(conductor.licenciaVencimiento),
     vehi_id: conductor.vehiculoHabitualId,
     cond_activo: conductor.activo,
     // Los tres del 2026-08-31. NO son datos personales en el sentido de la cédula o el
@@ -1124,8 +1377,14 @@ function columnasDeVehiculo(vehiculo: {
   kilometraje?: number | null;
   matriculaVencimiento?: Date | null;
   soatVencimiento?: Date | null;
+  marca?: string | null;
+  modelo?: string | null;
+  anio?: number | null;
 }): Record<string, unknown> {
   return {
+    vehi_marca: vehiculo.marca ?? null,
+    vehi_modelo: vehiculo.modelo ?? null,
+    vehi_anio: vehiculo.anio ?? null,
     vehi_placa: vehiculo.placa,
     vehi_descripcion: vehiculo.descripcion,
     vehi_activo: vehiculo.activo,
