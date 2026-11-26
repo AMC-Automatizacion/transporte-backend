@@ -109,8 +109,9 @@ export class ParTrasladoDto {
 
   /** `null` borra el par y lo devuelve a la regla general. */
   @ValidateIf((dto: ParTrasladoDto) => dto.minutos !== null)
-  @Max(600, { message: 'Un traslado no supera los 600 minutos.' })
-  @Min(0, { message: 'Los minutos no pueden ser negativos.' })
+  // 5 a 240 minutos (2026-11-24, plan de Traslados D5).
+  @Max(240, { message: 'Un traslado no supera los 240 minutos.' })
+  @Min(5, { message: 'Un traslado dura al menos 5 minutos.' })
   @IsInt({ message: 'Los minutos deben ser un número entero.' })
   minutos!: number | null;
 }

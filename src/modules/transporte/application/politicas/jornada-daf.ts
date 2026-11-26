@@ -36,6 +36,7 @@
  */
 
 import type { FaltanteConductor } from './preparacion-dia';
+import { estadoLicencia } from './vencimiento-documentos';
 
 export type ClaveRequisito =
   | 'CUADRO'
@@ -292,4 +293,38 @@ export function derivarPaso(entrada: EntradaPaso): EstadoPasos {
   else pasoInicial = 1;
 
   return { pasoInicial, completos };
+}
+
+/** Un conductor nombrado en un aviso de licencia. */
+export interface ConductorDeAviso {
+  id: number;
+  nombre: string;
+}
+
+/**
+ * AVISO DE LICENCIAS (2026-11-25, plan `PLAN-planificar-dia-pasos-1-2.md`, B3). Los conductores
+ * activos con la licencia SIN fecha de vencimiento y con la licencia VENCIDA a la fecha de la
+ * jornada, con `estadoLicencia`, la misma regla de Flota. Es un AVISO: NO entra en
+ * `armarRequisitos` ni cambia `listos` ni `pendientes` (decisión D2: una licencia vencida hoy no
+ * bloquea la asignación).
+ */
+export function licenciasDeConductores(
+  conductores: readonly {
+    id: number;
+    nombreCompleto: string;
+    licenciaVencimiento?: Date | null;
+  }[],
+  fecha: string,
+): { sinFecha: ConductorDeAviso[]; vencidas: ConductorDeAviso[] } {
+  const sinFecha: ConductorDeAviso[] = [];
+  const vencidas: ConductorDeAviso[] = [];
+  for (const c of conductores) {
+    // La anticipación no importa aquí: solo se leen SIN_FECHA y VENCIDO.
+    const estado = estadoLicencia(c.licenciaVencimiento ?? null, fecha, 0);
+    if (estado === 'SIN_FECHA')
+      sinFecha.push({ id: c.id, nombre: c.nombreCompleto });
+    else if (estado === 'VENCIDO')
+      vencidas.push({ id: c.id, nombre: c.nombreCompleto });
+  }
+  return { sinFecha, vencidas };
 }

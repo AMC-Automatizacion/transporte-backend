@@ -98,6 +98,12 @@ export interface ConductorEvaluado {
   jornada: JornadaDelConductor | null;
   /** Turno planificado ese día, o `null` si no está planificado. */
   turno: TurnoDelConductor | null;
+  /**
+   * El mes de ese día está publicado (2026-11-24, regla única de oferta): entonces SIN turno no se
+   * ofrece (`SIN_TURNO`). En un mes sin publicar nadie tiene turno y la regla no se aplica.
+   * Ausente = falso.
+   */
+  mesPublicado?: boolean;
   /** Un LIBRE activado ese día (horas extra). */
   activado: boolean;
   /** Tiene una ausencia (vacaciones, reposo…) ese día. */
@@ -150,6 +156,7 @@ export type CodigoMotivo =
   | 'JORNADA_FUERA_DE_HORARIO'
   | 'JORNADA_MAXIMA'
   | 'LIBRE_NO_ACTIVADO'
+  | 'SIN_TURNO'
   | 'ASIENTOS'
   | 'VEHICULO_EN_TALLER'
   | 'CONDUCTOR_AUSENTE'
@@ -329,8 +336,15 @@ export function evaluar(
     });
   }
 
-  // ── Turno ──
-  if (conductor.turno === 'LIBRE') {
+  // ── Turno ── Regla única de oferta (2026-11-24): solo con D, N, E o A. Sin turno en un mes
+  // publicado, libre sin activar o ausente, no se ofrece. Activar un libre sigue siendo la
+  // excepción explícita de la DAF (horas extra).
+  if (conductor.turno === null && conductor.mesPublicado) {
+    duros.push({
+      codigo: 'SIN_TURNO',
+      mensaje: `${conductor.nombre} no tiene turno ese día: cárguelo en «Turnos del mes» para ofrecerlo.`,
+    });
+  } else if (conductor.turno === 'LIBRE') {
     costo += parametros.costoActivarLibre;
     if (!conductor.activado) {
       duros.push({
@@ -431,24 +445,52 @@ function trasladoPrevio(
   vehiculo: VehiculoEvaluado | null,
   parametros: ParametrosAsignacion,
 ): number | null {
-  if (bloque.tramos.length === 0) return null;
-  const primero = [...bloque.tramos].sort(
+  const origen = origenDeLlegada(bloque.tramos, tramosDelDia, vehiculo);
+  if (!origen || !esConocido(origen.desde) || !esConocido(origen.hacia))
+    return null;
+  return minutosTraslado(
+    origen.desde,
+    origen.hacia,
+    parametros.tablaTraslados,
+    parametros.traslado,
+  );
+}
+
+/** De dónde llega el conductor al primer tramo de un bloque (ver `trasladoPrevio`). */
+export interface OrigenDeLlegada {
+  /** El lugar de partida: el de su tramo anterior o donde amanece su vehículo. */
+  desde: Lugar | null;
+  /** El primer tramo del bloque al que llega. */
+  hacia: Lugar | null;
+  /** El tramo anterior del que sale, o `null` si sale de donde amanece su vehículo. */
+  tramoAnterior: TramoEvaluado | null;
+}
+
+/**
+ * El origen que usa la continuidad territorial, expuesto también para que la propuesta del
+ * optimizador diga «desde dónde llega» (2026-11-25, B4). Es la MISMA selección que mide
+ * `trasladoPrevio`; `null` si el bloque no tiene tramos.
+ */
+export function origenDeLlegada(
+  tramos: readonly TramoEvaluado[],
+  tramosDelDia: readonly TramoEvaluado[],
+  vehiculo: VehiculoEvaluado | null,
+): OrigenDeLlegada | null {
+  if (tramos.length === 0) return null;
+  const primero = [...tramos].sort(
     (a, b) => a.franja.inicio - b.franja.inicio,
   )[0];
   const anteriores = tramosDelDia
     .filter((t) => t.franja.fin <= primero.franja.inicio)
     .sort((a, b) => b.franja.fin - a.franja.fin);
-  const desde =
-    anteriores.length > 0
-      ? (anteriores[0].destino ?? anteriores[0].origen)
-      : (vehiculo?.amaneceEn ?? null);
-  if (!esConocido(desde) || !esConocido(primero.origen)) return null;
-  return minutosTraslado(
-    desde,
-    primero.origen,
-    parametros.tablaTraslados,
-    parametros.traslado,
-  );
+  const tramoAnterior = anteriores[0] ?? null;
+  return {
+    desde: tramoAnterior
+      ? (tramoAnterior.destino ?? tramoAnterior.origen)
+      : (vehiculo?.amaneceEn ?? null),
+    hacia: primero.origen,
+    tramoAnterior,
+  };
 }
 
 /** Un lugar del que se sabe algo: zonal, sector o «conocido sin sector» (un garaje). */

@@ -613,3 +613,27 @@ describe('PMO en INICIO_Y_FIN (versión consolidada, 2026-10-07)', () => {
     expect(choca.duros.map((m) => m.codigo)).toContain('SOLAPAMIENTO');
   });
 });
+
+describe('regla única de oferta (2026-11-24)', () => {
+  it('sin turno en un mes publicado es DURO SIN_TURNO; sin publicar no restringe', () => {
+    const publicado = evaluar(
+      conductor({ turno: null, mesPublicado: true }),
+      null,
+      bloque([tramo('09:00', '10:00')]),
+      [],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    expect(publicado.duros.map((m) => m.codigo)).toContain('SIN_TURNO');
+
+    const borrador = evaluar(
+      conductor({ turno: null }),
+      null,
+      bloque([tramo('09:00', '10:00')]),
+      [],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    expect(borrador.duros.map((m) => m.codigo)).not.toContain('SIN_TURNO');
+  });
+});

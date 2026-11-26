@@ -75,6 +75,7 @@ import {
 import {
   armarRequisitos,
   derivarPaso,
+  licenciasDeConductores,
   type EstadoPasos,
   type Requisito,
 } from './politicas/jornada-daf';
@@ -133,6 +134,8 @@ export class JornadaDafService {
       emisiones,
       finDelDia,
       garajes,
+      demanda,
+      paradas,
     ] = await Promise.all([
       this.preparacion.preparar(fecha),
       this.planificacion.datosDelDia(fecha),
@@ -142,6 +145,10 @@ export class JornadaDafService {
       this.jornada.emisionesDe(fecha),
       this.optimizacion.finDelDia(fecha),
       this.repositorio.garajesAutorizados(),
+      // B1 (2026-11-25): la demanda de conductores de la capacidad (POL-07), solo lectura.
+      this.capacidad.verificarDemanda(fecha),
+      // B2 (2026-11-26): la parada que deja cada vehículo en taller, solo lectura.
+      this.repositorio.paradasEnTaller(fecha),
     ]);
     const inicio = dia.parametros.inicioJornada;
     const placaDe = new Map(dia.vehiculos.map((v) => [v.id, v.placa]));
@@ -307,8 +314,49 @@ export class JornadaDafService {
         .map((t) => t.vehiculoId as number),
     );
 
+    // B2 (2026-11-25): vehículos que algún conductor activo tiene como habitual. Solo lectura.
+    const conHabitual = new Set(
+      dia.conductores
+        .map((c) => c.vehiculoHabitualId)
+        .filter((id): id is number => id !== null),
+    );
+    // B1 (2026-11-26): el conductor activo que lo tiene como habitual (el primero, si son varios).
+    const habitualDe = new Map<number, { id: number; nombre: string }>();
+    for (const c of dia.conductores) {
+      if (
+        c.vehiculoHabitualId !== null &&
+        !habitualDe.has(c.vehiculoHabitualId)
+      ) {
+        habitualDe.set(c.vehiculoHabitualId, {
+          id: c.id,
+          nombre: c.nombreCompleto,
+        });
+      }
+    }
+    // B2 (2026-11-26): la primera parada de cada vehículo en taller esa fecha.
+    const paradaDe = new Map<
+      number,
+      { id: number; desde: string; hasta: string; motivo: string | null }
+    >();
+    for (const p of paradas) {
+      if (paradaDe.has(p.vehiculoId)) continue;
+      paradaDe.set(p.vehiculoId, {
+        id: p.id,
+        desde: p.desde.toISOString().slice(0, 10),
+        hasta: p.hasta.toISOString().slice(0, 10),
+        motivo: p.motivo,
+      });
+    }
+    const disponibles = confirmada
+      ? salen
+      : dia.vehiculos.filter((v) => !dia.enTaller.has(v.id));
+
     // ── Requisitos y paso ──
     const turnos = [...dia.turnos.values()];
+    const conductoresDia = turnos.filter((t) => t === 'DIA').length;
+    const conductoresNoche = turnos.filter(
+      (t) => t === 'NOCHE' || t === 'ECU_NOCHE',
+    ).length;
     const { requisitos, listos, pendientes } = armarRequisitos({
       cuadro: {
         existe: preparacion.cuadro.existe,
@@ -321,8 +369,8 @@ export class JornadaDafService {
       turnos: {
         cargados: preparacion.turnos.cargados,
         publicados: preparacion.turnos.publicados,
-        dia: turnos.filter((t) => t === 'DIA').length,
-        noche: turnos.filter((t) => t === 'NOCHE' || t === 'ECU_NOCHE').length,
+        dia: conductoresDia,
+        noche: conductoresNoche,
         libre: turnos.filter((t) => t === 'LIBRE').length,
       },
       conductoresIncompletos: preparacion.conductoresIncompletos,
@@ -355,6 +403,11 @@ export class JornadaDafService {
         listos,
         pendientes,
         conductoresIncompletos: preparacion.conductoresIncompletos,
+        /** B3 (2026-11-25): aviso que NO bloquea; fuera de `requisitos`, `listos` y `pendientes`. */
+        licencias: licenciasDeConductores(
+          dia.conductores,
+          fecha.toISOString().slice(0, 10),
+        ),
       },
       ventana: {
         abierta: ventana.abierta,
@@ -378,6 +431,11 @@ export class JornadaDafService {
         vehiculosEnUso: vehiculosEnUso.size,
         enTaller: enTaller.length,
         avisos: totalAvisos,
+        // Lecturas para «Planificar el día» (2026-11-25, B1 y B2). No deciden nada.
+        conductoresConTurno: conductoresDia + conductoresNoche,
+        conductoresDemanda: demanda.vehiculosRequeridos,
+        vehiculosConHabitual: disponibles.filter((v) => conHabitual.has(v.id))
+          .length,
       },
       operativos: listaOperativos,
       conductores: listaConductores,
@@ -396,6 +454,9 @@ export class JornadaDafService {
           enTaller: dia.enTaller.has(v.id),
           sale: salePor.get(v.id)?.sale ?? null,
           enUso: vehiculosEnUso.has(v.id),
+          conConductorHabitual: conHabitual.has(v.id),
+          conductorHabitual: habitualDe.get(v.id) ?? null,
+          parada: dia.enTaller.has(v.id) ? (paradaDe.get(v.id) ?? null) : null,
         })),
       },
       finDelDia,

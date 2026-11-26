@@ -748,3 +748,181 @@ describe('optimizador · el «completo» deja y retira en su punto (caso 21-OCT,
     expect(p.compartidos.map((c) => c.tramoId)).not.toContain(47);
   });
 });
+
+describe('optimizador · desde dónde llega la asignación (2026-11-25, B4)', () => {
+  const SUR: Lugar = { zonalId: 2, sector: 'SUR' };
+  /** «DMQ»: todo el distrito, sin tiempos propios (sus pares son estimados). */
+  const DMQ: Lugar = { zonalId: 11, sector: null, sinSector: true };
+  const fijo = (
+    tramoId: number,
+    conductorId: number,
+    vehiculoId: number,
+    inicio: string,
+    fin: string,
+    lugar: Lugar,
+  ): TramoFijo => ({
+    tramoId,
+    conductorId,
+    vehiculoId,
+    tramo: tramo(inicio, fin, lugar),
+    tipo: 'DEJAR',
+    personas: 1,
+    esMacrooperativo: false,
+  });
+  /** Lo que decide el optimizador, sin las lecturas nuevas. */
+  const decision = (p: ReturnType<typeof optimizar>) => ({
+    estrategia: p.estrategia,
+    cubiertos: p.cubiertos,
+    asignaciones: p.asignaciones.map((a) => ({
+      clave: a.clave,
+      conductorId: a.conductorId,
+      vehiculoId: a.vehiculoId,
+      tramoIds: a.tramoIds,
+      avisos: a.avisos,
+    })),
+    compartidos: p.compartidos,
+    sinRecurso: p.sinRecurso,
+  });
+
+  it('continuidad: llega desde la zonal de su tramo anterior, con los minutos que midió', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '11:00')],
+        conductores: [conductor(1), conductor(2)],
+        fijos: [
+          fijo(901, 1, 10, '07:00', '07:30', SUR),
+          fijo(902, 2, 11, '07:00', '07:30', NORTE),
+        ],
+      }),
+    );
+
+    expect(p.asignaciones[0]).toMatchObject({
+      conductorId: 2,
+      llegada: {
+        desde: { zonalId: 1, amaneceVehiculoId: null },
+        minutos: 15,
+        estimadoDmq: false,
+        motivo: 'CONTINUIDAD',
+      },
+    });
+  });
+
+  it('habitual: el vehículo elegido es el habitual del conductor', () => {
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '11:00')],
+        conductores: [conductor(1, {}, { vehiculoHabitualId: 11 })],
+      }),
+    );
+
+    expect(p.asignaciones[0]).toMatchObject({
+      vehiculoId: 11,
+      llegada: { desde: null, minutos: null, motivo: 'HABITUAL' },
+    });
+  });
+
+  it('menor costo: lo decidió el vehículo (el que se llevó a casa), no la continuidad', () => {
+    const amanece = { amaneceEn: NORTE };
+    const p = optimizar(
+      entrada({
+        bloques: [bloque('x', 1, '10:00', '11:00')],
+        vehiculos: [vehiculo(10, amanece), vehiculo(11, amanece)],
+        conductores: [
+          conductor(1, {}, { vehiculoHabitualId: 10 }),
+          conductor(2, {}, { vehiculoLlevadoId: 11 }),
+        ],
+      }),
+    );
+
+    expect(p.asignaciones[0]).toMatchObject({
+      conductorId: 2,
+      llegada: {
+        desde: { zonalId: 1, amaneceVehiculoId: 11 },
+        minutos: 15,
+        estimadoDmq: false,
+        motivo: 'MENOR_COSTO',
+      },
+    });
+  });
+
+  it('estimadoDmq: el traslado desde donde amanece el vehículo salió de un par DMQ estimado', () => {
+    const base = entrada({
+      bloques: [
+        bloque('x', 1, '10:00', '11:00', {
+          tramos: [tramo('10:00', '11:00', DMQ)],
+        }),
+      ],
+      vehiculos: [vehiculo(10, { amaneceEn: NORTE })],
+      conductores: [conductor(1)],
+      parametros: {
+        ...PARAMETROS,
+        tablaTraslados: new Map([['1-11', 45]]),
+      },
+    });
+
+    const marcado = optimizar({
+      ...base,
+      paresEstimadosDmq: new Set(['1-11']),
+    });
+    const sinMarca = optimizar(base);
+
+    expect(marcado.asignaciones[0].llegada).toEqual({
+      desde: { zonalId: 1, amaneceVehiculoId: 10 },
+      minutos: 45,
+      estimadoDmq: true,
+      motivo: 'MENOR_COSTO',
+    });
+    expect(sinMarca.asignaciones[0].llegada?.estimadoDmq).toBe(false);
+    expect(decision(marcado)).toEqual(decision(sinMarca));
+  });
+
+  it('las asignaciones elegidas no cambian con las lecturas nuevas', () => {
+    // Varios bloques que compiten, con pares DMQ estimados en la tabla.
+    const tabla = new Map([
+      ['1-2', 40],
+      ['2-1', 40],
+      ['1-11', 40],
+      ['11-1', 40],
+      ['2-11', 40],
+      ['11-2', 40],
+    ]);
+    const base = entrada({
+      bloques: [
+        bloque('a', 1, '08:00', '09:00'),
+        bloque('b', 2, '09:30', '10:30', {
+          tramos: [tramo('09:30', '10:30', DMQ)],
+        }),
+        bloque('c', 3, '09:30', '10:30', {
+          tramos: [tramo('09:30', '10:30', SUR)],
+        }),
+        bloque('d', 4, '12:00', '13:00'),
+        bloque('e', 5, '12:00', '13:00', {
+          tramos: [tramo('12:00', '13:00', SUR)],
+        }),
+      ],
+      vehiculos: [
+        vehiculo(10, { amaneceEn: NORTE }),
+        vehiculo(11, { amaneceEn: SUR }),
+        vehiculo(12, { amaneceEn: DMQ }),
+      ],
+      conductores: [
+        conductor(1, {}, { vehiculoHabitualId: 10 }),
+        conductor(2, {}, { vehiculoLlevadoId: 11 }),
+        conductor(3, {}, { vehiculoHabitualId: 12 }),
+      ],
+      parametros: { ...PARAMETROS, tablaTraslados: tabla },
+    });
+
+    const sinMarca = optimizar(base);
+    const conMarca = optimizar({
+      ...base,
+      paresEstimadosDmq: new Set(['1-11', '11-1', '2-11', '11-2']),
+    });
+
+    expect(conMarca.cubiertos).toBe(5);
+    expect(decision(conMarca)).toEqual(decision(sinMarca));
+    expect(conMarca.asignaciones.every((a) => a.llegada !== undefined)).toBe(
+      true,
+    );
+  });
+});

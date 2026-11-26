@@ -162,6 +162,8 @@ const armar = (
     tramos?: TramoFalso[];
     turnos?: { conductorId: number; fecha: Date; turno: string }[];
     activaciones?: { conductorId: number }[];
+    /** El estado del mes del día (2026-11-24): publicado activa «sin turno no se ofrece». */
+    estadoMes?: string;
     asignadosDelConductor?: number;
     /** RN-44/RN-25 (2026-10-14): lo que decide talento-operativo por conductor y bloque. */
     restriccion?: EvaluadorConduccion;
@@ -315,6 +317,9 @@ const armar = (
       { id: 81, placa: 'PMA7057', asientos: 10 },
     ]),
     turnosPublicadosEnRango: jest.fn().mockResolvedValue(opciones.turnos ?? []),
+    zonalesActivas: jest.fn().mockResolvedValue([]),
+    // Sin publicar: la regla «sin turno no se ofrece» no se aplica (2026-11-24).
+    estadoMes: jest.fn().mockResolvedValue(opciones.estadoMes ?? 'BORRADOR'),
     activacionesDe: jest.fn().mockResolvedValue(opciones.activaciones ?? []),
     conductoresAusentes: jest.fn().mockResolvedValue(new Set<number>()),
     vehiculosEnTaller: jest.fn().mockResolvedValue(new Set<number>()),
@@ -526,6 +531,38 @@ describe('Asignar un bloque y sincronizar el operativo (regla 10)', () => {
       AUTOR,
     );
     expect(evaluacion.estado).toBe('AVISO');
+  });
+
+  it('regla única de oferta (2026-11-24): con el mes publicado, sin turno no se asigna; sin publicar, sí', async () => {
+    const publicado = armar({
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+      estadoMes: 'PUBLICADO',
+    });
+    const fallo = await capturar(
+      publicado.servicio.asignarBloque(
+        { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: 80 },
+        AUTOR,
+      ),
+    );
+    expect((fallo as ReglaNegocioError).code).toBe('ASIGNACION_NO_VIABLE');
+
+    const conTurno = armar({
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+      estadoMes: 'PUBLICADO',
+      turnos: [{ conductorId: 7, fecha: FECHA, turno: 'DIA' }],
+    });
+    const { evaluacion } = await conTurno.servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+    expect(evaluacion.estado).not.toBe('NO_VIABLE');
+
+    const borrador = armar({ tramos: [tramo(10, 1, '08:00', '12:00')] });
+    const asignado = await borrador.servicio.asignarBloque(
+      { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: 80 },
+      AUTOR,
+    );
+    expect(asignado.evaluacion.estado).not.toBe('NO_VIABLE');
   });
 
   it('quitar el único tramo asignado devuelve el operativo a PENDIENTE', async () => {

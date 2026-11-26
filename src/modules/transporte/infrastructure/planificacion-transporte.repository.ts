@@ -101,7 +101,9 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     secuencial: true;
     grupoRegistro: true;
     origenId: true;
-    puntoEncuentro: { select: { nombre: true } };
+    puntoEncuentro: {
+      select: { nombre: true; zonal: { select: { id: true; esDmq: true } } };
+    };
     horaInicio: true;
     horaFin: true;
     cruzaMedianoche: true;
@@ -129,7 +131,9 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     zonales: {
       select: {
         orden: true;
-        zonal: { select: { id: true; nombre: true; sector: true } };
+        zonal: {
+          select: { id: true; nombre: true; sector: true; esDmq: true };
+        };
       };
       orderBy: { orden: 'asc' };
     };
@@ -149,7 +153,9 @@ const SELECCION_OPERATIVO = {
   secuencial: true,
   grupoRegistro: true,
   origenId: true,
-  puntoEncuentro: { select: { nombre: true } },
+  puntoEncuentro: {
+    select: { nombre: true, zonal: { select: { id: true, esDmq: true } } },
+  },
   horaInicio: true,
   horaFin: true,
   cruzaMedianoche: true,
@@ -181,7 +187,7 @@ const SELECCION_OPERATIVO = {
   zonales: {
     select: {
       orden: true,
-      zonal: { select: { id: true, nombre: true, sector: true } },
+      zonal: { select: { id: true, nombre: true, sector: true, esDmq: true } },
     },
     orderBy: { orden: 'asc' },
   },
@@ -496,11 +502,29 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   }
 
   async zonalesActivas(): Promise<
-    { id: number; nombre: string; sector: string | null; esDmq: boolean }[]
+    {
+      id: number;
+      nombre: string;
+      sector: string | null;
+      esDmq: boolean;
+      codigo: string;
+      esBase: boolean;
+      confirmada: boolean;
+      direccion: string | null;
+    }[]
   > {
     return this.prisma.zonal.findMany({
       where: { activo: true },
-      select: { id: true, nombre: true, sector: true, esDmq: true },
+      select: {
+        id: true,
+        nombre: true,
+        sector: true,
+        esDmq: true,
+        codigo: true,
+        esBase: true,
+        confirmada: true,
+        direccion: true,
+      },
       orderBy: { orden: 'asc' },
     });
   }
@@ -577,12 +601,18 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       vehiculoHabitualId: number | null;
       /** Patrón de rotación para «Proponer el mes» (2026-10-07). */
       patronRotacion: string | null;
+      /**
+       * Vencimiento de la licencia (2026-11-25, B3): solo para el aviso de «Planificar el día».
+       * Opcional en el tipo para quien arma conductores sin él.
+       */
+      licenciaVencimiento?: Date | null;
     }[]
   > {
     return this.prisma.conductor.findMany({
       where: { activo: true },
       select: {
         patronRotacion: true,
+        licenciaVencimiento: true,
         id: true,
         cedula: true,
         nombreCompleto: true,
@@ -653,6 +683,43 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
       select: { vehiculoId: true },
     });
     return new Set(filas.map((f) => f.vehiculoId as number));
+  }
+
+  /**
+   * Las paradas de mantenimiento que dejan un vehículo en taller en la fecha: el mismo filtro de
+   * `vehiculosEnTaller`, con su id, rango y motivo. Solo lectura, para «Vehículos de hoy»
+   * (2026-11-26, B2): permite saber si la parada es de un día y quitarla con el endpoint de Flota.
+   */
+  async paradasEnTaller(fecha: Date): Promise<
+    {
+      id: number;
+      vehiculoId: number;
+      desde: Date;
+      hasta: Date;
+      motivo: string | null;
+    }[]
+  > {
+    const filas = await this.prisma.disponibilidad.findMany({
+      where: {
+        vehiculoId: { not: null },
+        desde: { lte: fecha },
+        hasta: { gte: fecha },
+        estado: EstadoDisponibilidad.MANTENIMIENTO,
+        OR: [
+          { estadoMantenimiento: null },
+          { estadoMantenimiento: { not: EstadoMantenimiento.LISTO } },
+        ],
+      },
+      select: {
+        id: true,
+        vehiculoId: true,
+        desde: true,
+        hasta: true,
+        motivo: true,
+      },
+      orderBy: [{ desde: 'asc' }, { id: 'asc' }],
+    });
+    return filas.map((f) => ({ ...f, vehiculoId: f.vehiculoId as number }));
   }
 
   /** Los destinos (guarda final) de una fecha, con la zonal de su ubicación. */
@@ -745,15 +812,19 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   }
 
   /**
-   * Los turnos del rango cuyo mes está PUBLICADO (2026-10-07, «publicar habilita»): lo que leen la
-   * planificación, la evaluación, la capacidad y el optimizador. Dos consultas.
+   * Los turnos PUBLICADOS del rango (2026-10-07, «publicar habilita»): lo que leen la planificación,
+   * la evaluación, la capacidad y el optimizador. Desde el 2026-11-24 (plan de Turnos, D1) salen de
+   * la copia de lo publicado, no de lo vivo: lo editado y sin publicar no rige. Dos consultas.
    */
   async turnosPublicadosEnRango(
     desde: Date,
     hasta: Date,
   ): Promise<FilaTurnoConductor[]> {
     const [turnos, publicados] = await Promise.all([
-      this.turnosEnRango(desde, hasta),
+      this.prisma.turnoConductorPublicado.findMany({
+        where: { fecha: { gte: desde, lte: hasta } },
+        select: { conductorId: true, fecha: true, turno: true },
+      }),
       this.prisma.turnoConductorMes.findMany({
         where: {
           mes: { in: mesesDelRango(desde, hasta) },
@@ -787,9 +858,39 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     });
   }
 
-  async publicarMes(mes: string, usuarioId: number): Promise<void> {
+  /**
+   * Publica el mes (2026-11-24, D1): en UNA transacción reemplaza la copia publicada del mes con lo
+   * vivo de `t_turno_conductor` y marca el mes PUBLICADO.
+   */
+  async publicarMes(
+    mes: string,
+    usuarioId: number,
+    desde: Date,
+    hasta: Date,
+  ): Promise<void> {
     const ahora = new Date();
-    await this.prisma.turnoConductorMes.upsert({
+    await this.prisma.$transaction(async (cliente) => {
+      await cliente.turnoConductorPublicado.deleteMany({
+        where: { fecha: { gte: desde, lte: hasta } },
+      });
+      const vivos = await cliente.turnoConductorDia.findMany({
+        where: { fecha: { gte: desde, lte: hasta } },
+        select: { conductorId: true, fecha: true, turno: true },
+      });
+      if (vivos.length > 0) {
+        await cliente.turnoConductorPublicado.createMany({ data: vivos });
+      }
+      await this.marcarPublicado(cliente, mes, usuarioId, ahora);
+    });
+  }
+
+  private async marcarPublicado(
+    cliente: Prisma.TransactionClient,
+    mes: string,
+    usuarioId: number,
+    ahora: Date,
+  ): Promise<void> {
+    await cliente.turnoConductorMes.upsert({
       where: { mes },
       update: {
         estado: EstadoCoberturaMes.PUBLICADO,
@@ -803,6 +904,43 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
         publicadoEn: ahora,
       },
     });
+  }
+
+  /** La copia publicada del rango (2026-11-24): la pantalla compara cada celda con ella. */
+  async turnosDeLaCopiaPublicada(
+    desde: Date,
+    hasta: Date,
+  ): Promise<FilaTurnoConductor[]> {
+    return this.prisma.turnoConductorPublicado.findMany({
+      where: { fecha: { gte: desde, lte: hasta } },
+      select: { conductorId: true, fecha: true, turno: true },
+    });
+  }
+
+  /**
+   * Los operativos activos del rango con lo que decide si piden vehículo a la DAF (2026-11-24,
+   * «Cobertura · con turno / requeridos»). Una consulta; `solicitudesPorDia` agrupa el registro.
+   */
+  async operativosParaCobertura(desde: Date, hasta: Date) {
+    const filas = await this.prisma.operativo.findMany({
+      where: { activo: true, cuadro: { fecha: { gte: desde, lte: hasta } } },
+      select: {
+        id: true,
+        origenId: true,
+        grupoRegistro: true,
+        tipoTransporte: true,
+        estadoTransporte: true,
+        cuadro: { select: { fecha: true } },
+        formulario: {
+          select: { variosPorPersona: true, politicaVehiculo: true },
+        },
+      },
+    });
+    return filas.map((fila) => ({
+      ...fila,
+      fecha: fila.cuadro.fecha.toISOString().slice(0, 10),
+      esLote: esLoteDeRegistro(fila),
+    }));
   }
 
   // ─────────────────────────── Activaciones de libres ───────────────────────────
@@ -851,7 +989,41 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
 
   // ─────────────────────────── Optimizador y fin del día (Fases 3 y 5) ───────────────────────────
 
-  /** Los garajes autorizados activos (Art. 8), con la zonal y el sector donde están. */
+  /** Puntos de encuentro activos cuya zonal es DMQ (2026-11-24): «sin zonal» para traslados. */
+  async puntosConZonalDmq(): Promise<
+    { id: number; nombre: string; formulario: string }[]
+  > {
+    const filas = await this.prisma.puntoEncuentro.findMany({
+      where: { activo: true, zonal: { esDmq: true } },
+      select: {
+        id: true,
+        nombre: true,
+        formulario: { select: { nombre: true } },
+      },
+      orderBy: { nombre: 'asc' },
+    });
+    return filas.map((f) => ({
+      id: f.id,
+      nombre: f.nombre,
+      formulario: f.formulario.nombre,
+    }));
+  }
+
+  /** Marca la zonal como confirmada (la base Matriz, 2026-11-24). */
+  async confirmarZonal(
+    zonalId: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.zonal.update({
+      where: { id: zonalId },
+      data: { confirmada: true },
+    });
+  }
+
+  /**
+   * Los garajes autorizados activos (Art. 8), con la zonal y el sector donde están. Uno con zonal DMQ
+   * no se sugiere (2026-11-24, plan de Traslados D3): no dice dónde queda.
+   */
   async garajesAutorizados(): Promise<
     {
       id: number;
@@ -860,7 +1032,11 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     }[]
   > {
     return this.prisma.ubicacionFlota.findMany({
-      where: { activo: true, garajeAutorizado: true },
+      where: {
+        activo: true,
+        garajeAutorizado: true,
+        OR: [{ zonalId: null }, { zonal: { esDmq: false } }],
+      },
       select: {
         id: true,
         nombre: true,

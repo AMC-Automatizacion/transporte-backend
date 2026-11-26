@@ -84,6 +84,21 @@ export class ParametrosTransporteService {
     return this.parametros.obtenerEntero('DAF_KM_MAXIMO');
   }
 
+  /**
+   * DAF_KM_UMBRAL_MANTENIMIENTO y DAF_KM_SALTO_CONFIRMAR (2026-11-24): cuándo el kilometraje pide
+   * «Revisar» y cuánto puede subir en una edición sin confirmar.
+   */
+  async leerUmbralesKm(): Promise<{
+    umbralMantenimiento: number;
+    saltoConfirmar: number;
+  }> {
+    const [umbralMantenimiento, saltoConfirmar] = await Promise.all([
+      this.parametros.obtenerEntero('DAF_KM_UMBRAL_MANTENIMIENTO'),
+      this.parametros.obtenerEntero('DAF_KM_SALTO_CONFIRMAR'),
+    ]);
+    return { umbralMantenimiento, saltoConfirmar };
+  }
+
   async leerOptimizacion(): Promise<ParametrosOptimizacion> {
     const [compartirVentanaMin, guardaHoraTarde, duracionTareaTallerMin] =
       await Promise.all([

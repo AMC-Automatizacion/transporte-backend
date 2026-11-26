@@ -220,6 +220,15 @@ const armar = (
     operativosDeFecha: jest.fn().mockResolvedValue(operativos),
     vehiculosActivos: jest.fn().mockResolvedValue(VEHICULOS),
     vehiculosEnTaller: jest.fn().mockResolvedValue(new Set([13])),
+    paradasEnTaller: jest.fn().mockResolvedValue([
+      {
+        id: 70,
+        vehiculoId: 13,
+        desde: FECHA,
+        hasta: FECHA,
+        motivo: 'Reparación',
+      },
+    ]),
     tramosDeFecha: jest
       .fn()
       .mockResolvedValue(opciones.tramosDeFecha ?? datos.tramosHoy),
@@ -270,6 +279,12 @@ const armar = (
     {
       calcular: jest.fn().mockResolvedValue({
         calculada: { conductoresHabiles: 2, vehiculosHabiles: 2 },
+      }),
+      verificarDemanda: jest.fn().mockResolvedValue({
+        fecha: FECHA,
+        declarada: null,
+        vehiculosRequeridos: 3,
+        veredicto: null,
       }),
       declarar,
     } as unknown as CapacidadFlotaService,
@@ -365,6 +380,85 @@ describe('JornadaDafService · resumen', () => {
         cubierto: false,
       }),
     );
+  });
+
+  it('suma las lecturas de «Planificar el día» sin cambiar los requisitos (2026-11-25, B1-B3)', async () => {
+    const filasJornada = [
+      { vehiculoId: 11, sale: true, registradoEn: new Date() },
+      { vehiculoId: 12, sale: false, registradoEn: new Date() },
+      { vehiculoId: 13, sale: false, registradoEn: new Date() },
+    ];
+    const base = armar(dia({ tramosHoy: [tramo(1)] }), { filasJornada });
+    const conLicencias = armar(
+      dia({
+        tramosHoy: [tramo(1)],
+        conductores: [
+          {
+            id: 1,
+            nombreCompleto: 'Kevin Escaleras',
+            vehiculoHabitualId: 11,
+            jornadaLaboral: VEINTICUATRO_SIETE,
+            licenciaVencimiento: null,
+          },
+          {
+            id: 2,
+            nombreCompleto: 'Marco Toapanta',
+            vehiculoHabitualId: 12,
+            jornadaLaboral: VEINTICUATRO_SIETE,
+            // Vence el día anterior a la jornada (09-OCT-2026): vencida.
+            licenciaVencimiento: new Date(Date.UTC(2026, 9, 8)),
+          },
+        ] as unknown as DatosDelDia['conductores'],
+      }),
+      { filasJornada },
+    );
+
+    const r = await conLicencias.servicio.resumen(FECHA);
+    const sinAviso = await base.servicio.resumen(FECHA);
+
+    expect(r.totales).toEqual(
+      expect.objectContaining({
+        conductoresConTurno: 2,
+        conductoresDemanda: 3,
+        // Sale solo la 11, y Kevin la tiene como habitual.
+        vehiculosDisponibles: 1,
+        vehiculosConHabitual: 1,
+      }),
+    );
+    expect(
+      r.vehiculos.lista.map((v) => [v.id, v.conConductorHabitual]),
+    ).toEqual([
+      [11, true],
+      [12, true],
+      [13, false],
+    ]);
+    // B1 y B2 (2026-11-26): el conductor habitual y la parada de taller, solo lectura.
+    expect(
+      r.vehiculos.lista.map((v) => [v.id, v.conductorHabitual, v.parada]),
+    ).toEqual([
+      [11, { id: 1, nombre: 'Kevin Escaleras' }, null],
+      [12, { id: 2, nombre: 'Marco Toapanta' }, null],
+      [
+        13,
+        null,
+        {
+          id: 70,
+          desde: '2026-10-09',
+          hasta: '2026-10-09',
+          motivo: 'Reparación',
+        },
+      ],
+    ]);
+    expect(r.preparacion.licencias).toEqual({
+      sinFecha: [{ id: 1, nombre: 'Kevin Escaleras' }],
+      vencidas: [{ id: 2, nombre: 'Marco Toapanta' }],
+    });
+    // El aviso no bloquea: requisitos, listos y pendientes iguales que sin él.
+    expect(r.preparacion.listos).toBe(sinAviso.preparacion.listos);
+    expect(r.preparacion.listos).toBe(true);
+    expect(r.preparacion.pendientes).toEqual(sinAviso.preparacion.pendientes);
+    expect(r.preparacion.requisitos).toEqual(sinAviso.preparacion.requisitos);
+    expect(r.pasos).toEqual(sinAviso.pasos);
   });
 
   it('«Se guarda en» ofrece solo los garajes autorizados del catálogo, por su nombre', async () => {
