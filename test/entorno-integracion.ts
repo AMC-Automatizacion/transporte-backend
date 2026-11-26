@@ -37,7 +37,6 @@ process.env.REPORTES_CLAVE_CIFRADO = '0123456789abcdef'.repeat(4);
 process.env.REPORTES_DIRECTORIO = join(tmpdir(), 'transporte-reportes-pruebas');
 process.env.REPORTES_TRABAJADOR = 'false';
 
-
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
  * LAS PRUEBAS DE INTEGRACIÓN CORREN CONTRA SU PROPIA BASE.

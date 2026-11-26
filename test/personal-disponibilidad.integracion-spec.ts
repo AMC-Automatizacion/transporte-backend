@@ -274,7 +274,7 @@ describe('Personal y disponibilidad · integración', () => {
       );
     };
 
-/**
+    /**
      * ═══════════════════════════════════════════════════════════════════════════════
      * PER-09 SE REVIRTIÓ EL 2026-09-01: LA PANTALLA ES DE UN SOLO ROL.
      *

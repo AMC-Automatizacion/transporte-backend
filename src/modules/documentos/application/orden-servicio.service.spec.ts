@@ -922,10 +922,32 @@ describe('Tabla de control desde la plantilla (2026-10-08)', () => {
     expect(datos.elaboradoPor).toBe('Jose Sosa');
     // Las siglas se normalizan a mayúsculas.
     expect(datos.siglasUnidad).toBe('DMI');
-    // La fecha es la de emisión de la jornada (automática).
+    // La fecha es la del día en que se emitió la orden (automática).
     expect(datos.fechaEmision).toBe('31/07/2026');
     // El NUT ya no viaja al documento.
     expect(datos).not.toHaveProperty('nut');
+  });
+
+  it('«Fecha de emisión» y el encabezado son el día de EMISIÓN en Quito, no el de la jornada (2026-11-12)', async () => {
+    const { servicio, buscarPorCodigo, versionesDePlantilla } = armar();
+    // Emitida el 30/07 a las 21H30 de Quito (ya es 31/07 en UTC) para la jornada del 31/07.
+    buscarPorCodigo.mockResolvedValueOnce({
+      ...ordenDelDirector(14, 1),
+      emitidaEn: new Date('2026-07-31T02:30:00Z'),
+    });
+    versionesDePlantilla.mockResolvedValueOnce([
+      {
+        plantillaId: 1,
+        version: 2,
+        apartados: null,
+        datosGenerales: DATOS_GENERALES_LLENOS,
+      },
+    ]);
+
+    const datos = await servicio.datosDeMemorando('OS-ABC-14-1');
+
+    expect(datos.fechaEmision).toBe('30/07/2026');
+    expect(datos.ciudadFecha).toMatch(/30 de julio de 2026$/);
   });
 
   it('dos Directores obtienen valores distintos, cada uno según SU plantilla', async () => {

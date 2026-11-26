@@ -10,10 +10,14 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  * UNA SOLA RUTA, Y LO QUE NO TIENE ES TAN DELIBERADO COMO LO QUE TIENE.
  *
- * **No hay `:fecha/exportar`.** El PDF de la jornada es RN-47 y es de la Dirección: es el
- * artefacto que circulaba por WhatsApp y el que RN-44 retiró de los canales informales.
- * Que el DMIT vea la jornada en pantalla fue una decisión de negocio del 2026-08-26; que
- * pueda llevársela en un archivo firmable no se pidió y no se concede.
+ * **No hay PDF.** El PDF de la jornada es RN-47 y es de la Dirección: es el artefacto que
+ * circulaba por WhatsApp y el que RN-44 retiró de los canales informales. Que el DMIT vea la
+ * jornada en pantalla fue una decisión de negocio del 2026-08-26; que pueda llevársela en un
+ * archivo firmable no se pidió y no se concede.
+ *
+ * **Sí hay Excel desde el 2026-11-12, decidido por el usuario** (`:fecha/exportar`, el libro de la
+ * Matriz). No es el documento firmable ni el cuadro entero: lleva SOLO lo que `componer` ya le
+ * muestra al rol en pantalla (sus formularios, RN-48), con la COMPARTIDA ajena oculta.
  *
  * **No hay cierre de cuadro.** Vive en `POST /cuadros/:fecha/cerrar` y sigue siendo del
  * Director.
@@ -49,13 +53,24 @@
  * en `POST /operativos/:id/personal`, que la lleva.
  */
 
-import { Controller, Get, Param, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  Query,
+  Res,
+  StreamableFile,
+  UseGuards,
+} from '@nestjs/common';
+import { RolDepartamental } from '@prisma/client';
+import type { Response } from 'express';
 
 import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
 import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
+import { departamentosQueAprueba } from '../../../common/roles/catalogo-roles';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { JornadaService } from '../application/jornada.service';
 import { aJornadaResponse, type JornadaResponseDto } from './dto/jornada.dto';
@@ -80,12 +95,75 @@ export class JornadaController {
   @Get(':fecha')
   async consultar(
     @Param('fecha') fecha: string,
+    @Query('departamento') departamento: string | undefined,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<JornadaResponseDto> {
+    const { jornada, aprobacion, perspectiva, departamentos, jornadasDelDia } =
+      await this.jornada.componerPara(
+        exigirFecha(fecha),
+        usuario,
+        departamentoPedido(departamento),
+      );
+    const aprueba = departamentosQueAprueba(usuario.roles);
     return aJornadaResponse(
-      await this.jornada.componer(exigirFecha(fecha), usuario.roles),
+      jornada,
+      aprobacion,
+      departamentos.map(({ departamentoNombre, ...resumen }) => ({
+        ...resumen,
+        nombre: departamentoNombre,
+        papel:
+          aprueba.includes(resumen.departamento) &&
+          !usuario.roles.includes(resumen.departamento)
+            ? 'APRUEBA'
+            : 'LLENA',
+      })),
+      perspectiva.departamento,
+      jornadasDelDia,
     );
   }
+
+  /**
+   * La jornada en Excel (2026-11-12): Resumen, Jornada y Datos, con el alcance del usuario.
+   * `?formulario=<código>` la limita al formulario filtrado en la pantalla. Mismo permiso que
+   * consultarla: quien ve su jornada puede llevársela, y nada más que eso.
+   */
+  @Get(':fecha/exportar')
+  async exportar(
+    @Param('fecha') fecha: string,
+    @Query('formulario') formulario: string | undefined,
+    @Query('departamento') departamento: string | undefined,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Res({ passthrough: true }) respuesta: Response,
+  ): Promise<StreamableFile> {
+    const documento = await this.jornada.exportar(
+      exigirFecha(fecha),
+      usuario,
+      formulario?.trim() || undefined,
+      undefined,
+      departamentoPedido(departamento),
+    );
+
+    respuesta.setHeader('Content-Type', documento.tipo);
+    respuesta.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${documento.nombre}"`,
+    );
+
+    return new StreamableFile(documento.contenido);
+  }
+}
+
+/**
+ * El departamento que elige la pantalla (2026-11-13). Un valor que no es un departamento se ignora:
+ * el servicio decide igual con los roles del usuario, y un pedido ajeno nunca amplía el alcance.
+ */
+function departamentoPedido(
+  texto: string | undefined,
+): RolDepartamental | null {
+  const valor = texto?.trim();
+  return valor && (Object.values(RolDepartamental) as string[]).includes(valor)
+    ? (valor as RolDepartamental)
+    : null;
 }
 
 /** Mismo criterio que en M-13, M-14, M-16, M-17, M-18 y M-19: `@db.Date` se lee en UTC. */

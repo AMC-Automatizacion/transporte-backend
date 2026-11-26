@@ -39,3 +39,11 @@ export class FirmarLoteDto {
   @IsString({ message: 'Escriba la clave de su firma electrónica.' })
   contrasena: string;
 }
+
+/** `POST /ordenes-servicio/firmar-lote/:loteId/reintentar` (2026-11-23): solo la clave. */
+export class ReintentarLoteDto {
+  @MaxLength(200, { message: 'La clave de la firma no es válida.' })
+  @IsNotEmpty({ message: 'Escriba la clave de su firma electrónica.' })
+  @IsString({ message: 'Escriba la clave de su firma electrónica.' })
+  contrasena: string;
+}

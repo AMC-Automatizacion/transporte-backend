@@ -54,12 +54,17 @@
  * los asientos de cada momento, y la política contra lo que el conductor hace FUERA del grupo. Si
  * ninguna unidad lo admite, se asigna como siempre. Sin un «completo» del mismo punto, nada cambia.
  *
+ * LLEGADA (2026-11-25, B4, solo lectura). Cada asignación propuesta lleva `llegada`: el origen que
+ * usó la continuidad (`origenDeLlegada`), sus minutos, si el par era un estimado DMQ y el criterio
+ * que explica la elección (`motivoDeEleccion`). Se calcula DESPUÉS de elegir: no cambia la elección.
+ *
  * ES PURA: sin base de datos ni reloj.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
 import {
   evaluar,
+  origenDeLlegada,
   type ConductorEvaluado,
   type Evaluacion,
   type Motivo,
@@ -77,6 +82,7 @@ import {
   type TramoDeLaUnidad,
   type TramoQueSeSuma,
 } from './compartir-tramo';
+import { claveTraslado } from './traslados';
 
 /**
  * Macrooperativo (2026-10-07). Motivo, en palabras del funcionario, por el que no se comparte el
@@ -154,6 +160,34 @@ export interface EntradaOptimizador {
   opciones: OpcionesOptimizador;
   /** Operativos que ya tienen todos sus tramos cubiertos (cuentan en «cubiertos» y «total»). */
   operativosYaCubiertos: number;
+  /**
+   * Claves (`claveTraslado`) de los pares que la tabla tiene ESTIMADOS por la regla DMQ
+   * (`paresEstimadosDmq`). Solo marca `llegada.estimadoDmq`; no decide nada. Ausente = ninguno.
+   */
+  paresEstimadosDmq?: ReadonlySet<string>;
+}
+
+/**
+ * Qué criterio del comparador explica la elección (2026-11-25, B4). Es LECTURA: se calcula
+ * después de elegir y no cambia el orden de `compararCandidatos`.
+ *   · HABITUAL: el vehículo elegido es el habitual del conductor;
+ *   · CONTINUIDAD: lo decidió la continuidad territorial o aprovechar un hueco frente al segundo;
+ *   · MENOR_COSTO: cualquier otro caso (vehículo, asientos, costo, id, o un único candidato).
+ */
+export type MotivoEleccion = 'HABITUAL' | 'CONTINUIDAD' | 'MENOR_COSTO';
+
+/** Desde dónde llega el conductor elegido al primer tramo de la asignación (B4, solo lectura). */
+export interface LlegadaPropuesta {
+  /**
+   * El origen que usó la continuidad: la zonal del lugar de su tramo anterior o, si no tiene uno
+   * antes, donde amanece su vehículo (`amaneceVehiculoId`). `null` = no se sabe de dónde sale.
+   */
+  desde: { zonalId: number | null; amaneceVehiculoId: number | null } | null;
+  /** Los minutos de traslado que midió el optimizador (`trasladoPrevioMin`), o `null`. */
+  minutos: number | null;
+  /** El tiempo salió de un par estimado por la regla DMQ, no de uno configurado. */
+  estimadoDmq: boolean;
+  motivo: MotivoEleccion;
 }
 
 export interface AsignacionPropuesta {
@@ -163,6 +197,8 @@ export interface AsignacionPropuesta {
   conductorId: number;
   vehiculoId: number | null;
   avisos: Motivo[];
+  /** Desde dónde llega, cuánto tarda y por qué se eligió (B4). Opcional: no decide nada. */
+  llegada?: LlegadaPropuesta;
 }
 
 export interface SinRecurso {
@@ -251,6 +287,8 @@ interface Candidato {
   asientosSobrantes: number | null;
   evaluacion: Evaluacion;
   activa: boolean;
+  /** Solo en el candidato que gana `elegir`: el criterio que explica la elección (B4). */
+  motivo?: MotivoEleccion;
 }
 
 /** `null` al final en un orden ascendente. */
@@ -270,6 +308,34 @@ function compararCandidatos(a: Candidato, b: Candidato): number {
     a.evaluacion.costo - b.evaluacion.costo ||
     a.conductorId - b.conductorId
   );
+}
+
+/**
+ * El motivo de la elección (B4), leído DESPUÉS de ordenar: HABITUAL si el vehículo es el habitual
+ * del conductor; CONTINUIDAD si frente al segundo decidió el traslado previo o el hueco (los dos
+ * primeros criterios de `compararCandidatos`); si no, MENOR_COSTO.
+ */
+function motivoDeEleccion(
+  ganador: Candidato,
+  segundo: Candidato | null,
+  entrada: EntradaOptimizador,
+): MotivoEleccion {
+  const habitual =
+    entrada.conductores.find((c) => c.conductor.id === ganador.conductorId)
+      ?.vehiculoHabitualId ?? null;
+  if (ganador.vehiculoId !== null && ganador.vehiculoId === habitual)
+    return 'HABITUAL';
+  if (
+    segundo &&
+    (nulosAlFinal(
+      ganador.evaluacion.trasladoPrevioMin,
+      segundo.evaluacion.trasladoPrevioMin,
+    ) !== 0 ||
+      ganador.evaluacion.ampliacionJornadaMin !==
+        segundo.evaluacion.ampliacionJornadaMin)
+  )
+    return 'CONTINUIDAD';
+  return 'MENOR_COSTO';
 }
 
 const NOMBRE_ESTRATEGIA: Record<OrdenBloques, string> = {
@@ -536,8 +602,15 @@ function elegir(
   estado: Estado,
   libres: UsoLibres,
 ): Candidato | null {
-  const mejorDe = (lista: Candidato[]): Candidato | null =>
-    lista.sort(compararCandidatos)[0] ?? null;
+  const mejorDe = (lista: Candidato[]): Candidato | null => {
+    const ordenados = lista.sort(compararCandidatos);
+    const ganador = ordenados[0];
+    if (!ganador) return null;
+    return {
+      ...ganador,
+      motivo: motivoDeEleccion(ganador, ordenados[1] ?? null, entrada),
+    };
+  };
 
   if (libres === 'RESPALDO') {
     return (
@@ -661,6 +734,8 @@ function aplicar(
   estado: Estado,
   entrada: EntradaOptimizador,
 ): void {
+  // Antes de sumar el bloque: el mismo día contra el que se evaluó al candidato.
+  const llegada = llegadaDe(bloque, elegido, estado, entrada);
   const lista = estado.tramosDe.get(elegido.conductorId) ?? [];
   lista.push(...bloque.tramos);
   estado.tramosDe.set(elegido.conductorId, lista);
@@ -704,9 +779,50 @@ function aplicar(
     conductorId: elegido.conductorId,
     vehiculoId: elegido.vehiculoId,
     avisos: elegido.evaluacion.avisos,
+    llegada,
   });
   estado.avisos += elegido.evaluacion.avisos.length;
   estado.costo += elegido.evaluacion.costo;
+}
+
+/**
+ * Desde dónde llega el elegido (B4): el origen de `origenDeLlegada` (el mismo que midió
+ * `trasladoPrevioMin`), sus minutos, si el par era un estimado DMQ y el motivo. Solo lectura.
+ */
+function llegadaDe(
+  bloque: BloqueOptimizable,
+  elegido: Candidato,
+  estado: Estado,
+  entrada: EntradaOptimizador,
+): LlegadaPropuesta {
+  const vehiculo =
+    elegido.vehiculoId === null
+      ? null
+      : (entrada.vehiculos.find((v) => v.id === elegido.vehiculoId) ?? null);
+  const origen = origenDeLlegada(
+    bloque.tramos,
+    estado.tramosDe.get(elegido.conductorId) ?? [],
+    vehiculo,
+  );
+  const minutos = elegido.evaluacion.trasladoPrevioMin;
+  const desdeZonal = origen?.desde?.zonalId ?? null;
+  const haciaZonal = origen?.hacia?.zonalId ?? null;
+  return {
+    desde: origen?.desde
+      ? {
+          zonalId: desdeZonal,
+          amaneceVehiculoId: origen.tramoAnterior ? null : elegido.vehiculoId,
+        }
+      : null,
+    minutos,
+    estimadoDmq:
+      minutos !== null &&
+      desdeZonal !== null &&
+      haciaZonal !== null &&
+      (entrada.paresEstimadosDmq?.has(claveTraslado(desdeZonal, haciaZonal)) ??
+        false),
+    motivo: elegido.motivo ?? 'MENOR_COSTO',
+  };
 }
 
 /** Un tramo «anfitrión» ya cubierto con el que se puede compartir carro. */

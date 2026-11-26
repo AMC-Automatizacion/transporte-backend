@@ -485,6 +485,58 @@ export class OrdenServicioRepository extends RepositorioPrisma {
    * Las órdenes vigentes, numeradas y sin firmar de una jornada (firma en lote, 2026-11-11), por
    * operativo y número. Quién puede firmarlas lo decide el servicio.
    */
+  /**
+   * Para el modal «Firmar órdenes» (2026-11-23): horario, conductor, placa y el turno de cada persona
+   * de esos operativos, en UNA consulta.
+   */
+  async datosParaFirma(operativoIds: readonly number[]): Promise<
+    Map<
+      number,
+      {
+        horaInicio: string;
+        horaFin: string;
+        conductor: string | null;
+        placa: string | null;
+        turnos: Map<
+          number,
+          { horaInicio: string | null; horaFin: string | null }
+        >;
+      }
+    >
+  > {
+    if (operativoIds.length === 0) return new Map();
+    const filas = await this.prisma.operativo.findMany({
+      where: { id: { in: [...new Set(operativoIds)] } },
+      select: {
+        id: true,
+        horaInicio: true,
+        horaFin: true,
+        conductor: { select: { nombreCompleto: true } },
+        vehiculo: { select: { placa: true } },
+        personal: {
+          select: { funcionarioId: true, horaInicio: true, horaFin: true },
+        },
+      },
+    });
+    return new Map(
+      filas.map((fila) => [
+        fila.id,
+        {
+          horaInicio: fila.horaInicio,
+          horaFin: fila.horaFin,
+          conductor: fila.conductor?.nombreCompleto ?? null,
+          placa: fila.vehiculo?.placa ?? null,
+          turnos: new Map(
+            fila.personal.map((p) => [
+              p.funcionarioId,
+              { horaInicio: p.horaInicio, horaFin: p.horaFin },
+            ]),
+          ),
+        },
+      ]),
+    );
+  }
+
   async vigentesSinFirmaEnFecha(fecha: Date): Promise<OrdenConOperativo[]> {
     return this.prisma.ordenServicio.findMany({
       where: {

@@ -11,6 +11,10 @@
 import type { ExecutionContext } from '@nestjs/common';
 import type { VentanaCarga } from '@prisma/client';
 
+import {
+  ejecutarConContexto,
+  obtenerContexto,
+} from '../../contexto/contexto-peticion';
 import { VentanaCerradaError } from '../../errors/errores-dominio';
 import type { VentanaCargaEvaluador } from '../application/ventana-carga.evaluador';
 import type { VentanaCargaRepository } from '../infrastructure/ventana-carga.repository';
@@ -60,6 +64,8 @@ const armar = (puedeEscribir: boolean) =>
     {
       buscarPorRol: jest.fn().mockResolvedValue(DAF),
       listar: jest.fn().mockResolvedValue(TODAS),
+      // Sin jornada devuelta: la ventana cerrada responde como siempre (2026-11-12).
+      hayJornadaDevuelta: jest.fn().mockResolvedValue(false),
     } as unknown as VentanaCargaRepository,
     {
       evaluar: jest.fn().mockReturnValue({
@@ -110,6 +116,7 @@ describe('VentanaCargaGuard · mensaje con marcadores (2026-10-07)', () => {
         listar: jest
           .fn()
           .mockResolvedValue([...TODAS.slice(0, 3), conMarcadores]),
+        hayJornadaDevuelta: jest.fn().mockResolvedValue(false),
       } as unknown as VentanaCargaRepository,
       {
         evaluar: jest
@@ -132,5 +139,45 @@ describe('VentanaCargaGuard · mensaje con marcadores (2026-10-07)', () => {
       .canActivate(contexto('POST'))
       .catch((e: unknown) => e)) as VentanaCerradaError;
     expect(error.message).toContain('solo abre de lunes a viernes');
+  });
+});
+
+/*
+  DEVUELTO REABRE LA EDICIÓN (2026-11-12). Con la ventana cerrada, si el departamento tiene una
+  jornada devuelta por su Aprobador, la guarda deja pasar y marca la petición: el servicio admite
+  luego solo esa jornada (`AprobacionJornadaService.exigirEditable`).
+*/
+describe('VentanaCargaGuard · la jornada devuelta reabre la edición', () => {
+  const conDevolucion = (devuelta: boolean) =>
+    new VentanaCargaGuard(
+      {
+        buscarPorRol: jest.fn().mockResolvedValue(TODAS[0]),
+        listar: jest.fn().mockResolvedValue(TODAS),
+        hayJornadaDevuelta: jest.fn().mockResolvedValue(devuelta),
+      } as unknown as VentanaCargaRepository,
+      {
+        evaluar: jest.fn().mockReturnValue({
+          puedeEscribir: false,
+          horaCierre: '18:25',
+          horaApertura: null,
+        }),
+      } as unknown as VentanaCargaEvaluador,
+    );
+
+  it('con una jornada devuelta deja pasar y marca la petición', async () => {
+    const marcada = await ejecutarConContexto(
+      { correlacionId: 'c', metodo: 'POST', ruta: '/operativos' },
+      async () => {
+        await conDevolucion(true).canActivate(contexto('POST'));
+        return obtenerContexto()?.ventanaPorDevolucion;
+      },
+    );
+    expect(marcada).toBe(true);
+  });
+
+  it('sin devolución, la ventana cerrada sigue siendo un 423', async () => {
+    await expect(
+      conDevolucion(false).canActivate(contexto('POST')),
+    ).rejects.toBeInstanceOf(VentanaCerradaError);
   });
 });

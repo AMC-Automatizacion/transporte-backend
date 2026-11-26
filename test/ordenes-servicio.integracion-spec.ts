@@ -268,8 +268,9 @@ describe('Órdenes de servicio · integración', () => {
         })
         .expect(201);
 
-    operativoConTres = ((await registrar('18:00', '23:30')).body as { id: number })
-      .id;
+    operativoConTres = (
+      (await registrar('18:00', '23:30')).body as { id: number }
+    ).id;
     operativoSinPersonal = (
       (await registrar('08:00', '12:00')).body as { id: number }
     ).id;
@@ -417,7 +418,9 @@ describe('Órdenes de servicio · integración', () => {
     });
 
     it('caso 3 · un operativo sin personal responde 409', async () => {
-      const respuesta = await emitir(DIRECTOR, operativoSinPersonal).expect(409);
+      const respuesta = await emitir(DIRECTOR, operativoSinPersonal).expect(
+        409,
+      );
 
       expect((respuesta.body as { mensaje: string }).mensaje).toContain(
         'no tiene personal asignado',
@@ -652,7 +655,11 @@ describe('Órdenes de servicio · integración', () => {
     guardar uno no toca los otros dos.
   */
   describe('formatos de la orden por departamento', () => {
-    type Formato = { departamento: string; version: number; configurado: boolean };
+    type Formato = {
+      departamento: string;
+      version: number;
+      configurado: boolean;
+    };
     const listar = async (): Promise<Formato[]> =>
       (
         await request(servidor())
@@ -703,7 +710,10 @@ describe('Órdenes de servicio · integración', () => {
       await request(servidor())
         .put(`${API}/plantilla-orden/DMIT_INSTRUCTOR`)
         .set(como(DIRECTOR))
-        .send({ apartados: actual.apartados, datosGenerales: actual.datosGenerales })
+        .send({
+          apartados: actual.apartados,
+          datosGenerales: actual.datosGenerales,
+        })
         .expect(200);
 
       const despues = await listar();

@@ -79,6 +79,7 @@ export class UsuariosAdminService {
     datos: AltaCuenta,
   ): Promise<CuentaAdministrada> {
     await this.exigirCorreoLibre(datos.correo);
+    exigirRolesVigentes(datos.roles);
     await this.exigirIdentificadorLibre(datos.identificadorAd, null);
     const funcionarioId = await this.resolverFicha(
       datos.funcionarioCedula,
@@ -130,6 +131,7 @@ export class UsuariosAdminService {
     cambios: EdicionCuenta,
   ): Promise<CuentaAdministrada> {
     const previa = await this.exigir(id);
+    if (cambios.roles !== undefined) exigirRolesVigentes(cambios.roles);
 
     if (cambios.identificadorAd !== undefined) {
       await this.exigirIdentificadorLibre(cambios.identificadorAd, id);
@@ -305,5 +307,18 @@ export class UsuariosAdminService {
     }
 
     return ficha.id;
+  }
+}
+
+/**
+ * El Aprobador genérico se retiró el 2026-11-13. Una cuenta aprueba con el Aprobador del
+ * departamento (uno o varios), que ya trae el departamento fijo: no hay departamento aparte.
+ */
+function exigirRolesVigentes(roles: readonly RolDepartamental[]): void {
+  if (roles.includes(RolDepartamental.APROBADOR)) {
+    throw new ValidacionError(
+      'El rol Aprobador genérico se retiró: marque el Aprobador de cada departamento (Unidad de Operativos, Inspecciones o Instrucción).',
+      { campo: 'roles' },
+    );
   }
 }

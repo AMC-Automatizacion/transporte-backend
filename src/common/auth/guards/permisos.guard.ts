@@ -21,6 +21,7 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
+import { registrarRolActivo } from '../../contexto/contexto-peticion';
 import { CODIGOS_ERROR } from '../../errors/codigos-error';
 import { AutorizacionError } from '../../errors/errores-dominio';
 import type { UsuarioAutenticado } from '../interfaces/usuario-autenticado.interface';
@@ -68,6 +69,7 @@ export class PermisosGuard implements CanActivate {
       requeridos,
     );
     if (efectivo !== undefined) usuario.rol = efectivo;
+    registrarRolActivo(usuario.rol);
 
     return true;
   }

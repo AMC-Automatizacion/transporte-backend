@@ -41,7 +41,90 @@ export const NOMBRE_ROL: Record<RolDepartamental, string> = {
   ADMINISTRADOR_DMIT: 'Administración · DMIT',
   ADMINISTRADOR_DAF: 'Administración · DAF',
   ADMINISTRADOR: 'Administración del sistema',
+  // Retirado el 2026-11-13: lo reemplazan los tres de abajo. Se nombra por el historial.
+  APROBADOR: 'Aprobador (rol retirado)',
+  // Un Aprobador por departamento, con el departamento en el nombre (2026-11-13).
+  APROBADOR_DMIP_OPERATIVOS: 'Aprobador · DMIP · Unidad de Operativos',
+  APROBADOR_DMIP_INSPECCIONES:
+    'Aprobador · DMIP · Inspecciones Técnicas y Generales',
+  APROBADOR_DMIT_INSTRUCCION: 'Aprobador · DMIT · Instrucción',
 };
+
+/**
+ * El nombre corto de los departamentos que llenan la Jornada: el sujeto de los avisos de la campana
+ * («Operativos envió la jornada», 2026-11-19) y su fila compacta («20/11 · Operativos», 2026-11-23).
+ */
+export const SUJETO_DEPARTAMENTO: Partial<Record<RolDepartamental, string>> = {
+  DMIP_OPERATIVOS: 'Operativos',
+  DMIP_INSPECCIONES: 'Inspecciones',
+  DMIT_INSTRUCTOR: 'Instrucción',
+};
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * CADA APROBADOR TRAE SU DEPARTAMENTO FIJO (2026-11-13).
+ *
+ * Hasta ese día había un solo rol `APROBADOR` y el departamento iba en una columna aparte de la
+ * cuenta; como la clave de `t_usuario_rol` es (usuario, rol), nadie podía aprobar dos
+ * departamentos. Ahora el departamento ES el rol: este mapa lo dice para las guardas, sin leer la
+ * base en cada petición, y `t_rol.rol_departamento` lo repite para el catálogo (migración
+ * `20261113111000`; la prueba `catalogo-roles.spec.ts` vigila que digan lo mismo).
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+export const DEPARTAMENTO_QUE_APRUEBA: Partial<
+  Record<RolDepartamental, RolDepartamental>
+> = {
+  APROBADOR_DMIP_OPERATIVOS: RolDepartamental.DMIP_OPERATIVOS,
+  APROBADOR_DMIP_INSPECCIONES: RolDepartamental.DMIP_INSPECCIONES,
+  APROBADOR_DMIT_INSTRUCCION: RolDepartamental.DMIT_INSTRUCTOR,
+};
+
+/** Los tres roles de Aprobador. */
+export const ROLES_APROBADOR = Object.keys(
+  DEPARTAMENTO_QUE_APRUEBA,
+) as RolDepartamental[];
+
+/** ¿Es uno de los tres Aprobadores? */
+export function esRolAprobador(rol: RolDepartamental): boolean {
+  return DEPARTAMENTO_QUE_APRUEBA[rol] !== undefined;
+}
+
+/** El rol de Aprobador de un departamento, o `null` si ese departamento no tiene. */
+export function rolAprobadorDe(
+  departamento: RolDepartamental,
+): RolDepartamental | null {
+  return (
+    ROLES_APROBADOR.find(
+      (rol) => DEPARTAMENTO_QUE_APRUEBA[rol] === departamento,
+    ) ?? null
+  );
+}
+
+/**
+ * Los departamentos que llenan la jornada (2026-11-18): los que pueden tener un Aprobador, en el
+ * orden del catálogo (Operativos, Inspecciones, Instrucción).
+ */
+export const DEPARTAMENTOS_QUE_LLENAN: readonly RolDepartamental[] = [
+  ...new Set(Object.values(DEPARTAMENTO_QUE_APRUEBA)),
+] as RolDepartamental[];
+
+/** Los departamentos cuya jornada llena quien tiene estos roles, en el orden del catálogo. */
+export function departamentosQueLlena(
+  roles: readonly RolDepartamental[],
+): RolDepartamental[] {
+  return DEPARTAMENTOS_QUE_LLENAN.filter((departamento) =>
+    roles.includes(departamento),
+  );
+}
+
+/** Los departamentos cuya jornada aprueba quien tiene estos roles, en el orden del catálogo. */
+export function departamentosQueAprueba(
+  roles: readonly RolDepartamental[],
+): RolDepartamental[] {
+  return ROLES_APROBADOR.filter((rol) => roles.includes(rol)).map(
+    (rol) => DEPARTAMENTO_QUE_APRUEBA[rol] as RolDepartamental,
+  );
+}
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -59,7 +142,11 @@ export const NOMBRE_ROL: Record<RolDepartamental, string> = {
  * administrador general del sistema y por eso ya no está aquí.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
-const NO_ASIGNABLES: RolDepartamental[] = [RolDepartamental.FUNCIONARIO];
+const NO_ASIGNABLES: RolDepartamental[] = [
+  RolDepartamental.FUNCIONARIO,
+  // El Aprobador genérico, retirado el 2026-11-13.
+  RolDepartamental.APROBADOR,
+];
 
 /** Un rol del módulo, tal como lo consume una pantalla. */
 export interface RolDelCatalogo {
@@ -67,6 +154,10 @@ export interface RolDelCatalogo {
   nombre: string;
   /** Si se puede otorgar a una cuenta nueva. Todos se pueden **nombrar**. */
   asignable: boolean;
+  /** `APROBADOR` para los tres Aprobadores (y el genérico retirado); `OPERACION` los demás. */
+  tipo: 'OPERACION' | 'APROBADOR';
+  /** Solo un Aprobador: el departamento cuya jornada aprueba. */
+  departamento: RolDepartamental | null;
 }
 
 /**
@@ -81,5 +172,10 @@ export function catalogoDeRoles(): RolDelCatalogo[] {
     codigo,
     nombre: NOMBRE_ROL[codigo],
     asignable: !NO_ASIGNABLES.includes(codigo),
+    tipo:
+      esRolAprobador(codigo) || codigo === RolDepartamental.APROBADOR
+        ? 'APROBADOR'
+        : 'OPERACION',
+    departamento: DEPARTAMENTO_QUE_APRUEBA[codigo] ?? null,
   }));
 }

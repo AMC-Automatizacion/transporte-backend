@@ -10,7 +10,15 @@
 
 import { describirZonal, esTodoElDistrito } from '../traslados.service';
 import { garajeMasCercano, type Garaje } from './guarda-final';
-import { minutosTraslado, paresSinTiempo, type Lugar } from './traslados';
+import {
+  claveTraslado,
+  minutosTraslado,
+  paresEstimadosDmq,
+  paresSinTiempo,
+  tablaConEstimadosDmq,
+  zonalDeTraslado,
+  type Lugar,
+} from './traslados';
 
 const REGLA = { mismaZona: 15, mismoSector: 30, otroSector: 60 };
 const NORTE: Lugar = { zonalId: 1, sector: 'NORTE' };
@@ -104,5 +112,80 @@ describe('paresSinTiempo (G7, 2026-10-15)', () => {
   it('con una sola zonal, o ninguna, no hay pares', () => {
     expect(paresSinTiempo([1], [])).toEqual({ posibles: 0, sinTiempo: 0 });
     expect(paresSinTiempo([], [])).toEqual({ posibles: 0, sinTiempo: 0 });
+  });
+});
+
+describe('DMQ sin tiempos propios (2026-11-24, plan de Traslados D3)', () => {
+  const ZONALES = [
+    { id: 1, esDmq: false, codigo: 'EUGENIO_ESPEJO' },
+    { id: 2, esDmq: false, codigo: 'LA_DELICIA' },
+    { id: 3, esDmq: false, codigo: 'QUITUMBE' },
+    { id: 10, esDmq: false, codigo: 'CHOCO_ANDINO' },
+    { id: 11, esDmq: true, codigo: 'DMQ' },
+  ];
+  const tabla = new Map([
+    [claveTraslado(1, 2), 30],
+    [claveTraslado(1, 3), 45],
+    [claveTraslado(1, 10), 90],
+    [claveTraslado(2, 1), 30],
+  ]);
+  const regla = { mismaZona: 15, mismoSector: 30, otroSector: 60 };
+
+  it('con punto de encuentro con zonal, el operativo DMQ usa esa zonal; sin otra, se queda DMQ', () => {
+    expect(
+      zonalDeTraslado({ id: 11, esDmq: true }, { id: 3, esDmq: false }),
+    ).toBe(3);
+    expect(
+      zonalDeTraslado({ id: 11, esDmq: true }, { id: 11, esDmq: true }),
+    ).toBe(11);
+    expect(
+      zonalDeTraslado({ id: 2, esDmq: false }, { id: 3, esDmq: false }),
+    ).toBe(2);
+    expect(zonalDeTraslado(null, null)).toBeNull();
+  });
+
+  it('sin zonal propia, DMQ usa el MAYOR tiempo desde el origen, sin Chocó Andino (estimado)', () => {
+    const conEstimados = tablaConEstimadosDmq(tabla, ZONALES);
+    const dmq: Lugar = { zonalId: 11, sector: null, sinSector: true };
+    // Desde Eugenio Espejo el mayor sin Chocó Andino es 45 (a Quitumbe), no 90.
+    expect(
+      minutosTraslado(
+        { zonalId: 1, sector: 'NORTE' },
+        dmq,
+        conEstimados,
+        regla,
+      ),
+    ).toBe(45);
+    expect(
+      minutosTraslado(
+        dmq,
+        { zonalId: 1, sector: 'NORTE' },
+        conEstimados,
+        regla,
+      ),
+    ).toBe(45);
+    // Una zonal sin tiempos propios no estima: sigue la regla general.
+    expect(
+      minutosTraslado({ zonalId: 3, sector: 'SUR' }, dmq, conEstimados, regla),
+    ).toBe(60);
+  });
+
+  it('paresEstimadosDmq lista SOLO los pares estimados, con los mismos valores (2026-11-25, B4)', () => {
+    const estimados = paresEstimadosDmq(tabla, ZONALES);
+    // Eugenio Espejo (1) y La Delicia (2) tienen tiempos propios; Quitumbe (3) no.
+    expect([...estimados.entries()].sort()).toEqual(
+      [
+        [claveTraslado(1, 11), 45],
+        [claveTraslado(11, 1), 45],
+        [claveTraslado(2, 11), 30],
+        [claveTraslado(11, 2), 30],
+      ].sort(),
+    );
+    // Ningún par configurado se marca como estimado.
+    for (const clave of tabla.keys()) expect(estimados.has(clave)).toBe(false);
+    // La tabla completa es la configurada más los estimados, sin cambiar un valor.
+    expect(tablaConEstimadosDmq(tabla, ZONALES)).toEqual(
+      new Map([...tabla, ...estimados]),
+    );
   });
 });

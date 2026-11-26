@@ -56,6 +56,16 @@ import {
   enMayusculas,
   normalizarParaComparar,
 } from '../../../common/utilidades/texto';
+import type { ConfiguracionIdOperativo } from '../domain/configuracion-id-operativo';
+import {
+  matrizDeRegistro,
+  type MatrizRegistro,
+} from '../domain/matriz-registro';
+import {
+  horariosFrecuentesDe,
+  type HorarioFrecuente,
+} from './reglas-parametro';
+import { ParametroPoliticaService } from './parametro-politica.service';
 import type { FormularioConAreas } from '../infrastructure/formularios.repository';
 import {
   CatalogosRepository,
@@ -103,12 +113,29 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   /** El prefijo ordinario de cada área (IG/IT en el 8). Solo en la consulta del registro. */
   prefijosPorArea: PrefijoDeArea[];
   /**
+   * Cómo arma el formulario el prefijo del Id Operativo (2026-11-18): el registro ofrece el tipo
+   * elegible y propone el de la regla. Solo en la consulta del registro.
+   */
+  idOperativo: ConfiguracionIdOperativo;
+  /**
    * Las áreas que el formulario admite (`t_formulario_area`) y si es patrulla (2026-11-04). Con
    * ellas el selector de personal decide si separa por área —General y Técnico juntos— y qué área
    * le falta a la patrulla (RN-31 y RN-32), sin mirar el número del formulario.
    */
   areasAdmitidas: AreaPersonal[];
   esPatrulla: boolean;
+  /**
+   * La matriz del registro configurable (2026-11-24, plan B4): todo lo que la pantalla arma sin
+   * mirar el número del formulario, más la franja nocturna y los atajos de horario. Solo en la
+   * consulta del registro.
+   */
+  configuracion: ConfiguracionDelRegistro;
+}
+
+/** La matriz del formulario con los parámetros que el registro necesita para aplicarla. */
+export interface ConfiguracionDelRegistro extends MatrizRegistro {
+  franjaNocturna: { inicio: string; fin: string };
+  horariosFrecuentes: HorarioFrecuente[];
 }
 
 /** El prefijo ORDINARIO de cada área (IG, IT…): lo que el selector de tipo anuncia. 2026-10-28. */
@@ -134,7 +161,12 @@ export interface DatosDeAdministracion extends VeredictoEliminacion {
 
 export interface CatalogosAdminDeFormulario extends Omit<
   CatalogosDeFormulario,
-  'puntos' | 'tiposControl' | 'instituciones' | 'prefijosPorArea'
+  | 'puntos'
+  | 'tiposControl'
+  | 'instituciones'
+  | 'prefijosPorArea'
+  | 'idOperativo'
+  | 'configuracion'
 > {
   puntos: (PuntoConZonal & DatosDeAdministracion)[];
   tiposControl: (TipoControl & DatosDeAdministracion)[];
@@ -161,6 +193,7 @@ export class CatalogosService {
     private readonly repositorio: CatalogosRepository,
     private readonly formularios: FormulariosService,
     private readonly auditoria: AuditoriaService,
+    private readonly parametros: ParametroPoliticaService,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -211,11 +244,14 @@ export class CatalogosService {
     const formulario = await this.formularios.obtenerDefinicion(codigo);
 
     // Cada formulario maneja sus zonales, no las de la ciudad. Ver `zonalesDeFormulario`.
-    const [delimitados, zonales, prefijos] = await Promise.all([
-      this.repositorio.catalogosDeFormulario(formulario.id),
-      this.repositorio.zonalesDeFormulario(formulario.id),
-      this.formularios.obtenerPrefijos(formulario.id),
-    ]);
+    const [delimitados, zonales, prefijos, idOperativo, parametros] =
+      await Promise.all([
+        this.repositorio.catalogosDeFormulario(formulario.id),
+        this.repositorio.zonalesDeFormulario(formulario.id),
+        this.formularios.obtenerPrefijos(formulario.id),
+        this.formularios.obtenerConfiguracionId(formulario.id),
+        this.parametrosDelRegistro(),
+      ]);
 
     return {
       ...delimitados,
@@ -227,6 +263,30 @@ export class CatalogosService {
           ? [{ area: fila.areaAplica, prefijo: fila.prefijo }]
           : [],
       ),
+      idOperativo,
+      configuracion: {
+        ...matrizDeRegistro({ ...formulario, prefijos }),
+        ...parametros,
+      },
+    };
+  }
+
+  /**
+   * La franja nocturna (los mismos parámetros que marcan `oper_es_nocturno`) y los atajos de
+   * horario. Sin `HORARIOS_FRECUENTES` válido, la pantalla no ofrece atajos.
+   */
+  private async parametrosDelRegistro(): Promise<{
+    franjaNocturna: { inicio: string; fin: string };
+    horariosFrecuentes: HorarioFrecuente[];
+  }> {
+    const [inicio, fin, frecuentes] = await Promise.all([
+      this.parametros.obtenerTexto('FRANJA_NOCTURNA_INICIO'),
+      this.parametros.obtenerTexto('FRANJA_NOCTURNA_FIN'),
+      this.parametros.obtenerTextoOpcional('HORARIOS_FRECUENTES'),
+    ]);
+    return {
+      franjaNocturna: { inicio, fin },
+      horariosFrecuentes: horariosFrecuentesDe(frecuentes) ?? [],
     };
   }
 

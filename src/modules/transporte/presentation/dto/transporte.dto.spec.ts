@@ -69,7 +69,7 @@ describe('alertasVencimiento en la respuesta del vehículo', () => {
 
   it('usa la anticipación del parámetro y el día de Quito', () => {
     expect(
-      aVehiculoResponse(vehiculo, 30, '2026-10-07').alertasVencimiento,
+      aVehiculoResponse(vehiculo, 30, null, '2026-10-07').alertasVencimiento,
     ).toEqual([
       { documento: 'SOAT', vence: '2026-09-30', dias: -7, estado: 'VENCIDO' },
       {
@@ -80,7 +80,7 @@ describe('alertasVencimiento en la respuesta del vehículo', () => {
       },
     ]);
     expect(
-      aVehiculoResponse(vehiculo, 10, '2026-10-07').alertasVencimiento,
+      aVehiculoResponse(vehiculo, 10, null, '2026-10-07').alertasVencimiento,
     ).toEqual([
       { documento: 'SOAT', vence: '2026-09-30', dias: -7, estado: 'VENCIDO' },
     ]);

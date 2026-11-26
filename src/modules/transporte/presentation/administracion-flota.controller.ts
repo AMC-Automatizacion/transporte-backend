@@ -44,7 +44,11 @@ import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.de
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
-import { FlotaService, type ImpactoBaja } from '../application/flota.service';
+import {
+  FlotaService,
+  type ImpactoBaja,
+  type TipoEliminableFlota,
+} from '../application/flota.service';
 import type { ResumenFlota } from '../application/politicas/datos-flota';
 import type { DisponibilidadDeVehiculo } from '../application/politicas/semana-mantenimiento';
 import { ParametrosTransporteService } from '../application/parametros-transporte.service';
@@ -62,6 +66,7 @@ import {
   CrearVehiculoDto,
   type ConductorResponseDto,
   type VehiculoResponseDto,
+  type EliminableResponseDto,
 } from './dto/transporte.dto';
 
 /** Respuesta de una baja lógica, con el motivo redactado para el administrador. */
@@ -79,6 +84,10 @@ interface ResumenFlotaResponseDto extends ResumenFlota {
   diasAviso: number;
   /** DAF_KM_MAXIMO: tope del kilometraje (A2), para avisar en el formulario antes de guardar. */
   kmMaximo: number;
+  /** DAF_KM_UMBRAL_MANTENIMIENTO (2026-11-24): desde aquí la tabla dice «Revisar». */
+  kmUmbralMantenimiento: number;
+  /** DAF_KM_SALTO_CONFIRMAR (2026-11-24): una subida mayor se confirma antes de guardar. */
+  kmSaltoConfirmar: number;
 }
 
 /** La disponibilidad de la flota en una fecha y las paradas de su semana (D3, 2026-10-20). */
@@ -117,11 +126,18 @@ export class AdministracionFlotaController {
 
   @Get('flota/resumen')
   async resumen(): Promise<ResumenFlotaResponseDto> {
-    const [diasAviso, kmMaximo] = await Promise.all([
+    const [diasAviso, kmMaximo, umbrales] = await Promise.all([
       this.parametros.leerDiasAvisoVencimiento(),
       this.parametros.leerKmMaximo(),
+      this.parametros.leerUmbralesKm(),
     ]);
-    return { ...(await this.flota.resumen(diasAviso)), diasAviso, kmMaximo };
+    return {
+      ...(await this.flota.resumen(diasAviso)),
+      diasAviso,
+      kmMaximo,
+      kmUmbralMantenimiento: umbrales.umbralMantenimiento,
+      kmSaltoConfirmar: umbrales.saltoConfirmar,
+    };
   }
 
   /** D3: sin `fecha`, hoy en Quito. Dos consultas para toda la flota. */
@@ -141,8 +157,15 @@ export class AdministracionFlotaController {
     const conductores = await this.flota.listarConductores(
       incluirInactivos === 'true',
     );
+    const conEliminable = await this.eliminables(
+      'conductor',
+      conductores.map((c) => c.id),
+    );
 
-    return conductores.map(aConductorResponse);
+    return conductores.map((c) => ({
+      ...aConductorResponse(c),
+      ...conEliminable(c.id),
+    }));
   }
 
   @Post('conductores')
@@ -188,6 +211,18 @@ export class AdministracionFlotaController {
     };
   }
 
+  /**
+   * Borrado definitivo (2026-11-25): solo sin historial; con alguno, 409 `FLOTA_CON_HISTORIAL`
+   * con el motivo. `DELETE conductores/:id` sigue siendo la baja.
+   */
+  @Delete('conductores/:id/permanente')
+  async eliminarConductor(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ id: number; nombre: string }> {
+    return this.flota.eliminarConductor(id, usuario.usuarioId);
+  }
+
   @Get('conductores/:id/impacto-baja')
   async impactoBajaConductor(
     @Param('id', ParseIntPipe) id: number,
@@ -221,8 +256,12 @@ export class AdministracionFlotaController {
       incluirInactivos === 'true',
     );
 
-    const dias = await this.parametros.leerDiasAvisoVencimiento();
-    return vehiculos.map((v) => aVehiculoResponse(v, dias));
+    const responder = await this.respuestaDeVehiculo();
+    const conEliminable = await this.eliminables(
+      'vehiculo',
+      vehiculos.map((v) => v.id),
+    );
+    return vehiculos.map((v) => ({ ...responder(v), ...conEliminable(v.id) }));
   }
 
   @Post('vehiculos')
@@ -230,13 +269,11 @@ export class AdministracionFlotaController {
     @Body() dto: CrearVehiculoDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<VehiculoResponseDto> {
-    return aVehiculoResponse(
-      await this.flota.crearVehiculo(
-        conFechasDeVehiculo(dto),
-        usuario.usuarioId,
-      ),
-      await this.parametros.leerDiasAvisoVencimiento(),
+    const creado = await this.flota.crearVehiculo(
+      conFechasDeVehiculo(dto),
+      usuario.usuarioId,
     );
+    return (await this.respuestaDeVehiculo())(creado);
   }
 
   @Patch('vehiculos/:id')
@@ -245,14 +282,14 @@ export class AdministracionFlotaController {
     @Body() dto: ActualizarVehiculoDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<VehiculoResponseDto> {
-    return aVehiculoResponse(
-      await this.flota.actualizarVehiculo(
-        id,
-        conFechasDeVehiculo(dto),
-        usuario.usuarioId,
-      ),
-      await this.parametros.leerDiasAvisoVencimiento(),
+    const { confirmarSaltoKm, ...cambios } = dto;
+    const guardado = await this.flota.actualizarVehiculo(
+      id,
+      conFechasDeVehiculo(cambios),
+      usuario.usuarioId,
+      { confirmarSaltoKm: confirmarSaltoKm === true },
     );
+    return (await this.respuestaDeVehiculo())(guardado);
   }
 
   @Delete('vehiculos/:id')
@@ -263,14 +300,20 @@ export class AdministracionFlotaController {
     const baja = await this.flota.desactivarVehiculo(id, usuario.usuarioId);
 
     return {
-      registro: aVehiculoResponse(
-        baja.registro,
-        await this.parametros.leerDiasAvisoVencimiento(),
-      ),
+      registro: (await this.respuestaDeVehiculo())(baja.registro),
       operativosHistoricos: baja.operativosHistoricos,
       mensaje: baja.mensaje,
       conductoresSinVehiculo: baja.conductoresSinVehiculo,
     };
+  }
+
+  /** Borrado definitivo, como el del conductor. `DELETE vehiculos/:id` sigue siendo la baja. */
+  @Delete('vehiculos/:id/permanente')
+  async eliminarVehiculo(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ id: number; nombre: string }> {
+    return this.flota.eliminarVehiculo(id, usuario.usuarioId);
   }
 
   @Get('vehiculos/:id/impacto-baja')
@@ -285,10 +328,11 @@ export class AdministracionFlotaController {
     @Param('id', ParseIntPipe) id: number,
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<VehiculoResponseDto> {
-    return aVehiculoResponse(
-      await this.flota.reactivarVehiculo(id, usuario.usuarioId),
-      await this.parametros.leerDiasAvisoVencimiento(),
+    const reactivado = await this.flota.reactivarVehiculo(
+      id,
+      usuario.usuarioId,
     );
+    return (await this.respuestaDeVehiculo())(reactivado);
   }
 
   // ─────────── Ubicaciones de reposo de la flota · RN-DAF-03 ───────────
@@ -325,8 +369,15 @@ export class AdministracionFlotaController {
     const filas = await this.flota.listarUbicaciones(
       incluirInactivas === 'true',
     );
-    const usos = await this.flota.usosDeUbicaciones();
-    return filas.map((u) => aUbicacionResponse(u, usos.get(u.id)));
+    const { usos, ocupadosHoy } = await this.flota.usosDeUbicaciones();
+    const conEliminable = await this.eliminables(
+      'garaje',
+      filas.map((u) => u.id),
+    );
+    return filas.map((u) => ({
+      ...aUbicacionResponse(u, usos.get(u.id), ocupadosHoy.get(u.id) ?? 0),
+      ...conEliminable(u.id),
+    }));
   }
 
   @Post('ubicaciones-flota')
@@ -337,6 +388,8 @@ export class AdministracionFlotaController {
     return aUbicacionResponse(
       await this.flota.crearUbicacion(dto.nombre, usuario.usuarioId, {
         zonalId: dto.zonalId,
+        direccion: dto.direccion,
+        capacidad: dto.capacidad,
       }),
     );
   }
@@ -370,6 +423,15 @@ export class AdministracionFlotaController {
     );
   }
 
+  /** Borrado definitivo del garaje sin usos registrados (2026-11-25). */
+  @Delete('ubicaciones-flota/:id/permanente')
+  async eliminarUbicacion(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<{ id: number; nombre: string }> {
+    return this.flota.eliminarUbicacion(id, usuario.usuarioId);
+  }
+
   @Patch('ubicaciones-flota/:id/reactivar')
   async reactivarUbicacion(
     @Param('id', ParseIntPipe) id: number,
@@ -383,8 +445,37 @@ export class AdministracionFlotaController {
   private async conUsos(
     ubicacion: Parameters<typeof aUbicacionResponse>[0],
   ): Promise<UbicacionResponseDto> {
-    const usos = await this.flota.usosDeUbicaciones([ubicacion.id]);
-    return aUbicacionResponse(ubicacion, usos.get(ubicacion.id));
+    const { usos, ocupadosHoy } = await this.flota.usosDeUbicaciones([
+      ubicacion.id,
+    ]);
+    return aUbicacionResponse(
+      ubicacion,
+      usos.get(ubicacion.id),
+      ocupadosHoy.get(ubicacion.id) ?? 0,
+    );
+  }
+
+  /** `eliminable` y `motivoNoEliminable` de cada fila del listado, de UNA consulta. */
+  private async eliminables(
+    tipo: TipoEliminableFlota,
+    ids: readonly number[],
+  ): Promise<(id: number) => EliminableResponseDto> {
+    const motivos = await this.flota.motivosParaEliminar(tipo, ids);
+    return (id) => {
+      const motivo = motivos.get(id) ?? null;
+      return { eliminable: motivo === null, motivoNoEliminable: motivo };
+    };
+  }
+
+  /** Convierte vehículos a su respuesta con los días de aviso y los umbrales del kilometraje. */
+  private async respuestaDeVehiculo(): Promise<
+    (v: Parameters<typeof aVehiculoResponse>[0]) => VehiculoResponseDto
+  > {
+    const [dias, umbrales] = await Promise.all([
+      this.parametros.leerDiasAvisoVencimiento(),
+      this.parametros.leerUmbralesKm(),
+    ]);
+    return (v) => aVehiculoResponse(v, dias, umbrales);
   }
 }
 
@@ -421,14 +512,25 @@ function conFechasDeConductor<
   T extends {
     actaParqueaderoDesde?: string | null;
     actaParqueaderoHasta?: string | null;
+    licenciaVencimiento?: string | null;
   },
 >(dto: T) {
-  const { actaParqueaderoDesde, actaParqueaderoHasta, ...resto } = dto;
+  const {
+    actaParqueaderoDesde,
+    actaParqueaderoHasta,
+    licenciaVencimiento,
+    ...resto
+  } = dto;
   return {
     ...resto,
-    ...(soloPresentes({ actaParqueaderoDesde, actaParqueaderoHasta }) as {
+    ...(soloPresentes({
+      actaParqueaderoDesde,
+      actaParqueaderoHasta,
+      licenciaVencimiento,
+    }) as {
       actaParqueaderoDesde?: Date | null;
       actaParqueaderoHasta?: Date | null;
+      licenciaVencimiento?: Date | null;
     }),
   };
 }

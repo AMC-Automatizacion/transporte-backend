@@ -23,6 +23,7 @@ import {
 import type { CatalogosRepository } from '../infrastructure/catalogos.repository';
 import { CatalogosService } from './catalogos.service';
 import type { FormulariosService } from './formularios.service';
+import type { ParametroPoliticaService } from './parametro-politica.service';
 import {
   MOTIVO_CON_PUNTOS,
   MOTIVO_USADO,
@@ -79,6 +80,15 @@ const INSP = {
   capturaLibreTipo: true,
   tipoTransporteDefecto: 'SOLO_INICIO',
   esPatrulla: false,
+  colorFondo: '#CCCCFF',
+  nombreCorto: 'Inspecciones',
+  politicaVehiculo: 'OBLIGATORIO',
+  condicionanteNoct: false,
+  transportesPermitidos: ['SOLO_INICIO', 'COMPLETO'],
+  modoIdOperativo: 'PREFIJO_FIJO',
+  cantidadPorZona: true,
+  maxPersonas: 1,
+  elegirUnaArea: true,
   areas: [
     { formularioId: 8, area: 'GENERAL', esCompartida: false },
     { formularioId: 8, area: 'TECNICO', esCompartida: false },
@@ -404,6 +414,10 @@ const armar = (opciones: Opciones = {}) => {
       { prefijo: 'IG', areaAplica: 'GENERAL', esAdicional: false },
       { prefijo: 'IGA', areaAplica: 'GENERAL', esAdicional: true },
     ]),
+    // Id Operativo (2026-11-18): prefijo fijo, como los formularios 1 a 4.
+    obtenerConfiguracionId: jest
+      .fn()
+      .mockResolvedValue({ modo: 'PREFIJO_FIJO', tipos: [], regla: null }),
   } as unknown as FormulariosService;
 
   const auditoria = {
@@ -424,9 +438,24 @@ const armar = (opciones: Opciones = {}) => {
       ),
   } as unknown as AuditoriaService;
 
+  // Registro configurable (2026-11-24): la franja nocturna y los atajos de horario.
+  const parametros = {
+    obtenerTexto: jest.fn((clave: string) =>
+      Promise.resolve(clave === 'FRANJA_NOCTURNA_INICIO' ? '20:00' : '05:00'),
+    ),
+    obtenerTextoOpcional: jest
+      .fn()
+      .mockResolvedValue('08:00-16:00,20:00-04:00'),
+  } as unknown as ParametroPoliticaService;
+
   return {
     bd,
-    servicio: new CatalogosService(repositorio, formularios, auditoria),
+    servicio: new CatalogosService(
+      repositorio,
+      formularios,
+      auditoria,
+      parametros,
+    ),
     registrar,
     crearZonalDeFormulario,
     actualizarZonalDeFormulario,
@@ -537,6 +566,49 @@ describe('CatalogosService · consulta', () => {
 
     const pmo = await servicio.obtenerCatalogos('PMO');
     expect(pmo.areasAdmitidas).toEqual(['OPERATIVOS']);
+  });
+
+  it('2026-11-24 · la matriz del registro sale de las columnas, con la franja y los atajos', async () => {
+    const { servicio } = armar();
+
+    const { configuracion } = await servicio.obtenerCatalogos('INSP');
+
+    expect(configuracion).toEqual({
+      nombreCorto: 'Inspecciones',
+      color: '#CCCCFF',
+      grupos: [
+        {
+          area: 'GENERAL',
+          codigo: 'ig',
+          etiqueta: 'Inspector General',
+          compartido: false,
+        },
+        {
+          area: 'TECNICO',
+          codigo: 'it',
+          etiqueta: 'Inspector Técnico',
+          compartido: false,
+        },
+      ],
+      vehiculoObligatorio: true,
+      conductorNocturno: false,
+      transporteSugerido: 'SOLO_INICIO',
+      // En el orden en que se ofrecen, no en el guardado.
+      transportesPermitidos: ['COMPLETO', 'SOLO_INICIO'],
+      usaTipoOcIc: false,
+      multiZona: true,
+      seleccionUnica: true,
+      requiereTramiteInspeccion: true,
+      prefijos: [
+        { prefijo: 'INSP', area: null, predeterminado: undefined },
+        { prefijo: 'IG', area: 'GENERAL', predeterminado: undefined },
+      ],
+      franjaNocturna: { inicio: '20:00', fin: '05:00' },
+      horariosFrecuentes: [
+        { inicio: '08:00', fin: '16:00' },
+        { inicio: '20:00', fin: '04:00' },
+      ],
+    });
   });
 
   it('RN-17 · pedir los puntos de una zonal que el formulario NO tiene es 404', async () => {

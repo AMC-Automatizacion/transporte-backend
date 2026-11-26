@@ -25,6 +25,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+import * as ExcelJS from 'exceljs';
 import { AreaPersonal, EstadoCuadro, RolDepartamental } from '@prisma/client';
 
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
@@ -38,6 +39,10 @@ import type {
 } from '../infrastructure/jornada.repository';
 import { JornadaController } from '../presentation/jornada.controller';
 import { aJornadaResponse } from '../presentation/dto/jornada.dto';
+import type {
+  AprobacionJornadaService,
+  EstadoAprobacionVista,
+} from '../../aprobacion/application/aprobacion-jornada.service';
 import { JornadaService, type SeccionJornada } from './jornada.service';
 
 const JORNADA = new Date(Date.UTC(2026, 7, 26));
@@ -161,6 +166,10 @@ const armar = (
     operativos?: OperativoDeJornada[];
     ventana?: { activo: boolean; abierta: boolean; horaCierre: string | null };
     sinCuadro?: Error;
+    /** La aprobación del departamento de quien consulta (2026-11-12). Sin ella, no hay flujo. */
+    aprobacion?: Partial<EstadoAprobacionVista> | null;
+    /** Los departamentos con Aprobador; por omisión, el de `aprobacion`. */
+    alcance?: RolDepartamental[];
   } = {},
 ) => {
   const {
@@ -168,7 +177,15 @@ const armar = (
     operativos = [],
     ventana = { activo: true, abierta: true, horaCierre: '15:00' },
     sinCuadro,
+    aprobacion = null,
+    alcance,
   } = opciones;
+  const vista = jest.fn().mockResolvedValue(aprobacion);
+  const resumenes = jest
+    .fn()
+    .mockImplementation((_fecha: Date, departamentos: RolDepartamental[]) =>
+      Promise.resolve(departamentos.map((departamento) => ({ departamento }))),
+    );
 
   const listarFormularios = jest.fn().mockResolvedValue(formularios);
   const listarOperativos = jest.fn().mockResolvedValue(operativos);
@@ -185,9 +202,32 @@ const armar = (
     { obtenerPorFecha } as unknown as CuadroDiarioService,
     { obtenerEstado } as unknown as VentanaCargaService,
     { log } as unknown as LoggerService,
+    {
+      // Con una aprobación, su departamento tiene Aprobador (2026-11-18: `alcance`).
+      alcance: jest
+        .fn()
+        .mockResolvedValue(
+          new Set(
+            alcance ??
+              (aprobacion?.departamento ? [aprobacion.departamento] : []),
+          ),
+        ),
+      vista,
+      resumenes,
+      // Sin estados: todos los departamentos requieren aprobación (2026-11-19).
+      estadosDelCuadro: jest.fn().mockResolvedValue([]),
+    } as unknown as AprobacionJornadaService,
   );
 
-  return { servicio, listarFormularios, listarOperativos, obtenerEstado, log };
+  return {
+    servicio,
+    listarFormularios,
+    listarOperativos,
+    obtenerEstado,
+    log,
+    vista,
+    resumenes,
+  };
 };
 
 const accesoPorNumero = (
@@ -699,14 +739,26 @@ describe('JornadaService · lo que la respuesta NO lleva', () => {
   /**
    * EL PDF ES DE LA DIRECCIÓN (RN-44 y RN-47): es el artefacto que circulaba por WhatsApp.
    * Que el DMIT vea la jornada en pantalla se decidió; que pueda llevársela en un archivo
-   * firmable, no. Esta prueba cae si alguien copia la ruta de exportación de la matriz.
+   * firmable, no. El 2026-11-12 el usuario decidió el EXCEL con el alcance del rol
+   * (`exportar`): esta prueba sigue cayendo si aparece otra ruta —un PDF, un cierre— o si la
+   * exportación deja de ser solo Excel.
    */
-  it('el controlador no expone ninguna exportación ni ningún cierre', () => {
+  it('el controlador expone la consulta y el Excel, sin PDF ni cierre', async () => {
     const metodos = Object.getOwnPropertyNames(
       JornadaController.prototype,
     ).filter((nombre) => nombre !== 'constructor');
 
-    expect(metodos).toEqual(['consultar']);
+    expect(metodos).toEqual(['consultar', 'exportar']);
+
+    const { servicio } = armar();
+    const documento = await servicio.exportar(JORNADA, {
+      nombre: 'X',
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+      roles: [RolDepartamental.DMIT_INSTRUCTOR],
+    });
+    expect(documento.tipo).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
   });
 });
 
@@ -1068,5 +1120,568 @@ describe('JornadaService · cargo del personal', () => {
   it('sin cargo, o con solo espacios, llega como null', async () => {
     expect((await personaDe(null)).cargo).toBeNull();
     expect((await personaDe('  ')).cargo).toBeNull();
+  });
+});
+
+/*
+  EXCEL DE LA JORNADA (2026-11-12). El libro de la Matriz con el alcance del rol: solo las
+  secciones que `componer` le deja, el filtro de formulario de la pantalla y un 400 que no
+  confirma formularios ajenos.
+*/
+describe('JornadaService · exportar a Excel', () => {
+  const DMIT = {
+    nombre: 'Lider Franklin',
+    rol: RolDepartamental.DMIT_INSTRUCTOR,
+    roles: [RolDepartamental.DMIT_INSTRUCTOR],
+  };
+  const conFila = (id: number, formularioId: number) =>
+    ({
+      ...operativo(id, formularioId),
+      grupoRegistro: `registro-${id}`,
+      creadoPor: 1,
+      creadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+      creadoEn: new Date('2026-08-26T13:00:00.000Z'),
+      compartirCon: null,
+      compartirSolicitadoPor: null,
+      compartirSolicitadoEn: null,
+      tiposControl: [],
+    }) as unknown as OperativoDeJornada;
+  const leer = async (contenido: Buffer) => {
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load(contenido as unknown as ArrayBuffer);
+    return libro;
+  };
+
+  it('lleva solo los formularios del rol, con su perfil, ventana y alcance', async () => {
+    const { servicio } = armar({
+      operativos: [conFila(11, 1), conFila(12, 4), conFila(13, 6)],
+    });
+
+    const documento = await servicio.exportar(JORNADA, DMIT);
+    const libro = await leer(documento.contenido);
+
+    expect(documento.nombre).toBe(
+      `Jornada_del_Dia_${CUADRO.ordenTrabajo}.xlsx`,
+    );
+    const resumen = libro.getWorksheet('Resumen');
+    expect(resumen?.getCell('A4').text).toBe('4. PATRULLA ECU DIURNA');
+    expect(resumen?.getCell('A5').text).toBe('6. PATRULLA REACCIÓN NOCTURNA');
+    // El 1 (FIJOS) es de OPERATIVOS: no viaja, ni su operativo.
+    const datos = libro.getWorksheet('Datos');
+    expect(datos?.rowCount).toBe(3);
+    expect(datos?.getCell('F2').text).toBe('OP-0012');
+    const hoja = libro.getWorksheet('Jornada');
+    expect(hoja?.getCell('B4').text).toBe('DMIT · Instrucción');
+    expect(hoja?.getCell('F4').text).toContain('ventana activa hasta 15H00');
+    expect(hoja?.getCell('J4').text).toBe('2 de 2 formularios editables');
+    expect(hoja?.getCell('B5').text).toBe('Lider Franklin');
+  });
+
+  it('con el filtro de la pantalla, solo ese formulario', async () => {
+    const { servicio } = armar({
+      operativos: [conFila(12, 4), conFila(13, 6)],
+    });
+
+    const libro = await leer(
+      (await servicio.exportar(JORNADA, DMIT, 'F6')).contenido,
+    );
+
+    expect(libro.getWorksheet('Resumen')?.getCell('A4').text).toBe(
+      '6. PATRULLA REACCIÓN NOCTURNA',
+    );
+    expect(libro.getWorksheet('Resumen')?.getCell('A5').text).not.toBe(
+      '4. PATRULLA ECU DIURNA',
+    );
+    expect(libro.getWorksheet('Datos')?.rowCount).toBe(2);
+  });
+
+  it('un formulario fuera de su jornada es un 400 que no dice si existe (RN-48)', async () => {
+    const { servicio } = armar();
+
+    await expect(servicio.exportar(JORNADA, DMIT, 'F1')).rejects.toThrow(
+      'El formulario «F1» no está en su Jornada del Día.',
+    );
+  });
+
+  it('el controlador pasa el usuario y el filtro, y responde con el nombre del servidor', async () => {
+    const exportar = jest.fn().mockResolvedValue({
+      contenido: Buffer.from('PK'),
+      nombre: 'Jornada_del_Dia_AMC-2026-08-26.xlsx',
+      tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const cabeceras: Record<string, string> = {};
+    const controlador = new JornadaController({
+      exportar,
+    } as unknown as JornadaService);
+
+    await controlador.exportar(
+      '2026-08-26',
+      ' F4 ',
+      undefined,
+      DMIT as never,
+      {
+        setHeader: (nombre: string, valor: string) => {
+          cabeceras[nombre] = valor;
+        },
+      } as never,
+    );
+
+    expect(exportar).toHaveBeenCalledWith(JORNADA, DMIT, 'F4', undefined, null);
+    expect(cabeceras['Content-Disposition']).toBe(
+      'attachment; filename="Jornada_del_Dia_AMC-2026-08-26.xlsx"',
+    );
+  });
+});
+
+/*
+  APROBACIÓN EN LA JORNADA (2026-11-12). En revisión o aprobada nada es editable desde P-13; el
+  Aprobador la ve con el alcance de su departamento y sin editar; cada fila trae las
+  observaciones del Aprobador sobre ese operativo.
+*/
+describe('JornadaService · aprobación de la jornada', () => {
+  const OPERATIVOS = {
+    nombre: 'Lider Franklin',
+    rol: RolDepartamental.DMIP_OPERATIVOS,
+    roles: [RolDepartamental.DMIP_OPERATIVOS],
+  };
+  const DMIT = {
+    nombre: 'Instructor',
+    rol: RolDepartamental.DMIT_INSTRUCTOR,
+    roles: [RolDepartamental.DMIT_INSTRUCTOR],
+  };
+  const APROBADOR = {
+    nombre: 'Pablo Osorio',
+    rol: RolDepartamental.APROBADOR_DMIP_OPERATIVOS,
+    roles: [RolDepartamental.APROBADOR_DMIP_OPERATIVOS],
+  };
+  const vista = (estado: string, motivoBloqueo: string | null) => ({
+    departamento: RolDepartamental.DMIP_OPERATIVOS,
+    estado,
+    motivoBloqueo,
+    observaciones: [
+      {
+        id: 7,
+        operativoId: 11,
+        texto: 'El punto no corresponde',
+        autor: 'Pablo Osorio',
+        creadaEn: '2026-08-26T14:00:00.000Z',
+        resuelta: false,
+      },
+    ],
+  });
+
+  it('en BORRADOR conserva lo editable', async () => {
+    const { servicio } = armar({
+      aprobacion: vista('BORRADOR', null) as never,
+    });
+
+    const { jornada } = await servicio.componerPara(JORNADA, DMIT);
+
+    expect(jornada.secciones.some((s) => s.puedeEditarPersonal)).toBe(true);
+  });
+
+  it('EN_REVISION bloquea la edición de toda la jornada en la pantalla', async () => {
+    const { servicio } = armar({
+      aprobacion: vista(
+        'EN_REVISION',
+        'En revisión: use «Retirar envío» para editar.',
+      ) as never,
+      alcance: [RolDepartamental.DMIT_INSTRUCTOR],
+    });
+
+    const { jornada, aprobacion } = await servicio.componerPara(JORNADA, DMIT);
+
+    expect(aprobacion?.estado).toBe('EN_REVISION');
+    expect(jornada.secciones.every((s) => !s.puedeEditarPersonal)).toBe(true);
+  });
+
+  it('el Aprobador ve solo los formularios de su departamento y en lectura', async () => {
+    const { servicio } = armar({
+      aprobacion: vista('EN_REVISION', null) as never,
+    });
+
+    const { jornada } = await servicio.componerPara(JORNADA, APROBADOR);
+
+    // FIJOS (1) y ECU (4) son de DMIP Operativos; REACN (6) no.
+    expect(jornada.secciones.map((s) => s.formulario.numero).sort()).toEqual([
+      1, 4,
+    ]);
+    expect(jornada.secciones.every((s) => !s.puedeEditarPersonal)).toBe(true);
+  });
+
+  it('cada fila trae las observaciones del Aprobador sobre su operativo', async () => {
+    const { servicio } = armar({
+      operativos: [operativo(11, 1), operativo(12, 1)],
+      aprobacion: vista('DEVUELTO', null) as never,
+    });
+
+    const { jornada, aprobacion } = await servicio.componerPara(
+      JORNADA,
+      OPERATIVOS,
+    );
+    const respuesta = aJornadaResponse(jornada, aprobacion);
+    const filas = respuesta.secciones.flatMap((s) => s.filas);
+
+    expect(respuesta.aprobacion?.estado).toBe('DEVUELTO');
+    expect(filas.find((f) => f.id === 11)?.observacionesRevision).toHaveLength(
+      1,
+    );
+    expect(filas.find((f) => f.id === 12)?.observacionesRevision).toEqual([]);
+  });
+});
+
+/*
+  APROBADORES POR DEPARTAMENTO (2026-11-13). En los formularios compartidos (4: DMIP Operativos +
+  DMIT; 6: DMIP Inspecciones + DMIT) cada Aprobador ve solo los operativos que registró su
+  departamento, y quien aprueba dos departamentos elige cuál mira.
+*/
+describe('JornadaService · Aprobador por departamento y formularios compartidos', () => {
+  // Por persona desde el 2026-11-19: cada asignación es del departamento del área de la persona.
+  const de = (
+    id: number,
+    formularioId: number,
+    rol: RolDepartamental,
+    personal: RolDepartamental[] = [rol],
+  ) =>
+    ({
+      ...operativo(id, formularioId),
+      grupoRegistro: `registro-${id}`,
+      creadoPorRol: rol,
+      personal: personal.map((departamento, i) => ({
+        id: id * 10 + i,
+        funcionarioId: id * 10 + i,
+        departamento,
+        asignadoPorRol: departamento,
+        esResponsable: i === 0,
+        horaInicio: null,
+        horaFin: null,
+        aprobacionParte: null,
+        funcionario: {
+          apellidos: `PERSONA`,
+          nombres: `${id}-${i}`,
+          telefono: null,
+          cargo: null,
+          area:
+            departamento === RolDepartamental.DMIT_INSTRUCTOR
+              ? 'INSTRUCCION'
+              : 'OPERATIVOS',
+        },
+      })),
+    }) as unknown as OperativoDeJornada;
+  const OPS = RolDepartamental.DMIP_OPERATIVOS;
+  const INS = RolDepartamental.DMIP_INSPECCIONES;
+  const DMIT = RolDepartamental.DMIT_INSTRUCTOR;
+  const operativos = [
+    de(1, 1, OPS),
+    // OCECU-001-20-NOV-2026: lo registró Operativos, con Bolaños (Operativos) y Camila (Instrucción).
+    de(2, 4, OPS, [OPS, DMIT]),
+    de(3, 4, DMIT),
+    de(4, 6, INS),
+    de(5, 6, DMIT),
+  ];
+  const aprobador = (...roles: RolDepartamental[]) => ({
+    nombre: 'Aprobador',
+    rol: roles[0],
+    roles,
+  });
+  const ids = (jornada: {
+    secciones: {
+      formulario: { numero: number };
+      operativos: { id: number }[];
+    }[];
+  }) =>
+    Object.fromEntries(
+      jornada.secciones.map((s) => [
+        s.formulario.numero,
+        s.operativos.map((o) => o.id),
+      ]),
+    );
+
+  it('el Aprobador de Instrucción ve en el 4 y el 6 los operativos con personal suyo, también el que registró Operativos', async () => {
+    const { servicio } = armar({
+      operativos,
+      aprobacion: { departamento: DMIT, estado: 'EN_REVISION' } as never,
+    });
+
+    const { jornada } = await servicio.componerPara(
+      JORNADA,
+      aprobador(RolDepartamental.APROBADOR_DMIT_INSTRUCCION),
+    );
+
+    expect(ids(jornada)).toEqual({ 4: [2, 3], 6: [5] });
+    expect(jornada.totales.operativos).toBe(3);
+  });
+
+  it('el de Unidad de Operativos ve el 1 entero y en el 4 solo donde tiene personal', async () => {
+    const { servicio } = armar({
+      operativos,
+      aprobacion: { departamento: OPS, estado: 'EN_REVISION' } as never,
+    });
+
+    const { jornada } = await servicio.componerPara(
+      JORNADA,
+      aprobador(RolDepartamental.APROBADOR_DMIP_OPERATIVOS),
+    );
+
+    expect(ids(jornada)).toEqual({ 1: [1], 4: [2] });
+  });
+
+  it('con dos departamentos, el pedido decide cuál: dos vistas independientes', async () => {
+    const { servicio } = armar({
+      operativos,
+      aprobacion: { departamento: INS, estado: 'EN_REVISION' } as never,
+    });
+    const doble = aprobador(
+      RolDepartamental.APROBADOR_DMIP_INSPECCIONES,
+      RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+    );
+
+    const inspecciones = await servicio.componerPara(JORNADA, doble, INS);
+    const instruccion = await servicio.componerPara(JORNADA, doble, DMIT);
+
+    expect(ids(inspecciones.jornada)).toEqual({ 6: [4] });
+    expect(inspecciones.perspectiva.comoAprobador).toBe(true);
+    expect(ids(instruccion.jornada)).toEqual({ 4: [2, 3], 6: [5] });
+  });
+
+  it('quien llena el departamento además de aprobarlo lo ve entero y lo edita', async () => {
+    const { servicio } = armar({
+      operativos,
+      aprobacion: { departamento: OPS, estado: 'BORRADOR' } as never,
+    });
+
+    const { jornada, perspectiva } = await servicio.componerPara(
+      JORNADA,
+      aprobador(OPS, RolDepartamental.APROBADOR_DMIP_OPERATIVOS),
+    );
+
+    expect(perspectiva.comoAprobador).toBe(false);
+    expect(ids(jornada)).toEqual({ 1: [1], 4: [2, 3] });
+  });
+
+  it('el Excel del Aprobador lleva su rol con el departamento en el perfil', async () => {
+    const { servicio } = armar({
+      operativos,
+      aprobacion: { departamento: DMIT, estado: 'EN_REVISION' } as never,
+    });
+
+    const documento = await servicio.exportar(
+      JORNADA,
+      aprobador(RolDepartamental.APROBADOR_DMIT_INSTRUCCION),
+    );
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load(documento.contenido as unknown as ArrayBuffer);
+
+    expect(libro.getWorksheet('Jornada')?.getCell('B4').text).toBe(
+      'Aprobador · DMIT · Instrucción',
+    );
+  });
+});
+
+/*
+  LA DIRECCIÓN EN LA JORNADA (2026-11-13): ve los nueve formularios, en lectura, sin barra de
+  aprobación. Quien tiene además un rol que llena edita lo suyo y ve el resto en lectura.
+*/
+describe('JornadaService · la Dirección', () => {
+  it('ve todos los formularios y no edita ninguno', async () => {
+    const { servicio } = armar({
+      operativos: [operativo(1, 1), operativo(2, 6)],
+    });
+
+    const { jornada, aprobacion } = await servicio.componerPara(JORNADA, {
+      roles: [RolDepartamental.DIRECTOR],
+    });
+
+    expect(jornada.secciones.map((s) => s.formulario.numero)).toEqual([
+      1, 4, 6,
+    ]);
+    expect(jornada.secciones.every((s) => s.acceso === 'LECTURA')).toBe(true);
+    expect(jornada.secciones.some((s) => s.puedeEditarPersonal)).toBe(false);
+    expect(jornada.totales.operativos).toBe(2);
+    expect(aprobacion).toBeNull();
+  });
+
+  it('con un rol que llena, ve solo la jornada de ese departamento (2026-11-18)', async () => {
+    const { servicio } = armar();
+
+    const { jornada, perspectiva } = await servicio.componerPara(JORNADA, {
+      roles: [RolDepartamental.DIRECTOR, RolDepartamental.DMIT_INSTRUCTOR],
+    });
+
+    // Antes veía los nueve (el 1 en lectura). La vista completa de la Dirección es la Matriz.
+    expect(perspectiva.departamento).toBe(RolDepartamental.DMIT_INSTRUCTOR);
+    expect(
+      Object.fromEntries(
+        jornada.secciones.map((s) => [s.formulario.numero, s.acceso]),
+      ),
+    ).toEqual({ 4: 'ESCRITURA', 6: 'APORTA' });
+  });
+
+  it('un Aprobador sigue viendo solo su departamento', async () => {
+    const { servicio } = armar({
+      aprobacion: { departamento: RolDepartamental.DMIP_INSPECCIONES } as never,
+    });
+
+    const { jornada } = await servicio.componerPara(JORNADA, {
+      roles: [RolDepartamental.APROBADOR_DMIP_INSPECCIONES],
+    });
+
+    expect(jornada.secciones.map((s) => s.formulario.numero)).toEqual([6]);
+  });
+});
+
+/*
+  EL EXCEL DEL APROBADOR (2026-11-13): solo los formularios y operativos de su departamento. Lo
+  decide el servidor —la misma vista recortada de la pantalla—, no un filtro del navegador.
+*/
+describe('JornadaService · el Excel del Aprobador', () => {
+  const completo = (id: number, formularioId: number, rol: RolDepartamental) =>
+    ({
+      ...operativo(id, formularioId),
+      identificador: `OP-${id}`,
+      grupoRegistro: `registro-${id}`,
+      creadoPor: 1,
+      creadoPorRol: rol,
+      creadoEn: new Date('2026-08-26T13:00:00.000Z'),
+      compartirCon: null,
+      compartirSolicitadoPor: null,
+      compartirSolicitadoEn: null,
+      tiposControl: [],
+    }) as unknown as OperativoDeJornada;
+
+  it('el de Instrucción se lleva solo lo que registró el DMIT en el 4 y el 6', async () => {
+    const { servicio } = armar({
+      operativos: [
+        completo(1, 1, RolDepartamental.DMIP_OPERATIVOS),
+        completo(2, 4, RolDepartamental.DMIP_OPERATIVOS),
+        completo(3, 4, RolDepartamental.DMIT_INSTRUCTOR),
+        completo(4, 6, RolDepartamental.DMIP_INSPECCIONES),
+        completo(5, 6, RolDepartamental.DMIT_INSTRUCTOR),
+      ],
+      aprobacion: {
+        departamento: RolDepartamental.DMIT_INSTRUCTOR,
+        estado: 'EN_REVISION',
+      } as never,
+    });
+
+    const documento = await servicio.exportar(JORNADA, {
+      nombre: 'Aprobador',
+      rol: RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+      roles: [RolDepartamental.APROBADOR_DMIT_INSTRUCCION],
+    });
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load(documento.contenido as unknown as ArrayBuffer);
+    const datos = libro.getWorksheet('Datos');
+    const identificadores: string[] = [];
+    datos?.eachRow((fila, numero) => {
+      if (numero > 1) identificadores.push(fila.getCell(6).text);
+    });
+
+    expect(identificadores.sort()).toEqual(['OP-3', 'OP-5']);
+  });
+});
+
+/*
+  MULTIROL: TODO SIGUE AL DEPARTAMENTO ELEGIDO (2026-11-18). Caso real: ldelaguerra llena Unidad
+  de Operativos, Inspecciones e Instrucción y además es Dirección. Con «DMIT · Instrucción» elegido
+  la jornada mostraba el 1 editable (la unión de sus roles); ahora solo lo de Instrucción.
+*/
+describe('JornadaService · multirol: todo sigue al departamento elegido', () => {
+  const MULTIROL = {
+    roles: [
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIP_INSPECCIONES,
+      RolDepartamental.DMIT_INSTRUCTOR,
+      RolDepartamental.DIRECTOR,
+    ],
+  };
+  const conAlcance = () =>
+    armar({
+      aprobacion: { departamento: RolDepartamental.DMIT_INSTRUCTOR } as never,
+      alcance: [
+        RolDepartamental.DMIP_OPERATIVOS,
+        RolDepartamental.DMIT_INSTRUCTOR,
+      ],
+    });
+  const numeros = (secciones: { formulario: { numero: number } }[]) =>
+    secciones.map((s) => s.formulario.numero);
+
+  it('con Instrucción elegida: solo sus formularios propios y los que aporta', async () => {
+    const { servicio, vista } = conAlcance();
+
+    const { jornada, perspectiva } = await servicio.componerPara(
+      JORNADA,
+      MULTIROL,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+
+    expect(numeros(jornada.secciones)).toEqual([4, 6]);
+    expect(perspectiva.roles).toEqual([RolDepartamental.DMIT_INSTRUCTOR]);
+    expect(vista).toHaveBeenCalledWith(
+      JORNADA,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+  });
+
+  it('con Unidad de Operativos elegida: el 1 y el 4, sin el 6', async () => {
+    const { servicio, vista } = conAlcance();
+
+    const { jornada } = await servicio.componerPara(
+      JORNADA,
+      MULTIROL,
+      RolDepartamental.DMIP_OPERATIVOS,
+    );
+
+    expect(numeros(jornada.secciones)).toEqual([1, 4]);
+    expect(vista).toHaveBeenCalledWith(
+      JORNADA,
+      RolDepartamental.DMIP_OPERATIVOS,
+    );
+  });
+
+  it('las pestañas: los tres departamentos que llena, también el que no tiene Aprobador', async () => {
+    const { servicio, resumenes } = conAlcance();
+
+    const { perspectiva } = await servicio.componerPara(JORNADA, MULTIROL);
+
+    expect(perspectiva.departamentos).toEqual([
+      RolDepartamental.DMIP_OPERATIVOS,
+      RolDepartamental.DMIP_INSPECCIONES,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    ]);
+    expect(resumenes).toHaveBeenCalledWith(JORNADA, perspectiva.departamentos);
+    // Sin pedirlo, el primero con Aprobador.
+    expect(perspectiva.departamento).toBe(RolDepartamental.DMIP_OPERATIVOS);
+  });
+
+  it('un departamento sin Aprobador se ve y se edita, sin barra de aprobación', async () => {
+    const { servicio, vista } = conAlcance();
+
+    const { jornada, aprobacion, perspectiva } = await servicio.componerPara(
+      JORNADA,
+      MULTIROL,
+      RolDepartamental.DMIP_INSPECCIONES,
+    );
+
+    expect(numeros(jornada.secciones)).toEqual([6]);
+    expect(perspectiva.conAprobador).toBe(false);
+    expect(aprobacion).toBeNull();
+    expect(vista).not.toHaveBeenCalled();
+  });
+
+  it('un pedido ajeno no amplía el alcance: se ignora', async () => {
+    const { servicio } = conAlcance();
+
+    const { jornada, perspectiva } = await servicio.componerPara(
+      JORNADA,
+      { roles: [RolDepartamental.DMIP_OPERATIVOS] },
+      RolDepartamental.DMIT_INSTRUCTOR,
+    );
+
+    expect(perspectiva.departamento).toBe(RolDepartamental.DMIP_OPERATIVOS);
+    expect(perspectiva.departamentos).toEqual([
+      RolDepartamental.DMIP_OPERATIVOS,
+    ]);
+    expect(numeros(jornada.secciones)).toEqual([1, 4]);
   });
 });

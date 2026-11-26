@@ -211,11 +211,14 @@ export function clasificarEquidad(
     };
   }
 
+  // Los límites cuentan como «en su parte» (0,8 y 1,2 con margen 0,20); la tolerancia absorbe el
+  // error de coma flotante de la división (8,4 / 7 no da 1,2 exacto).
   const ratio = carga / cuotaJusta;
+  const TOLERANCIA = 1e-9;
   const nivel: NivelEquidad =
-    ratio > 1 + margen
+    ratio - (1 + margen) > TOLERANCIA
       ? 'ENCIMA'
-      : ratio < 1 - margen
+      : 1 - margen - ratio > TOLERANCIA
         ? 'DEBAJO'
         : 'EQUILIBRADO';
 

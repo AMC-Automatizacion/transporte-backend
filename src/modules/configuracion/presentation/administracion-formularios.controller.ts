@@ -53,6 +53,9 @@ import {
   ActualizarFormularioDto,
   CrearFormularioDto,
 } from './dto/administrar-formularios.dto';
+import { ConfiguracionIdOperativoDto } from './dto/configuracion-id-operativo.dto';
+import { aConfiguracionId } from '../application/configuracion-id';
+import type { ConfiguracionIdOperativo } from '../domain/configuracion-id-operativo';
 
 /** La definición del formulario que la pantalla de administración necesita para listar y editar. */
 interface FormularioResponseDto {
@@ -67,6 +70,10 @@ interface FormularioResponseDto {
   politicaVehiculo: string;
   /** Tipo de transporte de un operativo nuevo que no lo indica (2026-10-07). */
   tipoTransportePorDefecto: string;
+  /** Tipos que admite (2026-11-24, plan registro configurable B5). */
+  transportesPermitidos: string[];
+  /** Nombre de «Recientes»; `null` si no tiene. */
+  nombreCorto: string | null;
   condicionanteNoct: boolean;
   esPatrulla: boolean;
   capturaLibrePunto: boolean;
@@ -91,6 +98,11 @@ interface FormularioResponseDto {
   prefijoMostrado: string | null;
   /** Todos sus prefijos, para mostrarlos en solo lectura y validar en vivo entre formularios. */
   prefijos: PrefijoResponseDto[];
+  /**
+   * Cómo arma el prefijo del Id Operativo (2026-11-18): prefijo fijo o tipo elegible, con todos
+   * sus tipos (activos e inactivos) y la regla del tipo por defecto.
+   */
+  idOperativo: ConfiguracionIdOperativo;
 }
 
 /** Una fila de `t_formulario_prefijo`. */
@@ -115,6 +127,8 @@ function aRespuesta(formulario: FormularioCompleto): FormularioResponseDto {
     rolDueno: formulario.rolDueno,
     politicaVehiculo: formulario.politicaVehiculo,
     tipoTransportePorDefecto: formulario.tipoTransporteDefecto,
+    transportesPermitidos: formulario.transportesPermitidos,
+    nombreCorto: formulario.nombreCorto,
     condicionanteNoct: formulario.condicionanteNoct,
     esPatrulla: formulario.esPatrulla,
     capturaLibrePunto: formulario.capturaLibrePunto,
@@ -141,6 +155,7 @@ function aRespuesta(formulario: FormularioCompleto): FormularioResponseDto {
         predeterminado: fila.esPredeterminado,
         adicional: fila.esAdicional,
       })),
+    idOperativo: aConfiguracionId(formulario),
   };
 }
 
@@ -185,6 +200,24 @@ export class AdministracionFormulariosController {
     @UsuarioActual() usuario: UsuarioAutenticado,
   ): Promise<FormularioResponseDto> {
     const formulario = await this.formularios.actualizar(
+      codigo,
+      dto,
+      usuario.usuarioId,
+    );
+    return aRespuesta(formulario);
+  }
+
+  /**
+   * El Id Operativo del formulario (2026-11-18): «Prefijo fijo» o «Tipo elegible» con sus tipos y
+   * la regla del tipo por defecto. Aplica solo a los operativos nuevos.
+   */
+  @Put(':codigo/id-operativo')
+  async actualizarIdOperativo(
+    @Param('codigo') codigo: string,
+    @Body() dto: ConfiguracionIdOperativoDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<FormularioResponseDto> {
+    const formulario = await this.formularios.actualizarConfiguracionId(
       codigo,
       dto,
       usuario.usuarioId,

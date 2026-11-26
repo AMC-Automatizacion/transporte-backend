@@ -17,6 +17,7 @@ import {
   armarRequisitos,
   derivarPaso,
   horaInstitucional,
+  licenciasDeConductores,
   type EntradaPaso,
   type EntradaRequisitos,
 } from './jornada-daf';
@@ -298,5 +299,37 @@ describe('hoja de ruta · huella y estado', () => {
     expect(estadoHojaRuta(h, null)).toBe('PENDIENTE');
     expect(estadoHojaRuta(h, { huella: h })).toBe('EMITIDA');
     expect(estadoHojaRuta(h, { huella: 'otra' })).toBe('PENDIENTE_CAMBIO');
+  });
+});
+
+describe('licenciasDeConductores (2026-11-25, B3)', () => {
+  it('separa sin fecha y vencidas con estadoLicencia, a la fecha de la jornada', () => {
+    const conductores = [
+      { id: 1, nombreCompleto: 'Sin fecha', licenciaVencimiento: null },
+      { id: 2, nombreCompleto: 'Sin el dato' },
+      {
+        id: 3,
+        nombreCompleto: 'Vencida ayer',
+        licenciaVencimiento: new Date(Date.UTC(2026, 10, 24)),
+      },
+      {
+        id: 4,
+        nombreCompleto: 'Vence hoy',
+        licenciaVencimiento: new Date(Date.UTC(2026, 10, 25)),
+      },
+      {
+        id: 5,
+        nombreCompleto: 'Al día',
+        licenciaVencimiento: new Date(Date.UTC(2027, 0, 1)),
+      },
+    ];
+
+    expect(licenciasDeConductores(conductores, '2026-11-25')).toEqual({
+      sinFecha: [
+        { id: 1, nombre: 'Sin fecha' },
+        { id: 2, nombre: 'Sin el dato' },
+      ],
+      vencidas: [{ id: 3, nombre: 'Vencida ayer' }],
+    });
   });
 });

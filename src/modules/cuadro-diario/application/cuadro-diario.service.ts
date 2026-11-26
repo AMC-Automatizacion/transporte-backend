@@ -38,9 +38,14 @@ import {
   EstadoCuadro,
   RolDepartamental,
   type CuadroDiario,
+  type CuadroFirma,
+  type Prisma,
 } from '@prisma/client';
 
-import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import {
+  AuditoriaService,
+  type CambioCampo,
+} from '../../../common/auditoria/auditoria.service';
 import {
   RecursoNoEncontradoError,
   ReglaNegocioError,
@@ -61,6 +66,12 @@ import {
 } from '../domain/estado-cuadro';
 import { semanaIso } from '../domain/semana-iso';
 import { CuadroDiarioRepository } from '../infrastructure/cuadro-diario.repository';
+import {
+  AprobacionJornadaService,
+  type EstadoDepartamento,
+  type ResumenDepartamentoJornada,
+} from '../../aprobacion/application/aprobacion-jornada.service';
+import { DEPARTAMENTOS_QUE_LLENAN } from '../../../common/roles/catalogo-roles';
 
 /** Roles cuya ventana marca el fin de la carga departamental. */
 const ROLES_DEPARTAMENTALES: RolDepartamental[] = [
@@ -77,6 +88,7 @@ export class CuadroDiarioService {
     private readonly historial: HistorialJornadaService,
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
+    private readonly aprobaciones: AprobacionJornadaService,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -108,8 +120,14 @@ export class CuadroDiarioService {
    * Igual que el anterior, pero lanza con el motivo. Es lo que M-14 usará para que el
    * funcionario lea por qué no puede guardar.
    */
-  async exigirEscritura(fecha: Date): Promise<CuadroDiario> {
-    return this.exigirQueAdmitaEscritura(await this.obtenerPorFecha(fecha));
+  async exigirEscritura(
+    fecha: Date,
+    opciones: { adicional?: boolean } = {},
+  ): Promise<CuadroDiario> {
+    return this.exigirQueAdmitaEscritura(
+      await this.obtenerPorFecha(fecha),
+      opciones.adicional ?? false,
+    );
   }
 
   /**
@@ -166,7 +184,10 @@ export class CuadroDiarioService {
   }
 
   /** RN-58, sobre un cuadro que ya se tiene: evita volver a consultarlo. */
-  private exigirQueAdmitaEscritura(cuadro: CuadroDiario): CuadroDiario {
+  private async exigirQueAdmitaEscritura(
+    cuadro: CuadroDiario,
+    adicional = false,
+  ): Promise<CuadroDiario> {
     if (!admiteEscritura(cuadro.estado)) {
       throw new ReglaNegocioError(
         CODIGOS_ERROR.CUADRO_CERRADO,
@@ -174,6 +195,11 @@ export class CuadroDiarioService {
         { fecha: comoFecha(cuadro.fecha), estado: cuadro.estado },
       );
     }
+
+    // APROBACIÓN DE LA JORNADA (2026-11-12): EN REVISIÓN o APROBADA no admite cambios del
+    // departamento que escribe. El adicional queda fuera, como queda fuera de la ventana
+    // (regla 11): es la escritura de urgencia del día y no reabre la jornada aprobada.
+    if (!adicional) await this.aprobaciones.exigirEditable(cuadro.id);
 
     return cuadro;
   }
@@ -326,7 +352,98 @@ export class CuadroDiarioService {
    * que **llega después del registro** —el conductor lo pone la DAF, el aporte lo pone
    * el departamento compartido—, así que comprobarlas al escribir rechazaría lo normal.
    */
-  async cerrar(fecha: Date, usuarioId: number): Promise<CuadroDiario> {
+  async cerrar(
+    fecha: Date,
+    usuarioId: number,
+    motivo: string | null = null,
+    /**
+     * Lo que se guarda en la MISMA transacción del cierre (2026-11-14): la firma del cuadro. Lo
+     * pasa `AprobacionCuadroService` después de firmar; devuelve los campos de la auditoría.
+     */
+    dentroDelCierre?: (
+      cliente: Prisma.TransactionClient,
+      cuadro: CuadroDiario,
+    ) => Promise<CambioCampo[]>,
+  ): Promise<CuadroDiario> {
+    const {
+      cuadro,
+      pendientes,
+      motivo: motivoLimpio,
+    } = await this.prepararCierre(fecha, motivo);
+
+    const cerrado = await this.repositorio.ejecutarEnTransaccion(
+      async (cliente) => {
+        const actualizado = await this.repositorio.actualizarEstado(
+          fecha,
+          {
+            estado: EstadoCuadro.CERRADO,
+            cerradoPor: usuarioId,
+            cerradoEn: new Date(),
+          },
+          cliente,
+        );
+        const extra = dentroDelCierre
+          ? await dentroDelCierre(cliente, cuadro)
+          : [];
+
+        await this.auditoria.registrar(
+          {
+            entidad: 't_cuadro_diario',
+            entidadId: cuadro.id,
+            accion: AccionAuditoria.CERRAR,
+            cambios: [
+              {
+                campo: 'cuad_estado',
+                valorAnterior: cuadro.estado,
+                valorNuevo: EstadoCuadro.CERRADO,
+              },
+              ...(pendientes.length > 0
+                ? [
+                    {
+                      campo: 'aprobacion_pendiente',
+                      valorNuevo: pendientes
+                        .map((f) => `${f.departamentoNombre}: ${f.texto}`)
+                        .join('; '),
+                    },
+                    { campo: 'motivo_cierre', valorNuevo: motivoLimpio ?? '' },
+                  ]
+                : []),
+              ...extra,
+            ],
+            usuario: usuarioId,
+          },
+          cliente,
+        );
+
+        return actualizado;
+      },
+    );
+
+    // Evento `CuadroCerrado`, DESPUÉS de confirmar. Su consumidor es la proyección de
+    // historial, que alimenta las reglas de descanso del día siguiente.
+    await this.historial.consolidarJornada(fecha);
+
+    this.logger.log('Cuadro diario cerrado', {
+      fecha: comoFecha(fecha),
+      operativos: await this.repositorio.contarOperativos(fecha),
+    });
+
+    return cerrado;
+  }
+
+  /**
+   * Las comprobaciones del cierre, sin escribir nada (2026-11-14). Las usa `cerrar` y, ANTES de
+   * pedir la firma, `AprobacionCuadroService`: así un cuadro que no se puede cerrar no llega a
+   * firmarse. Devuelve el cuadro, los departamentos sin aprobar y el motivo limpio.
+   */
+  async prepararCierre(
+    fecha: Date,
+    motivo: string | null = null,
+  ): Promise<{
+    cuadro: CuadroDiario;
+    pendientes: EstadoDepartamento[];
+    motivo: string | null;
+  }> {
     const cuadro = await this.sincronizarConVentanas(fecha);
 
     if (cuadro.estado === EstadoCuadro.CERRADO) {
@@ -348,49 +465,55 @@ export class CuadroDiarioService {
     await this.exigirCondicionanteResuelto(fecha);
     await this.exigirAporteCompartido(fecha);
 
-    const cerrado = await this.repositorio.ejecutarEnTransaccion(
-      async (cliente) => {
-        const actualizado = await this.repositorio.actualizarEstado(
-          fecha,
-          {
-            estado: EstadoCuadro.CERRADO,
-            cerradoPor: usuarioId,
-            cerradoEn: new Date(),
-          },
-          cliente,
-        );
+    // APROBACIÓN DE LA JORNADA. Desde el 2026-11-17 la matriz solo se firma con TODOS los
+    // departamentos que tienen operativos aprobados: ya no se cierra «con motivo» (decisión del
+    // negocio). El motivo, si llega, queda en la auditoría como antes.
+    const pendientes = await this.aprobaciones.pendientesDeCierre(fecha);
+    const motivoLimpio = motivo?.trim() || null;
+    if (pendientes.length > 0) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CIERRE_CON_PENDIENTES,
+        `No se puede aprobar y firmar el cuadro: ${pendientes.length === 1 ? 'un departamento con operativos no está aprobado' : `${pendientes.length} departamentos con operativos no están aprobados`} (${pendientes.map((fila) => `${fila.departamentoNombre}: ${fila.texto}`).join('; ')}).`,
+        {
+          pendientes: pendientes.map((fila) => ({
+            departamento: fila.departamento,
+            nombre: fila.departamentoNombre,
+            estado: fila.texto,
+          })),
+        },
+      );
+    }
 
-        await this.auditoria.registrar(
-          {
-            entidad: 't_cuadro_diario',
-            entidadId: cuadro.id,
-            accion: AccionAuditoria.CERRAR,
-            cambios: [
-              {
-                campo: 'cuad_estado',
-                valorAnterior: cuadro.estado,
-                valorNuevo: EstadoCuadro.CERRADO,
-              },
-            ],
-            usuario: usuarioId,
-          },
-          cliente,
-        );
+    return { cuadro, pendientes, motivo: motivoLimpio };
+  }
 
-        return actualizado;
-      },
-    );
+  /**
+   * Los departamentos con operativos que no están aprobados: la MISMA regla del 409
+   * `CIERRE_CON_PENDIENTES` (2026-11-23, modal «Aprobar cuadro»). Los sin Aprobador no cuentan.
+   */
+  async pendientesDeCierre(fecha: Date): Promise<EstadoDepartamento[]> {
+    return this.aprobaciones.pendientesDeCierre(fecha);
+  }
 
-    // Evento `CuadroCerrado`, DESPUÉS de confirmar. Su consumidor es la proyección de
-    // historial, que alimenta las reglas de descanso del día siguiente.
-    await this.historial.consolidarJornada(fecha);
+  /**
+   * El estado de la jornada de cada departamento que llena (2026-11-23): Aprobadores, quién aprobó
+   * y cuándo, quién devolvió. Lo usa el modal «Aprobar cuadro».
+   */
+  async jornadasDelCuadro(fecha: Date): Promise<ResumenDepartamentoJornada[]> {
+    return this.aprobaciones.resumenes(fecha, DEPARTAMENTOS_QUE_LLENAN);
+  }
 
-    this.logger.log('Cuadro diario cerrado', {
-      fecha: comoFecha(fecha),
-      operativos: await this.repositorio.contarOperativos(fecha),
-    });
+  /** La firma vigente del cuadro de esa fecha (2026-11-14), o `null`. */
+  async firmaVigente(fecha: Date): Promise<CuadroFirma | null> {
+    return this.repositorio.firmaVigente(fecha);
+  }
 
-    return cerrado;
+  /** Guarda la firma del cuadro, dentro de la transacción de `cerrar` (`dentroDelCierre`). */
+  async guardarFirma(
+    datos: Parameters<CuadroDiarioRepository['crearFirma']>[0],
+    cliente: Prisma.TransactionClient,
+  ): Promise<CuadroFirma> {
+    return this.repositorio.crearFirma(datos, cliente);
   }
 
   /**
@@ -422,6 +545,14 @@ export class CuadroDiarioService {
           cliente,
         );
 
+        // REABRIR ANULA LA FIRMA (2026-11-14): el documento firmado ya no describe un cuadro que se
+        // puede editar. Queda de historia en t_cuadro_firma; hay que aprobar y firmar otra vez.
+        const firmasAnuladas = await this.repositorio.anularFirmas(
+          cuadro.id,
+          usuarioId,
+          cliente,
+        );
+
         // El historial del día se rehace al volver a cerrarlo (2026-10-30): mientras está abierto,
         // lo que ya se consolidó no debe contar (una salida de sábado que aún no ocurrió, o las
         // horas de un operativo que se retire).
@@ -438,6 +569,9 @@ export class CuadroDiarioService {
                 valorAnterior: EstadoCuadro.CERRADO,
                 valorNuevo: ESTADO_TRAS_REAPERTURA,
               },
+              ...(firmasAnuladas > 0
+                ? [{ campo: 'firma', valorNuevo: 'anulada al reabrir' }]
+                : []),
             ],
             usuario: usuarioId,
           },

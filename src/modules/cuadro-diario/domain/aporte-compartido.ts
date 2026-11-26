@@ -32,6 +32,8 @@ export interface CandidatoAporte<R extends string> {
   identificador: string;
   grupoRegistro: string;
   origenId: number | null;
+  /** El departamento que registró el código: a su Aprobador se le avisa (2026-11-16). */
+  creadoPorRol: R;
   formulario: {
     nombre: string;
     variosPorPersona: boolean;
@@ -46,6 +48,10 @@ export interface FaltaDeAporte<R extends string> {
   identificador: string;
   formularioNombre: string;
   rolCompartido: R;
+  /** Quién registró el código (la aprobación del dueño lo nombra). */
+  creadoPorRol: R;
+  /** El registro al que pertenece: varios códigos de una patrulla son UN operativo. */
+  registro: string;
 }
 
 /**
@@ -84,6 +90,8 @@ export function faltantesDeAporte<R extends string>(
         identificador: operativo.identificador,
         formularioNombre: operativo.formulario.nombre,
         rolCompartido: participante.rol,
+        creadoPorRol: operativo.creadoPorRol,
+        registro: registroDe(operativo),
       })),
   );
 }

@@ -78,6 +78,7 @@ const armar = (
     nombresDeUsuarios: jest.fn().mockResolvedValue({ 1: 'Ana Pérez' }),
     listarVehiculos: jest.fn().mockResolvedValue([vehiculo]),
     mantenimientosEnRango: jest.fn().mockResolvedValue([]),
+    vehiculosConTramosEn: jest.fn().mockResolvedValue([]),
     conductoresConVehiculoHabitual: jest
       .fn()
       .mockResolvedValue(opciones.habituales ?? []),
@@ -118,6 +119,10 @@ const armar = (
   };
   const parametros = {
     leerKmMaximo: jest.fn().mockResolvedValue(999_999),
+    leerUmbralesKm: jest.fn().mockResolvedValue({
+      umbralMantenimiento: 250_000,
+      saltoConfirmar: 100_000,
+    }),
   };
   const servicio = new FlotaService(
     repositorio as unknown as FlotaRepository,
@@ -316,6 +321,18 @@ describe('FlotaService · disponibilidad por fecha (D3, 2026-10-20)', () => {
       dia('2026-10-26'),
     );
     expect(respuesta.vehiculos[0].disponibilidad).toBe('DISPONIBLE');
+  });
+
+  it('con tramos ese día, el vehículo está ASIGNADO (2026-11-24)', async () => {
+    const { servicio, repositorio } = armar();
+    repositorio.vehiculosConTramosEn.mockResolvedValue([VEHICULO.id]);
+
+    const respuesta = await servicio.disponibilidad('2026-11-24');
+
+    expect(repositorio.vehiculosConTramosEn).toHaveBeenCalledWith(
+      dia('2026-11-24'),
+    );
+    expect(respuesta.vehiculos[0].disponibilidad).toBe('ASIGNADO');
   });
 });
 
@@ -555,6 +572,52 @@ describe('FlotaService · tope de kilometraje (A2, 2026-10-15)', () => {
   });
 });
 
+describe('FlotaService · salto de kilometraje (2026-11-24)', () => {
+  it('sube más de DAF_KM_SALTO_CONFIRMAR sin confirmar: 409 KM_SALTO_SIN_CONFIRMAR, no guarda', async () => {
+    const { servicio, repositorio } = armar({
+      vehiculo: { kilometraje: 100_000 },
+    });
+
+    await expect(
+      servicio.actualizarVehiculo(7, { kilometraje: 1_000_000 - 1 }, 1),
+    ).rejects.toMatchObject({
+      code: 'KM_SALTO_SIN_CONFIRMAR',
+      details: { anterior: 100_000, saltoConfirmar: 100_000 },
+    });
+    expect(repositorio.actualizarVehiculo).not.toHaveBeenCalled();
+  });
+
+  it('confirmado, guarda y deja el valor previo en kilometrajeAnterior', async () => {
+    const { servicio, repositorio } = armar({
+      vehiculo: { kilometraje: 100_000 },
+    });
+
+    await servicio.actualizarVehiculo(7, { kilometraje: 900_000 }, 1, {
+      confirmarSaltoKm: true,
+    });
+
+    expect(repositorio.actualizarVehiculo).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({
+        kilometraje: 900_000,
+        kilometrajeAnterior: 100_000,
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('subir justo el umbral, o bajar, no pide confirmación', async () => {
+    const { servicio, repositorio } = armar({
+      vehiculo: { kilometraje: 100_000 },
+    });
+
+    await servicio.actualizarVehiculo(7, { kilometraje: 200_000 }, 1);
+    await servicio.actualizarVehiculo(7, { kilometraje: 50_000 }, 1);
+
+    expect(repositorio.actualizarVehiculo).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('FlotaService · resumen', () => {
   it('cuenta con los datos del repositorio, el día y el aviso dados', async () => {
     const { servicio, repositorio } = armar();
@@ -595,8 +658,15 @@ describe('FlotaService · resumen', () => {
         sinConductorHabitual: 0,
         // El 8 está en el taller pero de baja: no cuenta.
         enTallerHoy: 1,
+        cubiertos: 1,
       },
-      conductores: { activos: 1, deBaja: 0, incompletos: 1 },
+      conductores: {
+        activos: 1,
+        deBaja: 0,
+        incompletos: 1,
+        licenciasPorVencer: 0,
+        licenciasSinFecha: 1,
+      },
       garajes: { vigentes: 1, deBaja: 0 },
     });
   });

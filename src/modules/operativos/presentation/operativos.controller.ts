@@ -41,6 +41,7 @@ import {
   Put,
   Query,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 
 import {
@@ -90,9 +91,13 @@ import {
 import { resolverRango } from '../application/politicas/rango-consulta';
 import { esZonaPrincipal } from '../domain/zona-principal';
 import type { OperativoCompleto } from '../infrastructure/operativos.repository';
+import { ReconciliarAprobacionInterceptor } from '../../aprobacion/presentation/reconciliar-aprobacion.interceptor';
 
 @Controller('operativos')
 @UseGuards(IdentidadGuard, PermisosGuard, FormularioRolGuard, VentanaCargaGuard)
+// Aprobación por persona (2026-11-19): tras cada escritura, la jornada aprobada que quedó con
+// personal sin aprobar vuelve a revisión. El adicional, aparte, no pasa por aquí (regla 9).
+@UseInterceptors(ReconciliarAprobacionInterceptor)
 export class OperativosController {
   constructor(private readonly operativos: OperativosService) {}
 
@@ -233,8 +238,9 @@ export class OperativosController {
   }
 
   /**
-   * Vista previa de la numeración del registro por zonas (2026-10-28): prefijo del tipo de
-   * personal y siguiente número del día, sin reservarlo. Va ANTES de `:id`.
+   * Vista previa de la numeración, sin reservarla. Va ANTES de `:id`. Con `area`: el registro por
+   * zonas (2026-10-28), prefijo del tipo de personal. Con `tipo` (2026-11-18): el Id que tendría
+   * un operativo de ese tipo en un formulario TIPO_ELEGIBLE, en la fecha del operativo.
    */
   @Get('proximo-identificador')
   @RequierePermiso('operativos:registrar')
@@ -242,12 +248,13 @@ export class OperativosController {
   async proximoIdentificador(
     @Query() consulta: ProximoIdentificadorDto,
     @UsuarioActual() usuario: UsuarioAutenticado,
-  ): Promise<{ prefijo: string; siguiente: number }> {
+  ): Promise<{ prefijo: string; siguiente: number; identificador: string }> {
     return this.operativos.proximoIdentificador(
       {
         fecha: exigirFecha(consulta.fecha),
         formularioCodigo: consulta.formulario,
         area: consulta.area,
+        tipo: consulta.tipo,
       },
       comoAutor(usuario),
     );
@@ -341,6 +348,8 @@ export class OperativosController {
         comoAutor(usuario),
         // Para volver a preguntar a Inspección por los trámites elegidos (2026-10-07).
         usuario.tokenAuth,
+        // Multirol (2026-11-16): la persona de un área compartida se firma con el rol que aporta.
+        usuario.roles,
       ),
     );
   }

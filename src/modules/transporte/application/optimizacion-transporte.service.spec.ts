@@ -257,6 +257,49 @@ describe('OptimizacionTransporteService · proponer', () => {
     expect(asignarTramos).not.toHaveBeenCalled();
   });
 
+  it('cada asignación dice desde dónde llega, cuánto tarda y por qué (2026-11-25, B4)', async () => {
+    const { servicio } = armar(
+      dia({
+        conductores: [
+          conductorFila(1, { vehiculoHabitualId: 11 }),
+        ] as unknown as DatosDelDia['conductores'],
+        tramosHoy: [tramo(1)],
+        llevadoPor: new Map([[12, 1]]),
+        // El vehículo amanece en el DMQ (zonal 11); el par DMQ → Norte es estimado.
+        amaneceEn: new Map([[12, { zonalId: 11, sector: null }]]),
+        asignacion: {
+          ...dia().asignacion,
+          tablaTraslados: new Map([['11-1', 45]]),
+        },
+        paresEstimadosDmq: new Set(['11-1']),
+        nombreZonal: new Map([
+          [1, 'Eugenio Espejo'],
+          [11, 'DMQ'],
+        ]),
+        amaneceEnNombre: new Map([[12, 'Garaje Norte']]),
+      }),
+    );
+
+    const propuesta = await servicio.proponer(
+      FECHA,
+      { activarLibres: false, compartirCarro: false },
+      AUTOR,
+    );
+
+    expect(propuesta.asignaciones[0]).toEqual(
+      expect.objectContaining({
+        conductorId: 1,
+        vehiculoId: 12,
+        llegada: {
+          desde: 'Garaje Norte',
+          minutos: 45,
+          estimadoDmq: true,
+          motivo: 'MENOR_COSTO',
+        },
+      }),
+    );
+  });
+
   it('lo que no se puede cubrir sale como «sin recurso» con su identificador', async () => {
     const { servicio } = armar(
       dia({

@@ -155,6 +155,11 @@ export interface DatosOperativo {
   formularioId: number;
   identificador: string;
   secuencial: number;
+  /**
+   * Tipo elegido al registrar en un formulario TIPO_ELEGIBLE (2026-11-18). Sin valor en los de
+   * prefijo fijo. El prefijo usado no viaja: se toma del identificador al escribir.
+   */
+  tipoCodigo?: string | null;
   horaInicio: string;
   horaFin: string;
   esNocturno: boolean;
@@ -472,6 +477,82 @@ export class OperativosRepository extends RepositorioPrisma {
   }
 
   /**
+   * CORRELATIVO DE LOS FORMULARIOS TIPO_ELEGIBLE (2026-11-18, regla 1): el siguiente número de
+   * (formulario, prefijo, fecha del operativo), en la MISMA transacción del alta.
+   *
+   * Una sola sentencia atómica: `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`. La fila del
+   * contador queda bloqueada hasta que la transacción confirma, así que un segundo registro
+   * simultáneo espera y recibe el número siguiente; nunca `MAX()+1` sin bloqueo. Si la
+   * transacción se deshace, el contador también.
+   *
+   * El primer número de una fila nueva es el máximo ya emitido + 1 (y no 1): si el formulario
+   * pasó a tipo elegible con operativos del día ya registrados, el correlativo continúa sin
+   * duplicar. Eliminar un operativo no toca el contador: su número no se reutiliza.
+   *
+   * La fecha viaja como texto `AAAA-MM-DD`: convertir un `Date` con la zona horaria de la
+   * sesión podría dar el día anterior. Plantilla etiquetada: parametrizada, nunca `Unsafe`.
+   */
+  async siguienteNumeroDelContador(
+    clave: {
+      formularioId: number;
+      prefijo: string;
+      fechaJornada: Date;
+      cuadroId: number;
+    },
+    cliente: Prisma.TransactionClient,
+  ): Promise<number> {
+    const fecha = clave.fechaJornada.toISOString().slice(0, 10);
+    const filas = await cliente.$queryRaw<{ ultimo: number }[]>`
+      INSERT INTO "t_contador_id_operativo" ("form_id", "ciop_prefijo", "ciop_fecha", "ciop_ultimo_numero")
+      VALUES (
+        ${clave.formularioId}::int4,
+        ${clave.prefijo},
+        ${fecha}::date,
+        (SELECT COALESCE(MAX("oper_secuencial"), 0) + 1 FROM "t_operativo"
+          WHERE "cuad_id" = ${clave.cuadroId}::int4
+            AND "form_id" = ${clave.formularioId}::int4
+            AND "oper_prefijo_usado" = ${clave.prefijo})
+      )
+      ON CONFLICT ("form_id", "ciop_prefijo", "ciop_fecha")
+      DO UPDATE SET "ciop_ultimo_numero" = "t_contador_id_operativo"."ciop_ultimo_numero" + 1
+      RETURNING "ciop_ultimo_numero" AS "ultimo"`;
+    return Number(filas[0].ultimo);
+  }
+
+  /**
+   * El número que tendría el próximo Id de un prefijo, SIN reservarlo (2026-11-18): solo para la
+   * vista previa del registro. Lee el contador y, si aún no existe, el máximo emitido.
+   */
+  async proximoNumeroSinReservar(clave: {
+    formularioId: number;
+    prefijo: string;
+    fechaJornada: Date;
+    cuadroId: number | null;
+  }): Promise<number> {
+    const contador = await this.prisma.contadorIdOperativo.findUnique({
+      where: {
+        formularioId_prefijo_fecha: {
+          formularioId: clave.formularioId,
+          prefijo: clave.prefijo,
+          fecha: clave.fechaJornada,
+        },
+      },
+      select: { ultimoNumero: true },
+    });
+    if (contador) return contador.ultimoNumero + 1;
+    if (clave.cuadroId === null) return 1;
+    const { _max } = await this.prisma.operativo.aggregate({
+      where: {
+        cuadroId: clave.cuadroId,
+        formularioId: clave.formularioId,
+        prefijoUsado: clave.prefijo,
+      },
+      _max: { secuencial: true },
+    });
+    return (_max.secuencial ?? 0) + 1;
+  }
+
+  /**
    * La ZONA PRINCIPAL de un registro por zonas (2026-10-28, Form 8), en la transacción del alta o
    * de la edición. Una fila por `grupoRegistro`: la edición la reescribe.
    */
@@ -513,6 +594,27 @@ export class OperativosRepository extends RepositorioPrisma {
   ): Promise<number> {
     const { _max } = await this.prisma.operativo.aggregate({
       where: { cuadroId, formularioId, origenId: null },
+      _max: { secuencial: true },
+    });
+    return _max.secuencial ?? 0;
+  }
+
+  /**
+   * El máximo secuencial de un PREFIJO, fuera de transacción y sin candado: la vista previa de las
+   * patrullas, que numeran por prefijo (2026-11-24, plan registro configurable B7). Cuenta lo mismo
+   * que `ultimoSecuencialDelPrefijo`.
+   */
+  async secuencialVigenteDelPrefijo(
+    cuadroId: number,
+    formularioId: number,
+    prefijo: string,
+  ): Promise<number> {
+    const { _max } = await this.prisma.operativo.aggregate({
+      where: {
+        cuadroId,
+        formularioId,
+        identificador: { startsWith: `${prefijo}-` },
+      },
       _max: { secuencial: true },
     });
     return _max.secuencial ?? 0;
@@ -644,6 +746,11 @@ export class OperativosRepository extends RepositorioPrisma {
         formularioId: datos.formularioId,
         identificador: datos.identificador,
         secuencial: datos.secuencial,
+        // 2026-11-18: el prefijo con que se compuso el Id (respalda uq_operativo_prefijo_numero)
+        // y el tipo elegido. Se escriben aquí, el único punto de alta, para que ningún camino
+        // (registro, adicional, aporte de patrulla, zonas) los deje vacíos.
+        prefijoUsado: prefijoDelIdentificador(datos.identificador),
+        tipoCodigo: datos.tipoCodigo ?? null,
         horaInicio: datos.horaInicio,
         horaFin: datos.horaFin,
         esNocturno: datos.esNocturno,
@@ -1255,4 +1362,12 @@ function condiciones(
   }
 
   return where;
+}
+
+/**
+ * El prefijo de un identificador ya compuesto (`OC-001-27-AGO-2026` → `OC`). Los prefijos son
+ * solo letras, así que el primer guion los delimita sin ambigüedad.
+ */
+function prefijoDelIdentificador(identificador: string): string {
+  return identificador.split('-', 1)[0];
 }

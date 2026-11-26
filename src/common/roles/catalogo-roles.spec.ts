@@ -21,7 +21,16 @@
 
 import { RolDepartamental } from '@prisma/client';
 
-import { NOMBRE_ROL, catalogoDeRoles } from './catalogo-roles';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import {
+  DEPARTAMENTO_QUE_APRUEBA,
+  NOMBRE_ROL,
+  catalogoDeRoles,
+  departamentosQueAprueba,
+  rolAprobadorDe,
+} from './catalogo-roles';
 
 describe('el catálogo de roles', () => {
   it('nombra todos los del enumerado, sin faltar ninguno', () => {
@@ -68,5 +77,81 @@ describe('el catálogo de roles', () => {
     expect(asignables).toContain(RolDepartamental.ADMINISTRADOR);
     expect(asignables).toContain(RolDepartamental.ADMINISTRADOR_DMIT);
     expect(asignables).toContain(RolDepartamental.ADMINISTRADOR_DAF);
+  });
+});
+
+/*
+  APROBADORES POR DEPARTAMENTO (2026-11-13): tres roles con el departamento fijo, que se asignan
+  como los demás. El genérico se nombra (historial) pero ya no se ofrece.
+*/
+describe('los Aprobadores del catálogo', () => {
+  const MIGRACION = readFileSync(
+    join(
+      __dirname,
+      '../../../prisma/migrations/20261113111000_roles_aprobador_por_departamento/migration.sql',
+    ),
+    'utf8',
+  );
+
+  it('son tres, de tipo APROBADOR, asignables y con su departamento', () => {
+    const aprobadores = catalogoDeRoles().filter(
+      (rol) => rol.tipo === 'APROBADOR' && rol.asignable,
+    );
+
+    expect(aprobadores).toEqual([
+      expect.objectContaining({
+        codigo: RolDepartamental.APROBADOR_DMIP_OPERATIVOS,
+        nombre: 'Aprobador · DMIP · Unidad de Operativos',
+        departamento: RolDepartamental.DMIP_OPERATIVOS,
+      }),
+      expect.objectContaining({
+        codigo: RolDepartamental.APROBADOR_DMIP_INSPECCIONES,
+        nombre: 'Aprobador · DMIP · Inspecciones Técnicas y Generales',
+        departamento: RolDepartamental.DMIP_INSPECCIONES,
+      }),
+      expect.objectContaining({
+        codigo: RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+        nombre: 'Aprobador · DMIT · Instrucción',
+        departamento: RolDepartamental.DMIT_INSTRUCTOR,
+      }),
+    ]);
+  });
+
+  it('el genérico se nombra pero no se ofrece', () => {
+    const generico = catalogoDeRoles().find(
+      (rol) => rol.codigo === RolDepartamental.APROBADOR,
+    );
+    expect(generico).toMatchObject({ asignable: false, departamento: null });
+  });
+
+  it('el mapa del código dice lo mismo que t_rol en la migración', () => {
+    for (const [rol, departamento] of Object.entries(
+      DEPARTAMENTO_QUE_APRUEBA,
+    )) {
+      expect(MIGRACION).toMatch(
+        new RegExp(
+          `\\('${rol}', '[^']+', \\d+, true, 'APROBADOR', '${departamento}'\\)`,
+        ),
+      );
+      expect(MIGRACION).toContain(`'${NOMBRE_ROL[rol as RolDepartamental]}'`);
+    }
+  });
+
+  it('de los roles salen los departamentos que aprueba, y al revés', () => {
+    expect(
+      departamentosQueAprueba([
+        RolDepartamental.DMIP_OPERATIVOS,
+        RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+        RolDepartamental.APROBADOR_DMIP_INSPECCIONES,
+      ]),
+    ).toEqual([
+      RolDepartamental.DMIP_INSPECCIONES,
+      RolDepartamental.DMIT_INSTRUCTOR,
+    ]);
+    expect(departamentosQueAprueba([RolDepartamental.APROBADOR])).toEqual([]);
+    expect(rolAprobadorDe(RolDepartamental.DMIT_INSTRUCTOR)).toBe(
+      RolDepartamental.APROBADOR_DMIT_INSTRUCCION,
+    );
+    expect(rolAprobadorDe(RolDepartamental.DAF)).toBeNull();
   });
 });

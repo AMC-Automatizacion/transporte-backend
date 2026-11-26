@@ -27,6 +27,7 @@ import type {
 import type {
   CatalogosAdminDeFormulario,
   CatalogosDeFormulario,
+  ConfiguracionDelRegistro,
   DatosDeAdministracion,
   ZonalAdmin,
 } from '../../application/catalogos.service';
@@ -34,6 +35,7 @@ import type {
   PuntoConZonal,
   TipoControlDelimitado,
 } from '../../infrastructure/catalogos.repository';
+import type { ConfiguracionIdOperativo } from '../../domain/configuracion-id-operativo';
 
 export interface ZonalResponseDto {
   id: number;
@@ -120,11 +122,22 @@ export interface CatalogosFormularioResponseDto {
   /** El prefijo ordinario de cada área (IG/IT en el 8): «identificador IG-» en el selector de tipo. */
   prefijosPorArea: { area: string; prefijo: string }[];
   /**
+   * El Id Operativo del formulario (2026-11-18): `PREFIJO_FIJO` o `TIPO_ELEGIBLE` con sus tipos
+   * (activos e inactivos, con su bandera) y la regla que propone el tipo por defecto.
+   */
+  idOperativo: ConfiguracionIdOperativo;
+  /**
    * Las áreas que el formulario admite y si es patrulla (2026-11-04). Con General y Técnico juntos
    * el registro elige el personal por área, y en la patrulla dice qué área falta (RN-31 y RN-32).
    */
   areasAdmitidas: string[];
   esPatrulla: boolean;
+  /**
+   * La matriz del registro configurable (2026-11-24): grupos, transporte sugerido y permitidos,
+   * OC/IC, varias zonas, una persona, prefijos, franja nocturna y atajos de horario. La pantalla de
+   * registro se arma solo con esto.
+   */
+  configuracion: ConfiguracionDelRegistro;
 }
 
 export function aZonalResponse(zonal: Zonal): ZonalResponseDto {
@@ -195,6 +208,7 @@ export function aCatalogosResponse(
     tiposControl: catalogos.tiposControl.map(aTipoControlDelimitadoResponse),
     instituciones: catalogos.instituciones.map(aInstitucionResponse),
     prefijosPorArea: catalogos.prefijosPorArea,
+    idOperativo: catalogos.idOperativo,
     areasAdmitidas: catalogos.areasAdmitidas,
     esPatrulla: catalogos.esPatrulla,
     capturaLibrePunto: catalogos.capturaLibrePunto,
@@ -207,6 +221,7 @@ export function aCatalogosResponse(
     maxPersonas: catalogos.maxPersonas,
     elegirUnaArea: catalogos.elegirUnaArea,
     cantidadPorZona: catalogos.cantidadPorZona,
+    configuracion: catalogos.configuracion,
   };
 }
 
@@ -230,7 +245,12 @@ export type InstitucionAdminResponseDto = InstitucionResponseDto &
 
 export interface CatalogosAdminResponseDto extends Omit<
   CatalogosFormularioResponseDto,
-  'puntos' | 'tiposControl' | 'instituciones' | 'prefijosPorArea'
+  | 'puntos'
+  | 'tiposControl'
+  | 'instituciones'
+  | 'prefijosPorArea'
+  | 'idOperativo'
+  | 'configuracion'
 > {
   puntos: PuntoAdminResponseDto[];
   tiposControl: TipoControlAdminResponseDto[];

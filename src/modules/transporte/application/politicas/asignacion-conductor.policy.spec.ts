@@ -496,6 +496,17 @@ describe('plan de tramos por tipo de transporte', () => {
       }),
     ]);
   });
+  it('SOLO_MOVILIZACION: el mismo tramo de inicio a fin, sin dejar ni retirar (2026-11-18)', () => {
+    expect(
+      planificarTramos({ ...op, tipoTransporte: 'SOLO_MOVILIZACION' }, D30),
+    ).toEqual([
+      expect.objectContaining({
+        tipo: 'COMPLETO',
+        horaInicio: '08:00',
+        horaFin: '14:00',
+      }),
+    ]);
+  });
   it('SOLO_INICIO, SOLO_FIN e INICIO_Y_FIN generan tramos cortos', () => {
     expect(
       planificarTramos({ ...op, tipoTransporte: 'SOLO_INICIO' }, D30)[0],
@@ -600,5 +611,29 @@ describe('PMO en INICIO_Y_FIN (versión consolidada, 2026-10-07)', () => {
       PARAMETROS,
     );
     expect(choca.duros.map((m) => m.codigo)).toContain('SOLAPAMIENTO');
+  });
+});
+
+describe('regla única de oferta (2026-11-24)', () => {
+  it('sin turno en un mes publicado es DURO SIN_TURNO; sin publicar no restringe', () => {
+    const publicado = evaluar(
+      conductor({ turno: null, mesPublicado: true }),
+      null,
+      bloque([tramo('09:00', '10:00')]),
+      [],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    expect(publicado.duros.map((m) => m.codigo)).toContain('SIN_TURNO');
+
+    const borrador = evaluar(
+      conductor({ turno: null }),
+      null,
+      bloque([tramo('09:00', '10:00')]),
+      [],
+      CONTEXTO,
+      PARAMETROS,
+    );
+    expect(borrador.duros.map((m) => m.codigo)).not.toContain('SIN_TURNO');
   });
 });

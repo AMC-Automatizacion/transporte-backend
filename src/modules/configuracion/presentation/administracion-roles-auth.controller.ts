@@ -28,6 +28,7 @@ import {
   ParseIntPipe,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { RolDepartamental } from '@prisma/client';
@@ -37,7 +38,11 @@ import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.de
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
-import { RolesAuthService } from '../application/roles-auth.service';
+import {
+  RolesAuthService,
+  type RolesDisponibles,
+  type VerificacionIdAuth,
+} from '../application/roles-auth.service';
 import {
   ActualizarRolAuthDto,
   CrearRolAuthDto,
@@ -92,6 +97,31 @@ const aResponse = (fila: {
 export class AdministracionRolesAuthController {
   constructor(private readonly servicio: RolesAuthService) {}
 
+  /**
+   * Los roles de Transporte en Auth sin correspondencia (2026-11-12): el combo de «Nuevo rol de
+   * Auth» y el aviso de la página. Si Auth no se puede consultar, `disponible: false` y el motivo.
+   * Se pide con el token Auth de quien pregunta; `?actualizar=1` salta la caché de 60 s.
+   */
+  @Get('disponibles')
+  async disponibles(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Query('actualizar') actualizar?: string,
+  ): Promise<RolesDisponibles> {
+    return this.servicio.disponibles(
+      usuario.tokenAuth,
+      actualizar === '1' || actualizar === 'true',
+    );
+  }
+
+  /** El veredicto sobre un id escrito a mano, para decirlo junto al campo. */
+  @Get('verificar/:idAuth')
+  async verificar(
+    @UsuarioActual() usuario: UsuarioAutenticado,
+    @Param('idAuth', ParseIntPipe) idAuth: number,
+  ): Promise<VerificacionIdAuth> {
+    return this.servicio.verificar(idAuth, usuario.tokenAuth);
+  }
+
   @Get()
   async consultar(): Promise<PanoramaResponseDto> {
     const panorama = await this.servicio.consultar();
@@ -106,12 +136,17 @@ export class AdministracionRolesAuthController {
     @UsuarioActual() usuario: UsuarioAutenticado,
     @Body() cuerpo: CrearRolAuthDto,
   ): Promise<RolAuthResponseDto> {
-    const creado = await this.servicio.crear(usuario.usuarioId, usuario.rol, {
-      idAuth: cuerpo.idAuth,
-      nombreAuth: cuerpo.nombreAuth,
-      rol: cuerpo.rol,
-      subsistema: cuerpo.subsistema ?? 11,
-    });
+    const creado = await this.servicio.crear(
+      usuario.usuarioId,
+      usuario.rol,
+      {
+        idAuth: cuerpo.idAuth,
+        nombreAuth: cuerpo.nombreAuth,
+        rol: cuerpo.rol,
+        subsistema: cuerpo.subsistema ?? 11,
+      },
+      usuario.tokenAuth,
+    );
     return aResponse(creado);
   }
 

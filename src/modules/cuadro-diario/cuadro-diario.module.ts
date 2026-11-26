@@ -23,6 +23,7 @@
 
 import { Module } from '@nestjs/common';
 
+import { AprobacionModule } from '../aprobacion/aprobacion.module';
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
 import { CuadroDiarioService } from './application/cuadro-diario.service';
@@ -30,7 +31,7 @@ import { CuadroDiarioRepository } from './infrastructure/cuadro-diario.repositor
 import { CuadrosController } from './presentation/cuadros.controller';
 
 @Module({
-  imports: [ConfiguracionModule, TalentoOperativoModule],
+  imports: [ConfiguracionModule, TalentoOperativoModule, AprobacionModule],
   controllers: [CuadrosController],
   providers: [CuadroDiarioService, CuadroDiarioRepository],
   /** Lo consumirá `operativos` (M-14) para saber si la jornada admite escritura. */

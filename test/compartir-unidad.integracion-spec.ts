@@ -198,6 +198,7 @@ describe('Compartir unidad · coincidencias del registro · integración', () =>
             {
               funcionarioId,
               asignadoPorRol: RolDepartamental.DMIP_OPERATIVOS,
+              departamento: RolDepartamental.DMIP_OPERATIVOS,
               horaInicio,
               horaFin,
             },

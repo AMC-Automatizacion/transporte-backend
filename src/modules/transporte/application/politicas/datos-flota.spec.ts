@@ -16,6 +16,8 @@ import {
   kilometrajeExcedeTope,
   normalizarPlaca,
   resumenDeFlota,
+  revisionDeKilometraje,
+  saltoDeKmSinConfirmar,
 } from './datos-flota';
 
 const dia = (texto: string) => new Date(`${texto}T00:00:00.000Z`);
@@ -195,10 +197,37 @@ describe('resumenDeFlota', () => {
         sinFechas: 1,
         sinConductorHabitual: 3,
         enTallerHoy: 0,
+        cubiertos: 1,
       },
-      conductores: { activos: 2, deBaja: 1, incompletos: 1 },
+      conductores: {
+        activos: 2,
+        deBaja: 1,
+        incompletos: 1,
+        licenciasPorVencer: 0,
+        licenciasSinFecha: 2,
+      },
       garajes: { vigentes: 1, deBaja: 2 },
     });
+  });
+
+  it('«sin fechas» cuenta vehículos y licencias; «por vencer» solo vencimientos (2026-11-24)', () => {
+    const conLicencias = [
+      // Vence en 10 días: por vencer.
+      { ...conductores[0], licenciaVencimiento: dia('2026-10-24') },
+      // Vencida: por vencer (cuenta como vencimiento).
+      { ...conductores[1], licenciaVencimiento: dia('2026-10-01') },
+      // Al día: no cuenta en ninguna.
+      { ...conductores[0], licenciaVencimiento: dia('2027-03-01') },
+      // Sin fecha: «sin fechas», nunca «por vencer».
+      { ...conductores[0], licenciaVencimiento: null },
+    ];
+    const r = resumenDeFlota(vehiculos, conLicencias, garajes, HOY, 30);
+
+    expect(r.conductores.licenciasPorVencer).toBe(2);
+    expect(r.conductores.licenciasSinFecha).toBe(1);
+    // Los vehículos siguen su propia cuenta: sin fechas no entra en «por vencer».
+    expect(r.vehiculos.sinFechas).toBe(1);
+    expect(r.vehiculos.documentosPorVencer).toBe(2);
   });
 
   it('«en taller hoy» cuenta solo los activos que vienen en el taller (2026-10-20)', () => {
@@ -233,5 +262,40 @@ describe('resumenDeFlota', () => {
       resumenDeFlota(vehiculos, conductores, garajes, HOY, 10).vehiculos
         .sinFechas,
     ).toBe(2);
+  });
+});
+
+describe('kilometraje · «Revisar» y salto (2026-11-24)', () => {
+  it('el salto de la última edición pesa más que el umbral', () => {
+    expect(
+      revisionDeKilometraje(
+        { kilometraje: 1_000_000, kilometrajeAnterior: 100_000 },
+        250_000,
+        100_000,
+      ),
+    ).toEqual({ motivo: 'SALTO_INUSUAL', salto: 900_000 });
+  });
+
+  it('sin salto, supera el umbral de mantenimiento', () => {
+    expect(
+      revisionDeKilometraje(
+        { kilometraje: 850_000, kilometrajeAnterior: 840_000 },
+        250_000,
+        100_000,
+      ),
+    ).toEqual({ motivo: 'UMBRAL_MANTENIMIENTO', umbral: 250_000 });
+    expect(
+      revisionDeKilometraje({ kilometraje: 100_000 }, 250_000, 100_000),
+    ).toBeNull();
+    expect(
+      revisionDeKilometraje({ kilometraje: null }, 250_000, 100_000),
+    ).toBeNull();
+  });
+
+  it('solo pide confirmar una subida mayor que el salto', () => {
+    expect(saltoDeKmSinConfirmar(100_000, 200_001, 100_000)).toBe(true);
+    expect(saltoDeKmSinConfirmar(100_000, 200_000, 100_000)).toBe(false);
+    expect(saltoDeKmSinConfirmar(100_000, 10, 100_000)).toBe(false);
+    expect(saltoDeKmSinConfirmar(null, 900_000, 100_000)).toBe(false);
   });
 });

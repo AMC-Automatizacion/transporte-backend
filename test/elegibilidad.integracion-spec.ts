@@ -115,11 +115,7 @@ describe('Políticas de descanso · integración', () => {
     ).id;
     nombramiento = (
       await prisma.funcionario.create({
-        data: persona(
-          CEDULAS[1],
-          `${PREFIJO}_NOMBRAMIENTO`,
-          JORNADAS.lv,
-        ),
+        data: persona(CEDULAS[1], `${PREFIJO}_NOMBRAMIENTO`, JORNADAS.lv),
       })
     ).id;
     conPatrullaAyer = (
@@ -346,6 +342,7 @@ describe('Políticas de descanso · integración', () => {
               {
                 funcionarioId: ocasional,
                 asignadoPorRol: RolDepartamental.DMIP_INSPECCIONES,
+                departamento: RolDepartamental.DMIP_INSPECCIONES,
               },
             ],
           },

@@ -123,6 +123,8 @@ export const CODIGOS_ERROR = {
   SERVICIO_FIRMA_NO_DISPONIBLE: 'SERVICIO_FIRMA_NO_DISPONIBLE',
   /** 409 · El firmante ya tiene un lote de órdenes firmándose (firma en lote, 2026-11-11). */
   FIRMA_LOTE_EN_CURSO: 'FIRMA_LOTE_EN_CURSO',
+  /** 409 · Se pidió reintentar un lote que no tiene órdenes fallidas (2026-11-23). */
+  FIRMA_LOTE_SIN_FALLIDAS: 'FIRMA_LOTE_SIN_FALLIDAS',
   /**
    * 503 · El servicio de correo de la AMC no está configurado o no respondió al enviar las órdenes
    * firmadas (2026-11-12). Ver `correo-notificaciones.client.ts`.
@@ -135,6 +137,20 @@ export const CODIGOS_ERROR = {
    * (INV-22); en su lugar se desactiva. Ver `catalogos.service.ts`.
    */
   CATALOGO_EN_USO: 'CATALOGO_EN_USO',
+  /**
+   * 409 · Aprobación de la Jornada del Día (2026-11-12): la jornada del departamento está EN
+   * REVISIÓN o APROBADA y no admite cambios. Ver `aprobacion/domain/politica-aprobacion.ts`.
+   */
+  JORNADA_EN_APROBACION: 'JORNADA_EN_APROBACION',
+  /** 409 · La acción de aprobación no corresponde al estado en que está la jornada (2026-11-12). */
+  TRANSICION_NO_PERMITIDA: 'TRANSICION_NO_PERMITIDA',
+  /** 409 · Reenviar con observaciones por operativo sin resolver (2026-11-12). */
+  OBSERVACIONES_ABIERTAS: 'OBSERVACIONES_ABIERTAS',
+  /**
+   * 409 · Cerrar el cuadro con departamentos sin aprobar exige un motivo (2026-11-12). Los
+   * departamentos van en `detalles.pendientes`.
+   */
+  CIERRE_CON_PENDIENTES: 'CIERRE_CON_PENDIENTES',
   /**
    * 409 · Ya existe ese valor de catálogo —zonal, punto en su zonal, tipo, sigla o denominación—
    * (2026-10-12; antes era un 400). La comparación ignora tildes, mayúsculas y espacios.
@@ -156,6 +172,11 @@ export const CODIGOS_ERROR = {
    * comparación ignora tildes, mayúsculas y espacios sobrantes.
    */
   NOMBRE_DUPLICADO: 'NOMBRE_DUPLICADO',
+  /**
+   * 409 · Roles de Auth central (2026-11-13): el id de Auth ya tiene correspondencia en el módulo.
+   * Se edita la existente; no se crea otra.
+   */
+  ROL_AUTH_YA_REGISTRADO: 'ROL_AUTH_YA_REGISTRADO',
   /** Turnos de conductores · el reporte solo se emite de un mes publicado (2026-10-07). */
   MES_NO_PUBLICADO: 'MES_NO_PUBLICADO',
   /**
@@ -220,6 +241,22 @@ export const CODIGOS_ERROR = {
    * `talento-operativo/application/politicas/eliminacion-personal.policy.ts`.
    */
   PERSONAL_CON_REGISTROS: 'PERSONAL_CON_REGISTROS',
+  /**
+   * 409 · Flota y garajes (2026-11-25) · se intentó ELIMINAR un conductor, un vehículo o un garaje
+   * con historial (operativos, traslados, taller, uso de garaje…). Se da de baja en su lugar. El
+   * motivo y los conteos van en `detalles`. Ver `transporte/application/politicas/eliminacion-flota.ts`.
+   */
+  FLOTA_CON_HISTORIAL: 'FLOTA_CON_HISTORIAL',
+  /**
+   * 409 · Aprobación por persona (2026-11-19) · el Aprobador aprobó o devolvió con una lista de
+   * personal que ya no es la de su parte: alguien la editó mientras revisaba. Vuelve a cargar.
+   */
+  PARTE_CAMBIO: 'PARTE_CAMBIO',
+  /**
+   * 409 · Flota y garajes (2026-11-24) · el kilometraje sube más que DAF_KM_SALTO_CONFIRMAR y no
+   * llegó `confirmarSaltoKm`. La pantalla pregunta y reenvía con la confirmación.
+   */
+  KM_SALTO_SIN_CONFIRMAR: 'KM_SALTO_SIN_CONFIRMAR',
 } as const;
 
 export type CodigoError = (typeof CODIGOS_ERROR)[keyof typeof CODIGOS_ERROR];

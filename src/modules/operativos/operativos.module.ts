@@ -28,12 +28,14 @@
 import { Module } from '@nestjs/common';
 
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
+import { AprobacionModule } from '../aprobacion/aprobacion.module';
 import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { TalentoOperativoModule } from '../talento-operativo/talento-operativo.module';
 import { CalculadorAlertasService } from './application/calculador-alertas.service';
 import { RegistroCompatibilidadCompartir } from './application/compartir-transporte.puerto';
 import { GeneradorIdentificadorService } from './application/generador-identificador.service';
 import { RegistroHerenciaTransporte } from './application/herencia-transporte.puerto';
+import { IdOperativoService } from './application/id-operativo.service';
 import { OperativosService } from './application/operativos.service';
 import { SolicitudApoyoService } from './application/solicitud-apoyo.service';
 import { TramitesInspeccionService } from './application/tramites-inspeccion.service';
@@ -47,7 +49,12 @@ import { SolicitudesApoyoController } from './presentation/solicitudes-apoyo.con
 import { TramitesInspeccionController } from './presentation/tramites-inspeccion.controller';
 
 @Module({
-  imports: [ConfiguracionModule, CuadroDiarioModule, TalentoOperativoModule],
+  imports: [
+    ConfiguracionModule,
+    CuadroDiarioModule,
+    TalentoOperativoModule,
+    AprobacionModule,
+  ],
   /**
    * `AdicionalesController` comparte la ruta `operativos` con el primero y está aparte a
    * propósito: es el único que **no declara `VentanaCargaGuard`**, y esa excepción debe
@@ -62,6 +69,7 @@ import { TramitesInspeccionController } from './presentation/tramites-inspeccion
   providers: [
     OperativosService,
     GeneradorIdentificadorService,
+    IdOperativoService,
     CalculadorAlertasService,
     SolicitudApoyoService,
     TramitesInspeccionService,

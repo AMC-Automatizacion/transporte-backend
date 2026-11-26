@@ -17,6 +17,7 @@ import {
   motivoAreasMezcladas,
   motivoTopeDePersonas,
   personalPorRegistro,
+  rolQueFirmaALaPersona,
   verificarComposicion,
   type AsignacionExistente,
   type FormularioParaComposicion,
@@ -456,5 +457,50 @@ describe('2026-10-28 · el 8: una persona y un solo tipo de personal', () => {
     expect(
       estadoDeComposicion(FORM_8, [asignada(1, AreaPersonal.GENERAL)]).completa,
     ).toBe(true);
+  });
+});
+
+describe('2026-11-16 · multirol: con qué rol se firma a la persona', () => {
+  const TODOS = [RolDepartamental.DMIP_OPERATIVOS, DUENO, COMPARTIDO];
+
+  it('caso IGNECU-001-17-NOV-2026: Instrucción la firma el DMIT aunque se actúe como dueño', () => {
+    expect(
+      rolQueFirmaALaPersona(FORMULARIO, AreaPersonal.INSTRUCCION, DUENO, TODOS),
+    ).toBe(COMPARTIDO);
+  });
+
+  it('un área que no es compartida sigue firmada por el rol con que se actúa', () => {
+    expect(
+      rolQueFirmaALaPersona(FORMULARIO, AreaPersonal.GENERAL, DUENO, TODOS),
+    ).toBe(DUENO);
+    expect(
+      rolQueFirmaALaPersona(FORMULARIO, AreaPersonal.TECNICO, DUENO, TODOS),
+    ).toBe(DUENO);
+  });
+
+  it('sin el rol que aporta, el dueño firma también a Instrucción (como antes)', () => {
+    expect(
+      rolQueFirmaALaPersona(FORMULARIO, AreaPersonal.INSTRUCCION, DUENO, [
+        DUENO,
+      ]),
+    ).toBe(DUENO);
+  });
+
+  it('con un solo rol devuelve ese rol', () => {
+    expect(
+      rolQueFirmaALaPersona(FORMULARIO, AreaPersonal.INSTRUCCION, COMPARTIDO, [
+        COMPARTIDO,
+      ]),
+    ).toBe(COMPARTIDO);
+  });
+
+  it('un formulario sin rol que aporta no cambia la firma', () => {
+    const soloDueno = {
+      ...FORMULARIO,
+      roles: [{ rol: DUENO, acceso: 'ESCRITURA' as const, cupo: null }],
+    };
+    expect(
+      rolQueFirmaALaPersona(soloDueno, AreaPersonal.INSTRUCCION, DUENO, TODOS),
+    ).toBe(DUENO);
   });
 });

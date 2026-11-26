@@ -38,6 +38,11 @@ import { duracionEnHoras } from '../../operativos/domain/rango-horario';
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import { PrismaService } from '../../../prisma/prisma.service';
 import type {
+  HistorialConductor,
+  HistorialGaraje,
+  HistorialVehiculo,
+} from '../application/politicas/eliminacion-flota';
+import type {
   DestinoParaBaja,
   ParadaParaBaja,
   TramoParaBaja,
@@ -72,6 +77,7 @@ export interface DatosConductor {
   nombreCompleto: string;
   telefono?: string | null;
   licenciaTipo?: string | null;
+  licenciaVencimiento?: Date | null;
   vehiculoHabitualId?: number | null;
   /** Los tres del 2026-08-31. Opcionales: la flota se carga a mano y se completa despues. */
   sector?: SectorCiudad | null;
@@ -90,6 +96,7 @@ export interface CambiosConductor {
   nombreCompleto?: string;
   telefono?: string | null;
   licenciaTipo?: string | null;
+  licenciaVencimiento?: Date | null;
   vehiculoHabitualId?: number | null;
   activo?: boolean;
   sector?: SectorCiudad | null;
@@ -113,11 +120,23 @@ export interface DatosFichaVehiculo {
   kilometraje?: number | null;
   matriculaVencimiento?: Date | null;
   soatVencimiento?: Date | null;
+  /** Marca, modelo y año (2026-11-24). */
+  marca?: string | null;
+  modelo?: string | null;
+  anio?: number | null;
 }
 
 export interface DatosVehiculo extends DatosFichaVehiculo {
   placa: string;
   descripcion?: string | null;
+}
+
+/** Un vehículo que quedó (o quedará) en un garaje un día (2026-11-24). */
+export interface DestinoEnGaraje {
+  ubicacionId: number;
+  vehiculoId: number;
+  placa: string;
+  fecha: Date;
 }
 
 /** Destino con su ubicación y su vehículo resueltos. RN-DAF-03. */
@@ -190,6 +209,8 @@ export interface CambiosVehiculo extends DatosFichaVehiculo {
   placa?: string;
   descripcion?: string | null;
   activo?: boolean;
+  /** El kilometraje antes de esta edición, si cambia (2026-11-24). */
+  kilometrajeAnterior?: number | null;
   /** Cuándo y quién lo dio de baja (2026-10-20); `null` al reactivar. */
   bajaEn?: Date | null;
   bajaPor?: number | null;
@@ -199,6 +220,127 @@ export interface CambiosVehiculo extends DatosFichaVehiculo {
 export class FlotaRepository extends RepositorioPrisma {
   constructor(prisma: PrismaService) {
     super(prisma);
+  }
+
+  // ─────────── Eliminar sin historial (2026-11-25, eliminacion-flota.ts) ───────────
+
+  /**
+   * Lo que cuelga de cada conductor, en UNA consulta para toda la lista (`_count` de Prisma, sin
+   * N+1). Los turnos sin publicar y las ausencias no cuentan: se borran con él.
+   */
+  async historialDeConductores(
+    ids: readonly number[],
+    cliente: Prisma.TransactionClient = this.prisma,
+  ): Promise<Map<number, HistorialConductor>> {
+    if (ids.length === 0) return new Map();
+    const filas = await cliente.conductor.findMany({
+      where: { id: { in: [...ids] } },
+      select: {
+        id: true,
+        _count: {
+          select: {
+            operativos: true,
+            tramos: true,
+            turnosPublicados: true,
+            hojasRuta: true,
+            destinos: true,
+            checklists: true,
+            kilometrajes: true,
+            vales: true,
+            activaciones: true,
+          },
+        },
+      },
+    });
+    return new Map(filas.map((f) => [f.id, f._count]));
+  }
+
+  /** Lo que cuelga de cada vehículo, en UNA consulta (paradas de taller incluidas). */
+  async historialDeVehiculos(
+    ids: readonly number[],
+    cliente: Prisma.TransactionClient = this.prisma,
+  ): Promise<Map<number, HistorialVehiculo>> {
+    if (ids.length === 0) return new Map();
+    const filas = await cliente.vehiculo.findMany({
+      where: { id: { in: [...ids] } },
+      select: {
+        id: true,
+        _count: {
+          select: {
+            operativos: true,
+            tramos: true,
+            disponibilidades: true,
+            destinos: true,
+            jornadas: true,
+            checklists: true,
+            kilometrajes: true,
+            vales: true,
+            conductores: true,
+          },
+        },
+      },
+    });
+    return new Map(filas.map((f) => [f.id, f._count]));
+  }
+
+  /** Los usos registrados de cada garaje, en UNA consulta. */
+  async historialDeUbicaciones(
+    ids: readonly number[],
+    cliente: Prisma.TransactionClient = this.prisma,
+  ): Promise<Map<number, HistorialGaraje>> {
+    if (ids.length === 0) return new Map();
+    const filas = await cliente.ubicacionFlota.findMany({
+      where: { id: { in: [...ids] } },
+      select: { id: true, _count: { select: { destinos: true } } },
+    });
+    return new Map(filas.map((f) => [f.id, f._count]));
+  }
+
+  /**
+   * Bloquea el registro hasta el final de la transacción (`FOR UPDATE`): choca con el
+   * `FOR KEY SHARE` de quien inserta una fila hija mientras se decide el borrado.
+   */
+  async bloquearConductor(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.$queryRaw`SELECT cond_id FROM t_conductor WHERE cond_id = ${id} FOR UPDATE`;
+  }
+
+  async bloquearVehiculo(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.$queryRaw`SELECT vehi_id FROM t_vehiculo WHERE vehi_id = ${id} FOR UPDATE`;
+  }
+
+  async bloquearUbicacion(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.$queryRaw`SELECT ubic_id FROM t_ubicacion_flota WHERE ubic_id = ${id} FOR UPDATE`;
+  }
+
+  /** Borra el conductor; sus ausencias y turnos sin publicar caen por la FK (CASCADE). */
+  async eliminarConductor(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.conductor.delete({ where: { id } });
+  }
+
+  async eliminarVehiculo(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.vehiculo.delete({ where: { id } });
+  }
+
+  async eliminarUbicacion(
+    id: number,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.ubicacionFlota.delete({ where: { id } });
   }
 
   // ─────────────────────────── Conductores ───────────────────────────
@@ -425,7 +567,12 @@ export class FlotaRepository extends RepositorioPrisma {
   async crearUbicacion(
     nombre: string,
     cliente: Prisma.TransactionClient,
-    extra: { garajeAutorizado?: boolean; zonalId?: number | null } = {},
+    extra: {
+      garajeAutorizado?: boolean;
+      zonalId?: number | null;
+      direccion?: string | null;
+      capacidad?: number | null;
+    } = {},
   ): Promise<UbicacionConZonal> {
     return cliente.ubicacionFlota.create({
       data: { nombre, ...extra },
@@ -440,6 +587,8 @@ export class FlotaRepository extends RepositorioPrisma {
       activo?: boolean;
       garajeAutorizado?: boolean;
       zonalId?: number | null;
+      direccion?: string | null;
+      capacidad?: number | null;
       bajaEn?: Date | null;
       bajaPor?: number | null;
     },
@@ -670,6 +819,7 @@ export class FlotaRepository extends RepositorioPrisma {
           vehiculoHabitual: { select: { activo: true } },
           jornadaLaboralId: true,
           patronRotacion: true,
+          licenciaVencimiento: true,
         },
       }),
       this.prisma.ubicacionFlota.findMany({
@@ -689,53 +839,53 @@ export class FlotaRepository extends RepositorioPrisma {
   }
 
   /**
-   * «Vehículos que lo usan»: la ÚLTIMA fecha en que cada vehículo quedó en cada garaje, según
-   * `t_destino_vehiculo`. Dos consultas (la agrupación y las placas), no una por garaje.
+   * Los vehículos con algún tramo ese día (2026-11-24): «Asignado» en la columna «Hoy» de Flota.
+   * Solo tramos de operativos activos o TAREAS (sin operativo). Una consulta.
    */
-  async usosDeUbicaciones(
+  async vehiculosConTramosEn(fecha: Date): Promise<number[]> {
+    const filas = await this.prisma.tramoTransporte.findMany({
+      where: {
+        fecha,
+        vehiculoId: { not: null },
+        OR: [{ operativoId: null }, { operativo: { activo: true } }],
+      },
+      select: { vehiculoId: true },
+      distinct: ['vehiculoId'],
+    });
+    return filas
+      .map((f) => f.vehiculoId)
+      .filter((id): id is number => id !== null);
+  }
+
+  /**
+   * Los destinos en garaje entre `desde` y `hasta` (inclusive), con la placa: «Uso reciente» y
+   * la ocupación de hoy (2026-11-24). Una consulta; la agrupación la hace `usosRecientes`.
+   */
+  async destinosDeUbicaciones(
+    desde: Date,
+    hasta: Date,
     ubicacionIds?: readonly number[],
-  ): Promise<
-    Map<number, { vehiculoId: number; placa: string; ultimaFecha: Date }[]>
-  > {
-    const grupos = await this.prisma.destinoVehiculo.groupBy({
-      by: ['ubicacionId', 'vehiculoId'],
+  ): Promise<DestinoEnGaraje[]> {
+    const filas = await this.prisma.destinoVehiculo.findMany({
       where: {
         ubicacionId: ubicacionIds ? { in: [...ubicacionIds] } : { not: null },
+        fecha: { gte: desde, lte: hasta },
       },
-      _max: { fecha: true },
+      select: {
+        ubicacionId: true,
+        vehiculoId: true,
+        fecha: true,
+        vehiculo: { select: { placa: true } },
+      },
     });
-
-    const placas = new Map(
-      (
-        await this.prisma.vehiculo.findMany({
-          where: { id: { in: [...new Set(grupos.map((g) => g.vehiculoId))] } },
-          select: { id: true, placa: true },
-        })
-      ).map((v) => [v.id, v.placa]),
-    );
-
-    const porUbicacion = new Map<
-      number,
-      { vehiculoId: number; placa: string; ultimaFecha: Date }[]
-    >();
-    for (const grupo of grupos) {
-      if (grupo.ubicacionId === null || !grupo._max.fecha) continue;
-      const lista = porUbicacion.get(grupo.ubicacionId) ?? [];
-      lista.push({
-        vehiculoId: grupo.vehiculoId,
-        placa: placas.get(grupo.vehiculoId) ?? '',
-        ultimaFecha: grupo._max.fecha,
-      });
-      porUbicacion.set(grupo.ubicacionId, lista);
-    }
-    for (const lista of porUbicacion.values()) {
-      lista.sort(
-        (a, b) =>
-          b.ultimaFecha.getTime() - a.ultimaFecha.getTime() ||
-          a.placa.localeCompare(b.placa),
-      );
-    }
-    return porUbicacion;
+    return filas
+      .filter((f) => f.ubicacionId !== null)
+      .map((f) => ({
+        ubicacionId: f.ubicacionId as number,
+        vehiculoId: f.vehiculoId,
+        placa: f.vehiculo.placa,
+        fecha: f.fecha,
+      }));
   }
 
   /**

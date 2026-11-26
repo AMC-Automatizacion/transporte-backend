@@ -13,6 +13,9 @@
  * la asignación se hace por TRAMO y no por operativo entero:
  *
  *   · COMPLETO      → un tramo de inicio a fin (el conductor acompaña todo el operativo).
+ *   · SOLO_MOVILIZACION → el mismo tramo de inicio a fin (2026-11-18): acompaña todo el operativo
+ *     solo para movilizarse, sin dejar ni retirar. Lo que lo distingue —que su unidad nunca se
+ *     comparte— es el vehículo exclusivo (`macroSegunTipo`), no el tramo.
  *   · SOLO_INICIO   → DEJAR: desde el inicio, DAF_DURACION_DEJAR_MIN minutos.
  *   · SOLO_FIN      → RETIRAR: los últimos DAF_DURACION_RETIRAR_MIN minutos.
  *   · INICIO_Y_FIN  → DEJAR + RETIRAR. Si el operativo es tan corto que se pisan, un solo COMPLETO.
@@ -106,6 +109,8 @@ export function planificarTramos(
         tramo('DEJAR', inicio, inicio + dejar),
         tramo('RETIRAR', fin - retirar, fin),
       ];
+    case 'SOLO_MOVILIZACION':
+      return [tramo('COMPLETO', inicio, fin)];
     default:
       return [tramo('COMPLETO', inicio, fin)];
   }

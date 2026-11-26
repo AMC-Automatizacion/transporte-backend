@@ -38,6 +38,7 @@ import { correlacionMiddleware } from '../src/common/interceptors/correlacion.mi
 import { LoggerService } from '../src/common/logger/logger.service';
 import { VentanaCargaService } from '../src/modules/configuracion/application/ventana-carga.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { FirmaDigitalClient } from '../src/modules/documentos/infrastructure/firma-digital.client';
 import { como } from './identidad-de-prueba';
 
 const PREFIJO = 'PRUEBA_M13';
@@ -70,7 +71,14 @@ describe('Cuadro diario · integración', () => {
   beforeAll(async () => {
     const modulo = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      // «Aprobar cuadro» firma con Auth (2026-11-14): aquí la firma es simulada, el PDF vuelve tal cual.
+      .overrideProvider(FirmaDigitalClient)
+      .useValue({
+        abrirSesionDeFirma: () => Promise.resolve({}),
+        firmar: (_s: unknown, _c: string, pdf: Buffer) => Promise.resolve(pdf),
+      })
+      .compile();
 
     app = modulo.createNestApplication({ bufferLogs: true });
     app.use(correlacionMiddleware);
@@ -150,7 +158,9 @@ describe('Cuadro diario · integración', () => {
   const limpiar = async (): Promise<void> => {
     await prisma.cuadroDiario.deleteMany({
       where: {
-        fecha: { in: FECHAS_DE_LA_SUITE.map((f) => new Date(`${f}T00:00:00Z`)) },
+        fecha: {
+          in: FECHAS_DE_LA_SUITE.map((f) => new Date(`${f}T00:00:00Z`)),
+        },
       },
     });
     await prisma.formulario.deleteMany({
@@ -287,14 +297,16 @@ describe('Cuadro diario · integración', () => {
   describe('cierre', () => {
     it('caso 8 · un rol departamental no puede cerrar', async () => {
       await request(servidor())
-        .post(`${API}/cuadros/${FECHA}/cerrar`)
+        .post(`${API}/cuadros/${FECHA}/aprobar-firmar`)
+        .send({ contrasena: 'clave-de-prueba' })
         .set(como(OPERATIVOS))
         .expect(403);
     });
 
     it('el ADMINISTRADOR tampoco: el cierre es de la Dirección', async () => {
       await request(servidor())
-        .post(`${API}/cuadros/${FECHA}/cerrar`)
+        .post(`${API}/cuadros/${FECHA}/aprobar-firmar`)
+        .send({ contrasena: 'clave-de-prueba' })
         .set(como(ADMINISTRADOR))
         .expect(403);
     });
@@ -325,7 +337,8 @@ describe('Cuadro diario · integración', () => {
       });
 
       const respuesta = await request(servidor())
-        .post(`${API}/cuadros/${FECHA}/cerrar`)
+        .post(`${API}/cuadros/${FECHA}/aprobar-firmar`)
+        .send({ contrasena: 'clave-de-prueba' })
         .set(como(DIRECTOR))
         .expect(409);
 
@@ -342,11 +355,12 @@ describe('Cuadro diario · integración', () => {
       });
 
       const respuesta = await request(servidor())
-        .post(`${API}/cuadros/${FECHA}/cerrar`)
+        .post(`${API}/cuadros/${FECHA}/aprobar-firmar`)
+        .send({ contrasena: 'clave-de-prueba' })
         .set(como(DIRECTOR))
         .expect(200);
 
-      const cuadro = respuesta.body as CuadroRespuesta;
+      const cuadro = (respuesta.body as { cuadro: CuadroRespuesta }).cuadro;
       expect(cuadro.estado).toBe(EstadoCuadro.CERRADO);
       expect(cuadro.cerradoPor).toBe(5);
       expect(cuadro.admiteEscritura).toBe(false);
@@ -370,7 +384,8 @@ describe('Cuadro diario · integración', () => {
 
     it('no se cierra dos veces', async () => {
       const respuesta = await request(servidor())
-        .post(`${API}/cuadros/${FECHA}/cerrar`)
+        .post(`${API}/cuadros/${FECHA}/aprobar-firmar`)
+        .send({ contrasena: 'clave-de-prueba' })
         .set(como(DIRECTOR))
         .expect(409);
 
@@ -425,7 +440,8 @@ describe('Cuadro diario · integración', () => {
 
     it('reabrir y volver a cerrar deja el contador en uno y el cuadro cerrado', async () => {
       await request(servidor())
-        .post(`${API}/cuadros/${FECHA}/cerrar`)
+        .post(`${API}/cuadros/${FECHA}/aprobar-firmar`)
+        .send({ contrasena: 'clave-de-prueba' })
         .set(como(DIRECTOR))
         .expect(200);
 

@@ -314,7 +314,11 @@ describe('Asignación de personal · integración', () => {
 
       // Sin personal y sin conductor. La ausencia de notas ya no emite alerta (ALV-05 se
       // retiró el 2026-09-14 por ruido: sin notas la celda queda vacía).
-      expect(codigosDeAlerta(operativo)).toEqual(['ALV-01', 'ALV-02', 'ALV-03']);
+      expect(codigosDeAlerta(operativo)).toEqual([
+        'ALV-01',
+        'ALV-02',
+        'ALV-03',
+      ]);
       expect(operativo.alertaActiva).toBe(true);
       expect(operativo.personal).toHaveLength(0);
     });
@@ -397,7 +401,9 @@ describe('Asignación de personal · integración', () => {
     });
 
     it('un departamento ajeno no asigna en este formulario', async () => {
-      await asignar(OPERATIVOS, { funcionarioId: inspectorTecnico }).expect(403);
+      await asignar(OPERATIVOS, { funcionarioId: inspectorTecnico }).expect(
+        403,
+      );
     });
 
     it('completa la composición con el inspector técnico', async () => {

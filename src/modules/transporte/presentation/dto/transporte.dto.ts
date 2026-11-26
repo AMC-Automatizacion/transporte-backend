@@ -64,7 +64,9 @@ import {
 import {
   esGarajeVigente,
   faltantesDeConductor,
+  revisionDeKilometraje,
   type FaltanteConductor,
+  type RevisionKm,
 } from '../../application/politicas/datos-flota';
 import type {
   ConductorDisponible,
@@ -107,6 +109,13 @@ export class CrearConductorDto {
   })
   @IsOptional()
   licenciaTipo?: string;
+
+  /** Vencimiento de la licencia (2026-11-24). */
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'El vencimiento de la licencia se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  licenciaVencimiento?: string | null;
 
   @IsInt({ message: 'El vehículo habitual seleccionado no es válido.' })
   @IsOptional()
@@ -170,6 +179,13 @@ export class ActualizarConductorDto {
   })
   @IsOptional()
   licenciaTipo?: string;
+
+  /** Vencimiento de la licencia (2026-11-24). */
+  @Matches(PATRON_FECHA_FLOTA, {
+    message: 'El vencimiento de la licencia se escribe como AAAA-MM-DD.',
+  })
+  @IsOptional()
+  licenciaVencimiento?: string | null;
 
   @IsInt({ message: 'El vehículo habitual seleccionado no es válido.' })
   @IsOptional()
@@ -256,6 +272,23 @@ export class CrearVehiculoDto {
   })
   @IsOptional()
   soatVencimiento?: string | null;
+
+  /** Marca, modelo y año (2026-11-24). */
+  @MaxLength(60, { message: 'La marca no supera los 60 caracteres.' })
+  @IsString({ message: 'La marca debe ser texto.' })
+  @IsOptional()
+  marca?: string | null;
+
+  @MaxLength(60, { message: 'El modelo no supera los 60 caracteres.' })
+  @IsString({ message: 'El modelo debe ser texto.' })
+  @IsOptional()
+  modelo?: string | null;
+
+  @Max(2100, { message: 'Revise el año del vehículo.' })
+  @Min(1980, { message: 'El año del vehículo no puede ser anterior a 1980.' })
+  @IsInt({ message: 'El año debe ser un número entero.' })
+  @IsOptional()
+  anio?: number | null;
 }
 
 export class ActualizarVehiculoDto {
@@ -297,6 +330,31 @@ export class ActualizarVehiculoDto {
   })
   @IsOptional()
   soatVencimiento?: string | null;
+
+  /** Marca, modelo y año (2026-11-24). */
+  @MaxLength(60, { message: 'La marca no supera los 60 caracteres.' })
+  @IsString({ message: 'La marca debe ser texto.' })
+  @IsOptional()
+  marca?: string | null;
+
+  @MaxLength(60, { message: 'El modelo no supera los 60 caracteres.' })
+  @IsString({ message: 'El modelo debe ser texto.' })
+  @IsOptional()
+  modelo?: string | null;
+
+  @Max(2100, { message: 'Revise el año del vehículo.' })
+  @Min(1980, { message: 'El año del vehículo no puede ser anterior a 1980.' })
+  @IsInt({ message: 'El año debe ser un número entero.' })
+  @IsOptional()
+  anio?: number | null;
+
+  /**
+   * Confirma un kilometraje que sube más que DAF_KM_SALTO_CONFIRMAR (2026-11-24). Sin ella, el
+   * salto se rechaza con 409 KM_SALTO_SIN_CONFIRMAR para que la pantalla pregunte.
+   */
+  @IsBoolean({ message: 'Indique si confirma el kilometraje.' })
+  @IsOptional()
+  confirmarSaltoKm?: boolean;
 }
 
 // ─────────── Ubicaciones y destino del vehículo (RN-DAF-03) ───────────
@@ -317,6 +375,18 @@ export class CrearUbicacionDto {
   @IsInt({ message: 'La zonal seleccionada no es válida.' })
   @IsOptional()
   zonalId?: number | null;
+
+  /** Dirección y capacidad del garaje (2026-11-24). */
+  @MaxLength(200, { message: 'La dirección no supera los 200 caracteres.' })
+  @IsString({ message: 'La dirección debe ser texto.' })
+  @IsOptional()
+  direccion?: string | null;
+
+  @Max(999, { message: 'La capacidad no puede superar 999 vehículos.' })
+  @Min(1, { message: 'La capacidad es de al menos un vehículo.' })
+  @IsInt({ message: 'La capacidad debe ser un número entero.' })
+  @IsOptional()
+  capacidad?: number | null;
 }
 
 export class ActualizarUbicacionDto {
@@ -336,6 +406,18 @@ export class ActualizarUbicacionDto {
   @IsInt({ message: 'La zonal seleccionada no es válida.' })
   @IsOptional()
   zonalId?: number | null;
+
+  /** Dirección y capacidad del garaje (2026-11-24). */
+  @MaxLength(200, { message: 'La dirección no supera los 200 caracteres.' })
+  @IsString({ message: 'La dirección debe ser texto.' })
+  @IsOptional()
+  direccion?: string | null;
+
+  @Max(999, { message: 'La capacidad no puede superar 999 vehículos.' })
+  @Min(1, { message: 'La capacidad es de al menos un vehículo.' })
+  @IsInt({ message: 'La capacidad debe ser un número entero.' })
+  @IsOptional()
+  capacidad?: number | null;
 }
 
 /**
@@ -374,7 +456,19 @@ export class DeclararDestinoDto {
   conductorId?: number;
 }
 
+/** `eliminable` y su motivo, para cada fila de los listados de la flota (2026-11-25). */
+export interface EliminableResponseDto {
+  eliminable: boolean;
+  motivoNoEliminable: string | null;
+}
+
 export interface UbicacionResponseDto {
+  /**
+   * Solo en el listado (2026-11-25): si se puede ELIMINAR (sin historial) y, si no, por qué. Es la
+   * regla del 409 `FLOTA_CON_HISTORIAL` (`politicas/eliminacion-flota.ts`).
+   */
+  eliminable?: boolean;
+  motivoNoEliminable?: string | null;
   id: number;
   nombre: string;
   activo: boolean;
@@ -395,6 +489,11 @@ export interface UbicacionResponseDto {
    * en este garaje, de la más reciente a la más antigua. Vacío si nunca se usó.
    */
   usos: { vehiculoId: number; placa: string; ultimaFecha: string }[];
+  /** Dirección y capacidad (2026-11-24); `null` si no constan. */
+  direccion: string | null;
+  capacidad: number | null;
+  /** Vehículos con destino en este garaje HOY (2026-11-24): «X de N hoy». */
+  ocupadosHoy: number;
 }
 
 /** El estado de un registro de la flota, derivado de `activo` (D1, 2026-10-20). */
@@ -428,8 +527,12 @@ export function aUbicacionResponse(
     placa: string;
     ultimaFecha: Date;
   }[] = [],
+  ocupadosHoy = 0,
 ): UbicacionResponseDto {
   return {
+    direccion: ubicacion.direccion,
+    capacidad: ubicacion.capacidad,
+    ocupadosHoy,
     vigente: esGarajeVigente(ubicacion),
     usos: usos.map((u) => ({
       vehiculoId: u.vehiculoId,
@@ -596,11 +699,19 @@ export interface TransporteResponseDto {
 }
 
 export interface ConductorResponseDto {
+  /**
+   * Solo en el listado (2026-11-25): si se puede ELIMINAR (sin historial) y, si no, por qué. Es la
+   * regla del 409 `FLOTA_CON_HISTORIAL` (`politicas/eliminacion-flota.ts`).
+   */
+  eliminable?: boolean;
+  motivoNoEliminable?: string | null;
   id: number;
   cedula: string;
   nombreCompleto: string;
   telefono: string | null;
   licenciaTipo: string | null;
+  /** AAAA-MM-DD o `null` (2026-11-24). */
+  licenciaVencimiento: string | null;
   /** `descripcion` y `activo` del 2026-10-14 (Flota y garajes): la tabla los muestra. */
   vehiculoHabitual: {
     id: number;
@@ -632,6 +743,12 @@ export interface ConductorResponseDto {
 }
 
 export interface VehiculoResponseDto {
+  /**
+   * Solo en el listado (2026-11-25): si se puede ELIMINAR (sin historial) y, si no, por qué. Es la
+   * regla del 409 `FLOTA_CON_HISTORIAL` (`politicas/eliminacion-flota.ts`).
+   */
+  eliminable?: boolean;
+  motivoNoEliminable?: string | null;
   id: number;
   placa: string;
   descripcion: string | null;
@@ -650,6 +767,18 @@ export interface VehiculoResponseDto {
   alertasVencimiento: AlertaVencimiento[];
   /** El estado más crítico de matrícula y SOAT, para la insignia de la tabla (2026-10-14). */
   documentos: EstadoDocumentos;
+  /** Marca, modelo y año (2026-11-24). */
+  marca: string | null;
+  modelo: string | null;
+  anio: number | null;
+  /** Por qué el kilometraje pide revisión (2026-11-24), o `null`. */
+  revisionKm: RevisionKm | null;
+}
+
+/** Los umbrales del kilometraje que deciden «Revisar» (2026-11-24). */
+export interface UmbralesKm {
+  umbralMantenimiento: number;
+  saltoConfirmar: number;
 }
 
 export function aPendienteResponse(
@@ -702,6 +831,7 @@ export function aConductorResponse(
     nombreCompleto: conductor.nombreCompleto,
     telefono: conductor.telefono,
     licenciaTipo: conductor.licenciaTipo,
+    licenciaVencimiento: diaONulo(conductor.licenciaVencimiento),
     vehiculoHabitual: conductor.vehiculoHabitual
       ? {
           id: conductor.vehiculoHabitual.id,
@@ -726,9 +856,20 @@ export function aConductorResponse(
 export function aVehiculoResponse(
   vehiculo: Vehiculo & { bajaPorNombre?: string | null },
   diasAvisoVencimiento: number,
+  umbralesKm: UmbralesKm | null = null,
   hoy: string = hoyEnGuayaquil(),
 ): VehiculoResponseDto {
   return {
+    marca: vehiculo.marca,
+    modelo: vehiculo.modelo,
+    anio: vehiculo.anio,
+    revisionKm: umbralesKm
+      ? revisionDeKilometraje(
+          vehiculo,
+          umbralesKm.umbralMantenimiento,
+          umbralesKm.saltoConfirmar,
+        )
+      : null,
     id: vehiculo.id,
     placa: vehiculo.placa,
     descripcion: vehiculo.descripcion,

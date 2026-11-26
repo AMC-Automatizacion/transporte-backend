@@ -38,9 +38,9 @@
  * `variosPorPersona` en `asignarPersonal`. El dueño DMIP sigue con General→`IGNECU` y
  * Técnico→`ITNECU`. La numeración es POR PREFIJO (cada serie desde 001).
  *
- * PV-27 SIGUE ABIERTO PARA EL FORMULARIO 7: su prefijo aún no trae `areaAplica` ni
- * predeterminado, así que registrar en él se detiene con el aviso hasta que el negocio defina
- * su criterio (como se hizo con el 8, el 5, el 6 y el PMO).
+ * EL FORMULARIO 7 SE RESOLVIÓ EL 2026-11-18 CON EL TIPO ELEGIBLE: quien registra elige OC o IC
+ * y el prefijo y el número los decide `IdOperativoService`, no este servicio. Aquí solo llegan
+ * los formularios de PREFIJO FIJO. Ver docs/CONTRATO-id-operativo-tipo-elegible.md.
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * ═══════════════════════════════════════════════════════════════════════════════

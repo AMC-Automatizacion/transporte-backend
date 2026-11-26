@@ -61,6 +61,7 @@ import {
   ParametrosTransporteService,
   type ParametrosPlanificacion,
 } from './parametros-transporte.service';
+import { estaPublicado } from './politicas/publicacion-turnos';
 import {
   evaluar,
   finDeAyerEnHoy,
@@ -101,7 +102,13 @@ import {
   aRepresentantes,
   registroParaDaf,
 } from './politicas/registro-agrupado';
-import { claveTraslado, type Lugar } from './politicas/traslados';
+import {
+  claveTraslado,
+  paresEstimadosDmq,
+  tablaConEstimadosDmq,
+  zonalDeTraslado,
+  type Lugar,
+} from './politicas/traslados';
 import { diaIsoDe } from '../../talento-operativo/domain/jornada-laboral';
 import { jornadaDelConductorEnDia } from './politicas/jornada-conductor';
 
@@ -317,12 +324,22 @@ export interface DatosDelDia {
   tramosHoy: TramoCompleto[];
   tramosAyer: TramoCompleto[];
   turnos: Map<number, TurnoConductor>;
+  /** El mes del día está publicado (2026-11-24): sin turno, entonces, no se ofrece. */
+  mesPublicado: boolean;
   activados: Set<number>;
   ausentes: Set<number>;
   enTaller: Set<number>;
   amaneceEn: Map<number, Lugar>;
   /** Vehículo → conductor que se lo llevó anoche a su domicilio (mañana se le repite). */
   llevadoPor: Map<number, number>;
+  /**
+   * Solo lectura para la propuesta del optimizador (2026-11-25, B4): las claves de los pares que
+   * `tablaConEstimadosDmq` estimó, el nombre de cada zonal activa y el de donde amanece cada
+   * vehículo (el garaje, o «Domicilio del conductor»). No deciden nada. Ausentes = sin datos.
+   */
+  paresEstimadosDmq?: ReadonlySet<string>;
+  nombreZonal?: ReadonlyMap<number, string>;
+  amaneceEnNombre?: ReadonlyMap<number, string>;
   /**
    * RN-44 y RN-25 (2026-10-14): las restricciones de descanso que decide `talento-operativo`, con
    * los antecedentes de todos los conductores del día ya cargados por lote.
@@ -2725,7 +2742,11 @@ export class PlanificacionTransporteService {
     // Lo que la DAF ya declaró «propios medios» tampoco pide transporte.
     if (operativo.estadoTransporte === EstadoTransporte.PROPIOS_MEDIOS)
       return [];
-    const zonalId = operativo.zonales[0]?.zonal.id ?? null;
+    // DMQ (2026-11-24, D3 a): la zonal del punto de encuentro, si no es DMQ.
+    const zonalId = zonalDeTraslado(
+      operativo.zonales[0]?.zonal ?? null,
+      operativo.puntoEncuentro?.zonal ?? null,
+    );
     return planificarTramos(
       {
         horaInicio: operativo.horaInicio,
@@ -2967,6 +2988,7 @@ export class PlanificacionTransporteService {
       nombre: conductor.nombreCompleto,
       jornada: jornadaDelConductorEnDia(conductor, dia.parametros),
       turno,
+      mesPublicado: dia.mesPublicado,
       activado: dia.activados.has(conductor.id),
       ausente: dia.ausentes.has(conductor.id),
       ultimoFinAyer: this.ultimoFinAyer(conductor.id, dia),
@@ -3110,21 +3132,37 @@ export class PlanificacionTransporteService {
       this.repositorio.vehiculosEnTaller(fecha),
       this.repositorio.destinosDe(ayer),
     ]);
+    const zonalesDelDia = await this.repositorio.zonalesActivas();
 
     const restriccion = await this.elegibilidad.evaluadorDeConduccion(
       conductores.map((c) => c.id),
       fecha,
     );
 
-    const tabla = new Map<string, number>();
+    const explicita = new Map<string, number>();
     for (const t of traslados)
-      tabla.set(claveTraslado(t.zonalOrigenId, t.zonalDestinoId), t.minutos);
+      explicita.set(
+        claveTraslado(t.zonalOrigenId, t.zonalDestinoId),
+        t.minutos,
+      );
+    // DMQ sin otra zonal (2026-11-24, D3 b): el mayor tiempo desde la otra zonal, como un par más.
+    const tabla = tablaConEstimadosDmq(explicita, zonalesDelDia);
+    // Para marcar «estimado (DMQ)» en la propuesta (B4): los mismos pares, sin tocar la tabla.
+    const paresEstimados = new Set(
+      paresEstimadosDmq(explicita, zonalesDelDia).keys(),
+    );
 
     // Dónde amanece cada vehículo = dónde quedó ayer (guarda final). En el domicilio: el sector del
     // conductor que se lo llevó (su habitual), que es lo único que se sabe del lugar.
     const amaneceEn = new Map<number, Lugar>();
     const llevadoPor = new Map<number, number>();
+    const amaneceEnNombre = new Map<number, string>();
     for (const destino of destinosAyer) {
+      if (destino.ubicacion) {
+        amaneceEnNombre.set(destino.vehiculoId, destino.ubicacion.nombre);
+      } else if (destino.domicilio) {
+        amaneceEnNombre.set(destino.vehiculoId, 'Domicilio del conductor');
+      }
       if (destino.ubicacion?.zonal) {
         amaneceEn.set(destino.vehiculoId, {
           zonalId: destino.ubicacion.zonal.id,
@@ -3159,12 +3197,18 @@ export class PlanificacionTransporteService {
       tramosHoy,
       tramosAyer,
       turnos: new Map(turnos.map((t) => [t.conductorId, t.turno])),
+      mesPublicado: estaPublicado(
+        await this.repositorio.estadoMes(fecha.toISOString().slice(0, 7)),
+      ),
       activados: new Set(activaciones.map((a) => a.conductorId)),
       ausentes,
       enTaller,
       amaneceEn,
       llevadoPor,
       restriccion,
+      paresEstimadosDmq: paresEstimados,
+      nombreZonal: new Map(zonalesDelDia.map((z) => [z.id, z.nombre])),
+      amaneceEnNombre,
     };
   }
 

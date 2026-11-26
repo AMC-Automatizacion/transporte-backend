@@ -21,13 +21,17 @@
  * la carga inicial y la búsqueda de duplicados; «PMA3370», «pma-3370» y «PMA 3370» son la misma.
  * La migración `20261015090000_placas_normalizadas` dejó las registradas en esa forma.
  *
- * EL KILOMETRAJE (A2): entero de 0 a DAF_KM_MAXIMO; el tope llega como dato.
+ * EL KILOMETRAJE (A2): entero de 0 a DAF_KM_MAXIMO; el tope llega como dato. «Revisar» (2026-11-24):
+ *   supera DAF_KM_UMBRAL_MANTENIMIENTO, o la última edición lo subió más de DAF_KM_SALTO_CONFIRMAR.
+ *
+ * LA LICENCIA (2026-11-24): su vencimiento cuenta en «Documentos por vencer» y, si falta, en «Sin
+ *   fechas de documentos». No vuelve incompleto al conductor: la planificación no cambia.
  *
  * ES PURA: recibe los datos y el día; no lee la base ni parámetros.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-import { estadoDocumentos } from './vencimiento-documentos';
+import { estadoDocumentos, estadoLicencia } from './vencimiento-documentos';
 
 export type FaltanteConductor =
   | 'VEHICULO_HABITUAL'
@@ -69,6 +73,42 @@ export function kilometrajeExcedeTope(
   );
 }
 
+/** Por qué un kilometraje pide revisión, o `null` si no la pide. */
+export type RevisionKm =
+  | { motivo: 'UMBRAL_MANTENIMIENTO'; umbral: number }
+  | { motivo: 'SALTO_INUSUAL'; salto: number };
+
+/**
+ * «Revisar» (2026-11-24): el salto de la última edición pesa más que el umbral, porque casi
+ * siempre es un dato mal tecleado; si no, el umbral de mantenimiento.
+ */
+export function revisionDeKilometraje(
+  vehiculo: { kilometraje: number | null; kilometrajeAnterior?: number | null },
+  umbralMantenimiento: number,
+  saltoConfirmar: number,
+): RevisionKm | null {
+  const km = vehiculo.kilometraje;
+  if (km === null) return null;
+  const anterior = vehiculo.kilometrajeAnterior ?? null;
+  if (anterior !== null && km - anterior > saltoConfirmar) {
+    return { motivo: 'SALTO_INUSUAL', salto: km - anterior };
+  }
+  if (km > umbralMantenimiento) {
+    return { motivo: 'UMBRAL_MANTENIMIENTO', umbral: umbralMantenimiento };
+  }
+  return null;
+}
+
+/** El kilometraje sube más que el salto que pide confirmación (bajar nunca lo pide). */
+export function saltoDeKmSinConfirmar(
+  actual: number | null,
+  nuevo: number | null | undefined,
+  saltoConfirmar: number,
+): boolean {
+  if (actual === null || nuevo === null || nuevo === undefined) return false;
+  return nuevo - actual > saltoConfirmar;
+}
+
 export function faltantesDeConductor(conductor: {
   vehiculoHabitual: { activo: boolean } | null;
   jornadaLaboralId: number | null;
@@ -98,10 +138,20 @@ export interface ResumenFlota {
     /** Sin matrícula ni SOAT, o sin una de las dos (SIN_FECHAS + INCOMPLETO): un dato faltante (A5, F1). */
     sinFechas: number;
     sinConductorHabitual: number;
+    /** Activos con un conductor habitual activo: la barra de cobertura (2026-11-24). */
+    cubiertos: number;
     /** Activos con una cita de taller que los cubre hoy y no está LISTO (2026-10-20). */
     enTallerHoy: number;
   };
-  conductores: { activos: number; deBaja: number; incompletos: number };
+  conductores: {
+    activos: number;
+    deBaja: number;
+    incompletos: number;
+    /** Activos con la licencia vencida o por vencer (2026-11-24). */
+    licenciasPorVencer: number;
+    /** Activos sin fecha de vencimiento de la licencia (2026-11-24). */
+    licenciasSinFecha: number;
+  };
   garajes: { vigentes: number; deBaja: number };
 }
 
@@ -124,6 +174,7 @@ export function resumenDeFlota(
     vehiculoHabitual: { activo: boolean } | null;
     jornadaLaboralId: number | null;
     patronRotacion: string | null;
+    licenciaVencimiento?: Date | null;
   }[],
   garajes: readonly { activo: boolean; garajeAutorizado: boolean }[],
   hoy: string,
@@ -149,6 +200,10 @@ export function resumenDeFlota(
       ).estado,
   );
 
+  const licencias = conductoresActivos.map((c) =>
+    estadoLicencia(c.licenciaVencimiento ?? null, hoy, diasAviso),
+  );
+
   return {
     vehiculos: {
       activos: activos.length,
@@ -161,6 +216,7 @@ export function resumenDeFlota(
       sinConductorHabitual: activos.filter((v) => !conHabitual.has(v.id))
         .length,
       enTallerHoy: activos.filter((v) => taller.has(v.id)).length,
+      cubiertos: activos.filter((v) => conHabitual.has(v.id)).length,
     },
     conductores: {
       activos: conductoresActivos.length,
@@ -168,6 +224,10 @@ export function resumenDeFlota(
       incompletos: conductoresActivos.filter(
         (c) => faltantesDeConductor(c).length > 0,
       ).length,
+      licenciasPorVencer: licencias.filter(
+        (e) => e === 'VENCIDO' || e === 'POR_VENCER',
+      ).length,
+      licenciasSinFecha: licencias.filter((e) => e === 'SIN_FECHA').length,
     },
     garajes: { vigentes, deBaja: garajes.length - vigentes },
   };

@@ -23,6 +23,8 @@ import { Injectable } from '@nestjs/common';
 import {
   AccesoFormulario,
   EstadoCuadro,
+  type CriterioTipoDefecto,
+  type ModoIdOperativo,
   type AreaPersonal,
   type FormularioPrefijo,
   type PoliticaVehiculo,
@@ -38,10 +40,45 @@ export type FormularioConAreas = Prisma.FormularioGetPayload<{
   include: { areas: true; roles: true };
 }>;
 
+/**
+ * La configuración del Id Operativo (2026-11-18): tipos elegibles y regla del tipo por defecto con
+ * sus instituciones. Se incluye en la misma consulta del formulario, sin una por fila.
+ */
+const INCLUIR_CONFIGURACION_ID = {
+  tiposOperativo: true,
+  reglaTipo: { include: { instituciones: true } },
+} as const satisfies Prisma.FormularioInclude;
+
 /** Formulario con áreas y prefijos: lo que la pantalla de administración necesita para editar. */
 export type FormularioCompleto = Prisma.FormularioGetPayload<{
-  include: { areas: true; prefijos: true };
+  include: {
+    areas: true;
+    prefijos: true;
+    tiposOperativo: true;
+    reglaTipo: { include: { instituciones: true } };
+  };
 }>;
+
+/** Lo que el Id Operativo necesita del formulario (2026-11-18). */
+export type FormularioConConfiguracionId = Prisma.FormularioGetPayload<{
+  select: {
+    modoIdOperativo: true;
+    tiposOperativo: true;
+    reglaTipo: { include: { instituciones: true } };
+  };
+}>;
+
+/** Los datos de una configuración del Id ya validada, listos para escribir. */
+export interface DatosConfiguracionId {
+  modo: ModoIdOperativo;
+  tipos: { codigo: string; nombre: string; orden: number; activo: boolean }[];
+  regla: {
+    criterio: CriterioTipoDefecto;
+    institucionIds: number[];
+    tipoSiCumple: string;
+    tipoEnOtroCaso: string;
+  } | null;
+}
 
 /** Una asignación que impide retirar un área: dice a quién y en qué operativo. */
 export interface AsignacionQueEstorba {
@@ -61,6 +98,8 @@ export interface DatosNuevoFormulario {
   rolDueno: RolDepartamental;
   politicaVehiculo: PoliticaVehiculo;
   tipoTransporteDefecto: TipoTransporte;
+  transportesPermitidos: TipoTransporte[];
+  nombreCorto: string | null;
   condicionanteNoct: boolean;
   esPatrulla: boolean;
   capturaLibrePunto: boolean;
@@ -212,7 +251,7 @@ export class FormulariosRepository {
    */
   async listarTodos(): Promise<FormularioCompleto[]> {
     return this.prisma.formulario.findMany({
-      include: { areas: true, prefijos: true },
+      include: { areas: true, prefijos: true, ...INCLUIR_CONFIGURACION_ID },
       orderBy: { orden: 'asc' },
     });
   }
@@ -230,7 +269,7 @@ export class FormulariosRepository {
   ): Promise<FormularioCompleto | null> {
     return this.prisma.formulario.findFirst({
       where: { codigo },
-      include: { areas: true, prefijos: true },
+      include: { areas: true, prefijos: true, ...INCLUIR_CONFIGURACION_ID },
     });
   }
 
@@ -302,11 +341,106 @@ export class FormulariosRepository {
     });
   }
 
-  /** Todos los prefijos de todos los formularios, activos o no: la unicidad es entre formularios. */
+  /**
+   * Todos los prefijos de todos los formularios, activos o no: la unicidad es entre formularios.
+   * Desde el 2026-11-18 suma los códigos de los tipos elegibles, que también son prefijos.
+   */
   async prefijosEnUso(): Promise<{ formularioId: number; prefijo: string }[]> {
-    return this.prisma.formularioPrefijo.findMany({
-      select: { formularioId: true, prefijo: true },
+    const [prefijos, tipos] = await Promise.all([
+      this.prisma.formularioPrefijo.findMany({
+        select: { formularioId: true, prefijo: true },
+      }),
+      this.prisma.formularioTipoOperativo.findMany({
+        select: { formularioId: true, codigo: true },
+      }),
+    ]);
+    return [
+      ...prefijos,
+      ...tipos.map((tipo) => ({
+        formularioId: tipo.formularioId,
+        prefijo: tipo.codigo,
+      })),
+    ];
+  }
+
+  /** La configuración del Id Operativo de un formulario (2026-11-18). */
+  async configuracionIdDe(
+    formularioId: number,
+  ): Promise<FormularioConConfiguracionId | null> {
+    return this.prisma.formulario.findUnique({
+      where: { id: formularioId },
+      select: {
+        modoIdOperativo: true,
+        tiposOperativo: true,
+        reglaTipo: { include: { instituciones: true } },
+      },
     });
+  }
+
+  /** Ids de las instituciones del catálogo del formulario, activas o no. */
+  async institucionesDe(formularioId: number): Promise<number[]> {
+    const filas = await this.prisma.institucion.findMany({
+      where: { formularioId },
+      select: { id: true },
+    });
+    return filas.map((fila) => fila.id);
+  }
+
+  /** Códigos de tipo que ya llevan operativos del formulario: no se pueden quitar de la lista. */
+  async codigosDeTipoEnUso(formularioId: number): Promise<string[]> {
+    const filas = await this.prisma.operativo.findMany({
+      where: { formularioId, tipoCodigo: { not: null } },
+      select: { tipoCodigo: true },
+      distinct: ['tipoCodigo'],
+    });
+    return filas.flatMap((fila) => (fila.tipoCodigo ? [fila.tipoCodigo] : []));
+  }
+
+  /**
+   * Escribe la configuración del Id (2026-11-18) dentro de la transacción del servicio: el modo,
+   * los tipos (los que ya no vienen se borran; el servicio ya comprobó que no estén en uso) y la
+   * regla, que se reemplaza entera.
+   */
+  async guardarConfiguracionId(
+    formularioId: number,
+    datos: DatosConfiguracionId,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.formulario.update({
+      where: { id: formularioId },
+      data: { modoIdOperativo: datos.modo },
+    });
+    await cliente.formularioTipoOperativo.deleteMany({
+      where: {
+        formularioId,
+        codigo: { notIn: datos.tipos.map((tipo) => tipo.codigo) },
+      },
+    });
+    for (const tipo of datos.tipos) {
+      await cliente.formularioTipoOperativo.upsert({
+        where: {
+          formularioId_codigo: { formularioId, codigo: tipo.codigo },
+        },
+        create: { formularioId, ...tipo },
+        update: { nombre: tipo.nombre, orden: tipo.orden, activo: tipo.activo },
+      });
+    }
+    await cliente.formularioReglaTipo.deleteMany({ where: { formularioId } });
+    if (datos.regla) {
+      await cliente.formularioReglaTipo.create({
+        data: {
+          formularioId,
+          criterio: datos.regla.criterio,
+          tipoSiCumple: datos.regla.tipoSiCumple,
+          tipoEnOtroCaso: datos.regla.tipoEnOtroCaso,
+          instituciones: {
+            create: datos.regla.institucionIds.map((institucionId) => ({
+              institucionId,
+            })),
+          },
+        },
+      });
+    }
   }
 
   /** Cuántos operativos referencian el formulario. Para el aviso de la baja. */

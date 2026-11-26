@@ -9,6 +9,9 @@
  * Fecha: 2026-11-11
  */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { EstadoFirmaLoteItem } from '@prisma/client';
 
 import type { LoggerService } from '../../../common/logger/logger.service';
@@ -21,7 +24,12 @@ import type {
   OrdenConOperativo,
   OrdenServicioRepository,
 } from '../infrastructure/orden-servicio.repository';
-import { FirmaLoteService, MOTIVO_INTERRUMPIDO } from './firma-lote.service';
+import {
+  codigoCorto,
+  FirmaLoteService,
+  MOTIVO_CLAVE_INCORRECTA,
+  MOTIVO_INTERRUMPIDO,
+} from './firma-lote.service';
 import type { OrdenServicioService } from './orden-servicio.service';
 
 const DIRECTOR = 5;
@@ -30,6 +38,15 @@ const SESION = {
   tokenAuth: 'tok',
   certificado: Buffer.from([1]),
   nombreArchivo: 'f.p12',
+} as unknown as SesionDeFirma;
+
+/** Un .p12 de prueba, autofirmado, con clave «secreta» (`infrastructure/fixtures`). */
+const SESION_REAL = {
+  tokenAuth: 'tok',
+  certificado: readFileSync(
+    join(__dirname, '..', 'infrastructure', 'fixtures', 'firma-prueba.p12'),
+  ),
+  nombreArchivo: 'firma-prueba.p12',
 } as unknown as SesionDeFirma;
 
 const orden = (id: number, parcial: Record<string, unknown> = {}) =>
@@ -113,6 +130,20 @@ function preparar(ordenes: OrdenConOperativo[]) {
       Promise.resolve(ordenes.filter((o) => ids.includes(o.id))),
     ),
     vigentesSinFirmaEnFecha: jest.fn().mockResolvedValue(ordenes),
+    datosParaFirma: jest.fn().mockResolvedValue(
+      new Map([
+        [
+          101,
+          {
+            horaInicio: '08:00',
+            horaFin: '16:30',
+            conductor: 'Kevin Andres Escaleras',
+            placa: 'PMA-7895',
+            turnos: new Map([[0, { horaInicio: '09:00', horaFin: '13:00' }]]),
+          },
+        ],
+      ]),
+    ),
   };
   const logger = { error: jest.fn(), warn: jest.fn(), log: jest.fn() };
   const servicio = new FirmaLoteService(
@@ -293,6 +324,123 @@ describe('firma en lote', () => {
       operativo: 'OP-1',
     });
     expect(lista[0].formato).toMatch(/DMIT/);
+  });
+
+  it('pendientes (2026-11-23): código corto, horario, conductor y placa de cada orden', async () => {
+    const { servicio } = preparar([
+      orden(1, {
+        funcionarioId: 0,
+        operativo: {
+          identificador: 'OCPMO-001-24-NOV-2026',
+          tipoTransporte: 'COMPLETO',
+          conductorId: 1,
+          vehiculoId: 1,
+        },
+      }),
+      orden(2),
+    ]);
+    const [primera, segunda] = await servicio.pendientes(new Date(), DIRECTOR);
+
+    // El turno propio de la persona manda sobre el horario del operativo.
+    expect(primera).toMatchObject({
+      operativoCorto: 'OCPMO-001',
+      horario: '09H00 a 13H00',
+      conductor: 'Kevin Andres Escaleras',
+      placa: 'PMA-7895',
+    });
+    expect(segunda).toMatchObject({ conductor: null, placa: null });
+    expect(codigoCorto('IGECU-001-24-NOV-2026')).toBe('IGECU-001');
+  });
+
+  it('clave incorrecta: 400 ANTES de crear el lote; no se firma ninguna (2026-11-23)', async () => {
+    const { servicio, lote, firmarUna, ordenesServicio } = preparar([
+      orden(1),
+      orden(2),
+    ]);
+    ordenesServicio.sesionDeFirma.mockResolvedValue(SESION_REAL);
+
+    await expect(
+      servicio.iniciar([1, 2], 'mala', {
+        usuarioId: DIRECTOR,
+        tokenAuth: 'tok',
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: MOTIVO_CLAVE_INCORRECTA,
+    });
+    expect(lote.repo.crear).not.toHaveBeenCalled();
+    expect(firmarUna).not.toHaveBeenCalled();
+  });
+
+  it('con la clave correcta del .p12 el lote se crea', async () => {
+    const { servicio, lote, ordenesServicio } = preparar([orden(1)]);
+    ordenesServicio.sesionDeFirma.mockResolvedValue(SESION_REAL);
+
+    await expect(
+      servicio.iniciar([1], 'secreta', {
+        usuarioId: DIRECTOR,
+        tokenAuth: 'tok',
+      }),
+    ).resolves.toEqual({ loteId: 'L-1', total: 1 });
+    expect(lote.repo.crear).toHaveBeenCalledWith(DIRECTOR, [1]);
+  });
+
+  it('reintentar toma SOLO las fallidas del lote terminado', async () => {
+    const { servicio, lote } = preparar([orden(1), orden(2), orden(3)]);
+    lote.repo.buscar.mockResolvedValueOnce({
+      id: 'L-0',
+      usuarioId: DIRECTOR,
+      terminadoEn: new Date(),
+      items: [
+        { ordenId: 1, estado: 'FIRMADA' },
+        { ordenId: 2, estado: 'FALLIDA' },
+        { ordenId: 3, estado: 'YA_FIRMADA' },
+      ],
+    });
+
+    await expect(
+      servicio.reintentar('L-0', CLAVE, {
+        usuarioId: DIRECTOR,
+        tokenAuth: 'tok',
+      }),
+    ).resolves.toEqual({ loteId: 'L-1', total: 1 });
+    expect(lote.repo.crear).toHaveBeenCalledWith(DIRECTOR, [2]);
+  });
+
+  it('reintentar: lote ajeno 404; en curso o sin fallidas 409', async () => {
+    const { servicio, lote } = preparar([]);
+    const usuario = { usuarioId: DIRECTOR, tokenAuth: 'tok' };
+    lote.repo.buscar.mockResolvedValueOnce({ id: 'L-0', usuarioId: 99 });
+    await expect(
+      servicio.reintentar('L-0', CLAVE, usuario),
+    ).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    lote.repo.buscar.mockResolvedValueOnce({
+      id: 'L-0',
+      usuarioId: DIRECTOR,
+      terminadoEn: null,
+      items: [{ ordenId: 1, estado: 'FALLIDA' }],
+    });
+    await expect(
+      servicio.reintentar('L-0', CLAVE, usuario),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'FIRMA_LOTE_EN_CURSO',
+    });
+    lote.repo.buscar.mockResolvedValueOnce({
+      id: 'L-0',
+      usuarioId: DIRECTOR,
+      terminadoEn: new Date(),
+      items: [{ ordenId: 1, estado: 'FIRMADA' }],
+    });
+    await expect(
+      servicio.reintentar('L-0', CLAVE, usuario),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'FIRMA_LOTE_SIN_FALLIDAS',
+    });
+    expect(lote.repo.crear).not.toHaveBeenCalled();
   });
 
   it('el avance de un lote ajeno no existe (404)', async () => {

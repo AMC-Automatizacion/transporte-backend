@@ -94,6 +94,8 @@ import {
   optimizar,
   type BloqueOptimizable,
   type ConductorOptimizable,
+  type LlegadaPropuesta,
+  type MotivoEleccion,
   type TramoFijo,
 } from './politicas/optimizador-transporte';
 import {
@@ -140,6 +142,39 @@ export interface GuardaDeclarada {
   observacion?: string | null;
   /** N.º de acta (DOMICILIO, 2026-10-08): se valida contra el acta vigente del conductor. */
   actaNumero?: string | null;
+}
+
+/**
+ * La llegada de una asignación propuesta, como la lee la pantalla (2026-11-25, B4): `desde` es el
+ * nombre del lugar de partida (la zonal de su tramo anterior, o el garaje / domicilio donde amanece
+ * su vehículo), `null` si no se sabe. Es lectura: no entra en la confirmación.
+ */
+export interface LlegadaAMostrar {
+  desde: string | null;
+  minutos: number | null;
+  estimadoDmq: boolean;
+  motivo: MotivoEleccion;
+}
+
+export function llegadaParaMostrar(
+  llegada: LlegadaPropuesta,
+  dia: Pick<DatosDelDia, 'nombreZonal' | 'amaneceEnNombre'>,
+): LlegadaAMostrar {
+  const { desde } = llegada;
+  const porZonal =
+    desde?.zonalId != null
+      ? (dia.nombreZonal?.get(desde.zonalId) ?? null)
+      : null;
+  const porAmanecer =
+    desde?.amaneceVehiculoId != null
+      ? (dia.amaneceEnNombre?.get(desde.amaneceVehiculoId) ?? null)
+      : null;
+  return {
+    desde: porAmanecer ?? porZonal,
+    minutos: llegada.minutos,
+    estimadoDmq: llegada.estimadoDmq,
+    motivo: llegada.motivo,
+  };
 }
 
 export const LEYENDA_MOVILIZACION =
@@ -204,6 +239,8 @@ export class OptimizacionTransporteService {
         placa:
           a.vehiculoId === null ? null : (placas.get(a.vehiculoId) ?? null),
         avisos: a.avisos,
+        // B4 (2026-11-25): desde dónde llega, cuánto tarda y por qué. Solo lectura.
+        ...(a.llegada ? { llegada: llegadaParaMostrar(a.llegada, dia) } : {}),
       })),
       activaciones: propuesta.activaciones.map((a) => ({
         ...a,
@@ -1092,6 +1129,7 @@ export class OptimizacionTransporteService {
         nombre: c.nombreCompleto,
         jornada: jornadaDelConductorEnDia(c, dia.parametros),
         turno,
+        mesPublicado: dia.mesPublicado,
         activado: dia.activados.has(c.id),
         ausente: dia.ausentes.has(c.id),
         ultimoFinAyer: this.planificacion.ultimoFinAyer(c.id, dia),
@@ -1123,6 +1161,7 @@ export class OptimizacionTransporteService {
       parametros: { ...dia.asignacion, compartirVentanaMin },
       opciones,
       operativosYaCubiertos: yaCubiertos,
+      paresEstimadosDmq: dia.paresEstimadosDmq,
     };
   }
 

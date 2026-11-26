@@ -26,8 +26,8 @@
 import {
   Controller,
   Get,
-  Header,
   Param,
+  Query,
   Res,
   StreamableFile,
   UseGuards,
@@ -35,19 +35,31 @@ import {
 import type { Response } from 'express';
 
 import { RequierePermiso } from '../../../common/auth/decorators/requiere-permiso.decorator';
+import { UsuarioActual } from '../../../common/auth/decorators/usuario-actual.decorator';
 import { IdentidadGuard } from '../../../common/auth/guards/identidad.guard';
 import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
+import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { ValidacionError } from '../../../common/errors/errores-dominio';
-import { MatrizConsolidadaService } from '../application/matriz-consolidada.service';
+import { NOMBRE_ROL } from '../../../common/roles/catalogo-roles';
+import {
+  MatrizConsolidadaService,
+  type FormatoMatriz,
+} from '../application/matriz-consolidada.service';
 import { aMatrizResponse, type MatrizResponseDto } from './dto/matriz.dto';
+import { MatrizAccesoGuard } from './matriz-acceso.guard';
 
+/*
+  EL PERMISO Y ADEMÁS EL ROL DIRECTOR, EN TODO EL CONTROLADOR (2026-11-13). `MatrizAccesoGuard` va
+  detrás de `PermisosGuard` en la clase: ver, PDF y Excel responden 403 a cualquier otro rol aunque
+  «Permisos por rol» le conceda `matriz:ver`. El Aprobador ya no la ve (ver la cabecera de la guarda).
+*/
 @Controller('matriz')
-@UseGuards(IdentidadGuard, PermisosGuard)
+@UseGuards(IdentidadGuard, PermisosGuard, MatrizAccesoGuard)
 @RequierePermiso('matriz:ver')
 export class MatrizController {
   constructor(private readonly matriz: MatrizConsolidadaService) {}
 
-  /** La matriz del día, con los nueve formularios y sus colores. */
+  /** La matriz del día, con los nueve formularios y sus colores. Solo la Dirección (RN-48). */
   @Get(':fecha')
   async consultar(@Param('fecha') fecha: string): Promise<MatrizResponseDto> {
     return aMatrizResponse(await this.matriz.componer(exigirFecha(fecha)));
@@ -58,15 +70,32 @@ export class MatrizController {
    *
    * Se responde como descarga con nombre propio: abrir el PDF en una pestaña dejaría al
    * navegador decidir el nombre del archivo, y el documento se archiva por su fecha.
+   *
+   * `?formato=xlsx` (2026-11-11) la descarga en Excel; sin él, o con `pdf`, el PDF de siempre.
+   * `?formulario=<código>` (2026-11-12) limita el Excel al formulario filtrado en la pantalla, y
+   * el libro dice quién lo exportó (nombre y rol activo).
+   *
+   * `MatrizAccesoGuard` (en la clase) fija el rol activo, el que el libro escribe en «Exportado
+   * por»: la Dirección.
    */
   @Get(':fecha/exportar')
-  @Header('Content-Type', 'application/pdf')
   async exportar(
     @Param('fecha') fecha: string,
+    @Query('formato') formato: string | undefined,
+    @Query('formulario') formulario: string | undefined,
+    @UsuarioActual() usuario: UsuarioAutenticado,
     @Res({ passthrough: true }) respuesta: Response,
   ): Promise<StreamableFile> {
-    const documento = await this.matriz.exportar(exigirFecha(fecha));
+    const documento = await this.matriz.exportar(
+      exigirFecha(fecha),
+      exigirFormato(formato),
+      {
+        formulario: formulario?.trim() || undefined,
+        quien: { nombre: usuario.nombre, rol: NOMBRE_ROL[usuario.rol] },
+      },
+    );
 
+    respuesta.setHeader('Content-Type', documento.tipo);
     respuesta.setHeader(
       'Content-Disposition',
       `attachment; filename="${documento.nombre}"`,
@@ -74,6 +103,15 @@ export class MatrizController {
 
     return new StreamableFile(documento.contenido);
   }
+}
+
+/** `pdf` por omisión; `xlsx` para el Excel. Otro valor es un 400 con palabras. */
+function exigirFormato(texto: string | undefined): FormatoMatriz {
+  if (texto === undefined || texto === '' || texto === 'pdf') return 'pdf';
+  if (texto === 'xlsx') return 'xlsx';
+  throw new ValidacionError('El formato admite pdf o xlsx.', {
+    formato: texto,
+  });
 }
 
 /** Mismo criterio que en M-13, M-14, M-16, M-17 y M-18: `@db.Date` se lee en UTC. */

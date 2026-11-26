@@ -55,6 +55,16 @@ const formularioCompleto = (
     variosPorPersona: false,
     cantidadPorPersona: false,
     tipoTransporteDefecto: 'COMPLETO',
+    transportesPermitidos: [
+      'COMPLETO',
+      'SOLO_INICIO',
+      'SOLO_FIN',
+      'INICIO_Y_FIN',
+      'PROPIOS_MEDIOS',
+      'OTRA_INSTITUCION',
+      'SOLO_MOVILIZACION',
+    ],
+    nombreCorto: null,
     orden: 10,
     vigenciaDesde: null,
     vigenciaHasta: null,
@@ -370,6 +380,99 @@ describe('FormulariosAdminService · tipo de transporte por defecto (2026-10-07)
     expect(actualizarFormulario).toHaveBeenCalledWith(
       99,
       { tipoTransporteDefecto: 'INICIO_Y_FIN' },
+      expect.anything(),
+    );
+  });
+});
+
+describe('FormulariosAdminService · configuración de transporte coherente (2026-11-24, B5)', () => {
+  it('rechaza vehículo obligatorio con sugerido Propios medios (400) y no escribe', async () => {
+    const { servicio, actualizarFormulario } = armar();
+
+    await expect(
+      servicio.actualizar(
+        'OCFIJ',
+        {
+          politicaVehiculo: PoliticaVehiculo.REQUERIDO,
+          tipoTransportePorDefecto: 'PROPIOS_MEDIOS',
+          transportesPermitidos: ['COMPLETO', 'PROPIOS_MEDIOS'],
+        },
+        6,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message:
+        'El formulario siempre requiere vehículo: el transporte sugerido no puede ser «Propios medios» ni «Vehículo de otra institución».',
+    });
+    expect(actualizarFormulario).not.toHaveBeenCalled();
+  });
+
+  it('rechaza vehículo obligatorio con Propios medios entre los permitidos', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.actualizar(
+        'OCFIJ',
+        { politicaVehiculo: PoliticaVehiculo.OBLIGATORIO },
+        6,
+      ),
+    ).rejects.toThrow(/no pueden estar entre los permitidos/);
+  });
+
+  it('rechaza un sugerido fuera de los permitidos', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.actualizar(
+        'OCFIJ',
+        { transportesPermitidos: ['SOLO_INICIO'] },
+        6,
+      ),
+    ).rejects.toThrow(/sugerido debe estar entre los permitidos/);
+  });
+
+  it('guarda permitidos y nombre corto con su traza', async () => {
+    const { servicio, actualizarFormulario } = armar();
+
+    await servicio.actualizar(
+      'OCFIJ',
+      {
+        politicaVehiculo: PoliticaVehiculo.REQUERIDO,
+        transportesPermitidos: ['COMPLETO', 'SOLO_INICIO'],
+        nombreCorto: ' Fijos ',
+      },
+      6,
+    );
+
+    expect(actualizarFormulario).toHaveBeenCalledWith(
+      99,
+      expect.objectContaining({
+        transportesPermitidos: ['COMPLETO', 'SOLO_INICIO'],
+        nombreCorto: 'Fijos',
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('un formulario nuevo con vehículo obligatorio sugiere COMPLETO y no permite tipos sin vehículo', async () => {
+    const { servicio, crearFormulario } = armar();
+
+    await servicio.crear(
+      { ...NUEVO, politicaVehiculo: PoliticaVehiculo.REQUERIDO },
+      6,
+    );
+
+    expect(crearFormulario).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipoTransporteDefecto: 'COMPLETO',
+        transportesPermitidos: [
+          'COMPLETO',
+          'SOLO_MOVILIZACION',
+          'SOLO_INICIO',
+          'SOLO_FIN',
+          'INICIO_Y_FIN',
+        ],
+      }),
       expect.anything(),
     );
   });

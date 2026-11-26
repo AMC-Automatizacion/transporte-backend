@@ -23,6 +23,8 @@ import {
   FormulariosRepository,
   type FormularioConAreas,
 } from '../infrastructure/formularios.repository';
+import type { ConfiguracionIdOperativo } from '../domain/configuracion-id-operativo';
+import { aConfiguracionId } from './configuracion-id';
 import {
   accesoDe,
   leCorresponde,
@@ -126,6 +128,23 @@ export class FormulariosService {
    */
   async obtenerPrefijos(formularioId: number): Promise<FormularioPrefijo[]> {
     return this.repositorio.prefijosDe(formularioId);
+  }
+
+  /**
+   * Cómo arma el formulario el prefijo de su Id Operativo (2026-11-18): prefijo fijo o tipo
+   * elegible, con sus tipos y la regla del tipo por defecto. Publicado para `operativos`, que
+   * decide el prefijo y el número; qué tipos existen es de aquí.
+   */
+  async obtenerConfiguracionId(
+    formularioId: number,
+  ): Promise<ConfiguracionIdOperativo> {
+    const fila = await this.repositorio.configuracionIdDe(formularioId);
+    if (!fila) {
+      throw new RecursoNoEncontradoError('El formulario indicado no existe.', {
+        formularioId,
+      });
+    }
+    return aConfiguracionId(fila);
   }
 
   /** Valida que los formularios a los que se quiere vincular un valor existan. */
