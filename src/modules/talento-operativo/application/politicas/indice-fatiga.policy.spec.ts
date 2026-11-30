@@ -183,12 +183,16 @@ describe('calcularFatiga · factores en palabras (regla 6)', () => {
 describe('clasificarEquidad · reparto frente a la cuota justa', () => {
   const MARGEN = 0.25; // banda [0.75, 1.25]·cuota, como siembra EQUIDAD_MARGEN.
 
-  it('sin carga en el grupo (cuota 0): todos EQUILIBRADO, no hay parte que repartir', () => {
+  it('sin carga en el grupo (cuota 0, inicio de semana): todos DEBAJO, pueden recibir más', () => {
     const equidad = clasificarEquidad(0, 0, MARGEN);
 
-    expect(equidad.nivel).toBe('EQUILIBRADO');
+    expect(equidad.nivel).toBe('DEBAJO');
     expect(equidad.cuotaJusta).toBe(0);
     expect(equidad.desviacion).toBe(0);
+  });
+
+  it('con cuota 0, una carga mayor que cero → ENCIMA', () => {
+    expect(clasificarEquidad(1, 0, MARGEN).nivel).toBe('ENCIMA');
   });
 
   it('muy por debajo de la cuota → DEBAJO, con desviación negativa', () => {

@@ -484,8 +484,8 @@ function conVeredicto(
  * pequeños o cargas concentradas (el máximo podía quedar en ámbar, o alguien con una salida en
  * rojo). Separarlas resuelve las dos preguntas sin que una contamine a la otra.
  *
- * SI NADIE CARGA (cuota 0), no hay parte que repartir: `clasificarEquidad` deja a todos
- * EQUILIBRADO.
+ * SI NADIE CARGA (cuota 0, como al empezar la semana): `clasificarEquidad` deja a todos DEBAJO
+ * («Carga baja», pueden recibir más; 2026-11-30).
  *
  * POR PUESTO DESDE EL 2026-11-24 (plan `docs/PLAN-registro-ajustes-prototipo.md`, B1 y D4): la cuota
  * es la media de cada ÁREA de la persona (Unidad de Operativos, Instrucción, Inspector General,
