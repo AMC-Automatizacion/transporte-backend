@@ -255,6 +255,8 @@ export interface CatalogosAdminResponseDto extends Omit<
   puntos: PuntoAdminResponseDto[];
   tiposControl: TipoControlAdminResponseDto[];
   instituciones: InstitucionAdminResponseDto[];
+  /** Fichas de personal activas por área (2026-12-01): «N personas activas» del popover de áreas. */
+  personasPorArea: Record<string, number>;
 }
 
 /**
@@ -310,6 +312,7 @@ export function aCatalogosAdminResponse(
     cantidadPorZona: catalogos.cantidadPorZona,
     areasAdmitidas: catalogos.areasAdmitidas,
     esPatrulla: catalogos.esPatrulla,
+    personasPorArea: catalogos.personasPorArea,
   };
 }
 

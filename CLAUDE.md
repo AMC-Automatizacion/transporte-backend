@@ -124,6 +124,10 @@ Una zona nueva aparece sola en personal, flota y la matriz de traslados; en cada
 
 Al renombrar una zona, «Zonas de la ciudad» avisa en cuántos formularios se verá el nombre nuevo.
 
+### Personas activas por área en Catálogos (2026-12-01)
+
+`GET /administracion/catalogos/:codigo` suma `personasPorArea` (`{ GENERAL, TECNICO, INSTRUCCION, OPERATIVOS }`, 0 donde no hay): las fichas de personal ACTIVAS de cada área, en una consulta agrupada (`CatalogosRepository.personasActivasPorArea`). Es de solo lectura, para el «N personas activas» del popover de áreas de P-08 (plan `docs/PLAN-catalogos-dos-niveles.md`, D2 = A). No cambia ninguna regla ni otro endpoint.
+
 ### Eliminar una ficha de personal sin relaciones (2026-11-06)
 
 **Una ficha de personal solo se BORRA si no tiene ninguna relación con otros registros**; con alguna, se desactiva como siempre (`DELETE /administracion/personal/:id`, que no cambia, igual que `POST …/:id/reactivar`). Es para el alta equivocada que nunca se usó.

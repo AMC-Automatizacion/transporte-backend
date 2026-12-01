@@ -327,6 +327,10 @@ const armar = (opciones: Opciones = {}) => {
     }),
     puntosActivosDeZonalDeFormulario,
     zonalesDeFormulario,
+    personasActivasPorArea: jest.fn().mockResolvedValue([
+      { area: 'OPERATIVOS', personas: 27 },
+      { area: 'GENERAL', personas: 4 },
+    ]),
     catalogosDeFormulario: jest.fn().mockResolvedValue({
       puntos: [],
       tiposControl: [],
@@ -530,6 +534,19 @@ describe('CatalogosService · consulta', () => {
       }),
     ]);
     expect(catalogos.tiposControl[0]).not.toHaveProperty('tambienEn');
+  });
+
+  it('la administración dice las fichas activas de cada área, con 0 donde no hay (2026-12-01)', async () => {
+    const { servicio } = armar();
+
+    const catalogos = await servicio.obtenerCatalogosAdmin('INSP');
+
+    expect(catalogos.personasPorArea).toEqual({
+      OPERATIVOS: 27,
+      GENERAL: 4,
+      TECNICO: 0,
+      INSTRUCCION: 0,
+    });
   });
 
   it('RN-18 · el registro recibe las zonales del formulario con el id y el nombre de la zona', async () => {

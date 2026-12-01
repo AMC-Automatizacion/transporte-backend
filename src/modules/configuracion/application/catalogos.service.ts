@@ -32,7 +32,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
-  type AreaPersonal,
+  AreaPersonal,
   type Institucion,
   Prisma,
   type PuntoEncuentro,
@@ -171,6 +171,8 @@ export interface CatalogosAdminDeFormulario extends Omit<
   puntos: (PuntoConZonal & DatosDeAdministracion)[];
   tiposControl: (TipoControl & DatosDeAdministracion)[];
   instituciones: (Institucion & DatosDeAdministracion)[];
+  /** Fichas activas de cada una de las cuatro áreas (0 si no tiene), para el popover de áreas. */
+  personasPorArea: Record<AreaPersonal, number>;
 }
 
 /**
@@ -300,11 +302,19 @@ export class CatalogosService {
   ): Promise<CatalogosAdminDeFormulario> {
     const formulario = await this.formularios.obtenerDefinicion(codigo);
 
-    // Dos consultas fijas: el valor con sus usos (`_count`) y las zonales que ofrece al registrar.
-    const [delimitados, zonales] = await Promise.all([
+    // Tres consultas fijas: el valor con sus usos (`_count`), las zonales que ofrece al registrar y
+    // las fichas activas por área (2026-12-01, solo lectura).
+    const [delimitados, zonales, personas] = await Promise.all([
       this.repositorio.catalogosDeFormularioConInactivos(formulario.id),
       this.repositorio.zonalesDeFormulario(formulario.id),
+      this.repositorio.personasActivasPorArea(),
     ]);
+    const personasPorArea = Object.fromEntries(
+      Object.values(AreaPersonal).map((area) => [
+        area,
+        personas.find((fila) => fila.area === area)?.personas ?? 0,
+      ]),
+    ) as Record<AreaPersonal, number>;
 
     const administrar = (usos: number): DatosDeAdministracion => ({
       usos,
@@ -328,6 +338,7 @@ export class CatalogosService {
         }),
       ),
       zonales,
+      personasPorArea,
       ...this.banderas(formulario),
     };
   }
