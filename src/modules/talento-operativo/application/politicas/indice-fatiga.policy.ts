@@ -159,8 +159,10 @@ export interface Equidad {
  * que es la media del grupo. No mide seguridad ni posición relativa por tercios: mide reparto.
  *
  * `margen` es la banda (fracción) alrededor de la cuota dentro de la cual se considera EQUILIBRADO;
- * por encima, ENCIMA; por debajo, DEBAJO. Con cuota 0 —nadie carga— no hay parte que repartir, así
- * que todos quedan EQUILIBRADO. Es una función PURA, como `calcularFatiga`: recibe la cuota ya
+ * por encima, ENCIMA; por debajo, DEBAJO. Con cuota 0 —nadie carga, como al empezar la semana—
+ * todos quedan DEBAJO: pueden recibir más (2026-11-30, decisión del usuario; antes EQUILIBRADO, que
+ * la pantalla leía «Carga media» con 0 operativos). Una carga mayor que una cuota 0 sería ENCIMA.
+ * Es una función PURA, como `calcularFatiga`: recibe la cuota ya
  * calculada y el margen ya resuelto (de `EQUIDAD_MARGEN`, regla 2), nunca una constante.
  * ═══════════════════════════════════════════════════════════════════════════════
  */
@@ -207,7 +209,7 @@ export function clasificarEquidad(
     return {
       cuotaJusta: redondear(cuotaJusta),
       desviacion,
-      nivel: 'EQUILIBRADO',
+      nivel: carga > 0 ? 'ENCIMA' : 'DEBAJO',
     };
   }
 

@@ -18,6 +18,7 @@
 
 import { Injectable } from '@nestjs/common';
 import type {
+  AreaPersonal,
   Institucion,
   Prisma,
   PuntoEncuentro,
@@ -277,6 +278,25 @@ export class CatalogosRepository extends RepositorioPrisma {
    * ciudad vigente— que tienen al menos un punto de encuentro vigente. El punto es obligatorio al
    * registrar, así que una zonal sin puntos es un callejón sin salida y no se ofrece (RN-18).
    */
+  /**
+   * Fichas de personal ACTIVAS por área (2026-12-01, plan `PLAN-catalogos-dos-niveles.md` D2). Solo
+   * lectura: el popover «Áreas de personal admitidas» de P-08 dice «N personas activas» por área.
+   * Una consulta agrupada; un área sin fichas no aparece.
+   */
+  async personasActivasPorArea(): Promise<
+    { area: AreaPersonal; personas: number }[]
+  > {
+    const filas = await this.prisma.funcionario.groupBy({
+      by: ['area'],
+      where: { activo: true },
+      _count: { _all: true },
+    });
+    return filas.map((fila) => ({
+      area: fila.area,
+      personas: fila._count._all,
+    }));
+  }
+
   async zonalesDeFormulario(formularioId: number): Promise<Zonal[]> {
     const filas = await this.prisma.zonalFormulario.findMany({
       where: {
