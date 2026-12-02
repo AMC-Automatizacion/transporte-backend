@@ -19,6 +19,10 @@
 import { AreaPersonal } from '@prisma/client';
 import { ArrayNotEmpty, IsArray, IsEnum } from 'class-validator';
 
+/** El 400 de un conjunto vacío, para el funcionario (2026-12-01). */
+export const MENSAJE_SIN_AREAS =
+  'Elija al menos un área: sin ninguna, el formulario no ofrece personal al registrar.';
+
 export class ReemplazarAreasDto {
   /**
    * Las áreas que el formulario debe admitir a partir de ahora.
@@ -28,8 +32,11 @@ export class ReemplazarAreasDto {
    * queda vacío sin decir por qué—, porque un rechazo de formato y uno de negocio no se
    * leen igual.
    */
-  @IsArray()
-  @ArrayNotEmpty()
-  @IsEnum(AreaPersonal, { each: true })
+  @IsEnum(AreaPersonal, {
+    each: true,
+    message: 'El área indicada no es un área de personal del cuadro.',
+  })
+  @ArrayNotEmpty({ message: MENSAJE_SIN_AREAS })
+  @IsArray({ message: MENSAJE_SIN_AREAS })
   areas!: AreaPersonal[];
 }

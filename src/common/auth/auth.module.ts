@@ -27,6 +27,7 @@ import { VentanaCargaGuard } from './guards/ventana-carga.guard';
 import { PermisosGuard } from './guards/permisos.guard';
 import { VentanaCargaEvaluador } from './application/ventana-carga.evaluador';
 import { PermisosService } from './application/permisos.service';
+import { VentanaJornadaService } from './application/ventana-jornada.service';
 import { FormularioAutorizacionRepository } from './infrastructure/formulario-autorizacion.repository';
 import { VentanaCargaRepository } from './infrastructure/ventana-carga.repository';
 import { PermisosRepository } from './infrastructure/permisos.repository';
@@ -40,6 +41,7 @@ import { PermisosRepository } from './infrastructure/permisos.repository';
     VentanaCargaGuard,
     PermisosGuard,
     VentanaCargaEvaluador,
+    VentanaJornadaService,
     PermisosService,
     FormularioAutorizacionRepository,
     VentanaCargaRepository,
@@ -64,6 +66,7 @@ import { PermisosRepository } from './infrastructure/permisos.repository';
     VentanaCargaGuard,
     PermisosGuard,
     VentanaCargaEvaluador,
+    VentanaJornadaService,
     PermisosService,
     FormularioAutorizacionRepository,
     VentanaCargaRepository,

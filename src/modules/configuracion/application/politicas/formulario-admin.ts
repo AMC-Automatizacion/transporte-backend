@@ -38,7 +38,7 @@ export const MENSAJES_CAMPO_FIJO = {
   codigo:
     'El código del formulario no se puede cambiar: queda fijo al crearlo.',
   areas:
-    'Las áreas de personal se configuran en Catálogos del cuadro, no en el formulario.',
+    'Las áreas de personal de un formulario existente se guardan aparte, en «Áreas de personal admitidas».',
 } as const;
 
 /** Una fila de `t_formulario_prefijo`, con lo que la decisión necesita. */

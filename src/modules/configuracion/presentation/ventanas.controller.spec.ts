@@ -31,6 +31,7 @@ import { RolDepartamental } from '@prisma/client';
 
 import { AutorizacionError } from '../../../common/errors/errores-dominio';
 import type { VentanaCargaService } from '../application/ventana-carga.service';
+import type { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import { VentanasController } from './ventanas.controller';
 
 /** El orden es el del defecto: DMIP primero, DAF cuarta. */
@@ -148,5 +149,79 @@ describe('VentanasController · de qué rol es la ventana', () => {
     await controlador.estado({}, conLosSeis());
 
     expect(obtenerEstado).toHaveBeenCalledWith(LOS_SEIS[0]);
+  });
+});
+
+/*
+  RN-56 POR JORNADA (2026-12-01). `GET /ventanas/jornada`: el registro de la fecha pedida, el de
+  mañana y la próxima fecha abierta, con la misma comprobación de rol.
+*/
+describe('VentanasController · el registro de una jornada', () => {
+  const armarJornada = () => {
+    const estado = jest
+      .fn()
+      .mockImplementation((_rol: RolDepartamental, fecha: string) =>
+        Promise.resolve({
+          fecha,
+          abierta: fecha !== '2026-12-02',
+          cierre: new Date('2026-12-01T18:46:00.000Z'),
+          fechaCierre: '2026-12-01',
+          horaCierre: '13:46',
+          mensaje: `mensaje del ${fecha}`,
+        }),
+      );
+    const proximaAbierta = jest.fn().mockResolvedValue({
+      fecha: '2026-12-03',
+      cierre: new Date('2026-12-02T18:46:00.000Z'),
+    });
+    const controlador = new VentanasController(
+      { obtenerEstado: jest.fn() } as unknown as VentanaCargaService,
+      { estado, proximaAbierta } as unknown as VentanaJornadaService,
+    );
+    return { controlador, estado, proximaAbierta };
+  };
+
+  it('responde con el estado de la fecha, el de mañana y la próxima abierta', async () => {
+    const { controlador, estado } = armarJornada();
+
+    const respuesta = await controlador.jornada(
+      { fecha: '2026-12-02', rol: RolDepartamental.DMIT_INSTRUCTOR },
+      conLosSeis() as never,
+    );
+
+    expect(respuesta).toMatchObject({
+      rol: RolDepartamental.DMIT_INSTRUCTOR,
+      fecha: '2026-12-02',
+      abierta: false,
+      cierre: '2026-12-01T18:46:00.000Z',
+      fechaCierre: '2026-12-01',
+      horaCierre: '13:46',
+      mensaje: 'mensaje del 2026-12-02',
+      proximaAbierta: {
+        fecha: '2026-12-03',
+        cierre: '2026-12-02T18:46:00.000Z',
+      },
+    });
+    expect(respuesta.manana.fecha > respuesta.hoy).toBe(true);
+    expect(estado).toHaveBeenCalledWith(
+      RolDepartamental.DMIT_INSTRUCTOR,
+      '2026-12-02',
+      expect.any(Date),
+    );
+  });
+
+  it('un rol ajeno es 403 y no se consulta nada', async () => {
+    const { controlador, estado } = armarJornada();
+
+    const fallo: unknown = await controlador
+      .jornada({ fecha: '2026-12-02', rol: RolDepartamental.DAF }, {
+        ...conLosSeis(),
+        rol: RolDepartamental.DMIP_OPERATIVOS,
+        roles: [RolDepartamental.DMIP_OPERATIVOS],
+      } as never)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(AutorizacionError);
+    expect(estado).not.toHaveBeenCalled();
   });
 });

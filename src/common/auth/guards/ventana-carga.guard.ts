@@ -10,6 +10,11 @@
  * VAL-26 y RN-56. Responde con 423 y NO con 403 a propósito: el rol sí tiene
  * permiso, lo que no tiene es el momento. El mensaje indica cuándo vuelve a abrirse,
  * conforme al criterio de redacción de FASE2 §19.5.
+ *
+ * DESDE EL 2026-12-01 NO RIGE A LOS TRES DEPARTAMENTOS QUE REGISTRAN (`ROLES_DE_REGISTRO`). Su
+ * cierre es por jornada —la fecha D cierra el día D − 1 a su hora— y esta guarda no conoce la
+ * fecha de la escritura: lo comprueba `CuadroDiarioService` con `VentanaJornadaService`, y responde
+ * 409 `JORNADA_CERRADA`. Aquí sigue la ventana diaria de la DAF y de cualquier otro rol.
  */
 
 import {
@@ -27,6 +32,7 @@ import {
   horarioDeVentana,
   mensajeParaFuncionario,
   minutosDelDia,
+  ROLES_DE_REGISTRO,
 } from '../application/horario-ventana';
 import { resolverMensajeVentana } from '../application/mensaje-ventana';
 import { VentanaCargaEvaluador } from '../application/ventana-carga.evaluador';
@@ -62,6 +68,9 @@ export class VentanaCargaGuard implements CanActivate {
       // mismo criterio que ya aplicaba `FormularioRolGuard`.
       throw new ForbiddenException('La identidad no está resuelta.');
     }
+
+    // El cierre de los departamentos es por jornada y lo decide el servicio (ver la cabecera).
+    if (ROLES_DE_REGISTRO.includes(usuario.rol)) return true;
 
     const ventana = await this.repositorio.buscarPorRol(usuario.rol);
     const veredicto = this.evaluador.evaluar(ventana);

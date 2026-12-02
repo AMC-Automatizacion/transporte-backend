@@ -22,7 +22,6 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccesoFormulario,
-  EstadoCuadro,
   type CriterioTipoDefecto,
   type ModoIdOperativo,
   type AreaPersonal,
@@ -80,14 +79,7 @@ export interface DatosConfiguracionId {
   } | null;
 }
 
-/** Una asignación que impide retirar un área: dice a quién y en qué operativo. */
-export interface AsignacionQueEstorba {
-  identificador: string;
-  area: AreaPersonal;
-  persona: string;
-}
-
-/** Las columnas escalares de un formulario nuevo (el rol y el prefijo van aparte; nace sin áreas). */
+/** Las columnas escalares de un formulario nuevo (el rol, el prefijo y las áreas van aparte). */
 export interface DatosNuevoFormulario {
   numero: number;
   codigo: string;
@@ -166,51 +158,6 @@ export class FormulariosRepository {
   }
 
   // ──────────────────── Escritura de áreas admitidas ────────────────────
-
-  /**
-   * Quién quedaría descolgado si se retiran esas áreas del formulario.
-   *
-   * ═══════════════════════════════════════════════════════════════════════════════
-   * SE MIRA LA JORNADA VIVA, NO EL HISTÓRICO. Un cuadro `CERRADO` ya se firmó y se
-   * distribuyó: sus asignaciones son constancia de lo que ocurrió, y retirar un área hoy
-   * no puede cambiar lo que pasó ayer. Lo que sí importa es la jornada que todavía se
-   * está armando, porque ahí la asignación seguiría en pie mientras la regla que la
-   * admitió deja de existir.
-   * ═══════════════════════════════════════════════════════════════════════════════
-   *
-   * Devuelve las asignaciones, no un booleano: el rechazo tiene que **nombrar** los
-   * operativos afectados, que es lo que permite ir a arreglarlos.
-   */
-  async asignacionesEnAreas(
-    formularioId: number,
-    areas: AreaPersonal[],
-  ): Promise<AsignacionQueEstorba[]> {
-    if (areas.length === 0) return [];
-
-    const filas = await this.prisma.asignacionPersonal.findMany({
-      where: {
-        funcionario: { area: { in: areas } },
-        operativo: {
-          formularioId,
-          activo: true,
-          cuadro: { estado: { not: EstadoCuadro.CERRADO } },
-        },
-      },
-      select: {
-        operativo: { select: { identificador: true } },
-        funcionario: {
-          select: { apellidos: true, nombres: true, area: true },
-        },
-      },
-      orderBy: { id: 'asc' },
-    });
-
-    return filas.map((fila) => ({
-      identificador: fila.operativo.identificador,
-      area: fila.funcionario.area,
-      persona: `${fila.funcionario.apellidos} ${fila.funcionario.nombres}`,
-    }));
-  }
 
   /**
    * Deja el formulario con exactamente esas áreas.

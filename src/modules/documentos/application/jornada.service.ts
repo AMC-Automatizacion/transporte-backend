@@ -63,7 +63,7 @@ import {
   contextoDe,
   type ContextoAprobacion,
 } from '../../aprobacion/domain/estado-compartido';
-import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type { Alerta } from '../../operativos/application/politicas/alertas-operativo';
 import {
@@ -170,7 +170,7 @@ export class JornadaService {
   constructor(
     private readonly repositorio: JornadaRepository,
     private readonly cuadros: CuadroDiarioService,
-    private readonly ventanas: VentanaCargaService,
+    private readonly ventanaJornada: VentanaJornadaService,
     private readonly logger: LoggerService,
     private readonly aprobaciones: AprobacionJornadaService,
   ) {}
@@ -358,7 +358,11 @@ export class JornadaService {
           roles,
         ),
         operativos: suyos,
-        evidencia: await this.evidenciaDe(formulario, suyos.length > 0),
+        evidencia: await this.evidenciaDe(
+          formulario,
+          suyos.length > 0,
+          comoFecha(fecha),
+        ),
       });
     }
 
@@ -459,7 +463,10 @@ export class JornadaService {
       {
         perfil,
         aprobacion: aprobacion ? textoDeAprobacion(aprobacion) : null,
-        ventana: suyos.length > 0 ? await this.textoDeVentana(suyos[0]) : null,
+        ventana:
+          suyos.length > 0
+            ? await this.textoDeVentana(suyos[0], comoFecha(fecha))
+            : null,
         editables: jornada.secciones.filter((s) => s.puedeEditarPersonal)
           .length,
         visibles: jornada.secciones.length,
@@ -485,15 +492,19 @@ export class JornadaService {
 
   // ─────────────────────────── Apoyo ───────────────────────────
 
-  /** La ventana del departamento para el encabezado: «ventana activa hasta 14H21». */
-  private async textoDeVentana(rol: RolDepartamental): Promise<string> {
-    const estado = await this.ventanas.obtenerEstado(rol);
-    if (estado.abierta) {
-      return estado.horaCierre
-        ? `ventana activa hasta ${comoHoraInstitucional(estado.horaCierre)}`
-        : 'ventana activa';
-    }
-    return estado.activo ? 'ventana cerrada' : 'sin ventana de carga';
+  /**
+   * El registro de ESA jornada para el encabezado: «ventana activa hasta 14H21» (RN-56 por
+   * jornada, 2026-12-01: la hora es la del día anterior a la fecha).
+   */
+  private async textoDeVentana(
+    rol: RolDepartamental,
+    fecha: string,
+  ): Promise<string> {
+    const estado = await this.ventanaJornada.estado(rol, fecha);
+    if (estado.horaCierre === null) return 'sin ventana de carga';
+    return estado.abierta
+      ? `ventana activa hasta ${comoHoraInstitucional(estado.horaCierre)}`
+      : 'ventana cerrada';
   }
 
   /**
@@ -505,12 +516,14 @@ export class JornadaService {
   private async evidenciaDe(
     formulario: FormularioDeJornada,
     tieneOperativos: boolean,
+    fecha: string,
   ): Promise<FilaEvidencia | null> {
     if (tieneOperativos) return null;
 
-    const estado = await this.ventanas.obtenerEstado(formulario.rolDueno);
+    // El registro de ESA jornada (RN-56 por jornada, 2026-12-01), no la hora del día.
+    const estado = await this.ventanaJornada.estado(formulario.rolDueno, fecha);
     const ventana = {
-      activo: estado.activo,
+      activo: estado.horaCierre !== null,
       abierta: estado.abierta,
       horaCierre: estado.horaCierre,
     };

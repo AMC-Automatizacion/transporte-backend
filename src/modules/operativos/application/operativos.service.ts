@@ -44,6 +44,7 @@ import {
   EstadoTransporte,
   Prisma,
   RolDepartamental,
+  type VentanaCarga,
 } from '@prisma/client';
 
 import {
@@ -51,6 +52,7 @@ import {
   type CambioCampo,
 } from '../../../common/auditoria/auditoria.service';
 import { VentanaCargaEvaluador } from '../../../common/auth/application/ventana-carga.evaluador';
+import { estadoDeJornada } from '../../../common/auth/application/ventana-jornada';
 import { VentanaCargaRepository } from '../../../common/auth/infrastructure/ventana-carga.repository';
 import type { ApplicationError } from '../../../common/errors/application.error';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
@@ -741,50 +743,35 @@ export class OperativosService {
   }
 
   /**
-   * Si cada fila admite edición (2026-10-13): su cuadro no está cerrado, es el vigente y la
-   * ventana está abierta. La ventana se evalúa UNA vez por rol en toda la petición, con el
-   * mismo evaluador que `VentanaCargaGuard`. Para cada fila manda el rol que la creó si el
-   * usuario lo tiene; si no —participa o aporta—, basta con que alguno de sus roles
-   * departamentales tenga la ventana abierta. La propiedad sigue decidiéndola el cliente.
+   * Si cada fila admite edición: su cuadro no está cerrado y el registro de SU jornada sigue
+   * abierto (RN-56 por jornada, 2026-12-01). La ventana de cada rol se lee UNA vez en toda la
+   * petición. Para cada fila manda el rol que la creó si el
+   * usuario lo tiene; si no —participa o aporta—, basta con que la jornada esté abierta para
+   * alguno de sus roles departamentales. La propiedad sigue decidiéndola el cliente.
    */
   async admisionDeEdicion(
     operativos: readonly OperativoCompleto[],
     roles: readonly RolDepartamental[],
     ahora: Date = new Date(),
   ): Promise<boolean[]> {
-    const vigente = fechaVigente(ahora);
     const propios = roles.filter((rol) => DEPARTAMENTALES.includes(rol));
-    const abiertaPorRol = new Map<RolDepartamental, boolean>();
-
-    // Solo hace falta evaluar la ventana si alguna fila es del cuadro vigente.
-    if (
-      operativos.some(
-        (op) => op.cuadro.fecha.toISOString().slice(0, 10) === vigente,
-      )
-    ) {
+    const ventanaPorRol = new Map<RolDepartamental, VentanaCarga | null>();
+    if (operativos.length > 0) {
       for (const rol of propios) {
-        const veredicto = this.evaluadorDeVentana.evaluar(
-          await this.ventanas.buscarPorRol(rol),
-          ahora,
-        );
-        abiertaPorRol.set(rol, veredicto.puedeEscribir);
+        ventanaPorRol.set(rol, await this.ventanas.buscarPorRol(rol));
       }
     }
 
-    const algunaAbierta = [...abiertaPorRol.values()].some(Boolean);
+    // La misma regla que bloquea la escritura (`ventana-jornada.ts`), con la fecha de cada fila.
+    const abiertaPara = (rol: RolDepartamental, fecha: string): boolean =>
+      estadoDeJornada(ventanaPorRol.get(rol) ?? null, fecha, ahora).abierta;
 
     return operativos.map((op) => {
-      const abierta = abiertaPorRol.has(op.creadoPorRol)
-        ? (abiertaPorRol.get(op.creadoPorRol) ?? false)
-        : algunaAbierta;
-      return admiteEdicion(
-        {
-          cuadroFecha: op.cuadro.fecha.toISOString().slice(0, 10),
-          cuadroEstado: op.cuadro.estado,
-        },
-        vigente,
-        abierta,
-      );
+      const fecha = op.cuadro.fecha.toISOString().slice(0, 10);
+      const abierta = ventanaPorRol.has(op.creadoPorRol)
+        ? abiertaPara(op.creadoPorRol, fecha)
+        : propios.some((rol) => abiertaPara(rol, fecha));
+      return admiteEdicion({ cuadroEstado: op.cuadro.estado }, abierta);
     });
   }
 

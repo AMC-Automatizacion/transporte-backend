@@ -161,6 +161,15 @@ export class CrearConductorDto {
   })
   @IsOptional()
   patronRotacion?: string | null;
+
+  /**
+   * El usuario de Auth central del que salen la cédula y el nombre (2026-12-01, «Nuevo conductor»
+   * desde Auth). Sin él, el conductor se registró a mano. Solo en el alta: no se cambia después.
+   */
+  @Min(1, { message: 'El usuario de Auth indicado no es válido.' })
+  @IsInt({ message: 'El usuario de Auth indicado no es válido.' })
+  @IsOptional()
+  authId?: number;
 }
 
 export class ActualizarConductorDto {

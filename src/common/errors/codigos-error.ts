@@ -16,6 +16,13 @@
 export const CODIGOS_ERROR = {
   /** RN-56 · El rol intenta escribir fuera de su ventana de carga. */
   VENTANA_CARGA_CERRADA: 'VENTANA_CARGA_CERRADA',
+  /**
+   * RN-56 (2026-12-01) · El registro de ESA jornada ya cerró: cierra el día anterior a la hora de
+   * cierre del departamento. Las demás fechas siguen abiertas. Ver `ventana-jornada.ts`.
+   */
+  JORNADA_CERRADA: 'JORNADA_CERRADA',
+  /** 409 · La persona ya es conductor (misma cédula), activo o de baja (2026-12-01). */
+  CONDUCTOR_YA_REGISTRADO: 'CONDUCTOR_YA_REGISTRADO',
   /** PER-01 · El formulario no pertenece al rol que escribe. */
   FORMULARIO_NO_AUTORIZADO: 'FORMULARIO_NO_AUTORIZADO',
   /** PER-05 · El rol no figura entre los autorizados para el endpoint. */

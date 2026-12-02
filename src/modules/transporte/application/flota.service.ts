@@ -351,11 +351,14 @@ export class FlotaService {
       );
     }
 
+    // Una persona es conductor una sola vez (2026-12-01): 409 «Ya es conductor», también si está
+    // de baja (lo que procede es reactivarlo).
     const repetida = await this.repositorio.buscarConductorPorCedula(cedula);
     if (repetida) {
-      throw new ValidacionError(
-        `Ya existe un conductor registrado con la cédula ${cedula}: ${repetida.nombreCompleto}.`,
-        { cedula },
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CONDUCTOR_YA_REGISTRADO,
+        `Ya es conductor: ${repetida.nombreCompleto} está registrado con la cédula ${cedula}${repetida.activo ? '' : ' (dado de baja; reactívelo)'}.`,
+        { cedula, conductorId: repetida.id },
       );
     }
 

@@ -54,6 +54,7 @@ import {
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { LoggerService } from '../../../common/logger/logger.service';
 import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
+import { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { HistorialJornadaService } from '../../talento-operativo/application/historial-jornada.service';
 import {
@@ -89,6 +90,7 @@ export class CuadroDiarioService {
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
     private readonly aprobaciones: AprobacionJornadaService,
+    private readonly ventanaJornada: VentanaJornadaService,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -152,9 +154,10 @@ export class CuadroDiarioService {
    * a abrir `POST /cuadros` a los tres roles departamentales, y la jornada nacería por
    * el mero hecho de abrir la pantalla.
    *
-   * NO HACE FALTA ACOTAR LA HORA. `VentanaCargaGuard` corta antes de llegar hasta aquí,
-   * así que una jornada solo puede nacer dentro de una ventana de carga abierta. El
-   * estado inicial `BORRADOR` es por tanto el correcto por construcción.
+   * LA HORA SE ACOTA AQUÍ DESDE EL 2026-12-01 (RN-56 por jornada). La jornada D admite registro
+   * hasta el día D − 1 a la hora de cierre del departamento (`VentanaJornadaService`); pasada esa
+   * hora no nace ni se escribe, y las demás fechas siguen abiertas. Antes lo cortaba
+   * `VentanaCargaGuard` con la hora del día, para todas las fechas a la vez.
    *
    * LO ÚNICO QUE SE PROHÍBE ES EL PASADO. Una jornada de ayer no se arma: los operativos
    * ya ocurrieron o no ocurrieron, y abrirla solo produciría una matriz que nadie pidió.
@@ -169,6 +172,11 @@ export class CuadroDiarioService {
     if (existente) return this.exigirQueAdmitaEscritura(existente);
 
     const dia = comoFecha(fecha);
+
+    // RN-56 por jornada: sin cuadro no hay jornada devuelta que la reabra.
+    const cerrada = await this.ventanaJornada.cerradaParaLaPeticion(dia);
+    if (cerrada) throw this.ventanaJornada.error(cerrada);
+
     // La fecha de calendario de HOY en Quito, no en la zona del proceso. Se comparan
     // cadenas `AAAA-MM-DD`, donde el orden alfabético es el cronológico.
     const hoy = marcaDeTiempo().slice(0, 10);
@@ -194,6 +202,18 @@ export class CuadroDiarioService {
         `El cuadro del ${comoFecha(cuadro.fecha)} fue cerrado por la Dirección y no admite modificaciones.`,
         { fecha: comoFecha(cuadro.fecha), estado: cuadro.estado },
       );
+    }
+
+    // RN-56 POR JORNADA (2026-12-01): el registro de esta fecha cierra el día anterior a la hora
+    // del departamento. El adicional queda fuera (regla 9) y la jornada DEVUELTA por el Aprobador
+    // se sigue corrigiendo aunque haya cerrado.
+    if (!adicional) {
+      const cerrada = await this.ventanaJornada.cerradaParaLaPeticion(
+        comoFecha(cuadro.fecha),
+      );
+      if (cerrada && !(await this.aprobaciones.estaDevuelta(cuadro.id))) {
+        throw this.ventanaJornada.error(cerrada);
+      }
     }
 
     // APROBACIÓN DE LA JORNADA (2026-11-12): EN REVISIÓN o APROBADA no admite cambios del
@@ -285,6 +305,10 @@ export class CuadroDiarioService {
    * Avanza de uno en uno, respetando INV-03, y **nunca retrocede**: si la ventana
    * departamental sigue abierta el cuadro se queda en borrador, y si ya cerró pasa a
    * transporte. Un cuadro cerrado no se toca.
+   *
+   * LA DEPARTAMENTAL SE MIDE POR JORNADA (2026-12-01): el cuadro de la fecha D sigue en borrador
+   * hasta su propio cierre (D − 1 a la hora del departamento), no hasta el cierre de hoy. La de la
+   * DAF no cambia.
    */
   async sincronizarConVentanas(
     fecha: Date,
@@ -293,8 +317,8 @@ export class CuadroDiarioService {
     let cuadro = await this.obtenerPorFecha(fecha);
     if (cuadro.estado === EstadoCuadro.CERRADO) return cuadro;
 
-    const departamentalRetiene = await this.algunaVentanaRetiene(
-      ROLES_DEPARTAMENTALES,
+    const departamentalRetiene = await this.algunaJornadaRetiene(
+      comoFecha(fecha),
       momento,
     );
     const transporteRetiene = await this.ventanaRetiene(
@@ -686,14 +710,20 @@ export class CuadroDiarioService {
     return estado.activo && estado.abierta;
   }
 
-  private async algunaVentanaRetiene(
-    roles: RolDepartamental[],
+  /**
+   * Si algún departamento todavía puede registrar para esa fecha. Como en `ventanaRetiene`, un
+   * departamento sin hora de cierre deja escribir siempre pero no retiene la jornada.
+   */
+  private async algunaJornadaRetiene(
+    fecha: string,
     momento: Date,
   ): Promise<boolean> {
     const estados = await Promise.all(
-      roles.map((rol) => this.ventanaRetiene(rol, momento)),
+      ROLES_DEPARTAMENTALES.map((rol) =>
+        this.ventanaJornada.estado(rol, fecha, momento),
+      ),
     );
-    return estados.some(Boolean);
+    return estados.some((estado) => estado.cierre !== null && estado.abierta);
   }
 }
 

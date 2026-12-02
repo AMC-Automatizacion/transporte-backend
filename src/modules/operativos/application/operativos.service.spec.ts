@@ -716,6 +716,7 @@ const armar = (
     contarAdicionales,
     eliminar,
     evaluarVentana,
+    buscarVentanaPorRol,
     exigirQueAdmitaAdicionales,
     validarPuntoDeRegistro,
     crearPuntoEnTransaccion,
@@ -3849,63 +3850,95 @@ describe('OperativosService · rango y edición por fila (2026-10-13)', () => {
     });
   });
 
-  it('el cuadro vigente con la ventana abierta admite edición', async () => {
-    const { servicio } = armar({ ventanaAbierta: true });
+  /*
+    RN-56 POR JORNADA (2026-12-01). La fila se edita mientras el registro de SU fecha siga abierto:
+    la jornada D cierra el día D − 1 a la hora del departamento (aquí, 13:46). Ya no exige que el
+    cuadro sea el de mañana.
+  */
+  const CIERRE_1346 = {
+    activo: true,
+    tipo: 'DIARIO',
+    horaCierre: '13:46',
+    zonaHoraria: 'America/Guayaquil',
+  };
+  // 10H00 y 14H00 del 1 de diciembre en Quito.
+  const UNO_DIC_10H = new Date('2026-12-01T15:00:00Z');
+  const UNO_DIC_14H = new Date('2026-12-01T19:00:00Z');
+
+  it('antes del cierre de hoy, la jornada de mañana y las siguientes admiten edición', async () => {
+    const { servicio, buscarVentanaPorRol } = armar();
+    buscarVentanaPorRol.mockResolvedValue(CIERRE_1346);
 
     await expect(
       servicio.admisionDeEdicion(
-        [fila('2026-10-14')],
+        [fila('2026-12-02'), fila('2026-12-03'), fila('2026-12-05')],
         [RolDepartamental.DMIP_OPERATIVOS],
-        AHORA,
+        UNO_DIC_10H,
       ),
-    ).resolves.toEqual([true]);
+    ).resolves.toEqual([true, true, true]);
   });
 
-  it('el cuadro vigente con la ventana cerrada no admite edición', async () => {
-    const { servicio } = armar({ ventanaAbierta: false });
-
-    await expect(
-      servicio.admisionDeEdicion(
-        [fila('2026-10-14')],
-        [RolDepartamental.DMIP_OPERATIVOS],
-        AHORA,
-      ),
-    ).resolves.toEqual([false]);
-  });
-
-  it('un cuadro pasado o cerrado no admite edición aunque la ventana esté abierta', async () => {
-    const { servicio } = armar({ ventanaAbierta: true });
+  it('pasado el cierre, solo la jornada de mañana deja de admitir edición', async () => {
+    const { servicio, buscarVentanaPorRol } = armar();
+    buscarVentanaPorRol.mockResolvedValue(CIERRE_1346);
 
     await expect(
       servicio.admisionDeEdicion(
         [
-          fila('2026-10-13'),
-          fila('2026-10-14', EstadoCuadro.CERRADO),
-          fila('2026-10-14'),
+          fila('2026-12-01'),
+          fila('2026-12-02'),
+          fila('2026-12-03'),
+          fila('2026-12-04'),
         ],
         [RolDepartamental.DMIP_OPERATIVOS],
-        AHORA,
+        UNO_DIC_14H,
       ),
-    ).resolves.toEqual([false, false, true]);
+    ).resolves.toEqual([false, false, true, true]);
   });
 
-  it('evalúa la ventana una vez por rol y no la evalúa si ninguna fila es del vigente', async () => {
-    const { servicio, evaluarVentana } = armar({ ventanaAbierta: true });
+  it('un cuadro cerrado no admite edición aunque su jornada siga abierta', async () => {
+    const { servicio, buscarVentanaPorRol } = armar();
+    buscarVentanaPorRol.mockResolvedValue(CIERRE_1346);
+
+    await expect(
+      servicio.admisionDeEdicion(
+        [fila('2026-12-03', EstadoCuadro.CERRADO), fila('2026-12-03')],
+        [RolDepartamental.DMIP_OPERATIVOS],
+        UNO_DIC_14H,
+      ),
+    ).resolves.toEqual([false, true]);
+  });
+
+  it('lee la ventana una vez por rol departamental, y ninguna si no hay filas', async () => {
+    const { servicio, buscarVentanaPorRol } = armar();
+    buscarVentanaPorRol.mockResolvedValue(CIERRE_1346);
 
     await servicio.admisionDeEdicion(
-      [fila('2026-10-14'), fila('2026-10-14'), fila('2026-10-14')],
+      [fila('2026-12-03'), fila('2026-12-03'), fila('2026-12-04')],
       [RolDepartamental.DMIP_OPERATIVOS, RolDepartamental.DIRECTOR],
-      AHORA,
+      UNO_DIC_14H,
     );
-    expect(evaluarVentana).toHaveBeenCalledTimes(1);
+    expect(buscarVentanaPorRol).toHaveBeenCalledTimes(1);
 
-    evaluarVentana.mockClear();
+    buscarVentanaPorRol.mockClear();
     await servicio.admisionDeEdicion(
-      [fila('2026-10-10')],
+      [],
       [RolDepartamental.DMIP_OPERATIVOS],
-      AHORA,
+      UNO_DIC_14H,
     );
-    expect(evaluarVentana).not.toHaveBeenCalled();
+    expect(buscarVentanaPorRol).not.toHaveBeenCalled();
+  });
+
+  it('quien no tiene un rol departamental no edita ninguna fila', async () => {
+    const { servicio } = armar();
+
+    await expect(
+      servicio.admisionDeEdicion(
+        [fila('2026-12-03')],
+        [RolDepartamental.DIRECTOR],
+        UNO_DIC_10H,
+      ),
+    ).resolves.toEqual([false]);
   });
 
   it('trae conductor y placa de toda la página en una sola llamada, en el orden de las filas', async () => {

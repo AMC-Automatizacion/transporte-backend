@@ -90,6 +90,8 @@ export interface DatosConductor {
   actaParqueaderoHasta?: Date | null;
   /** Patrón de rotación (2026-10-07). */
   patronRotacion?: string | null;
+  /** El usuario de Auth central del que se tomó la persona (2026-12-01); sin él, a mano. */
+  authId?: number | null;
 }
 
 export interface CambiosConductor {

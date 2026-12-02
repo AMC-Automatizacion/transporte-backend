@@ -57,6 +57,8 @@ export interface FichaDto {
   /** La jornada laboral de la ficha (2026-10-23), o `null` si aún no tiene. */
   jornadaLaboralId: number | null;
   activo: boolean;
+  /** El teléfono del Maestro (2026-12-01), para precargar «Nuevo conductor». */
+  telefono: string | null;
 }
 
 /** La cuenta del cuadro de esa persona. **No es la ficha**: una deja entrar, la otra convocar. */

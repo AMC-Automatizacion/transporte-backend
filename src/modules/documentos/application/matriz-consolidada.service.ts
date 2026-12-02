@@ -33,7 +33,7 @@ import { EstadoCuadro, type CuadroDiario } from '@prisma/client';
 
 import { ValidacionError } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
-import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import { CapacidadFlotaService } from '../../transporte/application/capacidad-flota.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import {
@@ -128,7 +128,7 @@ export class MatrizConsolidadaService {
   constructor(
     private readonly repositorio: MatrizRepository,
     private readonly cuadros: CuadroDiarioService,
-    private readonly ventanas: VentanaCargaService,
+    private readonly ventanaJornada: VentanaJornadaService,
     private readonly capacidad: CapacidadFlotaService,
     private readonly logger: LoggerService,
     private readonly aprobaciones: AprobacionJornadaService,
@@ -164,7 +164,9 @@ export class MatrizConsolidadaService {
       );
 
       const ventana =
-        suyos.length > 0 ? null : await this.ventanaDe(formulario);
+        suyos.length > 0
+          ? null
+          : await this.ventanaDe(formulario, fecha.toISOString().slice(0, 10));
       secciones.push({
         formulario,
         responsable: this.responsableDe(formulario),
@@ -297,13 +299,17 @@ export class MatrizConsolidadaService {
     return componerEvidencia(this.responsableDe(formulario), estado);
   }
 
-  /** La ventana del dueño de un formulario vacío (M-08). Sirve a la evidencia y al PDF. */
+  /**
+   * El registro de ESA jornada para el dueño de un formulario vacío (RN-56 por jornada,
+   * 2026-12-01). Sirve a la evidencia y al PDF.
+   */
   private async ventanaDe(
     formulario: FormularioDeMatriz,
+    fecha: string,
   ): Promise<VentanaDeSeccion> {
-    const estado = await this.ventanas.obtenerEstado(formulario.rolDueno);
+    const estado = await this.ventanaJornada.estado(formulario.rolDueno, fecha);
     return {
-      activa: estado.activo,
+      activa: estado.horaCierre !== null,
       abierta: estado.abierta,
       horaCierre: estado.horaCierre,
     };

@@ -48,6 +48,8 @@ export interface FichaDelDirectorio {
   area: string;
   jornadaLaboralId: number | null;
   activo: boolean;
+  /** El teléfono del Maestro (2026-12-01): «Nuevo conductor» lo precarga si la persona ya tiene ficha. */
+  telefono: string | null;
 }
 
 /**
@@ -163,6 +165,7 @@ export class DirectorioAuthService {
                   area: ficha.area,
                   jornadaLaboralId: ficha.jornadaLaboralId,
                   activo: ficha.activo,
+                  telefono: ficha.telefono ?? null,
                 }
               : null,
             cuenta: cuenta

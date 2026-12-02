@@ -14,6 +14,7 @@
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 
 import { MENSAJES_CAMPO_FIJO } from '../../application/politicas/formulario-admin';
+import { MENSAJE_SIN_AREAS } from './administrar-areas.dto';
 import {
   ActualizarFormularioDto,
   CrearFormularioDto,
@@ -49,17 +50,39 @@ const ALTA = {
   colorNombre: 'Verde azulado',
   rolDueno: 'DMIP_OPERATIVOS',
   prefijo: 'OCN',
+  areas: ['OPERATIVOS'],
 };
 
 describe('CrearFormularioDto', () => {
-  it('un alta sin áreas es válida', async () => {
+  /* Desde el 2026-12-01 el formulario ya no nace sin áreas (plan `PLAN-formularios-areas.md`). */
+  it('un alta con sus áreas es válida', async () => {
     await expect(mensajesDe(CrearFormularioDto, ALTA)).resolves.toEqual([]);
+    await expect(
+      mensajesDe(CrearFormularioDto, {
+        ...ALTA,
+        areas: ['GENERAL', 'TECNICO'],
+      }),
+    ).resolves.toEqual([]);
   });
 
-  it('un alta con áreas se rechaza: se configuran en Catálogos', async () => {
+  it.each([
+    ['sin el campo', undefined],
+    ['con la lista vacía', []],
+  ])(
+    'un alta %s se rechaza pidiendo al menos un área',
+    async (_caso, areas) => {
+      await expect(
+        mensajesDe(CrearFormularioDto, { ...ALTA, areas }),
+      ).resolves.toContain(MENSAJE_SIN_AREAS);
+    },
+  );
+
+  it('un área que no existe se rechaza', async () => {
     await expect(
-      mensajesDe(CrearFormularioDto, { ...ALTA, areas: ['OPERATIVOS'] }),
-    ).resolves.toEqual([MENSAJES_CAMPO_FIJO.areas]);
+      mensajesDe(CrearFormularioDto, { ...ALTA, areas: ['OTRA'] }),
+    ).resolves.toEqual([
+      'El área indicada no es un área de personal del cuadro.',
+    ]);
   });
 });
 

@@ -18,12 +18,14 @@ import {
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
+  JornadaCerradaError,
   RecursoNoEncontradoError,
   ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
 import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import type { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import type { HistorialJornadaService } from '../../talento-operativo/application/historial-jornada.service';
 import type {
   CuadroDiarioRepository,
@@ -61,6 +63,10 @@ const armar = (
     pendientes?: OperativoSinTransporte[];
     /** Patrullas compartidas sin el aporte del departamento que lo pone. */
     sinAporte?: OperativoSinAporte[];
+    /** El registro de esa jornada ya cerró para quien escribe (RN-56 por jornada). */
+    jornadaCerrada?: { fecha: string; mensaje: string } | null;
+    /** El Aprobador devolvió la jornada de ese departamento. */
+    jornadaDevuelta?: boolean;
   } = {},
 ) => {
   const {
@@ -70,6 +76,8 @@ const armar = (
     ventanasActivas = true,
     pendientes = [],
     sinAporte = [],
+    jornadaCerrada = null,
+    jornadaDevuelta = false,
   } = opciones;
 
   let guardado = existente;
@@ -110,6 +118,15 @@ const armar = (
     }),
   );
 
+  const estadoDeJornada = jest.fn().mockImplementation(() =>
+    Promise.resolve({
+      abierta: departamentalAbierta,
+      cierre: ventanasActivas ? new Date('2026-08-06T20:00:00Z') : null,
+    }),
+  );
+  const cerradaParaLaPeticion = jest.fn().mockResolvedValue(jornadaCerrada);
+  const estaDevuelta = jest.fn().mockResolvedValue(jornadaDevuelta);
+
   const servicio = new CuadroDiarioService(
     {
       buscarPorFecha: jest
@@ -141,7 +158,15 @@ const armar = (
     {
       exigirEditable,
       pendientesDeCierre,
+      estaDevuelta,
     } as unknown as AprobacionJornadaService,
+    {
+      // RN-56 por jornada (2026-12-01): la departamental es el registro de ESA fecha.
+      estado: estadoDeJornada,
+      cerradaParaLaPeticion,
+      error: (estado: { mensaje: string }) =>
+        new JornadaCerradaError(estado.mensaje),
+    } as unknown as VentanaJornadaService,
   );
 
   return {
@@ -153,6 +178,8 @@ const armar = (
     descartarJornada,
     exigirEditable,
     pendientesDeCierre,
+    cerradaParaLaPeticion,
+    estadoDeJornada,
     anularFirmas,
     crearFirma,
   };
@@ -750,6 +777,90 @@ describe('CuadroDiarioService · aprobación de la jornada', () => {
 
     await expect(servicio.exigirEscritura(MIERCOLES)).rejects.toThrow(
       'En revisión: use «Retirar envío» para editar.',
+    );
+  });
+});
+
+/*
+  RN-56 POR JORNADA (2026-12-01). El registro de la fecha D cierra el día D − 1 a la hora del
+  departamento: lo comprueba este servicio en cada escritura y al abrir la jornada, y responde 409.
+  La regla y sus horas se prueban en `ventana-jornada.spec.ts`; aquí, dónde se aplica.
+*/
+describe('CuadroDiarioService · cierre del registro por jornada', () => {
+  const CERRADA = {
+    fecha: '2026-08-05',
+    mensaje: 'La jornada del 5 de agosto cerró el 4 de agosto a la 1:46 PM.',
+  };
+
+  it('con la jornada cerrada, la escritura sobre su cuadro responde 409 con el mensaje', async () => {
+    const { servicio, exigirEditable } = armar({
+      existente: cuadro(),
+      jornadaCerrada: CERRADA,
+    });
+
+    const fallo: unknown = await servicio
+      .exigirEscritura(MIERCOLES)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(JornadaCerradaError);
+    expect((fallo as JornadaCerradaError).statusCode).toBe(409);
+    expect((fallo as JornadaCerradaError).message).toBe(CERRADA.mensaje);
+    expect(exigirEditable).not.toHaveBeenCalled();
+  });
+
+  it('con la jornada cerrada no la abre al registrar el primer operativo', async () => {
+    const { servicio, crear } = armar({ jornadaCerrada: CERRADA });
+
+    await expect(
+      servicio.asegurarParaRegistro(MIERCOLES, 5),
+    ).rejects.toBeInstanceOf(JornadaCerradaError);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it('pregunta por la fecha del cuadro que se escribe, no por la de hoy', async () => {
+    const { servicio, cerradaParaLaPeticion } = armar({ existente: cuadro() });
+
+    await servicio.exigirEscritura(MIERCOLES);
+
+    expect(cerradaParaLaPeticion).toHaveBeenCalledWith('2026-08-05');
+  });
+
+  it('la jornada DEVUELTA por el Aprobador se corrige aunque haya cerrado', async () => {
+    const { servicio, exigirEditable } = armar({
+      existente: cuadro(),
+      jornadaCerrada: CERRADA,
+      jornadaDevuelta: true,
+    });
+
+    await expect(servicio.exigirEscritura(MIERCOLES)).resolves.toBeDefined();
+    expect(exigirEditable).toHaveBeenCalledTimes(1);
+  });
+
+  it('el adicional queda fuera del cierre (regla 9)', async () => {
+    const { servicio, cerradaParaLaPeticion } = armar({
+      existente: cuadro(),
+      jornadaCerrada: CERRADA,
+    });
+
+    await expect(
+      servicio.exigirEscritura(MIERCOLES, { adicional: true }),
+    ).resolves.toBeDefined();
+    expect(cerradaParaLaPeticion).not.toHaveBeenCalled();
+  });
+
+  it('el estado del cuadro sigue al registro de SU fecha', async () => {
+    const { servicio, estadoDeJornada } = armar({
+      existente: cuadro(),
+      departamentalAbierta: true,
+    });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.BORRADOR);
+    expect(estadoDeJornada).toHaveBeenCalledWith(
+      RolDepartamental.DMIP_OPERATIVOS,
+      '2026-08-05',
+      expect.any(Date),
     );
   });
 });

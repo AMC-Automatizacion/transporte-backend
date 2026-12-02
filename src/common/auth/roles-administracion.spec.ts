@@ -201,7 +201,7 @@ describe('el directorio de Auth y el maestro de personal', () => {
     return decorador?.[1];
   };
 
-  it('los abren los MISMOS roles, ahora vía permisos otorgados al mismo conjunto', () => {
+  it('quien administra personal abre el directorio; además, quien da de alta conductores (2026-12-01)', () => {
     const modulos = join(__dirname, '..', '..', 'modules');
 
     const permDirectorio = permisoDeClase(
@@ -219,12 +219,16 @@ describe('el directorio de Auth y el maestro de personal', () => {
     expect(permDirectorio).toBe('personal:directorio:ver');
     expect(permPersonal).toBe('personal:administrar');
 
-    // LA GARANTÍA NO CAMBIÓ: ambos permisos los tienen los MISMOS roles. Si divergieran,
-    // «Nuevo funcionario» abriría el directorio con un 403 (el defecto del 2026-09-02).
+    // LA GARANTÍA NO CAMBIÓ: todo rol que administra personal abre el directorio. Si faltara
+    // uno, «Nuevo funcionario» abriría el directorio con un 403 (el defecto del 2026-09-02).
     const rolesDirectorio = [...SEMILLA_ROL_PERMISO[permDirectorio!]].sort();
     const rolesPersonal = [...SEMILLA_ROL_PERMISO[permPersonal!]].sort();
 
     expect(rolesPersonal.length).toBeGreaterThan(0);
-    expect(rolesDirectorio).toEqual(rolesPersonal);
+    for (const rol of rolesPersonal) expect(rolesDirectorio).toContain(rol);
+    // Los de más son exactamente quienes administran la flota: «Nuevo conductor» lee de Auth.
+    const extra = rolesDirectorio.filter((rol) => !rolesPersonal.includes(rol));
+    for (const rol of extra)
+      expect(SEMILLA_ROL_PERMISO['flota:administrar']).toContain(rol);
   });
 });

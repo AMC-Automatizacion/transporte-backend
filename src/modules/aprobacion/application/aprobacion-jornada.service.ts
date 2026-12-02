@@ -54,6 +54,7 @@ import {
   RecursoNoEncontradoError,
   ReglaNegocioError,
   ValidacionError,
+  JornadaCerradaError,
   VentanaCerradaError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
@@ -65,7 +66,7 @@ import {
   SUJETO_DEPARTAMENTO,
 } from '../../../common/roles/catalogo-roles';
 import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
-import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import { NotificacionesService } from '../../campana/application/notificaciones.service';
 import { faltantesDeAporte } from '../../cuadro-diario/domain/aporte-compartido';
 import { departamentosDelOperativo } from '../domain/atribucion';
@@ -438,7 +439,7 @@ const horaQuito = (instante: Date): string =>
 export class AprobacionJornadaService {
   constructor(
     private readonly repositorio: AprobacionRepository,
-    private readonly ventanas: VentanaCargaService,
+    private readonly ventanaJornada: VentanaJornadaService,
     private readonly notificaciones: NotificacionesService,
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
@@ -673,14 +674,17 @@ export class AprobacionJornadaService {
       );
     }
 
-    // Enviar exige la ventana activa. Reenviar lo devuelto, no: DEVUELTO reabre la edición
-    // del departamento aunque la ventana general haya cerrado.
+    // Enviar exige que el registro de ESA jornada siga abierto (RN-56 por jornada, 2026-12-01).
+    // Reenviar lo devuelto, no: DEVUELTO reabre la edición del departamento aunque haya cerrado.
     if (accion === 'enviar' && anterior !== EstadoAprobacion.DEVUELTO) {
-      const ventana = await this.ventanas.obtenerEstado(departamento);
-      if (!ventana.abierta) {
-        throw new VentanaCerradaError(
-          'La ventana de carga está cerrada: ya no se puede enviar la jornada a aprobación.',
-          { departamento },
+      const jornada = await this.ventanaJornada.estado(
+        departamento,
+        fecha.toISOString().slice(0, 10),
+      );
+      if (!jornada.abierta) {
+        throw new JornadaCerradaError(
+          `${jornada.mensaje} Ya no se puede enviar a aprobación.`,
+          { departamento, fecha: jornada.fecha },
         );
       }
     }
@@ -1262,6 +1266,22 @@ export class AprobacionJornadaService {
         { rol },
       );
     }
+  }
+
+  /**
+   * Si la jornada del departamento que escribe está DEVUELTA en ese cuadro (2026-12-01). Es la
+   * excepción al cierre por jornada: lo devuelto se corrige aunque el registro de esa fecha haya
+   * cerrado. Mismo rol que `exigirEditable`.
+   */
+  async estaDevuelta(cuadroId: number): Promise<boolean> {
+    const contexto = obtenerContexto();
+    const rol = contexto?.rolActivo ?? contexto?.rol;
+    if (!rol || !(await this.enAlcance(rol))) return false;
+
+    return (
+      (await this.repositorio.obtener(cuadroId, rol))?.estado ===
+      EstadoAprobacion.DEVUELTO
+    );
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────

@@ -181,3 +181,36 @@ describe('VentanaCargaGuard · la jornada devuelta reabre la edición', () => {
     ).rejects.toBeInstanceOf(VentanaCerradaError);
   });
 });
+
+/*
+  RN-56 POR JORNADA (2026-12-01). El cierre de los tres departamentos que registran ya no es de
+  esta guarda: depende de la fecha de la escritura y lo comprueba `CuadroDiarioService`.
+*/
+describe('VentanaCargaGuard · los departamentos que registran', () => {
+  const peticionDe = (rol: string): ExecutionContext =>
+    ({
+      switchToHttp: () => ({
+        getRequest: () => ({ method: 'POST', user: { rol, roles: [rol] } }),
+      }),
+    }) as unknown as ExecutionContext;
+
+  it.each(['DMIP_OPERATIVOS', 'DMIP_INSPECCIONES', 'DMIT_INSTRUCTOR'])(
+    '%s pasa aunque su hora de cierre ya haya llegado, sin leer la ventana',
+    async (rol) => {
+      const buscarPorRol = jest.fn().mockResolvedValue(TODAS[0]);
+      const evaluar = jest.fn().mockReturnValue({ puedeEscribir: false });
+      const guarda = new VentanaCargaGuard(
+        {
+          buscarPorRol,
+          listar: jest.fn().mockResolvedValue(TODAS),
+          hayJornadaDevuelta: jest.fn().mockResolvedValue(false),
+        } as unknown as VentanaCargaRepository,
+        { evaluar } as unknown as VentanaCargaEvaluador,
+      );
+
+      await expect(guarda.canActivate(peticionDe(rol))).resolves.toBe(true);
+      expect(buscarPorRol).not.toHaveBeenCalled();
+      expect(evaluar).not.toHaveBeenCalled();
+    },
+  );
+});

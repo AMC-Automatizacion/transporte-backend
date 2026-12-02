@@ -671,3 +671,68 @@ describe('FlotaService · resumen', () => {
     });
   });
 });
+
+/*
+  NUEVO CONDUCTOR DESDE AUTH CENTRAL (2026-12-01, plan `docs/PLAN-conductor-desde-auth.md`). Se guarda
+  la referencia al usuario de Auth; una persona es conductor una sola vez (409 «Ya es conductor»).
+*/
+describe('FlotaService · alta de conductor desde Auth', () => {
+  const ALTA = {
+    cedula: '1713277414',
+    nombreCompleto: 'AGUIAR VELA LUIS FABIAN',
+  };
+
+  const conAlta = (repetida: object | null) => {
+    const armado = armar();
+    const crearConductor = jest
+      .fn()
+      .mockImplementation((datos: object) =>
+        Promise.resolve({ id: 30, ...datos }),
+      );
+    Object.assign(armado.repositorio, {
+      buscarConductorPorCedula: jest.fn().mockResolvedValue(repetida),
+      crearConductor,
+    });
+    return { ...armado, crearConductor };
+  };
+
+  it('guarda el usuario de Auth del que salieron la cédula y el nombre', async () => {
+    const { servicio, crearConductor } = conAlta(null);
+
+    await servicio.crearConductor({ ...ALTA, authId: 512 }, 6);
+
+    expect(crearConductor).toHaveBeenCalledWith(
+      expect.objectContaining({ ...ALTA, authId: 512 }),
+      expect.anything(),
+    );
+  });
+
+  it('el registro manual no lleva usuario de Auth', async () => {
+    const { servicio, crearConductor } = conAlta(null);
+
+    await servicio.crearConductor(ALTA, 6);
+
+    const [datos] = crearConductor.mock.calls[0] as [object];
+    expect(datos).not.toHaveProperty('authId');
+  });
+
+  it('la misma cédula es 409 «Ya es conductor», también si está de baja', async () => {
+    const { servicio, crearConductor } = conAlta({
+      id: 9,
+      nombreCompleto: 'AGUIAR VELA LUIS FABIAN',
+      activo: false,
+    });
+
+    const fallo: unknown = await servicio
+      .crearConductor({ ...ALTA, authId: 512 }, 6)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).statusCode).toBe(409);
+    expect((fallo as ReglaNegocioError).code).toBe('CONDUCTOR_YA_REGISTRADO');
+    expect((fallo as ReglaNegocioError).message).toBe(
+      'Ya es conductor: AGUIAR VELA LUIS FABIAN está registrado con la cédula 1713277414 (dado de baja; reactívelo).',
+    );
+    expect(crearConductor).not.toHaveBeenCalled();
+  });
+});

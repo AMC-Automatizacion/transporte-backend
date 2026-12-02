@@ -31,11 +31,12 @@ import {
   RecursoNoEncontradoError,
   ReglaNegocioError,
   ValidacionError,
+  JornadaCerradaError,
   VentanaCerradaError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
 import type { NotificacionesService } from '../../campana/application/notificaciones.service';
-import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import type { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import type {
   AprobacionConObservaciones,
   AprobacionRepository,
@@ -401,12 +402,17 @@ const armar = (ventanaAbierta = true) => {
   const notificar = jest.fn().mockResolvedValue(undefined);
   const resolverAvisos = jest.fn().mockResolvedValue(undefined);
   const registrar = jest.fn().mockResolvedValue(undefined);
-  const obtenerEstado = jest
-    .fn()
-    .mockImplementation(() => Promise.resolve({ abierta: ventanaAbierta }));
+  const obtenerEstado = jest.fn().mockImplementation(() =>
+    Promise.resolve({
+      fecha: '2026-11-13',
+      abierta: ventanaAbierta,
+      mensaje: 'La jornada cerró la víspera a la 1:46 PM.',
+    }),
+  );
   const servicio = new AprobacionJornadaService(
     repo as unknown as AprobacionRepository,
-    { obtenerEstado } as unknown as VentanaCargaService,
+    // RN-56 por jornada (2026-12-01): enviar pregunta por el registro de ESA fecha.
+    { estado: obtenerEstado } as unknown as VentanaJornadaService,
     {
       notificar,
       resolver: resolverAvisos,
@@ -793,14 +799,17 @@ describe('AprobacionJornadaService · permisos por rol y departamento (403)', ()
 });
 
 describe('AprobacionJornadaService · ventana, alcance y observaciones', () => {
-  it('enviar exige la ventana activa', async () => {
+  it('enviar exige que el registro de esa jornada siga abierto (409)', async () => {
     const { servicio } = armar(false);
 
     const error = await fallo(
       servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA),
     );
 
-    expect(error).toBeInstanceOf(VentanaCerradaError);
+    expect(error).toBeInstanceOf(JornadaCerradaError);
+    expect((error as JornadaCerradaError).message).toBe(
+      'La jornada cerró la víspera a la 1:46 PM. Ya no se puede enviar a aprobación.',
+    );
   });
 
   it('un departamento sin Aprobador no pasa por el flujo (409)', async () => {

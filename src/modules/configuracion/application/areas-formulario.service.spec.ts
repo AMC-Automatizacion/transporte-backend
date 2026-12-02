@@ -31,8 +31,8 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
+import type { CatalogosRepository } from '../infrastructure/catalogos.repository';
 import type {
-  AsignacionQueEstorba,
   FormularioConAreas,
   FormulariosRepository,
 } from '../infrastructure/formularios.repository';
@@ -60,13 +60,17 @@ const LAS_TRES = [
 const armar = (
   opciones: {
     actual?: FormularioConAreas | null;
-    estorban?: AsignacionQueEstorba[];
   } = {},
 ) => {
-  const { actual = formulario(LAS_TRES), estorban = [] } = opciones;
+  const { actual = formulario(LAS_TRES) } = opciones;
 
   const buscarPorCodigo = jest.fn().mockResolvedValue(actual);
-  const asignacionesEnAreas = jest.fn().mockResolvedValue(estorban);
+  // Fichas activas por área: Instrucción no tiene ninguna, y aun así sale con 0.
+  const personasActivasPorArea = jest.fn().mockResolvedValue([
+    { area: AreaPersonal.GENERAL, personas: 10 },
+    { area: AreaPersonal.TECNICO, personas: 17 },
+    { area: AreaPersonal.OPERATIVOS, personas: 6 },
+  ]);
   const igualarAreas = jest.fn().mockResolvedValue(undefined);
   const ejecutarEnTransaccion = jest
     .fn()
@@ -79,18 +83,18 @@ const armar = (
   const servicio = new AreasFormularioService(
     {
       buscarPorCodigo,
-      asignacionesEnAreas,
       igualarAreas,
       ejecutarEnTransaccion,
     } as unknown as FormulariosRepository,
     { registrar } as unknown as AuditoriaService,
     { log } as unknown as LoggerService,
+    { personasActivasPorArea } as unknown as CatalogosRepository,
   );
 
   return {
     servicio,
     buscarPorCodigo,
-    asignacionesEnAreas,
+    personasActivasPorArea,
     igualarAreas,
     registrar,
   };
@@ -115,87 +119,19 @@ describe('AreasFormularioService · un formulario no se queda sin áreas', () =>
     // El mensaje tiene que decir QUÉ pasa, no solo que no se puede: es el estado que no
     // parece un fallo.
     expect((fallo as ValidacionError).message).toContain(
-      'selector de personal',
+      'no ofrece personal al registrar',
     );
     expect(igualarAreas).not.toHaveBeenCalled();
   });
 });
 
-describe('AreasFormularioService · no se retira un área con gente asignada', () => {
-  it('rechaza NOMBRANDO los operativos afectados', async () => {
-    const { servicio, igualarAreas } = armar({
-      estorban: [
-        {
-          identificador: 'ICNECU-001-27-AGO-2026',
-          area: AreaPersonal.TECNICO,
-          persona: 'SEGOVIA MARIA',
-        },
-        {
-          identificador: 'ICNECU-002-27-AGO-2026',
-          area: AreaPersonal.TECNICO,
-          persona: 'BENAVIDES FERNANDO',
-        },
-      ],
-    });
-
-    const fallo = await capturar(
-      servicio.reemplazar(
-        'REACN',
-        [AreaPersonal.GENERAL, AreaPersonal.INSTRUCCION],
-        USUARIO,
-      ),
-    );
-
-    expect(fallo).toBeInstanceOf(ValidacionError);
-    // Nombrarlos es la mitad útil del rechazo: sin ellos hay que buscarlos a mano.
-    expect((fallo as ValidacionError).message).toContain(
-      'ICNECU-001-27-AGO-2026',
-    );
-    expect((fallo as ValidacionError).message).toContain(
-      'ICNECU-002-27-AGO-2026',
-    );
-    expect((fallo as ValidacionError).message).toContain('TECNICO');
-    expect(igualarAreas).not.toHaveBeenCalled();
-  });
-
-  it('solo se pregunta por las áreas que de verdad se retiran', async () => {
-    // Es la que discrimina: preguntar por todas devolvería siempre a alguien y bloquearía
-    // hasta un cambio que no quita nada.
-    const { servicio, asignacionesEnAreas } = armar();
-
-    await servicio.reemplazar(
-      'REACN',
-      [AreaPersonal.GENERAL, AreaPersonal.INSTRUCCION],
-      USUARIO,
-    );
-
-    expect(asignacionesEnAreas).toHaveBeenCalledWith(244, [
-      AreaPersonal.TECNICO,
-    ]);
-  });
-
-  it('agregar un área no consulta a nadie, porque no descuelga a nadie', async () => {
-    const { servicio, asignacionesEnAreas, igualarAreas } = armar();
-
-    await servicio.reemplazar(
-      'REACN',
-      [
-        AreaPersonal.GENERAL,
-        AreaPersonal.TECNICO,
-        AreaPersonal.INSTRUCCION,
-        AreaPersonal.OPERATIVOS,
-      ],
-      USUARIO,
-    );
-
-    expect(asignacionesEnAreas).not.toHaveBeenCalled();
-    expect(igualarAreas).toHaveBeenCalled();
-  });
-
-  it('el histórico no estorba: solo se mira la jornada viva', async () => {
-    // La consulta la acota el repositorio a los cuadros que no están CERRADOS. Aquí se
-    // afirma el contrato: sin asignaciones vivas, el cambio pasa.
-    const { servicio, igualarAreas } = armar({ estorban: [] });
+/*
+  QUITAR UN ÁREA YA NO SE RECHAZA POR TENER PERSONAL ASIGNADO (2026-12-01, decisión del negocio). Los
+  operativos ya registrados conservan a su gente; el cambio rige para los registros nuevos.
+*/
+describe('AreasFormularioService · quitar un área no mira los operativos ya registrados', () => {
+  it('retira el área sin consultar asignaciones y deja las que se piden', async () => {
+    const { servicio, igualarAreas } = armar();
 
     await servicio.reemplazar(
       'REACN',
@@ -207,6 +143,56 @@ describe('AreasFormularioService · no se retira un área con gente asignada', (
       244,
       [AreaPersonal.GENERAL, AreaPersonal.INSTRUCCION],
       expect.anything(),
+    );
+  });
+});
+
+/*
+  UN SOLO RECURSO PARA LEER Y GUARDAR (2026-12-01): las dos operaciones devuelven lo mismo, con las
+  fichas activas de las cuatro áreas.
+*/
+describe('AreasFormularioService · leer y guardar devuelven lo mismo', () => {
+  const PERSONAS = {
+    [AreaPersonal.GENERAL]: 10,
+    [AreaPersonal.TECNICO]: 17,
+    [AreaPersonal.INSTRUCCION]: 0,
+    [AreaPersonal.OPERATIVOS]: 6,
+  };
+
+  it('la lectura trae las áreas del formulario y las fichas activas, con 0 donde no hay', async () => {
+    const { servicio, personasActivasPorArea } = armar();
+
+    const leido = await servicio.obtener('REACN');
+
+    expect(leido.formulario.areas.map((fila) => fila.area)).toEqual([
+      AreaPersonal.GENERAL,
+      AreaPersonal.TECNICO,
+      AreaPersonal.INSTRUCCION,
+    ]);
+    expect(leido.personasPorArea).toEqual(PERSONAS);
+    expect(personasActivasPorArea).toHaveBeenCalledTimes(1);
+  });
+
+  it('el guardado responde con la misma forma', async () => {
+    const { servicio } = armar();
+
+    const guardado = await servicio.reemplazar(
+      'REACN',
+      [AreaPersonal.GENERAL],
+      USUARIO,
+    );
+
+    expect(Object.keys(guardado).sort()).toEqual(
+      Object.keys(await servicio.obtener('REACN')).sort(),
+    );
+    expect(guardado.personasPorArea).toEqual(PERSONAS);
+  });
+
+  it('un formulario que no existe es 404 también al leer', async () => {
+    const { servicio } = armar({ actual: null });
+
+    await expect(servicio.obtener('NADA')).rejects.toBeInstanceOf(
+      RecursoNoEncontradoError,
     );
   });
 });

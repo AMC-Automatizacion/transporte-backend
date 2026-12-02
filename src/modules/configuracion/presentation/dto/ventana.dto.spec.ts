@@ -11,7 +11,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { ActualizarVentanaDto } from './ventana.dto';
+import { ActualizarVentanaDto, ConsultarJornadaDto } from './ventana.dto';
 
 const errores = async (cuerpo: Record<string, unknown>): Promise<string[]> => {
   const resultado = await validate(
@@ -57,4 +57,43 @@ describe('ActualizarVentanaDto', () => {
       );
     },
   );
+});
+
+/*
+  `GET /ventanas/jornada?fecha=` (2026-12-01). La fecha de la jornada es de calendario y obligatoria.
+  Se prueba el patrón de verdad: una barra invertida perdida lo convertía en «d{4}» y el endpoint
+  rechazaba toda fecha con 400.
+*/
+describe('ConsultarJornadaDto', () => {
+  const erroresDe = async (consulta: object): Promise<string[]> =>
+    (await validate(plainToInstance(ConsultarJornadaDto, consulta))).flatMap(
+      (error) => Object.values(error.constraints ?? {}),
+    );
+
+  it.each(['2026-12-02', '2027-01-31', '2026-02-09'])(
+    'admite la fecha de calendario %s',
+    async (fecha) => {
+      expect(await erroresDe({ fecha })).toEqual([]);
+      expect(await erroresDe({ fecha, rol: 'DMIT_INSTRUCTOR' })).toEqual([]);
+    },
+  );
+
+  it.each([
+    undefined,
+    '',
+    '2026-13-01',
+    '2026-12-32',
+    '02/12/2026',
+    'dddd-01-01',
+  ])('rechaza %s con un mensaje que dice el formato', async (fecha) => {
+    expect(await erroresDe({ fecha })).toContain(
+      'La fecha de la jornada se escribe como AAAA-MM-DD.',
+    );
+  });
+
+  it('un rol que no es del cuadro se rechaza', async () => {
+    expect(await erroresDe({ fecha: '2026-12-02', rol: 'OTRO' })).toContain(
+      'El rol indicado no es un rol del Cuadro de Colores.',
+    );
+  });
 });
