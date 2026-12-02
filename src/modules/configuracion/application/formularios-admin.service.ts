@@ -177,6 +177,12 @@ export class FormulariosAdminService {
         prefijo,
         cliente,
       );
+      // Las áreas de personal admitidas (2026-12-01): el formulario ya no nace sin ninguna.
+      await this.repositorio.igualarAreas(
+        formulario.id,
+        [...new Set(dto.areas)],
+        cliente,
+      );
 
       await this.auditoria.registrar(
         {

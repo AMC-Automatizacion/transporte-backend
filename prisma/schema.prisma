@@ -873,6 +873,9 @@ model Conductor {
   cedula             String  @unique(map: "uq_conductor_cedula") @map("cond_cedula") @db.VarChar(13)
   nombreCompleto     String  @map("cond_nombre_completo") @db.VarChar(160)
   telefono           String? @map("cond_telefono") @db.VarChar(20)
+  /// El usuario de Auth central del que salieron la cedula y el nombre (2026-12-01). Nulo si se
+  /// registro a mano o antes de esa fecha.
+  authId             Int?    @map("cond_auth_id")
   licenciaTipo       String? @map("cond_licencia_tipo") @db.VarChar(10)
   /// Vencimiento de la licencia (2026-11-24). Opcional: sin fecha cuenta en «Sin fechas de documentos».
   licenciaVencimiento DateTime? @map("cond_licencia_vencimiento") @db.Date

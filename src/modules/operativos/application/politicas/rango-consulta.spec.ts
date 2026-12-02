@@ -97,37 +97,19 @@ describe('rango de «Mis operativos»', () => {
   });
 
   describe('admiteEdicion', () => {
-    const vigente = '2026-10-14';
-
-    it('solo el cuadro vigente, no cerrado y con la ventana abierta', () => {
+    it('cuadro no cerrado y con el registro de su jornada abierto', () => {
+      expect(admiteEdicion({ cuadroEstado: EstadoCuadro.BORRADOR }, true)).toBe(
+        true,
+      );
       expect(
-        admiteEdicion(
-          { cuadroFecha: vigente, cuadroEstado: EstadoCuadro.BORRADOR },
-          vigente,
-          true,
-        ),
+        admiteEdicion({ cuadroEstado: EstadoCuadro.EN_TRANSPORTE }, true),
       ).toBe(true);
       expect(
-        admiteEdicion(
-          { cuadroFecha: vigente, cuadroEstado: EstadoCuadro.BORRADOR },
-          vigente,
-          false,
-        ),
+        admiteEdicion({ cuadroEstado: EstadoCuadro.BORRADOR }, false),
       ).toBe(false);
-      expect(
-        admiteEdicion(
-          { cuadroFecha: '2026-10-13', cuadroEstado: EstadoCuadro.BORRADOR },
-          vigente,
-          true,
-        ),
-      ).toBe(false);
-      expect(
-        admiteEdicion(
-          { cuadroFecha: vigente, cuadroEstado: EstadoCuadro.CERRADO },
-          vigente,
-          true,
-        ),
-      ).toBe(false);
+      expect(admiteEdicion({ cuadroEstado: EstadoCuadro.CERRADO }, true)).toBe(
+        false,
+      );
     });
   });
 });

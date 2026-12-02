@@ -124,6 +124,50 @@ Una zona nueva aparece sola en personal, flota y la matriz de traslados; en cada
 
 Al renombrar una zona, «Zonas de la ciudad» avisa en cuántos formularios se verá el nombre nuevo.
 
+### Ventana de carga por jornada (2026-12-01)
+
+Plan `docs/PLAN-ventana-por-jornada.md` (D1–D3 = A, D4 = D − 1 de calendario). **Reemplaza lo anterior donde choca:** la ventana de los tres departamentos que registran ya no es diaria. El registro de la jornada D cierra el día D − 1 a la hora de cierre del departamento, y el cierre de una fecha no bloquea las demás.
+
+| Pieza | Qué fija |
+|---|---|
+| **Regla** | `common/auth/application/ventana-jornada.ts` (pura): `cierre(D) = (D − 1) + horaCierre` en la zona de la ventana; abierta si `ahora < cierre`. Sin hora de apertura. La hora sale de `t_ventana_carga`; inactiva, `SIN_RESTRICCION` o sin hora, la jornada no cierra |
+| **Servicio** | `VentanaJornadaService` (`common/auth`, exportado por `AuthModule`): `estado(rol, fecha, ahora)`, `proximaAbierta`, `cerradaParaLaPeticion(fecha)` (rol activo de la petición) y `error`. Solo rige a `ROLES_DE_REGISTRO` |
+| **Dónde bloquea** | `CuadroDiarioService.exigirQueAdmitaEscritura` y `asegurarParaRegistro`: **409 `JORNADA_CERRADA`** («La jornada del 2 de diciembre cerró el 1 de diciembre a la 1:46 PM.», `detalles: { fecha, cierre, horaCierre }`). Cubre registrar, editar, retirar, personal y solicitudes de apoyo |
+| **Guarda** | `VentanaCargaGuard` deja pasar a los tres roles departamentales; para la DAF y los demás sigue igual, con su 423 |
+| **Se conserva** | El adicional queda fuera (regla 9). La jornada DEVUELTA se corrige aunque haya cerrado (`AprobacionJornadaService.estaDevuelta`). El bloqueo por aprobación no cambia |
+| **Edición por fila** | `admiteEdicion` = cuadro no cerrado y jornada de esa fecha abierta; ya no exige el cuadro de mañana |
+| **Estado del cuadro** | `sincronizarConVentanas`: el cuadro de la fecha D sigue en Borrador hasta su propio cierre; la ventana de la DAF decide como antes |
+| **Aprobación** | Enviar exige la jornada de esa fecha abierta (409 `JORNADA_CERRADA`); reenviar lo devuelto, no |
+| **Jornada y Matriz** | El texto de la ventana y la evidencia de formulario sin carga leen el registro de la fecha consultada |
+| **Endpoint** | `GET /ventanas/jornada?fecha=AAAA-MM-DD&rol=` → `{ rol, fecha, abierta, cierre, fechaCierre, horaCierre, mensaje, hoy, manana, proximaAbierta, evaluadoEn }`. `GET /ventanas/estado` no cambia |
+
+Sin migraciones. Pruebas: `ventana-jornada.spec.ts`, `ventana-jornada.service.spec.ts` y los casos nuevos de `cuadro-diario.service.spec.ts`, `ventana-carga.guard.spec.ts`, `operativos.service.spec.ts` y `ventanas.controller.spec.ts`.
+
+### Nuevo conductor desde Auth central (2026-12-01)
+
+Plan `docs/PLAN-conductor-desde-auth.md`. Migración `20261201120000_conductor_desde_auth` (aditiva e idempotente).
+
+| Pieza | Qué fija |
+|---|---|
+| **Referencia a Auth** | `t_conductor.cond_auth_id` (`authId`): el usuario de Auth del que salieron cédula y nombre. `CrearConductorDto.authId` opcional (entero ≥ 1), solo en el alta; nulo en el registro manual y en los anteriores |
+| **Cédula repetida** | **409 `CONDUCTOR_YA_REGISTRADO`** «Ya es conductor: <nombre> está registrado con la cédula <cédula>» (más «dado de baja; reactívelo»). Antes era 400 |
+| **Directorio** | `personal:directorio:ver` también para DAF y Administrador DAF (en la migración y en `SEMILLA_ROL_PERMISO`); la ficha cruzada suma `telefono` |
+
+### Áreas de personal admitidas: un solo recurso (2026-12-01)
+
+Plan `docs/PLAN-formularios-areas.md`. **Reemplaza lo anterior donde choca:** las áreas de un formulario se configuran en «Catálogos del cuadro» y en «Formularios del cuadro», con el mismo dato.
+
+| Pieza | Qué fija |
+|---|---|
+| **Recurso** | `GET` y `PUT /administracion/formularios/:codigo/areas` (`AdministracionAreasController`, permiso `catalogos:administrar`), con la misma respuesta: `{ codigo, numero, nombre, areas: [{ area, esCompartida }], personasPorArea }` |
+| **Mínimo un área** | 400 «Elija al menos un área: sin ninguna, el formulario no ofrece personal al registrar.» (`MENSAJE_SIN_AREAS`, en el DTO) y la misma idea en el servicio |
+| **Quitar un área** | Ya no se rechaza por tener personal asignado (decisión del negocio): los operativos registrados conservan a su gente y el cambio rige para los registros nuevos. Se retiraron `exigirQueNadieQuedeDescolgado` y `FormulariosRepository.asignacionesEnAreas` |
+| **Crear** | `POST /administracion/formularios` exige `areas` (al menos una, sin repetidas) y las guarda en la transacción del alta: un formulario ya no nace sin áreas |
+| **Editar** | `PUT /administracion/formularios/:codigo` sigue rechazando `areas` (400): se guardan solo por su recurso |
+| **Listado** | `GET /administracion/formularios` ya traía `areas` por formulario; no cambió |
+
+Sin migraciones. Pruebas: `areas-formulario.service.spec.ts`, `administrar-formularios.dto.spec.ts` y `formularios-admin.service.spec.ts`.
+
 ### Personas activas por área en Catálogos (2026-12-01)
 
 `GET /administracion/catalogos/:codigo` suma `personasPorArea` (`{ GENERAL, TECNICO, INSTRUCCION, OPERATIVOS }`, 0 donde no hay): las fichas de personal ACTIVAS de cada área, en una consulta agrupada (`CatalogosRepository.personasActivasPorArea`). Es de solo lectura, para el «N personas activas» del popover de áreas de P-08 (plan `docs/PLAN-catalogos-dos-niveles.md`, D2 = A). No cambia ninguna regla ni otro endpoint.

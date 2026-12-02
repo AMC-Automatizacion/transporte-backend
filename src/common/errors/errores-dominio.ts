@@ -83,3 +83,14 @@ export class VentanaCerradaError extends ApplicationError {
     this.name = 'VentanaCerradaError';
   }
 }
+
+/**
+ * 409 · El registro de esa jornada ya cerró (RN-56, 2026-12-01). No es el 423 de la ventana: el
+ * departamento sí puede escribir ahora, solo que no para esa fecha.
+ */
+export class JornadaCerradaError extends ApplicationError {
+  constructor(mensaje: string, detalles?: unknown) {
+    super(mensaje, 409, CODIGOS_ERROR.JORNADA_CERRADA, detalles);
+    this.name = 'JornadaCerradaError';
+  }
+}

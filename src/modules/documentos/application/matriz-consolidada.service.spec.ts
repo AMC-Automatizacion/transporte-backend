@@ -30,7 +30,7 @@ import {
 
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
-import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import type { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type { CapacidadFlotaService } from '../../transporte/application/capacidad-flota.service';
 import type {
@@ -193,7 +193,14 @@ const armar = (
       // Sin firma vigente: el PDF es la vista previa (2026-11-14).
       firmaVigente,
     } as unknown as CuadroDiarioService,
-    { obtenerEstado } as unknown as VentanaCargaService,
+    {
+      // RN-56 por jornada (2026-12-01): el mismo doble de la ventana, visto como el registro de la fecha.
+      estado: (rol: RolDepartamental) =>
+        (obtenerEstado(rol) as Promise<typeof ventana>).then((v) => ({
+          abierta: v.abierta,
+          horaCierre: v.activo ? (v.horaCierre ?? '15:00') : null,
+        })),
+    } as unknown as VentanaJornadaService,
     { verificarDemanda } as unknown as CapacidadFlotaService,
     { log } as unknown as LoggerService,
     // La aprobación (2026-11-12): sin departamentos sujetos al flujo, salvo que la prueba lo diga.

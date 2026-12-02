@@ -96,6 +96,7 @@ const NUEVO: CrearFormularioDto = {
   colorNombre: 'Verde azulado',
   rolDueno: RolDepartamental.DMIP_OPERATIVOS,
   prefijo: 'OCF',
+  areas: [AreaPersonal.OPERATIVOS],
 };
 
 const armar = (
@@ -223,7 +224,7 @@ describe('FormulariosAdminService · alta', () => {
     ).rejects.toBeInstanceOf(ValidacionError);
   });
 
-  it('crea el formulario SIN áreas, con su rol dueño y su prefijo', async () => {
+  it('crea el formulario con sus áreas, su rol dueño y su prefijo, en la misma transacción', async () => {
     const {
       servicio,
       crearFormulario,
@@ -236,7 +237,12 @@ describe('FormulariosAdminService · alta', () => {
     await servicio.crear(NUEVO, 6);
 
     expect(crearFormulario).toHaveBeenCalled();
-    expect(igualarAreas).not.toHaveBeenCalled();
+    // Las áreas del alta, sin repetidas (2026-12-01: el formulario ya no nace sin ninguna).
+    expect(igualarAreas).toHaveBeenCalledWith(
+      expect.any(Number),
+      NUEVO.areas,
+      expect.anything(),
+    );
     expect(sincronizarRolDueno).toHaveBeenCalled();
     expect(crearPrefijoGeneral).toHaveBeenCalled();
     expect(registrar).toHaveBeenCalled();

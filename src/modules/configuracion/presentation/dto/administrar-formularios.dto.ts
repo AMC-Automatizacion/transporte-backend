@@ -22,6 +22,7 @@
  */
 
 import {
+  AreaPersonal,
   PoliticaVehiculo,
   TipoTransporte,
   RolDepartamental,
@@ -29,6 +30,7 @@ import {
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayNotEmpty,
   ArrayUnique,
   Equals,
   IsArray,
@@ -46,6 +48,7 @@ import {
 } from 'class-validator';
 
 import { MENSAJES_CAMPO_FIJO } from '../../application/politicas/formulario-admin';
+import { MENSAJE_SIN_AREAS } from './administrar-areas.dto';
 
 /** Un color hexadecimal de seis dígitos, el mismo formato que exige el CHECK de la base. */
 const HEX = /^#[0-9A-Fa-f]{6}$/;
@@ -104,9 +107,18 @@ export class CrearFormularioDto {
   @IsString({ message: 'El prefijo debe ser texto.' })
   prefijo!: string;
 
-  /** Se configuran en Catálogos del cuadro: el formulario nace sin áreas. */
-  @CampoFijo(MENSAJES_CAMPO_FIJO.areas)
-  areas?: unknown;
+  /**
+   * Las áreas de personal admitidas (2026-12-01): el formulario ya no nace sin áreas. Al menos una;
+   * después se cambian por `PUT /administracion/formularios/:codigo/areas`.
+   */
+  @ArrayUnique({ message: 'Hay áreas repetidas.' })
+  @IsEnum(AreaPersonal, {
+    each: true,
+    message: 'El área indicada no es un área de personal del cuadro.',
+  })
+  @ArrayNotEmpty({ message: MENSAJE_SIN_AREAS })
+  @IsArray({ message: MENSAJE_SIN_AREAS })
+  areas!: AreaPersonal[];
 
   @IsEnum(PoliticaVehiculo, {
     message: 'La política de vehículo indicada no existe.',

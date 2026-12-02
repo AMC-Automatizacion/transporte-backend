@@ -21,22 +21,23 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  *
  * ═══════════════════════════════════════════════════════════════════════════════
- * DOS PUERTAS, Y LAS DOS RECHAZAN EN LUGAR DE AVISAR.
+ * UNA PUERTA: UN FORMULARIO NO SE QUEDA SIN ÁREAS. `personal-elegible.service.ts` devuelve lista
+ * vacía cuando no hay ninguna declarada, así que el formulario quedaría inservible **sin decir por
+ * qué**: el operador vería un selector de personal vacío y ningún mensaje.
  *
- * 1 · UN FORMULARIO NO SE QUEDA SIN ÁREAS. `personal-elegible.service.ts` devuelve lista
- *     vacía cuando no hay ninguna declarada, así que el formulario quedaría inservible
- *     **sin decir por qué**: el operador vería un selector de personal vacío y ningún
- *     mensaje. Es el peor de los fallos posibles aquí, porque no parece un fallo.
- *
- * 2 · NO SE RETIRA UN ÁREA QUE YA TIENE GENTE ASIGNADA en la jornada viva, y el rechazo
- *     **nombra los operativos**. Admitirlo dejaría asignaciones en pie amparadas por una
- *     regla que acaba de dejar de existir: nadie las vería mal hasta que alguien
- *     intentara reasignar y el servidor las rechazara.
+ * QUITAR UN ÁREA YA NO SE RECHAZA POR TENER PERSONAL ASIGNADO (2026-12-01, plan
+ * `docs/PLAN-formularios-areas.md`, decisión del negocio). Los operativos ya registrados conservan
+ * a su gente: el cambio rige para los registros nuevos, que es donde se ofrece el personal.
  * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * UN SOLO RECURSO PARA LEER Y GUARDAR (2026-12-01). «Catálogos del cuadro» y «Formularios del
+ * cuadro» usan `GET` y `PUT /administracion/formularios/:codigo/areas`, con la misma respuesta:
+ * lo que se cambia en una pantalla se ve en la otra. Lleva las fichas activas por área, para el
+ * «N personas activas» del selector.
  */
 
 import { Injectable } from '@nestjs/common';
-import { AccionAuditoria, type AreaPersonal } from '@prisma/client';
+import { AccionAuditoria, AreaPersonal } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
@@ -44,10 +45,17 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
+import { CatalogosRepository } from '../infrastructure/catalogos.repository';
 import {
   FormulariosRepository,
   type FormularioConAreas,
 } from '../infrastructure/formularios.repository';
+
+/** Lo que devuelven la lectura y el guardado: el formulario con sus áreas y las fichas por área. */
+export interface AreasDeFormulario {
+  formulario: FormularioConAreas;
+  personasPorArea: Record<AreaPersonal, number>;
+}
 
 @Injectable()
 export class AreasFormularioService {
@@ -55,7 +63,13 @@ export class AreasFormularioService {
     private readonly repositorio: FormulariosRepository,
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
+    private readonly catalogos: CatalogosRepository,
   ) {}
+
+  /** Las áreas que el formulario admite hoy, con las fichas activas de cada área. */
+  async obtener(codigo: string): Promise<AreasDeFormulario> {
+    return this.conPersonas(await this.exigirFormulario(codigo));
+  }
 
   /**
    * Deja el formulario con exactamente esas áreas.
@@ -68,7 +82,7 @@ export class AreasFormularioService {
     codigo: string,
     areas: AreaPersonal[],
     usuarioId: number,
-  ): Promise<FormularioConAreas> {
+  ): Promise<AreasDeFormulario> {
     const formulario = await this.exigirFormulario(codigo);
 
     // Se ordena y se quitan repetidos: el cliente manda una lista y la clave primaria de
@@ -77,7 +91,6 @@ export class AreasFormularioService {
     const pedidas = [...new Set(areas)];
 
     this.exigirAlgunaArea(formulario, pedidas);
-    await this.exigirQueNadieQuedeDescolgado(formulario, pedidas);
 
     const antes = formulario.areas.map((fila) => fila.area).sort();
 
@@ -108,7 +121,23 @@ export class AreasFormularioService {
       ahora: [...pedidas].sort(),
     });
 
-    return this.exigirFormulario(codigo);
+    return this.conPersonas(await this.exigirFormulario(codigo));
+  }
+
+  /** Las fichas ACTIVAS de cada una de las cuatro áreas (0 si no tiene), en una consulta. */
+  private async conPersonas(
+    formulario: FormularioConAreas,
+  ): Promise<AreasDeFormulario> {
+    const personas = await this.catalogos.personasActivasPorArea();
+    return {
+      formulario,
+      personasPorArea: Object.fromEntries(
+        Object.values(AreaPersonal).map((area) => [
+          area,
+          personas.find((fila) => fila.area === area)?.personas ?? 0,
+        ]),
+      ) as Record<AreaPersonal, number>,
+    };
   }
 
   // ─────────────────────────── Puertas ───────────────────────────
@@ -120,43 +149,8 @@ export class AreasFormularioService {
     if (areas.length > 0) return;
 
     throw new ValidacionError(
-      `El formulario ${formulario.nombre} tiene que admitir al menos un área: sin ninguna, su selector de personal queda vacío y no lo explica.`,
+      `Elija al menos un área para ${formulario.nombre}: sin ninguna, el formulario no ofrece personal al registrar.`,
       { formulario: formulario.codigo },
-    );
-  }
-
-  /**
-   * RN-15 y VAL-10, mirando hacia atrás.
-   *
-   * Las que se retiran son las que estaban y ya no van a estar. Si alguna tiene personal
-   * asignado en un cuadro que todavía admite cambios, se rechaza el conjunto entero
-   * —no se aplica «lo que se pueda»— y se dicen los operativos, para que se puedan
-   * arreglar y volver a intentarlo.
-   */
-  private async exigirQueNadieQuedeDescolgado(
-    formulario: FormularioConAreas,
-    pedidas: AreaPersonal[],
-  ): Promise<void> {
-    const retiradas = formulario.areas
-      .map((fila) => fila.area)
-      .filter((area) => !pedidas.includes(area));
-
-    if (retiradas.length === 0) return;
-
-    const estorban = await this.repositorio.asignacionesEnAreas(
-      formulario.id,
-      retiradas,
-    );
-
-    if (estorban.length === 0) return;
-
-    // Un operativo puede tener varias personas del área: se nombra una vez cada uno.
-    const operativos = [...new Set(estorban.map((fila) => fila.identificador))];
-    const areasEnUso = [...new Set(estorban.map((fila) => fila.area))];
-
-    throw new ValidacionError(
-      `No se puede retirar ${areasEnUso.join(', ')} de ${formulario.nombre}: hay personal de ${areasEnUso.length === 1 ? 'esa área' : 'esas áreas'} asignado en ${operativos.join(', ')}. Retire primero a esas personas del operativo.`,
-      { formulario: formulario.codigo, areas: areasEnUso, operativos },
     );
   }
 

@@ -151,18 +151,13 @@ export function interpretarRangoMax(texto: string): number {
 }
 
 /**
- * Si la fila admite edición: su cuadro no está cerrado, es el cuadro vigente y la ventana de
- * carga está abierta para el usuario. La PROPIEDAD de la fila (si es suya) la sigue
- * decidiendo el cliente, como hasta ahora.
+ * Si la fila admite edición: su cuadro no está cerrado y el registro de SU jornada sigue abierto
+ * para el usuario (RN-56 por jornada, 2026-12-01; antes exigía el cuadro de mañana y la ventana
+ * del día). La PROPIEDAD de la fila (si es suya) la sigue decidiendo el cliente.
  */
 export function admiteEdicion(
-  fila: { cuadroFecha: string; cuadroEstado: EstadoCuadro },
-  vigente: string,
-  ventanaAbierta: boolean,
+  fila: { cuadroEstado: EstadoCuadro },
+  jornadaAbierta: boolean,
 ): boolean {
-  return (
-    admiteEscritura(fila.cuadroEstado) &&
-    fila.cuadroFecha === vigente &&
-    ventanaAbierta
-  );
+  return admiteEscritura(fila.cuadroEstado) && jornadaAbierta;
 }

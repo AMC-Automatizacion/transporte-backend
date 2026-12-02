@@ -7,6 +7,10 @@
  * Desarrollador: Jose Sosa
  * Fecha: 2026-08-05
  *
+ * DESDE EL 2026-12-01 HAY DOS CONSULTAS. `GET /ventanas/estado` es la ventana diaria (la DAF y la
+ * administración). `GET /ventanas/jornada?fecha=` es el registro de UNA jornada para los
+ * departamentos: la fecha D cierra el día D − 1 a su hora (`VentanaJornadaService`).
+ *
  * DEVUELVE UNA VENTANA PROPIA, NUNCA LA DE OTRO. El rol puede indicarse, pero **se
  * comprueba contra los de la sesión**: pedir uno ajeno responde `403`. La regla original
  * —que el horario de otro departamento no se consulta— sigue intacta; lo único que se
@@ -52,17 +56,25 @@ import { PermisosGuard } from '../../../common/auth/guards/permisos.guard';
 import type { UsuarioAutenticado } from '../../../common/auth/interfaces/usuario-autenticado.interface';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { AutorizacionError } from '../../../common/errors/errores-dominio';
+import { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
+import { sumarDias } from '../../../common/auth/application/ventana-jornada';
+import { fechaIsoEnZona } from '../../../common/utilidades/marca-tiempo';
 import { VentanaCargaService } from '../application/ventana-carga.service';
 import {
   aVentanaEstadoResponse,
+  ConsultarJornadaDto,
   ConsultarVentanaDto,
+  type JornadaEstadoResponseDto,
   type VentanaEstadoResponseDto,
 } from './dto/ventana.dto';
 
 @Controller('ventanas')
 @UseGuards(IdentidadGuard, PermisosGuard)
 export class VentanasController {
-  constructor(private readonly ventanas: VentanaCargaService) {}
+  constructor(
+    private readonly ventanas: VentanaCargaService,
+    private readonly jornadas: VentanaJornadaService,
+  ) {}
 
   @Get('estado')
   async estado(
@@ -72,6 +84,42 @@ export class VentanasController {
     return aVentanaEstadoResponse(
       await this.ventanas.obtenerEstado(this.rolConsultado(filtro, usuario)),
     );
+  }
+
+  /**
+   * El registro de la jornada `fecha` para el rol: abierta o cerrada, cuándo cierra, el estado de
+   * mañana y la próxima fecha abierta. Una sola evaluación del reloj para toda la respuesta.
+   */
+  @Get('jornada')
+  async jornada(
+    @Query() filtro: ConsultarJornadaDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ): Promise<JornadaEstadoResponseDto> {
+    const rol = this.rolConsultado(filtro, usuario);
+    const ahora = new Date();
+    const hoy = fechaIsoEnZona(ahora);
+    const [estado, manana, proxima] = await Promise.all([
+      this.jornadas.estado(rol, filtro.fecha, ahora),
+      this.jornadas.estado(rol, sumarDias(hoy, 1), ahora),
+      this.jornadas.proximaAbierta(rol, ahora),
+    ]);
+
+    return {
+      rol,
+      fecha: estado.fecha,
+      abierta: estado.abierta,
+      cierre: estado.cierre?.toISOString() ?? null,
+      fechaCierre: estado.fechaCierre,
+      horaCierre: estado.horaCierre,
+      mensaje: estado.mensaje,
+      hoy,
+      manana: { fecha: manana.fecha, abierta: manana.abierta },
+      proximaAbierta: {
+        fecha: proxima.fecha,
+        cierre: proxima.cierre?.toISOString() ?? null,
+      },
+      evaluadoEn: ahora.toISOString(),
+    };
   }
 
   /**

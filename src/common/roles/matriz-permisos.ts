@@ -113,10 +113,13 @@ export const SEMILLA_ROL_PERMISO: Record<string, R[]> = {
     R.ADMINISTRADOR_DMIT,
     R.ADMINISTRADOR,
   ],
+  // La DAF y el Administrador DAF lo leen para dar de alta conductores desde Auth (2026-12-01).
   'personal:directorio:ver': [
     R.ADMINISTRADOR_DMIP,
     R.ADMINISTRADOR_DMIT,
     R.ADMINISTRADOR,
+    R.DAF,
+    R.ADMINISTRADOR_DAF,
   ],
   'catalogos:administrar': [R.ADMINISTRADOR_DMIP, R.ADMINISTRADOR],
   'usuarios:administrar': [R.ADMINISTRADOR_DMIP, R.ADMINISTRADOR],

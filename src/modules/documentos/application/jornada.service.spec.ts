@@ -30,7 +30,7 @@ import { AreaPersonal, EstadoCuadro, RolDepartamental } from '@prisma/client';
 
 import { RecursoNoEncontradoError } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
-import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
+import type { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type {
   FormularioDeJornada,
@@ -200,7 +200,14 @@ const armar = (
   const servicio = new JornadaService(
     { listarFormularios, listarOperativos } as unknown as JornadaRepository,
     { obtenerPorFecha } as unknown as CuadroDiarioService,
-    { obtenerEstado } as unknown as VentanaCargaService,
+    {
+      // RN-56 por jornada (2026-12-01): el mismo doble de la ventana, visto como el registro de la fecha.
+      estado: (rol: RolDepartamental) =>
+        (obtenerEstado(rol) as Promise<typeof ventana>).then((v) => ({
+          abierta: v.abierta,
+          horaCierre: v.activo ? (v.horaCierre ?? '15:00') : null,
+        })),
+    } as unknown as VentanaJornadaService,
     { log } as unknown as LoggerService,
     {
       // Con una aprobación, su departamento tiene Aprobador (2026-11-18: `alcance`).

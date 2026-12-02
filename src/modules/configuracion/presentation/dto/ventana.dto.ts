@@ -71,6 +71,18 @@ export class ConsultarVentanaDto {
   rol?: RolDepartamental;
 }
 
+/**
+ * Consulta del registro de UNA jornada (2026-12-01, RN-56 por jornada). `fecha` es la de la
+ * jornada, de calendario (`AAAA-MM-DD`); `rol` sigue la misma regla que en `ConsultarVentanaDto`.
+ */
+export class ConsultarJornadaDto extends ConsultarVentanaDto {
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, {
+    message: 'La fecha de la jornada se escribe como AAAA-MM-DD.',
+  })
+  @IsString({ message: 'La fecha de la jornada se escribe como AAAA-MM-DD.' })
+  fecha!: string;
+}
+
 /** Los tipos que se pueden elegir desde el 2026-10-07. SEMANAL e INTERVALO ya no se ofrecen. */
 export const TIPOS_VENTANA_ELEGIBLES: TipoVentana[] = [
   TipoVentana.DIARIO,
@@ -166,6 +178,28 @@ export interface VentanaEstadoResponseDto {
   motivoApertura: string | null;
   /** El texto libre del administrador, como nota secundaria. */
   notaAdministrador: string | null;
+  evaluadoEn: string;
+}
+
+/**
+ * El registro de una jornada para la pantalla (2026-12-01): si esa fecha admite registro, cuándo
+ * cierra, y la próxima fecha abierta para proponerla cuando mañana ya cerró.
+ */
+export interface JornadaEstadoResponseDto {
+  rol: RolDepartamental;
+  fecha: string;
+  abierta: boolean;
+  /** Instante ISO del cierre; `null` si el departamento no tiene hora de cierre. */
+  cierre: string | null;
+  /** El día del cierre (la víspera), `AAAA-MM-DD`. */
+  fechaCierre: string | null;
+  /** `HH:MM` del parámetro. */
+  horaCierre: string | null;
+  mensaje: string;
+  /** Hoy en la zona de la ventana, `AAAA-MM-DD`: la pantalla cuenta los días desde aquí. */
+  hoy: string;
+  manana: { fecha: string; abierta: boolean };
+  proximaAbierta: { fecha: string; cierre: string | null };
   evaluadoEn: string;
 }
 

@@ -133,7 +133,10 @@ describe('Jerarquía de errores', () => {
     // `FIRMA_LOTE_SIN_FALLIDAS` es del 2026-11-23: reintentar un lote sin fallidas (409).
     // `KM_SALTO_SIN_CONFIRMAR` es del 2026-11-24 (Flota y garajes): un salto de km sin confirmar (409).
     // `FLOTA_CON_HISTORIAL` es del 2026-11-25 (Flota y garajes): eliminar con historial (409).
-    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(54);
+    // `JORNADA_CERRADA` es del 2026-12-01 (RN-56 por jornada): el registro de esa fecha ya cerró (409).
+    // `CONDUCTOR_YA_REGISTRADO` es del 2026-12-01 (Nuevo conductor desde Auth): «Ya es conductor» (409).
+    expect(Object.keys(CODIGOS_ERROR)).toHaveLength(56);
+    expect(CODIGOS_ERROR.JORNADA_CERRADA).toBe('JORNADA_CERRADA');
     expect(CODIGOS_ERROR.FLOTA_CON_HISTORIAL).toBe('FLOTA_CON_HISTORIAL');
     expect(CODIGOS_ERROR.KM_SALTO_SIN_CONFIRMAR).toBe('KM_SALTO_SIN_CONFIRMAR');
     expect(CODIGOS_ERROR.FIRMA_LOTE_SIN_FALLIDAS).toBe(
