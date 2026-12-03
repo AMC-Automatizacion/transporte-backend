@@ -116,6 +116,27 @@ const DOMINIO_TEXTO: Record<
     mensaje:
       'Escriba de 1 a 6 horarios inicio-fin separados por comas, por ejemplo 08:00-16:00,20:00-04:00.',
   },
+  // Reporte de distribución de la DAF (2026-12-02): lo que se imprime al pie del reporte.
+  DAF_REPORTE_SUPERVISOR: {
+    valido: (valor) => valor.length <= 120,
+    mensaje: 'El supervisor admite hasta 120 caracteres, o SIN_CONFIGURAR.',
+  },
+  DAF_REPORTE_SUPERVISOR_PLACA: {
+    valido: (valor) =>
+      valor.toUpperCase() === 'SIN_CONFIGURAR' ||
+      /^[A-Za-z]{3}-?\d{3,4}$/.test(valor.replace(/\s+/g, '')),
+    mensaje: 'Escriba la placa como AAA-9999 (o AAA-999), o SIN_CONFIGURAR.',
+  },
+  DAF_REPORTE_HORARIO_DIA: {
+    valido: (valor) => valor.length <= 40,
+    mensaje:
+      'El horario del día admite hasta 40 caracteres, por ejemplo 08H00 - 16H30.',
+  },
+  DAF_REPORTE_HORARIO_NOCHE: {
+    valido: (valor) => valor.length <= 40,
+    mensaje:
+      'El horario de la noche admite hasta 40 caracteres, por ejemplo 17H30 A 02H00.',
+  },
   // Cobertura por turnos (Instrucción), 2026-10-05: ¿se admite diurno tras nocturno? Solo avisa.
   COBERTURA_PERMITE_NOCTURNO_A_DIURNO: {
     valido: (valor) =>

@@ -1943,6 +1943,23 @@ model VehiculoJornada {
   @@map("t_vehiculo_jornada")
 }
 
+/// Notas y citas de taller del reporte «Distribución personal - vehicular» (2026-12-02). Las
+/// agrega el planificador a una jornada y salen en el reporte del día. Tipo NOTA o CITA (CHECK
+/// ck_nota_distribucion_tipo en la migración).
+model NotaDistribucion {
+  id            Int      @id @default(autoincrement()) @map("nodi_id")
+  fecha         DateTime @map("nodi_fecha") @db.Date
+  tipo          String   @map("nodi_tipo") @db.VarChar(10)
+  conductor     String?  @map("nodi_conductor") @db.VarChar(160)
+  placa         String?  @map("nodi_placa") @db.VarChar(12)
+  detalle       String   @map("nodi_detalle") @db.VarChar(300)
+  registradoPor Int      @map("nodi_registrado_por")
+  registradoEn  DateTime @default(now()) @map("nodi_registrado_en") @db.Timestamptz(3)
+
+  @@index([fecha], map: "idx_nota_distribucion_fecha")
+  @@map("t_nota_distribucion")
+}
+
 /// Emision de la hoja de ruta de un conductor en un dia (2026-10-08, paso 4). Guarda la HUELLA de
 /// sus tramos al emitir: si despues cambian, la hoja vuelve a «pendiente (cambio posterior)». El
 /// PDF NO se guarda: se sigue generando al momento.

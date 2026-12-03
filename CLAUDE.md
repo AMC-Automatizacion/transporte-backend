@@ -153,6 +153,18 @@ Plan `docs/PLAN-conductor-desde-auth.md`. Migración `20261201120000_conductor_d
 | **Cédula repetida** | **409 `CONDUCTOR_YA_REGISTRADO`** «Ya es conductor: <nombre> está registrado con la cédula <cédula>» (más «dado de baja; reactívelo»). Antes era 400 |
 | **Directorio** | `personal:directorio:ver` también para DAF y Administrador DAF (en la migración y en `SEMILLA_ROL_PERMISO`); la ficha cruzada suma `telefono` |
 
+### Reporte «Distribución personal - vehicular» (2026-12-02)
+
+Plan `docs/PLAN-reporte-distribucion.md`. Migración `20261202160000_reporte_distribucion` (aditiva e idempotente). Es el formato que la DAF armaba a mano (una hoja por día). **Solo lee** lo planificado: no cambia la planificación ni las hojas de ruta. `exceljs` autorizado por el usuario para este reporte.
+
+| Pieza | Qué fija |
+|---|---|
+| **Modelo** | `politicas/reporte-distribucion.ts` (`armarDistribucion`, pura) sobre `JornadaDafService.resumen`: día = DIA/ADMINISTRATIVO, noche = NOCHE/ECU_NOCHE; la misma placa de día y de noche en una fila con «COORDINAR RECEPCIÓN CONFORME ASIGNACIÓN» y «ENTREGA A <conductor noche>»; si no, «DEJAR VEHÍCULO EN <GARAJE>» del paso 3 (fuera de garaje, «/ PARQUEADERO SEGURO»); actividad = zonal sin «Zonal» y sus horarios «09H00 A 13H00»; sin asignar con TALLER, SUPERVISOR o donde durmió; citas, notas y SIN CUBRIR |
+| **Excel y PDF** | `exportador-distribucion.ts`: el formato de `Distribucion_Personal_Vehicular_2026-12-03.xlsx` (B2:K2, 9BC2E6, D0CECE, DDEBF7, A9D08E, FFC000, 4FD14F, FFFF00, Calibri 11, bordes finos, anchos de la DAF). El PDF sale del mismo modelo con Chromium (A4 horizontal) |
+| **Rutas** | `GET /transporte/distribucion/:fecha` (modelo), `…/:fecha/xlsx`, `…/:fecha/pdf`, `…/mes/:mes/xlsx` (una hoja por día con conductores asignados; sin ninguno, 400), `GET`/`POST …/:fecha/notas`, `DELETE …/notas/:id`. Permiso `transporte:asignar` |
+| **Notas** | `t_nota_distribucion` (NOTA o CITA, conductor, placa, detalle), por jornada, con su traza en `t_auditoria` |
+| **Parámetros** | `DAF_REPORTE_SUPERVISOR`, `DAF_REPORTE_SUPERVISOR_PLACA` (`SIN_CONFIGURAR` se imprime «—»), `DAF_REPORTE_HORARIO_DIA` (08H00 - 16H30) y `DAF_REPORTE_HORARIO_NOCHE` (17H30 A 02H00), validados en `reglas-parametro.ts` |
+
 ### Conductor del día en «Vehículos de hoy» (2026-12-02)
 
 Plan `docs/PLAN-vehiculos-hoy-conductor.md`. Migración `20261202150000_vehiculo_jornada_conductor` (aditiva e idempotente). El vehículo habitual es opcional y solo sugiere.

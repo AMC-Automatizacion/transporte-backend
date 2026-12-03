@@ -54,6 +54,9 @@ import { CompatibilidadCompartirService } from './application/compatibilidad-com
 import { JornadaDafService } from './application/jornada-daf.service';
 import { JornadaDafRepository } from './infrastructure/jornada-daf.repository';
 import { JornadaDafController } from './presentation/jornada-daf.controller';
+import { DistribucionVehicularService } from './application/distribucion-vehicular.service';
+import { DistribucionRepository } from './infrastructure/distribucion.repository';
+import { DistribucionVehicularController } from './presentation/distribucion-vehicular.controller';
 import { PreparacionTransporteController } from './presentation/preparacion-transporte.controller';
 import { MantenimientoSemanaController } from './presentation/mantenimiento-semana.controller';
 import { AdministracionFlotaController } from './presentation/administracion-flota.controller';
@@ -89,6 +92,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     PreparacionTransporteController,
     MantenimientoSemanaController,
     JornadaDafController,
+    // Reporte «Distribución personal - vehicular» (2026-12-02), el Paso 4 de «Planificar el día».
+    DistribucionVehicularController,
     CargaInicialController,
   ],
   providers: [
@@ -114,6 +119,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     CargaInicialService,
     JornadaDafService,
     JornadaDafRepository,
+    DistribucionVehicularService,
+    DistribucionRepository,
     // Inscribe en `operativos` la herencia del transporte del adicional (2026-10-14).
     HerenciaTransporteService,
     // Y la regla de compartir unidad que pregunta el registro (2026-10-19).
