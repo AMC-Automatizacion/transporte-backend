@@ -153,6 +153,18 @@ Plan `docs/PLAN-conductor-desde-auth.md`. Migración `20261201120000_conductor_d
 | **Cédula repetida** | **409 `CONDUCTOR_YA_REGISTRADO`** «Ya es conductor: <nombre> está registrado con la cédula <cédula>» (más «dado de baja; reactívelo»). Antes era 400 |
 | **Directorio** | `personal:directorio:ver` también para DAF y Administrador DAF (en la migración y en `SEMILLA_ROL_PERMISO`); la ficha cruzada suma `telefono` |
 
+### Conductor del día en «Vehículos de hoy» (2026-12-02)
+
+Plan `docs/PLAN-vehiculos-hoy-conductor.md`. Migración `20261202150000_vehiculo_jornada_conductor` (aditiva e idempotente). El vehículo habitual es opcional y solo sugiere.
+
+| Pieza | Qué fija |
+|---|---|
+| **Dato** | `t_vehiculo_jornada.cond_id`: quién conduce el vehículo ese día. Índice único parcial `uq_vehiculo_jornada_conductor` (fecha, conductor): un conductor, un vehículo por día |
+| **`PUT /transporte/vehiculos-jornada/:fecha`** | Suma `conductores?: { vehiculoId, conductorId }[]`, opcional. Regla pura `politicas/conductor-del-dia.ts`: el vehículo sale; el conductor está activo, con turno publicado con servicio (D, N, E o A) y sin ausencia; uno a uno. Si no se cumple, **409 `CONDUCTOR_DEL_DIA_INVALIDO`** con el motivo. Se audita `conductores_del_dia` |
+| **Lecturas** | `GET /vehiculos-jornada/:fecha` suma `conductorId`; la lista del resumen suma `conductorDelDia` (`conductorHabitual` sigue siendo el de la ficha) |
+| **Paso 2** | Con pares del día, `datosDelDia` pone en `vehiculoHabitualId` el vehículo de ese día (o nulo) y el de la ficha en `vehiculoHabitualFichaId`. Sin pares, el habitual de siempre |
+| **Faltantes** | `VEHICULO_HABITUAL` salió de `faltantesDeConductor`; `vehiculoHabitualId` admite `null` para quitarlo |
+
 ### Áreas de personal admitidas: un solo recurso (2026-12-01)
 
 Plan `docs/PLAN-formularios-areas.md`. **Reemplaza lo anterior donde choca:** las áreas de un formulario se configuran en «Catálogos del cuadro» y en «Formularios del cuadro», con el mismo dato.

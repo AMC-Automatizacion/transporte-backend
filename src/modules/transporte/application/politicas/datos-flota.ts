@@ -10,10 +10,11 @@
  *
  * ═══════════════════════════════════════════════════════════════════════════════
  * UN CONDUCTOR «INCOMPLETO» ES EL QUE LA DAF NO PUEDE PLANIFICAR BIEN:
- *   · sin vehículo habitual (o con uno dado de baja): ningún vehículo se le propone;
  *   · sin jornada laboral (2026-10-23): no se le asigna transporte hasta tenerla;
  *   · sin patrón de rotación: los turnos del mes no se le proponen.
- * Sector, teléfono y licencia no lo vuelven incompleto: informan, no bloquean.
+ * Sector, teléfono y licencia no lo vuelven incompleto: informan, no bloquean. El vehículo habitual
+ * tampoco desde el 2026-12-02 (plan `PLAN-vehiculos-hoy-conductor.md`): es opcional y solo sugiere;
+ * quién conduce cada vehículo se decide por día en «Vehículos de hoy».
  *
  * LA PLACA (decisión D4 del 2026-10-14): tres letras, guion y tres o cuatro dígitos (AAA-999 /
  * AAA-9999). Se exige solo al crear o al cambiar la placa: las ya registradas no se rompen.
@@ -33,10 +34,7 @@
 
 import { estadoDocumentos, estadoLicencia } from './vencimiento-documentos';
 
-export type FaltanteConductor =
-  | 'VEHICULO_HABITUAL'
-  | 'JORNADA_LABORAL'
-  | 'PATRON_ROTACION';
+export type FaltanteConductor = 'JORNADA_LABORAL' | 'PATRON_ROTACION';
 
 /** AAA-999 o AAA-9999, ya en mayúsculas. */
 const PATRON_PLACA = /^[A-Z]{3}-\d{3,4}$/;
@@ -110,12 +108,10 @@ export function saltoDeKmSinConfirmar(
 }
 
 export function faltantesDeConductor(conductor: {
-  vehiculoHabitual: { activo: boolean } | null;
   jornadaLaboralId: number | null;
   patronRotacion: string | null;
 }): FaltanteConductor[] {
   const faltantes: FaltanteConductor[] = [];
-  if (!conductor.vehiculoHabitual?.activo) faltantes.push('VEHICULO_HABITUAL');
   if (!conductor.jornadaLaboralId) faltantes.push('JORNADA_LABORAL');
   if (!conductor.patronRotacion) faltantes.push('PATRON_ROTACION');
   return faltantes;

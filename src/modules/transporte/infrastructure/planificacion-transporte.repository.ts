@@ -667,6 +667,23 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
   }
 
   /** Vehículos en mantenimiento (taller) en la fecha. */
+  /**
+   * Los pares vehículo ↔ conductor confirmados para la fecha en «Vehículos de hoy» (2026-12-02):
+   * solo los que salen y tienen conductor.
+   */
+  async conductoresDelDia(
+    fecha: Date,
+  ): Promise<{ vehiculoId: number; conductorId: number }[]> {
+    const filas = await this.prisma.vehiculoJornada.findMany({
+      where: { fecha, sale: true, conductorId: { not: null } },
+      select: { vehiculoId: true, conductorId: true },
+    });
+    return filas.map((f) => ({
+      vehiculoId: f.vehiculoId,
+      conductorId: f.conductorId as number,
+    }));
+  }
+
   async vehiculosEnTaller(fecha: Date): Promise<Set<number>> {
     const filas = await this.prisma.disponibilidad.findMany({
       where: {

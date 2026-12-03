@@ -233,6 +233,14 @@ const armar = (
       .fn()
       .mockResolvedValue(opciones.tramosDeFecha ?? datos.tramosHoy),
     conductoresActivos: jest.fn().mockResolvedValue(datos.conductores),
+    turnosPublicadosEnRango: jest.fn().mockResolvedValue(
+      [...datos.turnos].map(([conductorId, turno]) => ({
+        conductorId,
+        turno,
+        fecha: FECHA,
+      })),
+    ),
+    conductoresAusentes: jest.fn().mockResolvedValue(datos.ausentes),
     zonalesActivas: jest
       .fn()
       .mockResolvedValue([{ ...CALDERON, esDmq: false }]),
@@ -255,6 +263,7 @@ const armar = (
       .mockResolvedValue(opciones.filasJornada ?? []),
     emisionesDe: jest.fn().mockResolvedValue(opciones.emisiones ?? []),
     guardarVehiculoJornada,
+    soltarConductoresDelDia: jest.fn().mockResolvedValue(undefined),
     registrarEmision,
     ejecutarEnTransaccion: jest
       .fn()
@@ -725,6 +734,7 @@ describe('JornadaDafService · vehículos que salen', () => {
       false,
       7,
       expect.anything(),
+      null,
     );
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -747,6 +757,83 @@ describe('JornadaDafService · vehículos que salen', () => {
       },
       AUTOR,
     );
+  });
+
+  it('guarda el conductor del día de cada vehículo que sale (2026-12-02)', async () => {
+    const { servicio, guardarVehiculoJornada, registrar } = armar(dia());
+
+    // Marco (habitual de la 12) conduce hoy la 11: el habitual solo sugiere.
+    await servicio.confirmarVehiculos(
+      FECHA,
+      { saleIds: [11], conductores: [{ vehiculoId: 11, conductorId: 2 }] },
+      AUTOR,
+    );
+
+    expect(guardarVehiculoJornada).toHaveBeenCalledWith(
+      FECHA,
+      11,
+      true,
+      7,
+      expect.anything(),
+      2,
+    );
+    expect(guardarVehiculoJornada).toHaveBeenCalledWith(
+      FECHA,
+      12,
+      false,
+      7,
+      expect.anything(),
+      null,
+    );
+    const cambios = (
+      (registrar as jest.Mock<unknown, [unknown]>).mock.calls[0][0] as {
+        cambios: { campo: string; valorNuevo?: string }[];
+      }
+    ).cambios;
+    expect(cambios).toContainEqual({
+      campo: 'conductores_del_dia',
+      valorNuevo: '11:2',
+    });
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_vehiculo_jornada',
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('409 si el conductor del día no tiene turno o ya conduce otro vehículo, sin escribir', async () => {
+    const sinTurno = armar(
+      dia({ turnos: new Map([[1, TurnoConductor.LIBRE]]) }),
+    );
+    await expect(
+      sinTurno.servicio.confirmarVehiculos(
+        FECHA,
+        { saleIds: [11], conductores: [{ vehiculoId: 11, conductorId: 1 }] },
+        AUTOR,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONDUCTOR_DEL_DIA_INVALIDO',
+      message:
+        'Kevin Escaleras no tiene turno publicado ese día: no puede conducir PMA0011.',
+    });
+    expect(sinTurno.guardarVehiculoJornada).not.toHaveBeenCalled();
+
+    const repetido = armar(dia());
+    await expect(
+      repetido.servicio.confirmarVehiculos(
+        FECHA,
+        {
+          saleIds: [11, 12],
+          conductores: [
+            { vehiculoId: 11, conductorId: 1 },
+            { vehiculoId: 12, conductorId: 1 },
+          ],
+        },
+        AUTOR,
+      ),
+    ).rejects.toThrow(/ya conduce PMA0011/);
   });
 
   it('si salen todos los disponibles, confirma sin observación', async () => {

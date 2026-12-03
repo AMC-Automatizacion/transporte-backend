@@ -84,16 +84,13 @@ describe('faltantesDeConductor', () => {
     expect(faltantesDeConductor(completo)).toEqual([]);
   });
 
-  it('sin vehículo, o con uno dado de baja, falta el vehículo habitual', () => {
-    expect(
-      faltantesDeConductor({ ...completo, vehiculoHabitual: null }),
-    ).toEqual(['VEHICULO_HABITUAL']);
+  it('sin vehículo habitual NO falta nada: es opcional y solo sugiere (2026-12-02)', () => {
     expect(
       faltantesDeConductor({
         ...completo,
-        vehiculoHabitual: { activo: false },
-      }),
-    ).toEqual(['VEHICULO_HABITUAL']);
+        vehiculoHabitual: null,
+      } as typeof completo),
+    ).toEqual([]);
   });
 
   it('lista contrato y patrón que faltan, en orden', () => {
@@ -103,7 +100,7 @@ describe('faltantesDeConductor', () => {
         jornadaLaboralId: null,
         patronRotacion: null,
       }),
-    ).toEqual(['VEHICULO_HABITUAL', 'JORNADA_LABORAL', 'PATRON_ROTACION']);
+    ).toEqual(['JORNADA_LABORAL', 'PATRON_ROTACION']);
   });
 });
 

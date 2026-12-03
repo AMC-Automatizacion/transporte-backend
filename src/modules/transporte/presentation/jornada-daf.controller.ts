@@ -122,7 +122,11 @@ export class JornadaDafController {
   ) {
     return this.jornada.confirmarVehiculos(
       exigirFecha(fecha),
-      { saleIds: dto.saleIds, observacion: dto.observacion ?? null },
+      {
+        saleIds: dto.saleIds,
+        observacion: dto.observacion ?? null,
+        conductores: dto.conductores ?? [],
+      },
       { usuarioId: usuario.usuarioId, rol: usuario.rol },
     );
   }

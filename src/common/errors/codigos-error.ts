@@ -255,6 +255,11 @@ export const CODIGOS_ERROR = {
    */
   FLOTA_CON_HISTORIAL: 'FLOTA_CON_HISTORIAL',
   /**
+   * 409 · «Vehículos de hoy» (2026-12-02) · el conductor del día de un vehículo no vale: no tiene turno
+   * ese día, está ausente, ya conduce otro vehículo o el vehículo no sale. El motivo, en el mensaje.
+   */
+  CONDUCTOR_DEL_DIA_INVALIDO: 'CONDUCTOR_DEL_DIA_INVALIDO',
+  /**
    * 409 · Aprobación por persona (2026-11-19) · el Aprobador aprobó o devolvió con una lista de
    * personal que ya no es la de su parte: alguien la editó mientras revisaba. Vuelve a cargar.
    */

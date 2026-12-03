@@ -315,9 +315,14 @@ interface ContextoCompartir {
 export interface DatosDelDia {
   parametros: ParametrosPlanificacion;
   asignacion: ParametrosAsignacion;
-  conductores: Awaited<
+  /**
+   * Los conductores activos. Con conductores del día confirmados en «Vehículos de hoy» (2026-12-02),
+   * `vehiculoHabitualId` es el vehículo que conduce ESE día (o null si no conduce) y el de la ficha
+   * queda en `vehiculoHabitualFichaId`; sin ellos, el habitual de siempre.
+   */
+  conductores: (Awaited<
     ReturnType<PlanificacionTransporteRepository['conductoresActivos']>
-  >;
+  >[number] & { vehiculoHabitualFichaId?: number | null })[];
   vehiculos: Awaited<
     ReturnType<PlanificacionTransporteRepository['vehiculosActivos']>
   >;
@@ -3118,6 +3123,7 @@ export class PlanificacionTransporteService {
       ausentes,
       enTaller,
       destinosAyer,
+      paresDelDia,
     ] = await Promise.all([
       this.parametros.leer(),
       this.repositorio.traslados(),
@@ -3131,6 +3137,7 @@ export class PlanificacionTransporteService {
       this.repositorio.conductoresAusentes(fecha),
       this.repositorio.vehiculosEnTaller(fecha),
       this.repositorio.destinosDe(ayer),
+      this.repositorio.conductoresDelDia(fecha),
     ]);
     const zonalesDelDia = await this.repositorio.zonalesActivas();
 
@@ -3189,10 +3196,23 @@ export class PlanificacionTransporteService {
       }
     }
 
+    // «Vehículos de hoy» (2026-12-02): el par del día manda sobre el habitual, que solo sugiere.
+    const vehiculoDelDia = new Map(
+      paresDelDia.map((par) => [par.conductorId, par.vehiculoId]),
+    );
+    const conductoresDelDia =
+      paresDelDia.length === 0
+        ? conductores
+        : conductores.map((c) => ({
+            ...c,
+            vehiculoHabitualFichaId: c.vehiculoHabitualId,
+            vehiculoHabitualId: vehiculoDelDia.get(c.id) ?? null,
+          }));
+
     return {
       parametros,
       asignacion: { ...parametros.asignacion, tablaTraslados: tabla },
-      conductores,
+      conductores: conductoresDelDia,
       vehiculos,
       tramosHoy,
       tramosAyer,

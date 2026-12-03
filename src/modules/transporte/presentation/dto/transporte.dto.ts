@@ -117,9 +117,10 @@ export class CrearConductorDto {
   @IsOptional()
   licenciaVencimiento?: string | null;
 
+  /** Opcional y solo sugiere (2026-12-02): `null` lo quita al editar. */
   @IsInt({ message: 'El vehículo habitual seleccionado no es válido.' })
   @IsOptional()
-  vehiculoHabitualId?: number;
+  vehiculoHabitualId?: number | null;
 
   @IsEnum(SectorCiudad, {
     message: 'El sector admite estos valores: NORTE, SUR, CENTRO, VALLE.',
@@ -196,9 +197,10 @@ export class ActualizarConductorDto {
   @IsOptional()
   licenciaVencimiento?: string | null;
 
+  /** Opcional y solo sugiere (2026-12-02): `null` lo quita al editar. */
   @IsInt({ message: 'El vehículo habitual seleccionado no es válido.' })
   @IsOptional()
-  vehiculoHabitualId?: number;
+  vehiculoHabitualId?: number | null;
 
   @IsEnum(SectorCiudad, {
     message: 'El sector admite estos valores: NORTE, SUR, CENTRO, VALLE.',
@@ -735,8 +737,8 @@ export interface ConductorResponseDto {
   bajaEn: string | null;
   bajaPorNombre: string | null;
   /**
-   * Lo que le falta para que la DAF lo planifique bien (2026-10-14): VEHICULO_HABITUAL (ninguno o
-   * dado de baja), JORNADA_LABORAL, PATRON_ROTACION. Vacío = completo. Ver `politicas/datos-flota.ts`.
+   * Lo que le falta para que la DAF lo planifique bien (2026-10-14): JORNADA_LABORAL y
+   * PATRON_ROTACION. El vehículo habitual dejó de faltar el 2026-12-02 (solo sugiere). Vacío = completo. Ver `politicas/datos-flota.ts`.
    */
   faltantes: FaltanteConductor[];
   /** Los tres del 2026-08-31. `null` significa «no consta», no un valor por defecto. */

@@ -33,17 +33,43 @@ export class JornadaDafRepository extends RepositorioPrisma {
     });
   }
 
+  /**
+   * Antes de reescribir el día, suelta los conductores (2026-12-02): el índice único por fecha y
+   * conductor chocaría al intercambiar dos conductores entre vehículos dentro de la transacción.
+   */
+  async soltarConductoresDelDia(
+    fecha: Date,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.vehiculoJornada.updateMany({
+      where: { fecha },
+      data: { conductorId: null },
+    });
+  }
+
   async guardarVehiculoJornada(
     fecha: Date,
     vehiculoId: number,
     sale: boolean,
     usuarioId: number,
     cliente: Prisma.TransactionClient,
+    conductorId: number | null = null,
   ): Promise<VehiculoJornada> {
     return cliente.vehiculoJornada.upsert({
       where: { fecha_vehiculoId: { fecha, vehiculoId } },
-      create: { fecha, vehiculoId, sale, registradoPor: usuarioId },
-      update: { sale, registradoPor: usuarioId, registradoEn: new Date() },
+      create: {
+        fecha,
+        vehiculoId,
+        sale,
+        conductorId,
+        registradoPor: usuarioId,
+      },
+      update: {
+        sale,
+        conductorId,
+        registradoPor: usuarioId,
+        registradoEn: new Date(),
+      },
     });
   }
 

@@ -917,6 +917,7 @@ model Conductor {
   kilometrajes     KilometrajeVehiculo[]
   vales            ValeCombustible[]
   hojasRuta        HojaRutaEmision[]
+  vehiculosDelDia  VehiculoJornada[]
 
   @@index([vehiculoHabitualId], map: "idx_conductor_vehiculo")
   @@map("t_conductor")
@@ -1928,10 +1929,14 @@ model VehiculoJornada {
   fecha         DateTime @map("vejo_fecha") @db.Date
   vehiculoId    Int      @map("vehi_id")
   sale          Boolean  @map("vejo_sale")
+  /// Quién lo conduce ese día (2026-12-02); nulo si no sale o se confirmó sin conductor.
+  /// Único por fecha con el índice parcial uq_vehiculo_jornada_conductor (migración).
+  conductorId   Int?     @map("cond_id")
   registradoPor Int      @map("vejo_registrado_por")
   registradoEn  DateTime @default(now()) @map("vejo_registrado_en") @db.Timestamptz(3)
 
-  vehiculo Vehiculo @relation(fields: [vehiculoId], references: [id], onDelete: Cascade, map: "fk_vehiculo_jornada_vehiculo")
+  vehiculo  Vehiculo   @relation(fields: [vehiculoId], references: [id], onDelete: Cascade, map: "fk_vehiculo_jornada_vehiculo")
+  conductor Conductor? @relation(fields: [conductorId], references: [id], onDelete: SetNull, map: "fk_vehiculo_jornada_conductor")
 
   @@unique([fecha, vehiculoId], map: "uq_vehiculo_jornada")
   @@index([fecha], map: "idx_vehiculo_jornada_fecha")
