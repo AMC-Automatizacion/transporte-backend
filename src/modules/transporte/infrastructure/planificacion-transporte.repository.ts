@@ -34,6 +34,7 @@ import {
   type RegistroAgrupado,
 } from '../application/politicas/registro-agrupado';
 import { esLoteDeRegistro } from '../../operativos/domain/registro-operativo';
+import { periodosEnTaller } from '../application/politicas/estado-vehiculo';
 
 /** Un tramo con lo necesario para pintarlo y evaluarlo. */
 export type TramoCompleto = Prisma.TramoTransporteGetPayload<{
@@ -684,22 +685,68 @@ export class PlanificacionTransporteRepository extends RepositorioPrisma {
     }));
   }
 
+  /**
+   * Los vehículos en taller en la fecha, con la regla única `estadoVehiculo` (2026-12-03, plan
+   * `PLAN-vehiculos-hoy-rotacion.md`): la misma de Flota.
+   */
   async vehiculosEnTaller(fecha: Date): Promise<Set<number>> {
-    const filas = await this.prisma.disponibilidad.findMany({
-      where: {
-        vehiculoId: { not: null },
-        desde: { lte: fecha },
-        hasta: { gte: fecha },
-        estado: EstadoDisponibilidad.MANTENIMIENTO,
-        // Una cita LISTA devolvió el vehículo a circulación (Fase 5).
-        OR: [
-          { estadoMantenimiento: null },
-          { estadoMantenimiento: { not: EstadoMantenimiento.LISTO } },
-        ],
+    const paradas = await this.paradasEnTaller(fecha);
+    return new Set(
+      periodosEnTaller(
+        paradas.map((p) => ({ ...p, estadoMantenimiento: null })),
+        fecha,
+      ).keys(),
+    );
+  }
+
+  /**
+   * Las salidas de los 7 días anteriores a la jornada (2026-12-03): los tramos asignados y los
+   * vehículos que salieron con conductor del día. Alimenta el «usado N veces esta semana».
+   */
+  async salidasDeLaSemana(
+    fecha: Date,
+  ): Promise<{ vehiculoId: number | null; fecha: Date }[]> {
+    const desde = new Date(fecha.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const rango = { gte: desde, lt: fecha };
+    const [tramos, pares] = await Promise.all([
+      this.prisma.tramoTransporte.findMany({
+        where: {
+          fecha: rango,
+          vehiculoId: { not: null },
+          conductorId: { not: null },
+        },
+        select: { vehiculoId: true, fecha: true },
+        distinct: ['vehiculoId', 'fecha'],
+      }),
+      this.prisma.vehiculoJornada.findMany({
+        where: { fecha: rango, sale: true, conductorId: { not: null } },
+        select: { vehiculoId: true, fecha: true },
+      }),
+    ]);
+    return [...tramos, ...pares];
+  }
+
+  /**
+   * Dónde quedó cada vehículo la última vez que se guardó (2026-12-03): la guarda más reciente
+   * antes de la jornada. «No sale · queda en <garaje>» en «Vehículos de hoy».
+   */
+  async ultimaGuardaAntesDe(fecha: Date): Promise<Map<number, string>> {
+    const filas = await this.prisma.destinoVehiculo.findMany({
+      where: { fecha: { lt: fecha } },
+      orderBy: [{ vehiculoId: 'asc' }, { fecha: 'desc' }],
+      distinct: ['vehiculoId'],
+      select: {
+        vehiculoId: true,
+        domicilio: true,
+        ubicacion: { select: { nombre: true } },
       },
-      select: { vehiculoId: true },
     });
-    return new Set(filas.map((f) => f.vehiculoId as number));
+    const guarda = new Map<number, string>();
+    for (const f of filas) {
+      if (f.ubicacion) guarda.set(f.vehiculoId, f.ubicacion.nombre);
+      else if (f.domicilio) guarda.set(f.vehiculoId, 'Domicilio del conductor');
+    }
+    return guarda;
   }
 
   /**

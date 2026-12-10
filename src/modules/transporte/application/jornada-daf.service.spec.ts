@@ -18,6 +18,7 @@ import {
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
   RecursoNoEncontradoError,
+  ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
@@ -229,6 +230,14 @@ const armar = (
         motivo: 'Reparación',
       },
     ]),
+    salidasDeLaSemana: jest.fn().mockResolvedValue([
+      { vehiculoId: 11, fecha: new Date(FECHA.getTime() - 86_400_000) },
+      { vehiculoId: 11, fecha: new Date(FECHA.getTime() - 2 * 86_400_000) },
+      { vehiculoId: 12, fecha: new Date(FECHA.getTime() - 86_400_000) },
+    ]),
+    ultimaGuardaAntesDe: jest
+      .fn()
+      .mockResolvedValue(new Map([[12, 'Garaje Matriz']])),
     tramosDeFecha: jest
       .fn()
       .mockResolvedValue(opciones.tramosDeFecha ?? datos.tramosHoy),
@@ -855,21 +864,49 @@ describe('JornadaDafService · vehículos que salen', () => {
       servicio.confirmarVehiculos(FECHA, { saleIds: [11, 13] }, AUTOR),
     );
 
-    expect(error).toBeInstanceOf(ValidacionError);
+    // 409 (2026-12-03): el periodo de taller de Flota manda.
+    expect(error).toBeInstanceOf(ReglaNegocioError);
+    expect((error as ReglaNegocioError).code).toBe('VEHICULO_NO_DISPONIBLE');
     expect((error as Error).message).toBe(
-      'PMA7058 está en el taller ese día: no puede salir.',
+      'PMA7058 está en el taller ese día (registrado en Flota): no puede salir.',
     );
     expect(guardarVehiculoJornada).not.toHaveBeenCalled();
   });
 
-  it('un vehículo que no existe se rechaza', async () => {
+  it('un vehículo de baja o que no existe se rechaza con 409', async () => {
     const { servicio } = armar(dia());
 
-    expect(
-      await capturar(
-        servicio.confirmarVehiculos(FECHA, { saleIds: [99] }, AUTOR),
-      ),
-    ).toBeInstanceOf(RecursoNoEncontradoError);
+    const error = await capturar(
+      servicio.confirmarVehiculos(FECHA, { saleIds: [99] }, AUTOR),
+    );
+    expect(error).toBeInstanceOf(ReglaNegocioError);
+    expect((error as ReglaNegocioError).code).toBe('VEHICULO_NO_DISPONIBLE');
+  });
+
+  it('la lista suma el periodo de taller de Flota, el uso de la semana y el garaje (2026-12-03)', async () => {
+    const { servicio } = armar(dia());
+
+    const { vehiculos } = await servicio.vehiculosDeJornada(FECHA);
+
+    const de = (id: number) => vehiculos.find((v) => v.id === id);
+    expect(de(13)).toEqual(
+      expect.objectContaining({
+        enTaller: true,
+        taller: {
+          id: 70,
+          desde: FECHA.toISOString().slice(0, 10),
+          hasta: FECHA.toISOString().slice(0, 10),
+          motivo: 'Reparación',
+        },
+        usoSemana: 0,
+      }),
+    );
+    expect(de(11)).toEqual(
+      expect.objectContaining({ enTaller: false, taller: null, usoSemana: 2 }),
+    );
+    expect(de(12)).toEqual(
+      expect.objectContaining({ usoSemana: 1, garaje: 'Garaje Matriz' }),
+    );
   });
 });
 

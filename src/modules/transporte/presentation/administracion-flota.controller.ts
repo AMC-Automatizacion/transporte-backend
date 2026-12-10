@@ -124,15 +124,24 @@ export class AdministracionFlotaController {
 
   // ─────────────────────────── Indicadores ───────────────────────────
 
+  /** `fecha` (2026-12-03): la de «Disponibilidad del» para «En taller»; sin ella, hoy. */
   @Get('flota/resumen')
-  async resumen(): Promise<ResumenFlotaResponseDto> {
+  async resumen(
+    @Query('fecha') fecha?: string,
+  ): Promise<ResumenFlotaResponseDto> {
+    if (fecha !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+      throw new ValidacionError(
+        `«${fecha}» no es una fecha válida. Se escribe como AAAA-MM-DD.`,
+        { fecha },
+      );
+    }
     const [diasAviso, kmMaximo, umbrales] = await Promise.all([
       this.parametros.leerDiasAvisoVencimiento(),
       this.parametros.leerKmMaximo(),
       this.parametros.leerUmbralesKm(),
     ]);
     return {
-      ...(await this.flota.resumen(diasAviso)),
+      ...(await this.flota.resumen(diasAviso, undefined, fecha)),
       diasAviso,
       kmMaximo,
       kmUmbralMantenimiento: umbrales.umbralMantenimiento,

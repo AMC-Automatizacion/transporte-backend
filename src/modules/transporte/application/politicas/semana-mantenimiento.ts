@@ -14,7 +14,11 @@
  *
  * «HOY» DE FLOTA (2026-11-24): En taller gana; si no, ASIGNADO cuando el vehículo tiene tramos ese
  * día (`asignados`, de `t_tramo_transporte`); si no, DISPONIBLE. Uno de baja es DE_BAJA.
+ *
+ * «En taller» sale de la regla única `estadoVehiculo` (2026-12-03), la misma de Planificar el día.
  */
+
+import { paradaQueCubre } from './estado-vehiculo';
 
 export type EstadoDiaTaller = 'PROGRAMADO' | 'EN_TALLER' | 'LISTO';
 
@@ -97,14 +101,7 @@ export function disponibilidadDeFlota(
           iso(c.hasta) >= dia,
       )
       .sort((a, b) => a.desde.getTime() - b.desde.getTime());
-    const cubre = propias
-      .filter(
-        (c) =>
-          c.estadoMantenimiento !== 'LISTO' &&
-          iso(c.desde) <= dia &&
-          iso(c.hasta) >= dia,
-      )
-      .sort((a, b) => b.hasta.getTime() - a.hasta.getTime())[0];
+    const cubre = paradaQueCubre(vehiculo.id, propias, fecha);
     const disponibilidad: DisponibilidadVehiculo = !vehiculo.activo
       ? 'DE_BAJA'
       : cubre
@@ -119,7 +116,7 @@ export function disponibilidadDeFlota(
       disponibilidad,
       enTaller:
         disponibilidad === 'EN_TALLER' && cubre
-          ? { hasta: iso(cubre.hasta), motivo: cubre.motivo }
+          ? { hasta: cubre.hasta, motivo: cubre.motivo }
           : null,
       paradas: propias.map((c) => ({
         id: c.id,

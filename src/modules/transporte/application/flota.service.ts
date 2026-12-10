@@ -106,6 +106,7 @@ import {
   diasDeSemana,
   type DisponibilidadDeVehiculo,
 } from './politicas/semana-mantenimiento';
+import { periodosEnTaller } from './politicas/estado-vehiculo';
 
 /** Resultado de una baja, con lo que el administrador necesita saber. */
 export interface ResultadoBajaFlota<T> {
@@ -849,20 +850,24 @@ export class FlotaService {
   // ─────────────────────────── Indicadores ───────────────────────────
 
   /** Los indicadores de la pantalla Flota y garajes (sin N+1: tres consultas). */
+  /**
+   * `fechaTaller` (2026-12-03): el KPI «En taller» usa la fecha de «Disponibilidad del», con la
+   * regla única `estadoVehiculo`; los vencimientos siguen contra hoy.
+   */
   async resumen(
     diasAviso: number,
     hoy = fechaIsoEnZona(),
+    fechaTaller = hoy,
   ): Promise<ResumenFlota> {
-    const [vehiculos, conductores, garajes, enTaller] =
-      await this.repositorio.datosDelResumen(new Date(`${hoy}T00:00:00.000Z`));
-    return resumenDeFlota(
-      vehiculos,
-      conductores,
-      garajes,
-      hoy,
-      diasAviso,
-      enTaller.map((c) => c.vehiculoId),
-    );
+    const dia = new Date(`${fechaTaller}T00:00:00.000Z`);
+    const [vehiculos, conductores, garajes, paradas] =
+      await this.repositorio.datosDelResumen(
+        new Date(`${hoy}T00:00:00.000Z`),
+        dia,
+      );
+    return resumenDeFlota(vehiculos, conductores, garajes, hoy, diasAviso, [
+      ...periodosEnTaller(paradas, dia).keys(),
+    ]);
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────

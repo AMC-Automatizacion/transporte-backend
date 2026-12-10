@@ -804,7 +804,8 @@ export class FlotaRepository extends RepositorioPrisma {
    * habitual, los garajes con sus dos marcas y los vehículos que `hoy` están en el taller (una cita
    * que lo cubre y no está LISTO, 2026-10-20). La cuenta la hace `resumenDeFlota` (pura).
    */
-  async datosDelResumen(hoy: Date) {
+  /** `fechaTaller` (2026-12-03): la fecha de «Disponibilidad del» para el KPI «En taller». */
+  async datosDelResumen(hoy: Date, fechaTaller: Date = hoy) {
     return Promise.all([
       this.prisma.vehiculo.findMany({
         select: {
@@ -831,11 +832,18 @@ export class FlotaRepository extends RepositorioPrisma {
         where: {
           vehiculoId: { not: null },
           estado: EstadoDisponibilidad.MANTENIMIENTO,
-          desde: { lte: hoy },
-          hasta: { gte: hoy },
+          desde: { lte: fechaTaller },
+          hasta: { gte: fechaTaller },
           ...SIN_CITA_LISTA,
         },
-        select: { vehiculoId: true },
+        select: {
+          id: true,
+          vehiculoId: true,
+          desde: true,
+          hasta: true,
+          motivo: true,
+          estadoMantenimiento: true,
+        },
       }),
     ]);
   }
