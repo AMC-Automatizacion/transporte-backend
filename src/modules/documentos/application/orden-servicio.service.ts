@@ -108,6 +108,7 @@ import {
 } from './reglas-matriz';
 import { textoDeTipoControl } from './tipo-control-texto';
 import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
+import { columnasDeOrden } from '../../operativos/domain/tramite-por-identificador';
 
 /** «15/11/2026»: la fecha de emisión que imprime la orden (la de su jornada). */
 const fechaCorta = (fecha: Date): string => {
@@ -152,6 +153,15 @@ export function filasDeOperativos(
       placa:
         otraInstitucion?.placa ??
         (propiosMedios ? 'No se activa' : (operativo.vehiculo?.placa ?? '')),
+      // TRÁMITE POR IDENTIFICADOR (2026-12-10): solo en los formularios que lo usan; en los demás
+      // MEMORANDO U OFICIO y MOTIVO siguen en blanco (decisión del 2026-09-15).
+      ...(operativo.formulario?.tramitePorIdentificador
+        ? columnasDeOrden({
+            tramite: asignacion.tramiteInspeccion,
+            memorandoOficio: operativo.memorandoOficio,
+            motivoSinTramite: operativo.motivoSinTramite,
+          })
+        : {}),
       ...(persona
         ? {
             fecha: persona.fechaEmision,
@@ -718,7 +728,8 @@ export class OrdenServicioService {
    * A DIFERENCIA DE LA TARJETA CORTA, aquí sí se enumeran los operativos de la persona
    * (sigue siendo solo de ESA persona, RN-51). Lo que el sistema no conoce —número de
    * memorando, firmante, quién elabora…— sale resaltado como `[Etiqueta]` para completarse después (D14).
-   * MEMORANDO U OFICIO y MOTIVO quedan en blanco (decisión del negocio, 2026-09-15).
+   * MEMORANDO U OFICIO y MOTIVO quedan en blanco (decisión del negocio, 2026-09-15), salvo en los
+   * formularios con trámite por identificador (2026-12-10): el trámite o el memorando y el motivo.
    */
   async componerMemorando(
     codigo: string,

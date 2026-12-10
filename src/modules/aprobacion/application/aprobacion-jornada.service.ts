@@ -87,6 +87,13 @@ import {
   type AporteFaltanteVista,
 } from '../domain/aporte-faltante';
 import {
+  DEPARTAMENTOS_CON_PERSONAL_MINIMO,
+  motivoNoAprobarSinPersonal,
+  motivoNoEnviarSinPersonal,
+  sinPersonalDe,
+  type SinPersonalVista,
+} from '../domain/personal-minimo';
+import {
   errorDeBloqueo,
   motivoDeBloqueo,
   NOMBRE_ESTADO_APROBACION,
@@ -102,6 +109,33 @@ import {
 } from '../infrastructure/aprobacion.repository';
 
 /** Una observación del Aprobador, lista para la pantalla. */
+/**
+ * Una alerta del panel incluida al devolver (2026-12-09): el tipo de la lista de la pantalla
+ * («sin-personal», «aporte-faltante»…) y los operativos que afecta.
+ */
+export interface AlertaDevolucion {
+  tipo: string;
+  operativos: string[];
+}
+
+/** Lo guardado en `jobs_alertas`, validado al leer: lo que no tenga la forma se descarta. */
+export const leerAlertas = (guardado: unknown): AlertaDevolucion[] =>
+  Array.isArray(guardado)
+    ? guardado.flatMap((alerta: unknown) => {
+        if (!alerta || typeof alerta !== 'object') return [];
+        const { tipo, operativos } = alerta as Record<string, unknown>;
+        if (typeof tipo !== 'string' || !Array.isArray(operativos)) return [];
+        return [
+          {
+            tipo,
+            operativos: operativos.filter(
+              (o): o is string => typeof o === 'string',
+            ),
+          },
+        ];
+      })
+    : [];
+
 export interface ObservacionVista {
   id: number;
   /** `null` en la observación general (la de «Devolver»). */
@@ -169,7 +203,7 @@ export interface EstadoAprobacionVista {
   /** Quién la devolvió o la reabrió; solo DEVUELTO (2026-11-18). */
   devueltoPor: string | null;
   /** La observación general de la última devolución; solo mientras está DEVUELTO. */
-  general: ObservacionVista | null;
+  general: (ObservacionVista & { alertas: AlertaDevolucion[] }) | null;
   /** Las observaciones por operativo, abiertas y resueltas. */
   observaciones: ObservacionVista[];
   /** Cuántas observaciones por operativo siguen abiertas. */
@@ -181,6 +215,11 @@ export interface EstadoAprobacionVista {
    * `null`. Con él no se aprueba: se devuelve con su `texto` como observación.
    */
   aporteFaltante: AporteFaltanteVista | null;
+  /**
+   * PERSONAL MÍNIMO (2026-12-08): los operativos de los formularios del departamento sin ninguna
+   * persona, o `null`. Hoy solo la Unidad de Operativos (`personal-minimo.ts`). Con él no se aprueba.
+   */
+  sinPersonal: SinPersonalVista | null;
   /**
    * APROBACIÓN POR PERSONA (2026-11-19): el personal del departamento en la fecha (lo que aprueba o
    * devuelve) y los operativos que comparte con otros departamentos. Es la lista del modal.
@@ -567,14 +606,21 @@ export class AprobacionJornadaService {
     departamento: RolDepartamental,
   ): Promise<EstadoAprobacionVista> {
     const cuadro = await this.repositorio.cuadroPorFecha(fecha);
-    const [aprobacion, aprobadores, aporteFaltante, calculado, contexto] =
-      await Promise.all([
-        cuadro ? this.repositorio.obtener(cuadro.id, departamento) : null,
-        this.repositorio.aprobadoresDe(departamento),
-        cuadro ? this.aporteFaltante(cuadro.id, departamento) : null,
-        cuadro ? this.calcularCuadro(cuadro.id) : null,
-        this.contextoDelCuadro(fecha),
-      ]);
+    const [
+      aprobacion,
+      aprobadores,
+      aporteFaltante,
+      calculado,
+      contexto,
+      sinPersonal,
+    ] = await Promise.all([
+      cuadro ? this.repositorio.obtener(cuadro.id, departamento) : null,
+      this.repositorio.aprobadoresDe(departamento),
+      cuadro ? this.aporteFaltante(cuadro.id, departamento) : null,
+      cuadro ? this.calcularCuadro(cuadro.id) : null,
+      this.contextoDelCuadro(fecha),
+      cuadro ? this.sinPersonal(cuadro.id, departamento) : null,
+    ]);
     const eventos = aprobacion
       ? await this.repositorio.eventos(aprobacion.id)
       : [];
@@ -591,6 +637,7 @@ export class AprobacionJornadaService {
         aporteFaltante,
         envios,
       )),
+      sinPersonal,
       parte: calculado
         ? parteDe(calculado, departamento, contexto)
         : { asignaciones: [], compartidos: [], operativos: 0 },
@@ -623,6 +670,8 @@ export class AprobacionJornadaService {
     comentario: string | null,
     usuario: UsuarioAutenticado,
     asignacionIds: readonly number[] | null = null,
+    /** Las alertas del panel incluidas al devolver (2026-12-09); en las demás acciones se ignoran. */
+    alertas: readonly AlertaDevolucion[] | null = null,
   ): Promise<EstadoAprobacionVista> {
     const rol = this.exigirPapel(usuario, departamento, accion);
     await this.exigirAlcance(departamento);
@@ -656,6 +705,28 @@ export class AprobacionJornadaService {
           CODIGOS_ERROR.APORTE_COMPARTIDO_PENDIENTE,
           motivoNoAprobarPorAporte(aviso),
           { departamento, operativos: aviso.operativos },
+        );
+      }
+      // PERSONAL MÍNIMO (2026-12-08): la Unidad de Operativos no aprueba operativos sin nadie.
+      const sinNadie = await this.sinPersonal(cuadro.id, departamento);
+      if (sinNadie) {
+        throw new ReglaNegocioError(
+          CODIGOS_ERROR.OPERATIVO_SIN_PERSONAL,
+          motivoNoAprobarSinPersonal(sinNadie),
+          { departamento, operativos: sinNadie.operativos },
+        );
+      }
+    }
+
+    // PERSONAL MÍNIMO AL ENVIAR (2026-12-10): la Unidad de Operativos tampoco envía (ni reenvía)
+    // una jornada con operativos sin nadie; el Aprobador no podría aprobarla.
+    if (accion === 'enviar') {
+      const sinNadie = await this.sinPersonal(cuadro.id, departamento);
+      if (sinNadie) {
+        throw new ReglaNegocioError(
+          CODIGOS_ERROR.OPERATIVO_SIN_PERSONAL,
+          motivoNoEnviarSinPersonal(sinNadie),
+          { departamento, operativos: sinNadie.operativos },
         );
       }
     }
@@ -702,6 +773,13 @@ export class AprobacionJornadaService {
         comentario: texto,
         observacionGeneral:
           accion === 'devolver' || accion === 'reabrir' ? texto : null,
+        alertasDevolucion:
+          accion === 'devolver' && alertas && alertas.length > 0
+            ? alertas.map((a) => ({
+                tipo: a.tipo,
+                operativos: [...a.operativos],
+              }))
+            : null,
       });
       // LA PARTE DE CADA PERSONA (2026-11-19): aprobar y devolver tocan SOLO al personal de este
       // departamento; reabrir lo vuelve pendiente; reenviar limpia lo devuelto.
@@ -977,6 +1055,23 @@ export class AprobacionJornadaService {
    * igual escribiendo un motivo; esa excepción se retiró.
    */
   async pendientesDeCierre(fecha: Date): Promise<EstadoDepartamento[]> {
+    return this.calcularPendientesDeCierre(fecha);
+  }
+
+  /**
+   * ¿La jornada está aprobada por COMPLETO? (2026-12-09, plan `PLAN-daf-tras-aprobacion.md`, D1).
+   * Todos los departamentos con operativos en el cuadro aprobaron su parte: la misma vara que
+   * permite firmar el cuadro (`pendientesDeCierre` vacío). Los departamentos sin Aprobador no
+   * cuentan (D2). Solo entonces la DAF asigna vehículo y conductor; antes, su falta no es
+   * pendiente de nadie.
+   */
+  async jornadaAprobada(fecha: Date): Promise<boolean> {
+    return (await this.calcularPendientesDeCierre(fecha)).length === 0;
+  }
+
+  private async calcularPendientesDeCierre(
+    fecha: Date,
+  ): Promise<EstadoDepartamento[]> {
     const [estados, cuadro] = await Promise.all([
       this.estadosDelCuadro(fecha),
       this.repositorio.cuadroPorFecha(fecha),
@@ -1286,6 +1381,18 @@ export class AprobacionJornadaService {
 
   // ─────────────────────────── Apoyo ───────────────────────────
 
+  /** Los operativos sin ninguna persona en los formularios del departamento (`personal-minimo.ts`). */
+  private async sinPersonal(
+    cuadroId: number,
+    departamento: RolDepartamental,
+  ): Promise<SinPersonalVista | null> {
+    if (!DEPARTAMENTOS_CON_PERSONAL_MINIMO.has(departamento)) return null;
+    return sinPersonalDe(
+      await this.repositorio.candidatosDePersonalMinimo(cuadroId, departamento),
+      departamento,
+    );
+  }
+
   /** Los aportes que faltan en la jornada del departamento (`aporte-faltante.ts`). */
   private async aporteFaltante(
     cuadroId: number,
@@ -1314,6 +1421,7 @@ export class AprobacionJornadaService {
       | 'motivo'
       | 'envios'
       | 'editados'
+      | 'sinPersonal'
     >
   > {
     const estado = aprobacion?.estado ?? EstadoAprobacion.BORRADOR;
@@ -1351,7 +1459,10 @@ export class AprobacionJornadaService {
           aprobadoEn: aprobacion?.aprobadoEn?.toISOString() ?? null,
           general:
             estado === EstadoAprobacion.DEVUELTO && ultimaGeneral
-              ? vista(ultimaGeneral)
+              ? {
+                  ...vista(ultimaGeneral),
+                  alertas: leerAlertas(ultimaGeneral.alertas),
+                }
               : null,
           observaciones: porOperativo.map(vista),
           abiertas: porOperativo.filter((o) => !o.resuelta).length,

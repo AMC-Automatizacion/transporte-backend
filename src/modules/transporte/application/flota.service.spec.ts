@@ -646,7 +646,24 @@ describe('FlotaService · resumen', () => {
         },
       ],
       [{ activo: true, garajeAutorizado: true }],
-      [{ vehiculoId: 7 }, { vehiculoId: 8 }],
+      [
+        {
+          id: 1,
+          vehiculoId: 7,
+          desde: dia('2026-10-14'),
+          hasta: dia('2026-10-14'),
+          motivo: null,
+          estadoMantenimiento: null,
+        },
+        {
+          id: 2,
+          vehiculoId: 8,
+          desde: dia('2026-10-14'),
+          hasta: dia('2026-10-14'),
+          motivo: null,
+          estadoMantenimiento: null,
+        },
+      ],
     ]);
 
     expect(await servicio.resumen(30, '2026-10-14')).toEqual({
@@ -669,6 +686,46 @@ describe('FlotaService · resumen', () => {
       },
       garajes: { vigentes: 1, deBaja: 0 },
     });
+    expect(repositorio.datosDelResumen).toHaveBeenCalledWith(
+      dia('2026-10-14'),
+      dia('2026-10-14'),
+    );
+  });
+
+  it('«En taller» usa la fecha de «Disponibilidad del»; los vencimientos, hoy (2026-12-03)', async () => {
+    const { servicio, repositorio } = armar();
+    repositorio.datosDelResumen.mockResolvedValue([
+      [
+        {
+          id: 7,
+          activo: true,
+          matriculaVencimiento: null,
+          soatVencimiento: null,
+        },
+      ],
+      [],
+      [],
+      [
+        {
+          id: 1,
+          vehiculoId: 7,
+          desde: dia('2026-12-03'),
+          hasta: dia('2026-12-03'),
+          motivo: null,
+          estadoMantenimiento: null,
+        },
+      ],
+    ]);
+
+    const el03 = await servicio.resumen(30, '2026-12-02', '2026-12-03');
+    expect(repositorio.datosDelResumen).toHaveBeenCalledWith(
+      dia('2026-12-02'),
+      dia('2026-12-03'),
+    );
+    expect(el03.vehiculos.enTallerHoy).toBe(1);
+
+    const el04 = await servicio.resumen(30, '2026-12-02', '2026-12-04');
+    expect(el04.vehiculos.enTallerHoy).toBe(0);
   });
 });
 

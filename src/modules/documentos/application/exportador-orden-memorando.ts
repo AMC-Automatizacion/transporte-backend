@@ -145,6 +145,12 @@ export interface OperativoDeOrden {
    * operativo no tiene ninguna. Opcional: ausente equivale a vacío (celda en blanco, nunca «XXXX»).
    */
   institucion?: string;
+  /**
+   * TRÁMITE POR IDENTIFICADOR (2026-12-10): MEMORANDO U OFICIO y MOTIVO de la tabla inferior. Con
+   * trámite, su código y su materia; sin él, lo escrito. Ausentes: celdas en blanco, como antes.
+   */
+  memorando?: string;
+  motivo?: string;
 }
 
 /** Todo lo que el memorando necesita. Los datos sin completar llegan como cadena vacía (D14). */
@@ -372,7 +378,8 @@ function filaSinOperativos(columnas: number): TableCell[] {
  * El apartado de operativos (configurable desde el 2026-11-11): la tabla de DATOS DEL OPERATIVO con
  * las columnas de la plantilla, en su orden fijo y con anchos normalizados al 100 % (letra de 7,5 pt
  * con más de 7), y debajo la tabla IDS · MEMORANDO U OFICIO · MOTIVO, sin IDS si la plantilla la
- * quita (`idsTablaInferior`). MEMORANDO U OFICIO y MOTIVO en blanco (decisión del 2026-09-15).
+ * quita (`idsTablaInferior`). MEMORANDO U OFICIO y MOTIVO en blanco (decisión del 2026-09-15) salvo
+ * que la fila los traiga (trámite por identificador, 2026-12-10).
  */
 function tablaOperativos(datos: DatosOrdenMemorando): Content {
   const configuracion = datos.configuracion ?? CONFIGURACION_POR_DEFECTO;
@@ -414,8 +421,8 @@ function tablaOperativos(datos: DatosOrdenMemorando): Content {
     ...(conIds
       ? [{ text: operativo.identificador, alignment: 'left' } as TableCell]
       : []),
-    { text: '' },
-    { text: '' },
+    { text: operativo.memorando ?? '', alignment: 'left' },
+    { text: operativo.motivo ?? '', alignment: 'left' },
   ]);
   if (filas.length === 0) filas.push(filaSinOperativos(columnasInferior));
 

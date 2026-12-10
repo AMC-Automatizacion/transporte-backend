@@ -27,6 +27,7 @@ import {
 
 import { RepositorioPrisma } from '../../../common/persistencia/repositorio-prisma';
 import type { CandidatoAporte } from '../../cuadro-diario/domain/aporte-compartido';
+import type { CandidatoPersonalMinimo } from '../domain/personal-minimo';
 import {
   DEPARTAMENTO_QUE_APRUEBA,
   ROLES_APROBADOR,
@@ -258,6 +259,8 @@ export class AprobacionRepository extends RepositorioPrisma {
       rol: RolDepartamental;
       comentario: string | null;
       observacionGeneral: string | null;
+      /** Las alertas del panel incluidas al devolver (2026-12-09), con la observación general. */
+      alertasDevolucion?: { tipo: string; operativos: string[] }[] | null;
     },
   ): Promise<JornadaAprobacion> {
     const aprobado = datos.nuevo === 'APROBADO';
@@ -301,6 +304,9 @@ export class AprobacionRepository extends RepositorioPrisma {
           operativoId: null,
           autor: datos.usuarioId,
           texto: datos.observacionGeneral,
+          ...(datos.alertasDevolucion
+            ? { alertas: datos.alertasDevolucion }
+            : {}),
         },
       });
     }
@@ -443,6 +449,31 @@ export class AprobacionRepository extends RepositorioPrisma {
    * `faltantesDeAporte` (2026-11-16). Es la misma lectura que el cierre del cuadro
    * (`CuadroDiarioRepository.operativosSinAporteCompartido`), por cuadro y no por fecha.
    */
+  /**
+   * PERSONAL MÍNIMO (2026-12-08): los operativos vigentes del cuadro en los formularios que posee
+   * `departamento`, con cuántas personas tienen. Una consulta; la regla es `personal-minimo.ts`.
+   */
+  async candidatosDePersonalMinimo(
+    cuadroId: number,
+    departamento: RolDepartamental,
+  ): Promise<CandidatoPersonalMinimo[]> {
+    const filas = await this.prisma.operativo.findMany({
+      where: { activo: true, cuadroId, formulario: { rolDueno: departamento } },
+      select: {
+        identificador: true,
+        grupoRegistro: true,
+        origenId: true,
+        formulario: { select: { variosPorPersona: true, rolDueno: true } },
+        _count: { select: { personal: true } },
+      },
+      orderBy: { identificador: 'asc' },
+    });
+    return filas.map(({ _count, ...operativo }) => ({
+      ...operativo,
+      personas: _count.personal,
+    }));
+  }
+
   async candidatosDeAporte(
     cuadroId: number,
   ): Promise<CandidatoAporte<RolDepartamental>[]> {

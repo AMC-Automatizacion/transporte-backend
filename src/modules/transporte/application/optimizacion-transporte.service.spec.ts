@@ -188,6 +188,7 @@ const armar = (
     turnosPublicadosEnRango: jest.fn().mockResolvedValue([]),
     tramosDeFecha: jest.fn().mockResolvedValue([]),
     destinosDe: jest.fn().mockResolvedValue([]),
+    conductoresDelDia: jest.fn().mockResolvedValue([]),
     ejecutarEnTransaccion: jest
       .fn()
       .mockImplementation((operacion: (c: unknown) => Promise<unknown>) =>

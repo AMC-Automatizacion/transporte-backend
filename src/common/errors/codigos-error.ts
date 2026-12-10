@@ -81,6 +81,11 @@ export const CODIGOS_ERROR = {
    * ═══════════════════════════════════════════════════════════════════════════════
    */
   APORTE_COMPARTIDO_PENDIENTE: 'APORTE_COMPARTIDO_PENDIENTE',
+  /**
+   * 409 · Personal mínimo para aprobar (2026-12-08) · la Unidad de Operativos no aprueba su jornada
+   * mientras un operativo de sus formularios no tenga ninguna persona (`personal-minimo.ts`).
+   */
+  OPERATIVO_SIN_PERSONAL: 'OPERATIVO_SIN_PERSONAL',
   /** RN-58 · El cuadro fue cerrado por la Dirección. */
   CUADRO_CERRADO: 'CUADRO_CERRADO',
   /**
@@ -254,6 +259,16 @@ export const CODIGOS_ERROR = {
    * motivo y los conteos van en `detalles`. Ver `transporte/application/politicas/eliminacion-flota.ts`.
    */
   FLOTA_CON_HISTORIAL: 'FLOTA_CON_HISTORIAL',
+  /**
+   * 409 · «Vehículos de hoy» (2026-12-02) · el conductor del día de un vehículo no vale: no tiene turno
+   * ese día, está ausente, ya conduce otro vehículo o el vehículo no sale. El motivo, en el mensaje.
+   */
+  CONDUCTOR_DEL_DIA_INVALIDO: 'CONDUCTOR_DEL_DIA_INVALIDO',
+  /**
+   * 409 · «Vehículos de hoy» (2026-12-03) · un vehículo que sale está en taller ese día (periodo de
+   * Flota) o dado de baja. El motivo, en el mensaje.
+   */
+  VEHICULO_NO_DISPONIBLE: 'VEHICULO_NO_DISPONIBLE',
   /**
    * 409 · Aprobación por persona (2026-11-19) · el Aprobador aprobó o devolvió con una lista de
    * personal que ya no es la de su parte: alguien la editó mientras revisaba. Vuelve a cargar.

@@ -63,6 +63,8 @@ export interface CeldaPdf {
   rowspan?: number;
   /** Observaciones: una caja por nota, con autor y hora debajo. */
   notas?: { texto: string; pie: string }[];
+  /** «Sin trámite - memorando - motivo» bajo el identificador (2026-12-10). */
+  sub?: string;
 }
 
 export interface FilaPdf {
@@ -229,7 +231,12 @@ export function filasPdfDelBloque(bloque: BloqueMatriz<FilaLibro>): FilaPdf[] {
       const base =
         columna === COL.observaciones
           ? { ...observaciones }
-          : celda(columna, fila.celdas[columna], fila.alertas.has(columna));
+          : columna === COL.identificador && fila.sinTramite
+            ? {
+                ...celda(columna, fila.celdas[columna], false),
+                sub: fila.sinTramite,
+              }
+            : celda(columna, fila.celdas[columna], fila.alertas.has(columna));
       celdas.push(combinada && total > 1 ? { ...base, rowspan: total } : base);
     });
     const clase = [

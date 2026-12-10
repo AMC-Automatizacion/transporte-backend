@@ -164,6 +164,8 @@ const armar = (
     activaciones?: { conductorId: number }[];
     /** El estado del mes del día (2026-11-24): publicado activa «sin turno no se ofrece». */
     estadoMes?: string;
+    /** Vehículos de hoy (2026-12-02): pares confirmados vehículo ↔ conductor. */
+    conductoresDelDia?: { vehiculoId: number; conductorId: number }[];
     asignadosDelConductor?: number;
     /** RN-44/RN-25 (2026-10-14): lo que decide talento-operativo por conductor y bloque. */
     restriccion?: EvaluadorConduccion;
@@ -324,6 +326,9 @@ const armar = (
     conductoresAusentes: jest.fn().mockResolvedValue(new Set<number>()),
     vehiculosEnTaller: jest.fn().mockResolvedValue(new Set<number>()),
     destinosDe: jest.fn().mockResolvedValue([]),
+    conductoresDelDia: jest
+      .fn()
+      .mockResolvedValue(opciones.conductoresDelDia ?? []),
     activar: jest.fn().mockResolvedValue({ id: 9 }),
     desactivar: jest.fn().mockResolvedValue(1),
     tramosAsignadosDelConductor: jest
@@ -1169,6 +1174,26 @@ describe('vehiculoPropuesto', () => {
     expect(
       servicio.vehiculoPropuesto(dia.conductores[0], new Set([10]), dia),
     ).toBe(80);
+  });
+
+  it('Vehículos de hoy (2026-12-02): el vehículo del día manda sobre el habitual', async () => {
+    const { servicio, dia } = await diaDe({
+      conductoresDelDia: [{ vehiculoId: 81, conductorId: 7 }],
+    });
+    expect(servicio.vehiculoPropuesto(dia.conductores[0], new Set(), dia)).toBe(
+      81,
+    );
+    // El habitual de la ficha se conserva aparte.
+    expect(dia.conductores[0].vehiculoHabitualFichaId).toBe(80);
+  });
+
+  it('con conductores del día confirmados, quien no conduce ese día no recibe vehículo', async () => {
+    const { servicio, dia } = await diaDe({
+      conductoresDelDia: [{ vehiculoId: 80, conductorId: 99 }],
+    });
+    expect(
+      servicio.vehiculoPropuesto(dia.conductores[0], new Set(), dia),
+    ).toBeNull();
   });
 
   it('una habitual dada de baja no se propone: null', async () => {

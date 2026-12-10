@@ -22,6 +22,7 @@ import {
   Matches,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 const PATRON_FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -73,12 +74,32 @@ export class HuecosConductorQueryDto {
   zonalId?: number;
 }
 
+/** Quién conduce un vehículo que sale ese día (2026-12-02, «Vehículos de hoy»). */
+export class ConductorDelVehiculoDto {
+  @IsInt({ message: 'El vehículo debe ser un identificador.' })
+  vehiculoId!: number;
+
+  @IsInt({ message: 'El conductor debe ser un identificador.' })
+  conductorId!: number;
+}
+
 /** Cuerpo de `PUT /transporte/vehiculos-jornada/:fecha`: la lista de los que SALEN. */
 export class ConfirmarVehiculosDto {
   @IsArray({ message: 'Los vehículos deben llegar como lista.' })
   @ArrayMaxSize(500, { message: 'Como máximo 500 vehículos.' })
   @IsInt({ each: true, message: 'Cada vehículo debe ser un identificador.' })
   saleIds!: number[];
+
+  /**
+   * El conductor del día de cada vehículo que sale (2026-12-02). Opcional: sin él se confirma como
+   * antes y el Paso 2 sigue proponiendo el vehículo habitual.
+   */
+  @IsOptional()
+  @IsArray({ message: 'Los conductores deben llegar como lista.' })
+  @ArrayMaxSize(500, { message: 'Como máximo 500 conductores.' })
+  @ValidateNested({ each: true })
+  @Type(() => ConductorDelVehiculoDto)
+  conductores?: ConductorDelVehiculoDto[];
 
   /** Nota opcional de la DAF; se suma a la lista de placas que no salen. */
   @IsOptional()

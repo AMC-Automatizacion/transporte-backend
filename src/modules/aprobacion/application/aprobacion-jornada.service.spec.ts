@@ -45,6 +45,7 @@ import {
   AprobacionJornadaService,
   claveDeJornada,
   detalleDeAviso,
+  leerAlertas,
   primerApellido,
   textoAvisoAprobador,
   textoAvisoDecision,
@@ -244,9 +245,10 @@ function repositorioEnMemoria() {
           momento: new Date(),
         } as JornadaAprobacionEvento);
         if (datos.observacionGeneral) {
-          fila.observaciones.push(
-            observacion(fila.id, null, datos.observacionGeneral as string),
-          );
+          fila.observaciones.push({
+            ...observacion(fila.id, null, datos.observacionGeneral as string),
+            alertas: (datos.alertasDevolucion ?? null) as never,
+          });
         }
         return fila;
       },
@@ -364,6 +366,7 @@ function repositorioEnMemoria() {
     ),
     // Sin formularios compartidos pendientes, salvo que la prueba diga otra cosa (2026-11-16).
     candidatosDeAporte: jest.fn().mockResolvedValue([]),
+    candidatosDePersonalMinimo: jest.fn().mockResolvedValue([]),
     ultimoEnvio: jest.fn((aprobacionId: number) =>
       Promise.resolve(
         eventos.find(
@@ -391,6 +394,7 @@ function repositorioEnMemoria() {
       resueltaPor: null,
       resueltaEn: null,
       funcionarioId: null,
+      alertas: null,
     };
   }
 
@@ -968,6 +972,36 @@ describe('AprobacionJornadaService · estado para la Matriz y el cierre', () => 
     expect(await servicio.pendientesDeCierre(FECHA)).toEqual([]);
   });
 
+  it('jornadaAprobada: solo con todas las áreas aprobadas (2026-12-09)', async () => {
+    const { servicio } = armar();
+    // Borrador.
+    expect(await servicio.jornadaAprobada(FECHA)).toBe(false);
+
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    // Enviado / en revisión.
+    expect(await servicio.jornadaAprobada(FECHA)).toBe(false);
+
+    await servicio.ejecutar(FECHA, OPS, 'devolver', 'Corrija.', APROBADOR);
+    expect(await servicio.jornadaAprobada(FECHA)).toBe(false);
+
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    await servicio.ejecutar(FECHA, OPS, 'aprobar', null, APROBADOR);
+    expect(await servicio.jornadaAprobada(FECHA)).toBe(true);
+  });
+
+  it('jornadaAprobada: un departamento sin Aprobador no bloquea; con un pendiente, no', async () => {
+    const { servicio, repo } = armar();
+    repo.operativosDePrueba.push(
+      operativoDePrueba(103, RolDepartamental.DMIP_INSPECCIONES, 3),
+    );
+    // Operativos sigue en borrador: aprobada a medias es lo mismo que sin aprobar.
+    expect(await servicio.jornadaAprobada(FECHA)).toBe(false);
+
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    await servicio.ejecutar(FECHA, OPS, 'aprobar', null, APROBADOR);
+    expect(await servicio.jornadaAprobada(FECHA)).toBe(true);
+  });
+
   it('textoDeAprobacion para el encabezado del Excel', () => {
     expect(
       textoDeAprobacion({
@@ -1158,6 +1192,14 @@ describe('AprobacionJornadaService · aporte compartido pendiente (2026-11-16)',
       texto:
         'Falta el personal que aporta DMIT · Instrucción en 1 operativo de formulario compartido: OCECU-001-17-NOV-2026 (PATRULLA ECU DIURNA).',
       operativos: 1,
+      detalle: [
+        {
+          departamento: 'DMIT · Instrucción',
+          formulario: 'PATRULLA ECU DIURNA',
+          identificadores: ['OCECU-001-17-NOV-2026'],
+          operativos: 1,
+        },
+      ],
     });
   });
 
@@ -1193,6 +1235,130 @@ describe('AprobacionJornadaService · aporte compartido pendiente (2026-11-16)',
     const { servicio } = armar();
 
     expect((await servicio.vista(FECHA, OPS)).aporteFaltante).toBeNull();
+  });
+});
+
+/*
+  PERSONAL MÍNIMO (2026-12-08): la Unidad de Operativos no aprueba su jornada mientras un operativo de
+  sus formularios (1 a 4) no tenga ninguna persona. Cuenta cualquier área (en el 4, Operativos o
+  Instrucción). Devolver sí se puede.
+*/
+describe('AprobacionJornadaService · personal mínimo para aprobar', () => {
+  const candidato = (identificador: string, personas: number) => ({
+    identificador,
+    grupoRegistro: `g-${identificador}`,
+    origenId: null,
+    formulario: { variosPorPersona: false, rolDueno: OPS },
+    personas,
+  });
+
+  it('la vista de la Unidad de Operativos nombra los operativos sin personal', async () => {
+    const { servicio, repo } = armar();
+    repo.candidatosDePersonalMinimo.mockResolvedValue([
+      candidato('OCF-001-09-DIC-2026', 0),
+      candidato('OCECU-001-09-DIC-2026', 1),
+    ]);
+
+    expect((await servicio.vista(FECHA, OPS)).sinPersonal).toEqual({
+      texto: 'El operativo OCF-001-09-DIC-2026 no tiene personal asignado.',
+      operativos: ['OCF-001-09-DIC-2026'],
+    });
+  });
+
+  it('no se aprueba con un operativo sin personal: 409 OPERATIVO_SIN_PERSONAL; devolver sí', async () => {
+    const { servicio, repo, aprobaciones } = armar();
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    repo.candidatosDePersonalMinimo.mockResolvedValue([
+      candidato('OCL-001-09-DIC-2026', 0),
+    ]);
+
+    const error = await fallo(
+      servicio.ejecutar(FECHA, OPS, 'aprobar', null, APROBADOR),
+    );
+
+    expect(error).toMatchObject({
+      code: 'OPERATIVO_SIN_PERSONAL',
+      message: expect.stringContaining(
+        'cada operativo debe tener al menos una persona',
+      ) as unknown,
+    });
+    expect(aprobaciones[0].estado).toBe('EN_REVISION');
+    const devuelta = await servicio.ejecutar(
+      FECHA,
+      OPS,
+      'devolver',
+      'Asigne personal a OCL-001.',
+      APROBADOR,
+    );
+    expect(devuelta.estado).toBe('DEVUELTO');
+  });
+
+  it('con al menos una persona en cada operativo se aprueba', async () => {
+    const { servicio, repo } = armar();
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    repo.candidatosDePersonalMinimo.mockResolvedValue([
+      candidato('OCPMO-001-09-DIC-2026', 1),
+    ]);
+
+    const aprobada = await servicio.ejecutar(
+      FECHA,
+      OPS,
+      'aprobar',
+      null,
+      APROBADOR,
+    );
+
+    expect(aprobada.estado).toBe('APROBADO');
+  });
+
+  it('tampoco se envía con un operativo sin personal: 409 y la jornada sigue en Borrador (2026-12-10)', async () => {
+    const { servicio, repo, aprobaciones } = armar();
+    repo.candidatosDePersonalMinimo.mockResolvedValue([
+      candidato('OCECU-001-11-DIC-2026', 0),
+      candidato('OCL-001-11-DIC-2026', 0),
+      candidato('OCF-001-11-DIC-2026', 1),
+    ]);
+
+    const error = await fallo(
+      servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA),
+    );
+
+    expect(error).toMatchObject({
+      code: 'OPERATIVO_SIN_PERSONAL',
+      message:
+        '2 operativos no tienen personal asignado: OCECU-001-11-DIC-2026, OCL-001-11-DIC-2026. No se puede enviar a aprobación: asigne al menos una persona a cada operativo.',
+      details: {
+        departamento: OPS,
+        operativos: ['OCECU-001-11-DIC-2026', 'OCL-001-11-DIC-2026'],
+      },
+    });
+    expect(aprobaciones).toHaveLength(0);
+  });
+
+  it('una jornada devuelta tampoco se reenvía con un operativo sin personal', async () => {
+    const { servicio, repo, aprobaciones } = armar();
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    await servicio.ejecutar(FECHA, OPS, 'devolver', 'Corrija.', APROBADOR);
+    repo.candidatosDePersonalMinimo.mockResolvedValue([
+      candidato('OCL-001-09-DIC-2026', 0),
+    ]);
+
+    const error = await fallo(
+      servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA),
+    );
+
+    expect(error).toMatchObject({ code: 'OPERATIVO_SIN_PERSONAL' });
+    expect(aprobaciones[0].estado).toBe('DEVUELTO');
+  });
+
+  it('otro departamento no lo exige ni consulta', async () => {
+    const { servicio, repo } = armar();
+
+    expect(
+      (await servicio.vista(FECHA, RolDepartamental.DMIT_INSTRUCTOR))
+        .sinPersonal,
+    ).toBeNull();
+    expect(repo.candidatosDePersonalMinimo).not.toHaveBeenCalled();
   });
 });
 
@@ -1784,6 +1950,69 @@ describe('AprobacionJornadaService · entrega unificada (2026-11-19)', () => {
     );
     expect(error).toBeInstanceOf(ValidacionError);
     expect((await servicio.vista(FECHA, OPS)).estado).toBe('APROBADO');
+  });
+
+  /*
+    DEVOLVER CON OBSERVACIONES (2026-12-09): el motivo numerado va en el comentario y las alertas
+    marcadas, con la observación general, para que el departamento las vea marcadas.
+  */
+  it('devolver guarda las alertas incluidas y la vista las devuelve en «general»', async () => {
+    const { servicio, repo } = armar();
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    const alertas = [
+      { tipo: 'sin-personal', operativos: ['OCF-001', 'OCL-001'] },
+      { tipo: 'aporte-faltante', operativos: ['OCECU-001'] },
+    ];
+
+    const vista = await servicio.ejecutar(
+      FECHA,
+      OPS,
+      'devolver',
+      '1. Operativos sin personal (2): OCF-001, OCL-001.\n2. Falta el aporte.',
+      APROBADOR,
+      null,
+      alertas,
+    );
+
+    expect(repo.transicionar).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ alertasDevolucion: alertas }),
+    );
+    expect(vista.general?.texto).toContain('1. Operativos sin personal');
+    expect(vista.general?.alertas).toEqual(alertas);
+  });
+
+  it('una devolución sin alertas responde «alertas: []»; aprobar o reabrir no las guardan', async () => {
+    const { servicio, repo } = armar();
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    const devuelta = await servicio.ejecutar(
+      FECHA,
+      OPS,
+      'devolver',
+      'Corrija',
+      APROBADOR,
+    );
+    expect(devuelta.general?.alertas).toEqual([]);
+
+    await servicio.ejecutar(FECHA, OPS, 'enviar', null, LLENA);
+    await servicio.ejecutar(FECHA, OPS, 'aprobar', null, APROBADOR, null, [
+      { tipo: 'sin-personal', operativos: ['OCF-001'] },
+    ]);
+    expect(repo.transicionar).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ alertasDevolucion: null }),
+    );
+  });
+
+  it('leerAlertas descarta lo que no tiene la forma guardada', () => {
+    expect(leerAlertas(null)).toEqual([]);
+    expect(
+      leerAlertas([
+        { tipo: 'sin-personal', operativos: ['OCF-001', 3] },
+        { tipo: 5, operativos: [] },
+        'texto',
+      ]),
+    ).toEqual([{ tipo: 'sin-personal', operativos: ['OCF-001'] }]);
   });
 
   it('cada observación dice su envío, y la devuelta lista lo editado desde la devolución', async () => {

@@ -185,6 +185,9 @@ export interface DatosOperativo {
   /** Compartir unidad (2026-10-19): el anfitrión con el que pide viajar, y la justificación. */
   compartirConId?: number | null;
   justificacionExclusivo?: string | null;
+  /** Trámite por identificador (2026-12-10): solo sin trámite. Nulos en el resto. */
+  memorandoOficio?: string | null;
+  motivoSinTramite?: string | null;
   rol: RolDepartamental;
   usuarioId: number;
 }
@@ -736,6 +739,22 @@ export class OperativosRepository extends RepositorioPrisma {
 
   // ─────────────────────────── Escritura ───────────────────────────
 
+  /**
+   * TRÁMITE POR IDENTIFICADOR (2026-12-10): el memorando y el motivo de un id sin trámite, o nulos
+   * si eligió uno. No toca la versión: no es un cambio de los datos del operativo que edita otro.
+   */
+  async fijarSinTramite(
+    id: number,
+    memorandoOficio: string | null,
+    motivoSinTramite: string | null,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativo.update({
+      where: { id },
+      data: { memorandoOficio, motivoSinTramite },
+    });
+  }
+
   async crear(
     datos: DatosOperativo,
     cliente: Prisma.TransactionClient,
@@ -774,6 +793,9 @@ export class OperativosRepository extends RepositorioPrisma {
         esMacrooperativo: datos.esMacrooperativo,
         compartirConId: datos.compartirConId ?? null,
         justificacionExclusivo: datos.justificacionExclusivo ?? null,
+        // Trámite por identificador (2026-12-10): solo sin trámite.
+        memorandoOficio: datos.memorandoOficio ?? null,
+        motivoSinTramite: datos.motivoSinTramite ?? null,
         // Quién pidió compartir y cuándo (2026-10-19): al registrar, quien registra y ahora.
         compartirSolicitadoPor: datos.compartirConId ? datos.usuarioId : null,
         compartirSolicitadoEn: datos.compartirConId ? new Date() : null,

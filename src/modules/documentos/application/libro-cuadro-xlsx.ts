@@ -47,6 +47,8 @@ import { contrasteSobre } from './contraste-color';
 import { NOMBRE_ESTADO_VISIBLE } from './estado-transporte-visible';
 import type { FilaMatriz } from './filas-matriz';
 import { comoHoraInstitucional } from './reglas-matriz';
+import { TEXTO_VEHICULO_DAF_EN_ESPERA } from '../domain/alertas-daf';
+import { lineaSinTramite } from '../../operativos/domain/tramite-por-identificador';
 
 /** Una fila del libro: la de la matriz, con los avisos del sistema que van antes de las notas. */
 export type FilaLibro = FilaMatriz & {
@@ -317,6 +319,8 @@ export interface FilaXlsx {
   cargo: string | null;
   /** El motivo de cada celda en «Sin asignar», por índice de columna. */
   alertas: Map<number, string>;
+  /** «Sin trámite - memorando - motivo» bajo el identificador (2026-12-10); `null` si no aplica. */
+  sinTramite: string | null;
 }
 
 const COL = {
@@ -352,8 +356,18 @@ export function filasDelBloque(bloque: BloqueMatriz<FilaLibro>): FilaXlsx[] {
       fila.puntoEncuentro,
       fila.tipoControl,
       fila.instituciones.join(', '),
-      fila.conductor ?? (alertaConductor ? 'Sin asignar' : '—'),
-      fila.placa ?? (alertaPlaca ? 'Sin asignar' : '—'),
+      fila.conductor ??
+        (fila.esperaDaf
+          ? TEXTO_VEHICULO_DAF_EN_ESPERA
+          : alertaConductor
+            ? 'Sin asignar'
+            : '—'),
+      fila.placa ??
+        (fila.esperaDaf
+          ? TEXTO_VEHICULO_DAF_EN_ESPERA
+          : alertaPlaca
+            ? 'Sin asignar'
+            : '—'),
       NOMBRE_ESTADO_VISIBLE[fila.estadoVisible],
       observaciones,
     ];
@@ -384,6 +398,7 @@ export function filasDelBloque(bloque: BloqueMatriz<FilaLibro>): FilaXlsx[] {
           aprobacion: fila.aprobacionCompartida?.texto ?? '',
           cargo: null,
           alertas,
+          sinTramite: lineaSinTramite(fila.sinTramite),
         },
       ];
     }
@@ -404,6 +419,7 @@ export function filasDelBloque(bloque: BloqueMatriz<FilaLibro>): FilaXlsx[] {
       aprobacion: fila.aprobacionCompartida?.texto ?? '',
       cargo: persona.cargo,
       alertas: alertasDeFila(),
+      sinTramite: lineaSinTramite(fila.sinTramite),
     }));
   });
 }
@@ -822,7 +838,7 @@ function escribirBloque(
   filas.forEach((datos, desplazamiento) => {
     const numeroFila = inicio + desplazamiento;
     const fila = hoja.getRow(numeroFila);
-    fila.height = conCargo && datos.cargo ? 26 : 18;
+    fila.height = (conCargo && datos.cargo) || datos.sinTramite ? 26 : 18;
 
     datos.celdas.forEach((valor, columna) => {
       const celda = fila.getCell(columna + 1);
@@ -841,7 +857,18 @@ function escribirBloque(
                   },
                 ],
               }
-            : valor;
+            : columna === COL.identificador && datos.sinTramite
+              ? {
+                  // Trámite por identificador (2026-12-10): la línea bajo el id, en 8 pt.
+                  richText: [
+                    { text: `${valor}\n`, font: arial({ bold: true }) },
+                    {
+                      text: datos.sinTramite,
+                      font: arial({ size: 8, color: { argb: ROTULO } }),
+                    },
+                  ],
+                }
+              : valor;
       }
       celda.border = BORDE_FINO;
       celda.font = arial({ bold: columna === COL.identificador });

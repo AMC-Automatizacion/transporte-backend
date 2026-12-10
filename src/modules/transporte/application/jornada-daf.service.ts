@@ -36,8 +36,10 @@ import {
 } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   RecursoNoEncontradoError,
+  ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
@@ -80,6 +82,11 @@ import {
   type Requisito,
 } from './politicas/jornada-daf';
 import { agruparCadenas } from './politicas/cadenas';
+import {
+  motivoConductorDelDia,
+  type ParDelDia,
+} from './politicas/conductor-del-dia';
+import { periodosEnTaller, usoSemanal } from './politicas/estado-vehiculo';
 import { conSuUnidad } from './politicas/compartir-tramo';
 import { huecosLibres, type HuecoLibre } from './politicas/huecos-libres';
 import {
@@ -105,6 +112,15 @@ export interface AvisoConductor {
 }
 
 const TURNOS_CON_VENTANA = ['DIA', 'NOCHE', 'ECU_NOCHE'] as const;
+
+/** El vehículo habitual de la ficha, aunque `datosDelDia` haya puesto el del día (2026-12-02). */
+const habitualDeFicha = (c: {
+  vehiculoHabitualId: number | null;
+  vehiculoHabitualFichaId?: number | null;
+}): number | null =>
+  c.vehiculoHabitualFichaId !== undefined
+    ? c.vehiculoHabitualFichaId
+    : c.vehiculoHabitualId;
 
 @Injectable()
 export class JornadaDafService {
@@ -136,6 +152,8 @@ export class JornadaDafService {
       garajes,
       demanda,
       paradas,
+      salidasSemana,
+      guardasAnteriores,
     ] = await Promise.all([
       this.preparacion.preparar(fecha),
       this.planificacion.datosDelDia(fecha),
@@ -149,7 +167,11 @@ export class JornadaDafService {
       this.capacidad.verificarDemanda(fecha),
       // B2 (2026-11-26): la parada que deja cada vehículo en taller, solo lectura.
       this.repositorio.paradasEnTaller(fecha),
+      // «Vehículos de hoy» por conductor (2026-12-03): el uso de la semana y dónde quedó cada uno.
+      this.repositorio.salidasDeLaSemana(fecha),
+      this.repositorio.ultimaGuardaAntesDe(fecha),
     ]);
+    const usoDeLaSemana = usoSemanal(fecha, salidasSemana);
     const inicio = dia.parametros.inicioJornada;
     const placaDe = new Map(dia.vehiculos.map((v) => [v.id, v.placa]));
     const vehiculoDe = new Map(dia.vehiculos.map((v) => [v.id, v]));
@@ -286,6 +308,9 @@ export class JornadaDafService {
         vehiculoId,
         placa: vehiculoId !== null ? (placaDe.get(vehiculoId) ?? null) : null,
         vehiculoIds: vehiculosHoy,
+        /** El habitual de la ficha y el sector (2026-12-03, «Vehículos de hoy» por conductor). */
+        vehiculoHabitualId: habitualDeFicha(c),
+        sector: c.sector,
         tramoIds: suyos.map((t) => t.id),
         avisos: this.avisosDelConductor(c, suyos, operativos, fecha, dia),
         hojaRuta:
@@ -315,24 +340,30 @@ export class JornadaDafService {
     );
 
     // B2 (2026-11-25): vehículos que algún conductor activo tiene como habitual. Solo lectura.
+    // El habitual de la FICHA (2026-12-02): `datosDelDia` pone en `vehiculoHabitualId` el del día.
     const conHabitual = new Set(
       dia.conductores
-        .map((c) => c.vehiculoHabitualId)
+        .map((c) => habitualDeFicha(c))
         .filter((id): id is number => id !== null),
     );
     // B1 (2026-11-26): el conductor activo que lo tiene como habitual (el primero, si son varios).
     const habitualDe = new Map<number, { id: number; nombre: string }>();
     for (const c of dia.conductores) {
-      if (
-        c.vehiculoHabitualId !== null &&
-        !habitualDe.has(c.vehiculoHabitualId)
-      ) {
-        habitualDe.set(c.vehiculoHabitualId, {
+      const habitual = habitualDeFicha(c);
+      if (habitual !== null && !habitualDe.has(habitual)) {
+        habitualDe.set(habitual, {
           id: c.id,
           nombre: c.nombreCompleto,
         });
       }
     }
+    const nombreDe = new Map(
+      dia.conductores.map((c) => [c.id, c.nombreCompleto]),
+    );
+    const conductorDelDia = (id: number | null) =>
+      id !== null && nombreDe.has(id)
+        ? { id, nombre: nombreDe.get(id) as string }
+        : null;
     // B2 (2026-11-26): la primera parada de cada vehículo en taller esa fecha.
     const paradaDe = new Map<
       number,
@@ -456,7 +487,15 @@ export class JornadaDafService {
           enUso: vehiculosEnUso.has(v.id),
           conConductorHabitual: conHabitual.has(v.id),
           conductorHabitual: habitualDe.get(v.id) ?? null,
+          /** Quién lo conduce ese día (2026-12-02, «Vehículos de hoy»), o null. */
+          conductorDelDia: conductorDelDia(
+            salePor.get(v.id)?.conductorId ?? null,
+          ),
           parada: dia.enTaller.has(v.id) ? (paradaDe.get(v.id) ?? null) : null,
+          /** Días que salió en los 7 anteriores (2026-12-03): ordena la rotación. */
+          usoSemana: usoDeLaSemana.get(v.id) ?? 0,
+          /** Dónde quedó guardado la última vez (2026-12-03): «No sale · queda en …». */
+          garaje: guardasAnteriores.get(v.id) ?? null,
         })),
       },
       finDelDia,
@@ -870,14 +909,26 @@ export class JornadaDafService {
 
   // ─────────────────────────── Vehículos que salen ───────────────────────────
 
-  /** La lista de vehículos activos del día con lo confirmado (o `sale: null` si no se confirmó). */
+  /**
+   * La lista de vehículos activos del día con lo confirmado (o `sale: null` si no se confirmó).
+   * Desde el 2026-12-03 (plan `PLAN-vehiculos-hoy-rotacion.md`) suma el periodo de taller de Flota
+   * (`taller`, regla única `estadoVehiculo`), el uso de los 7 días anteriores (`usoSemana`) y
+   * dónde quedó guardado (`garaje`).
+   */
   async vehiculosDeJornada(fecha: Date) {
-    const [vehiculos, enTaller, filas] = await Promise.all([
+    const [vehiculos, paradas, filas, salidas, guardas] = await Promise.all([
       this.repositorio.vehiculosActivos(),
-      this.repositorio.vehiculosEnTaller(fecha),
+      this.repositorio.paradasEnTaller(fecha),
       this.jornada.vehiculosDeJornada(fecha),
+      this.repositorio.salidasDeLaSemana(fecha),
+      this.repositorio.ultimaGuardaAntesDe(fecha),
     ]);
-    const salePor = new Map(filas.map((f) => [f.vehiculoId, f.sale]));
+    const tallerDe = periodosEnTaller(
+      paradas.map((p) => ({ ...p, estadoMantenimiento: null })),
+      fecha,
+    );
+    const uso = usoSemanal(fecha, salidas);
+    const filaDe = new Map(filas.map((f) => [f.vehiculoId, f]));
     return {
       fecha: fecha.toISOString().slice(0, 10),
       confirmada: filas.length > 0,
@@ -885,8 +936,13 @@ export class JornadaDafService {
         id: v.id,
         placa: v.placa,
         tipo: v.tipo,
-        enTaller: enTaller.has(v.id),
-        sale: salePor.get(v.id) ?? null,
+        enTaller: tallerDe.has(v.id),
+        taller: tallerDe.get(v.id) ?? null,
+        usoSemana: uso.get(v.id) ?? 0,
+        garaje: guardas.get(v.id) ?? null,
+        sale: filaDe.get(v.id)?.sale ?? null,
+        /** El conductor del día (2026-12-02), o null si no sale o se confirmó sin él. */
+        conductorId: filaDe.get(v.id)?.conductorId ?? null,
       })),
     };
   }
@@ -898,7 +954,12 @@ export class JornadaDafService {
    */
   async confirmarVehiculos(
     fecha: Date,
-    datos: { saleIds: number[]; observacion?: string | null },
+    datos: {
+      saleIds: number[];
+      observacion?: string | null;
+      /** El conductor del día de cada vehículo que sale (2026-12-02); opcional. */
+      conductores?: ParDelDia[];
+    },
     autor: Autor,
   ) {
     // Sin cuadro no hay jornada que confirmar (404 con frase, antes de escribir nada).
@@ -913,20 +974,53 @@ export class JornadaDafService {
     const activos = new Set(vehiculos.map((v) => v.id));
     const ajenos = [...salen].filter((id) => !activos.has(id));
     if (ajenos.length > 0) {
-      throw new RecursoNoEncontradoError(
-        'Alguno de los vehículos indicados no existe o está dado de baja.',
+      // 409 (2026-12-03): un vehículo de baja no sale.
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.VEHICULO_NO_DISPONIBLE,
+        'Alguno de los vehículos indicados está dado de baja o no existe: no puede salir.',
         { vehiculoIds: ajenos },
       );
     }
+    // 409 (2026-12-03): el periodo de taller de Flota manda; un vehículo en taller no sale.
     const enTallerQueSalen = vehiculos.filter(
       (v) => salen.has(v.id) && enTaller.has(v.id),
     );
     if (enTallerQueSalen.length > 0) {
-      throw new ValidacionError(
-        `${enTallerQueSalen.map((v) => v.placa).join(', ')} ${enTallerQueSalen.length === 1 ? 'está' : 'están'} en el taller ese día: no puede salir.`,
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.VEHICULO_NO_DISPONIBLE,
+        `${enTallerQueSalen.map((v) => v.placa).join(', ')} ${enTallerQueSalen.length === 1 ? 'está' : 'están'} en el taller ese día (registrado en Flota): no puede salir.`,
         { vehiculoIds: enTallerQueSalen.map((v) => v.id) },
       );
     }
+
+    // El conductor de cada vehículo que sale (2026-12-02): con turno ese día, no ausente, uno por
+    // vehículo y un vehículo por conductor. 409 `CONDUCTOR_DEL_DIA_INVALIDO` si no vale.
+    const pares = datos.conductores ?? [];
+    if (pares.length > 0) {
+      const [conductores, turnos, ausentes] = await Promise.all([
+        this.repositorio.conductoresActivos(),
+        this.repositorio.turnosPublicadosEnRango(fecha, fecha),
+        this.repositorio.conductoresAusentes(fecha),
+      ]);
+      const motivo = motivoConductorDelDia({
+        pares,
+        salen,
+        placaDe: new Map(vehiculos.map((v) => [v.id, v.placa])),
+        conductores: new Map(conductores.map((c) => [c.id, c.nombreCompleto])),
+        turnos: new Map(turnos.map((t) => [t.conductorId, t.turno])),
+        ausentes,
+      });
+      if (motivo) {
+        throw new ReglaNegocioError(
+          CODIGOS_ERROR.CONDUCTOR_DEL_DIA_INVALIDO,
+          motivo.mensaje,
+          motivo.detalles,
+        );
+      }
+    }
+    const conductorDe = new Map(
+      pares.map((par) => [par.vehiculoId, par.conductorId]),
+    );
 
     const noSalen = vehiculos.filter(
       (v) => !salen.has(v.id) && !enTaller.has(v.id),
@@ -950,6 +1044,7 @@ export class JornadaDafService {
     const ahora = [...salen].sort((a, b) => a - b).join(',');
 
     await this.jornada.ejecutarEnTransaccion(async (cliente) => {
+      await this.jornada.soltarConductoresDelDia(fecha, cliente);
       for (const v of vehiculos) {
         await this.jornada.guardarVehiculoJornada(
           fecha,
@@ -957,6 +1052,7 @@ export class JornadaDafService {
           salen.has(v.id),
           autor.usuarioId,
           cliente,
+          salen.has(v.id) ? (conductorDe.get(v.id) ?? null) : null,
         );
       }
       await this.auditoria.registrar(
@@ -973,6 +1069,16 @@ export class JornadaDafService {
               valorAnterior: anteriores.length > 0 ? antes : undefined,
               valorNuevo: ahora,
             },
+            ...(pares.length > 0
+              ? [
+                  {
+                    campo: 'conductores_del_dia',
+                    valorNuevo: pares
+                      .map((par) => `${par.vehiculoId}:${par.conductorId}`)
+                      .join(','),
+                  },
+                ]
+              : []),
           ],
           usuario: autor.usuarioId,
           rol: autor.rol,

@@ -1291,6 +1291,9 @@ export interface OperativoResponseDto {
   compartirCon: { id: number; identificador: string } | null;
   /** Por qué pide vehículo exclusivo (2026-10-19). Nulo si no lo justificó. */
   justificacionExclusivo: string | null;
+  /** Trámite por identificador (2026-12-10): memorando u oficio y motivo del id sin trámite. */
+  memorandoOficio: string | null;
+  motivoSinTramite: string | null;
   /**
    * Avisos de la ESCRITURA que la devolvió (2026-10-19): `COMPARTIR_RETIRADO` si una edición dejó
    * de coincidir con el anfitrión y la intención se retiró. Ausente si no hay ninguno.
@@ -1469,6 +1472,8 @@ export function aOperativoResponse(
         }
       : null,
     justificacionExclusivo: operativo.justificacionExclusivo,
+    memorandoOficio: operativo.memorandoOficio ?? null,
+    motivoSinTramite: operativo.motivoSinTramite ?? null,
     alertaActiva: operativo.alertaActiva,
     alertas: (operativo.alertas as Alerta[] | null) ?? [],
     observaciones: operativo.observaciones.map((nota) => ({

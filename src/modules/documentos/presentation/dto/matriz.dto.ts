@@ -88,6 +88,11 @@ export interface MatrizResponseDto {
     totalOperativos: number;
     totalAlertas: number;
     formulariosSinCarga: number;
+    /**
+     * Todas las áreas aprobaron su parte (2026-12-09). Antes, la DAF no tiene nada pendiente: sus
+     * alertas no viajan y el transporte DAF se lee «se asigna cuando se apruebe la jornada».
+     */
+    jornadaAprobada: boolean;
     /** Indicador de flota de M-18. `null` mientras la DAF no declare. */
     flota: {
       declarados: number;
@@ -112,6 +117,7 @@ export function aMatrizResponse(matriz: MatrizCompuesta): MatrizResponseDto {
       totalOperativos: matriz.totales.operativos,
       totalAlertas: matriz.totales.alertas,
       formulariosSinCarga: matriz.totales.formulariosSinCarga,
+      jornadaAprobada: matriz.jornadaAprobada,
       flota: matriz.flota,
       aprobaciones: matriz.aprobaciones,
     },

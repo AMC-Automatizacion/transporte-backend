@@ -296,6 +296,7 @@ export class OperativosController {
       dto,
       comoAutor(usuario),
       usuario.roles,
+      usuario.tokenAuth,
     );
     return this.aRespuestas(operativos);
   }

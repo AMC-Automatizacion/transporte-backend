@@ -155,6 +155,37 @@ describe('notaDeComposicion', () => {
 });
 
 describe('exportarJornadaXlsx', () => {
+  it('el horario sale «20H00 a 04H00», sin AM/PM ni «+1 día» (2026-12-04)', async () => {
+    const libro = await leer([
+      {
+        seccion: seccion(5, true),
+        filas: [
+          fila(1, {
+            horario: '20H00 A 04H00',
+            personal: [
+              {
+                ...persona(1, 'INSPECTOR 1', null),
+                horaInicio: '20:00',
+                horaFin: '04:00',
+              },
+            ],
+          }),
+          // Sin personal, la fila usa el horario del operativo.
+          fila(2, { horario: '20H00 A 04H00', personal: [] }),
+        ],
+      },
+    ]);
+    const textos: string[] = [];
+    hoja(libro, 'Jornada').eachRow((filaHoja) =>
+      filaHoja.eachCell((celda) => textos.push(celda.text)),
+    );
+
+    expect(textos).toContain('20H00 a 04H00');
+    expect(textos.some((texto) => /\+1 d[ií]a|\bAM\b|\bPM\b/.test(texto))).toBe(
+      false,
+    );
+  });
+
   it('hojas Resumen, Jornada y Datos; título con el perfil', async () => {
     const libro = await leer([
       { seccion: seccion(5, true), filas: patrulla() },

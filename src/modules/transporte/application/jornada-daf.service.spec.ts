@@ -18,6 +18,7 @@ import {
 import type { AuditoriaService } from '../../../common/auditoria/auditoria.service';
 import {
   RecursoNoEncontradoError,
+  ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
@@ -229,10 +230,26 @@ const armar = (
         motivo: 'Reparación',
       },
     ]),
+    salidasDeLaSemana: jest.fn().mockResolvedValue([
+      { vehiculoId: 11, fecha: new Date(FECHA.getTime() - 86_400_000) },
+      { vehiculoId: 11, fecha: new Date(FECHA.getTime() - 2 * 86_400_000) },
+      { vehiculoId: 12, fecha: new Date(FECHA.getTime() - 86_400_000) },
+    ]),
+    ultimaGuardaAntesDe: jest
+      .fn()
+      .mockResolvedValue(new Map([[12, 'Garaje Matriz']])),
     tramosDeFecha: jest
       .fn()
       .mockResolvedValue(opciones.tramosDeFecha ?? datos.tramosHoy),
     conductoresActivos: jest.fn().mockResolvedValue(datos.conductores),
+    turnosPublicadosEnRango: jest.fn().mockResolvedValue(
+      [...datos.turnos].map(([conductorId, turno]) => ({
+        conductorId,
+        turno,
+        fecha: FECHA,
+      })),
+    ),
+    conductoresAusentes: jest.fn().mockResolvedValue(datos.ausentes),
     zonalesActivas: jest
       .fn()
       .mockResolvedValue([{ ...CALDERON, esDmq: false }]),
@@ -255,6 +272,7 @@ const armar = (
       .mockResolvedValue(opciones.filasJornada ?? []),
     emisionesDe: jest.fn().mockResolvedValue(opciones.emisiones ?? []),
     guardarVehiculoJornada,
+    soltarConductoresDelDia: jest.fn().mockResolvedValue(undefined),
     registrarEmision,
     ejecutarEnTransaccion: jest
       .fn()
@@ -725,6 +743,7 @@ describe('JornadaDafService · vehículos que salen', () => {
       false,
       7,
       expect.anything(),
+      null,
     );
     expect(registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -749,6 +768,83 @@ describe('JornadaDafService · vehículos que salen', () => {
     );
   });
 
+  it('guarda el conductor del día de cada vehículo que sale (2026-12-02)', async () => {
+    const { servicio, guardarVehiculoJornada, registrar } = armar(dia());
+
+    // Marco (habitual de la 12) conduce hoy la 11: el habitual solo sugiere.
+    await servicio.confirmarVehiculos(
+      FECHA,
+      { saleIds: [11], conductores: [{ vehiculoId: 11, conductorId: 2 }] },
+      AUTOR,
+    );
+
+    expect(guardarVehiculoJornada).toHaveBeenCalledWith(
+      FECHA,
+      11,
+      true,
+      7,
+      expect.anything(),
+      2,
+    );
+    expect(guardarVehiculoJornada).toHaveBeenCalledWith(
+      FECHA,
+      12,
+      false,
+      7,
+      expect.anything(),
+      null,
+    );
+    const cambios = (
+      (registrar as jest.Mock<unknown, [unknown]>).mock.calls[0][0] as {
+        cambios: { campo: string; valorNuevo?: string }[];
+      }
+    ).cambios;
+    expect(cambios).toContainEqual({
+      campo: 'conductores_del_dia',
+      valorNuevo: '11:2',
+    });
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entidad: 't_vehiculo_jornada',
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('409 si el conductor del día no tiene turno o ya conduce otro vehículo, sin escribir', async () => {
+    const sinTurno = armar(
+      dia({ turnos: new Map([[1, TurnoConductor.LIBRE]]) }),
+    );
+    await expect(
+      sinTurno.servicio.confirmarVehiculos(
+        FECHA,
+        { saleIds: [11], conductores: [{ vehiculoId: 11, conductorId: 1 }] },
+        AUTOR,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'CONDUCTOR_DEL_DIA_INVALIDO',
+      message:
+        'Kevin Escaleras no tiene turno publicado ese día: no puede conducir PMA0011.',
+    });
+    expect(sinTurno.guardarVehiculoJornada).not.toHaveBeenCalled();
+
+    const repetido = armar(dia());
+    await expect(
+      repetido.servicio.confirmarVehiculos(
+        FECHA,
+        {
+          saleIds: [11, 12],
+          conductores: [
+            { vehiculoId: 11, conductorId: 1 },
+            { vehiculoId: 12, conductorId: 1 },
+          ],
+        },
+        AUTOR,
+      ),
+    ).rejects.toThrow(/ya conduce PMA0011/);
+  });
+
   it('si salen todos los disponibles, confirma sin observación', async () => {
     const { servicio, declarar } = armar(dia());
 
@@ -768,21 +864,49 @@ describe('JornadaDafService · vehículos que salen', () => {
       servicio.confirmarVehiculos(FECHA, { saleIds: [11, 13] }, AUTOR),
     );
 
-    expect(error).toBeInstanceOf(ValidacionError);
+    // 409 (2026-12-03): el periodo de taller de Flota manda.
+    expect(error).toBeInstanceOf(ReglaNegocioError);
+    expect((error as ReglaNegocioError).code).toBe('VEHICULO_NO_DISPONIBLE');
     expect((error as Error).message).toBe(
-      'PMA7058 está en el taller ese día: no puede salir.',
+      'PMA7058 está en el taller ese día (registrado en Flota): no puede salir.',
     );
     expect(guardarVehiculoJornada).not.toHaveBeenCalled();
   });
 
-  it('un vehículo que no existe se rechaza', async () => {
+  it('un vehículo de baja o que no existe se rechaza con 409', async () => {
     const { servicio } = armar(dia());
 
-    expect(
-      await capturar(
-        servicio.confirmarVehiculos(FECHA, { saleIds: [99] }, AUTOR),
-      ),
-    ).toBeInstanceOf(RecursoNoEncontradoError);
+    const error = await capturar(
+      servicio.confirmarVehiculos(FECHA, { saleIds: [99] }, AUTOR),
+    );
+    expect(error).toBeInstanceOf(ReglaNegocioError);
+    expect((error as ReglaNegocioError).code).toBe('VEHICULO_NO_DISPONIBLE');
+  });
+
+  it('la lista suma el periodo de taller de Flota, el uso de la semana y el garaje (2026-12-03)', async () => {
+    const { servicio } = armar(dia());
+
+    const { vehiculos } = await servicio.vehiculosDeJornada(FECHA);
+
+    const de = (id: number) => vehiculos.find((v) => v.id === id);
+    expect(de(13)).toEqual(
+      expect.objectContaining({
+        enTaller: true,
+        taller: {
+          id: 70,
+          desde: FECHA.toISOString().slice(0, 10),
+          hasta: FECHA.toISOString().slice(0, 10),
+          motivo: 'Reparación',
+        },
+        usoSemana: 0,
+      }),
+    );
+    expect(de(11)).toEqual(
+      expect.objectContaining({ enTaller: false, taller: null, usoSemana: 2 }),
+    );
+    expect(de(12)).toEqual(
+      expect.objectContaining({ usoSemana: 1, garaje: 'Garaje Matriz' }),
+    );
   });
 });
 

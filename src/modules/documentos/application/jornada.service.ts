@@ -78,6 +78,7 @@ import {
   type ResumenDepartamentoJornada,
 } from '../../aprobacion/application/aprobacion-jornada.service';
 import { exportarJornadaXlsx } from './exportador-jornada-xlsx';
+import { sinAlertasDaf } from '../domain/alertas-daf';
 import { filasDeJornada, operativosVisibles } from './filas-jornada';
 import {
   comoHoraInstitucional,
@@ -158,6 +159,8 @@ export interface JornadaCompuesta {
   secciones: SeccionJornada[];
   /** Quién tiene Aprobador y el estado de cada jornada: el estado de cada registro (2026-11-19). */
   contexto?: ContextoAprobacion;
+  /** Todas las áreas aprobaron su parte: recién entonces la DAF asigna (2026-12-09). */
+  jornadaAprobada: boolean;
   totales: {
     operativos: number;
     alertas: number;
@@ -323,11 +326,15 @@ export class JornadaService {
     const inicio = Date.now();
     const cuadro = await this.cuadros.obtenerPorFecha(fecha);
 
-    const [formularios, operativos, estados] = await Promise.all([
-      this.repositorio.listarFormularios(),
-      this.repositorio.listarOperativos(fecha),
-      this.aprobaciones.estadosDelCuadro(fecha),
-    ]);
+    const [formularios, guardados, estados, jornadaAprobada] =
+      await Promise.all([
+        this.repositorio.listarFormularios(),
+        this.repositorio.listarOperativos(fecha),
+        this.aprobaciones.estadosDelCuadro(fecha),
+        this.aprobaciones.jornadaAprobada(fecha),
+      ]);
+    // Sin la jornada aprobada por todas las áreas, la DAF no tiene nada pendiente (2026-12-09).
+    const operativos = sinAlertasDaf(guardados, jornadaAprobada);
 
     const porFormulario = agruparPorFormulario(operativos);
     const secciones: SeccionJornada[] = [];
@@ -377,6 +384,7 @@ export class JornadaService {
       fechaNatural: enLenguajeNatural(cuadro.fecha),
       secciones,
       contexto: contextoDe(estados),
+      jornadaAprobada,
       totales: {
         operativos: operativosVisibles.length,
         alertas: contarAlertas(operativosVisibles),

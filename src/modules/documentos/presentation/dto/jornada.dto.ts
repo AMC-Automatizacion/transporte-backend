@@ -124,6 +124,11 @@ export interface JornadaResponseDto {
     totalOperativos: number;
     totalAlertas: number;
     formulariosSinCarga: number;
+    /**
+     * Todas las áreas aprobaron su parte (2026-12-09). Antes, la DAF no tiene nada pendiente: sus
+     * alertas no viajan y el transporte DAF se lee «se asigna cuando se apruebe la jornada».
+     */
+    jornadaAprobada: boolean;
     /** Personas del departamento activo en toda la jornada (2026-11-19); `null` sin departamento. */
     personasDelDepartamento: number | null;
   };
@@ -220,6 +225,7 @@ export function aJornadaResponse(
       totalOperativos: jornada.totales.operativos,
       totalAlertas: jornada.totales.alertas,
       formulariosSinCarga: jornada.totales.formulariosSinCarga,
+      jornadaAprobada: jornada.jornadaAprobada,
       personasDelDepartamento: departamento
         ? secciones.reduce(
             (suma, seccion) => suma + (seccion.personasDelDepartamento ?? 0),

@@ -53,6 +53,7 @@ import {
 import { contextoDe } from '../../aprobacion/domain/estado-compartido';
 import { descifrarArchivo } from '../../../common/cifrado/cifrado-archivos';
 import { exportarMatriz } from './exportador-matriz-pdf';
+import { sinAlertasDaf } from '../domain/alertas-daf';
 import { exportarMatrizXlsx } from './exportador-matriz-xlsx';
 import { aFilaMatriz, type FilaMatriz } from './filas-matriz';
 import type { QuienExporta } from './libro-cuadro-xlsx';
@@ -104,6 +105,8 @@ export interface MatrizCompuesta {
   cuadro: CuadroDiario;
   fechaNatural: string;
   secciones: SeccionMatriz[];
+  /** Todas las áreas aprobaron su parte: recién entonces la DAF asigna (2026-12-09). */
+  jornadaAprobada: boolean;
   totales: {
     operativos: number;
     /** Operativos (bloques) con conductor o placa pendientes: la «alerta logística» (2026-11-12). */
@@ -144,12 +147,16 @@ export class MatrizConsolidadaService {
     const inicio = Date.now();
     const cuadro = await this.cuadros.obtenerPorFecha(fecha);
 
-    const [formularios, operativos, flota, aprobaciones] = await Promise.all([
-      this.repositorio.listarFormularios(),
-      this.repositorio.listarOperativos(fecha),
-      this.capacidad.verificarDemanda(fecha),
-      this.aprobaciones.estadosDelCuadro(fecha),
-    ]);
+    const [formularios, guardados, flota, aprobaciones, jornadaAprobada] =
+      await Promise.all([
+        this.repositorio.listarFormularios(),
+        this.repositorio.listarOperativos(fecha),
+        this.capacidad.verificarDemanda(fecha),
+        this.aprobaciones.estadosDelCuadro(fecha),
+        this.aprobaciones.jornadaAprobada(fecha),
+      ]);
+    // Sin la jornada aprobada por todas las áreas, la DAF no tiene nada pendiente (2026-12-09).
+    const operativos = sinAlertasDaf(guardados, jornadaAprobada);
 
     const porFormulario = agruparPorFormulario(operativos);
     const secciones: SeccionMatriz[] = [];
@@ -183,6 +190,7 @@ export class MatrizConsolidadaService {
       fechaNatural: enLenguajeNatural(cuadro.fecha),
       secciones,
       totales: contarTotales(secciones),
+      jornadaAprobada,
       flota: flota.veredicto
         ? {
             declarados: flota.veredicto.vehiculos.declarados,

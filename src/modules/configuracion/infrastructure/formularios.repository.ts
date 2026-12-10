@@ -104,6 +104,7 @@ export interface DatosNuevoFormulario {
   maxPersonas: number | null;
   elegirUnaArea: boolean;
   cantidadPorZona: boolean;
+  tramitePorIdentificador: boolean;
   orden: number;
 }
 

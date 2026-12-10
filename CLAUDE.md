@@ -153,6 +153,95 @@ Plan `docs/PLAN-conductor-desde-auth.md`. Migración `20261201120000_conductor_d
 | **Cédula repetida** | **409 `CONDUCTOR_YA_REGISTRADO`** «Ya es conductor: <nombre> está registrado con la cédula <cédula>» (más «dado de baja; reactívelo»). Antes era 400 |
 | **Directorio** | `personal:directorio:ver` también para DAF y Administrador DAF (en la migración y en `SEMILLA_ROL_PERMISO`); la ficha cruzada suma `telefono` |
 
+### Trámite por identificador (2026-12-10)
+
+Plan `docs/PLAN-f8-tramite-por-identificador.md` (D1–D5 = A). En los formularios con `form_tramite_por_identificador` (hoy solo el 8; se edita en «Formularios del cuadro» y solo se admite con `cantidadPorZona`, si no 400) el trámite de Inspección va en cada identificador, no en la persona.
+
+| Pieza | Qué fija |
+|---|---|
+| **Migración `20261210120000_tramite_por_identificador`** | `t_formulario.form_tramite_por_identificador` (TRUE donde `form_cantidad_por_zona`), `t_operativo.oper_memorando_oficio` (60) y `oper_motivo_sin_tramite` (250), nulas, con `ck_operativo_sin_tramite`. Idempotente; reversión en `prisma/reversiones/`. Sin migración de datos (D4) |
+| **Contrato** | Cada zona de `POST /operativos/por-zonas` y `PUT /operativos/registro/:grupo/zonas` suma `tramites: [{ operativoId?, codigoTramite?, memorandoOficio?, motivoSinTramite? }]`, una fila por identificador. El trámite de la persona en este formulario da 400. Sin la marca, mandar filas da 400 |
+| **Regla** | `operativos/domain/tramite-por-identificador.ts` (`decidirTramites`, pura): una fila por unidad de la cantidad; con trámite no viajan memorando ni motivo; sin él los dos son obligatorios; un trámite en un solo id por registro (D3). Todo 400 |
+| **Guardado** | El trámite se valida contra Inspección (`copiasParaGuardar`) y se guarda como antes en `t_operativo_tramite_inspeccion`; memorando y motivo solo sin trámite (`fijarSinTramite`, con traza). Al editar, un código que no cambia reutiliza su copia sin preguntar a Inspección; un `operativoId` que no corresponde a la fila es conflicto de concurrencia. Los registros viejos se leen «Sin trámite» y piden memorando y motivo al guardar (D4) |
+| **Orden de servicio** | Apartado Cuarto: MEMORANDO U OFICIO y MOTIVO por id (`columnasDeOrden`): sin trámite, los guardados; con trámite, `codigoTramite` y `materia` (o `tipoTramite`) (D2). Los marcadores no cambian (D5) |
+| **Jornada, Matriz y exportaciones** | Cada fila suma `sinTramite: { memorando, motivo } | null` (`sinTramiteDe`); Excel y PDF escriben «Sin trámite - <memorando> - <motivo>» bajo el identificador |
+
+Pruebas: `tramite-por-identificador.spec.ts`, `operativos.service.spec.ts` («trámite por identificador»), `orden-servicio.service.spec.ts` y `exportador-orden-memorando.spec.ts`.
+
+### La DAF espera la jornada aprobada (2026-12-09)
+
+Plan `docs/PLAN-daf-tras-aprobacion.md` (D1–D6). La DAF asigna vehículo y conductor cuando todas las áreas aprobaron su parte; antes, su falta no es pendiente de nadie.
+
+| Pieza | Qué fija |
+|---|---|
+| **Regla única** | `AprobacionJornadaService.jornadaAprobada(fecha)` = `pendientesDeCierre(fecha)` vacío: la misma vara que permite firmar el cuadro. Los departamentos sin Aprobador o sin operativos no bloquean |
+| **Ocultar, no borrar** | `documentos/domain/alertas-daf.ts`: `CODIGOS_DAF` (ALV-02, 03, 04 y 07) y `sinAlertasDaf`, pura. `JornadaService.componer` y `MatrizConsolidadaService.componer` la aplican sin la jornada aprobada: las alertas siguen guardadas (Planificar el día no cambia), pero no viajan ni cuentan en `totalAlertas` ni en la alerta logística |
+| **Respuestas** | `cabecera.jornadaAprobada` en la Jornada y la Matriz; cada fila suma `esperaDaf` (pedía vehículo DAF y se le ocultaron sus alertas) |
+| **Excel y PDF** | Con `esperaDaf` y sin conductor, Conductor y Placa dicen «Vehículo DAF - se asigna cuando se apruebe la jornada» (`TEXTO_VEHICULO_DAF_EN_ESPERA`, en `filasDelBloque`) |
+| **Aporte faltante** | `AporteFaltanteVista.detalle`: `{ departamento, formulario, identificadores, operativos }[]` para el subtítulo corto del modal «Devolver»; al que aporta, sin códigos ajenos (RN-48) |
+
+Sin migraciones. Pruebas: `alertas-daf.spec.ts`, `aporte-faltante.spec.ts`, `aprobacion-jornada.service.spec.ts` y `matriz-consolidada.service.spec.ts`.
+
+### Devolver con observaciones (2026-12-09)
+
+El Aprobador devuelve con las alertas del panel que marcó. `AccionAprobacionDto` suma `alertas?: { tipo, operativos }[]` (hasta 20; `AlertaDevolucionDto`) y el comentario admite **2000** caracteres (antes 1000). Solo al devolver, `transicionar` las guarda en la observación general, columna `t_jornada_observacion.jobs_alertas` (JSONB; migración `20261209100000_devolucion_alertas`, aditiva, reversión en `prisma/reversiones/`). La vista suma `general.alertas` (`[]` en devoluciones anteriores; `leerAlertas` valida lo guardado). Contrato: `docs/CONTRATO-aprobacion-jornada-unificada.md` §7. Pruebas: `aprobacion-jornada.service.spec.ts` y `presentation/dto/aprobacion.dto.spec.ts`.
+
+### Personal mínimo para aprobar en la Unidad de Operativos (2026-12-08)
+
+Por el momento solo `DMIP_OPERATIVOS` (`DEPARTAMENTOS_CON_PERSONAL_MINIMO`): su Aprobador no aprueba la jornada mientras un operativo de los formularios que posee (hoy 1 a 4) no tenga ninguna persona, de cualquier área (en el 4, Operativos o Instrucción). Regla pura `aprobacion/domain/personal-minimo.ts` (por registro); lectura `AprobacionRepository.candidatosDePersonalMinimo` (una consulta con `_count`). Aprobar → **409 `OPERATIVO_SIN_PERSONAL`** con los identificadores en `detalles`; devolver sí. La vista suma `sinPersonal: { texto, operativos } | null`. El aporte de Instrucción del 4 sigue con su regla (`APORTE_COMPARTIDO_PENDIENTE`). Sin migraciones.
+
+**Desde el 2026-12-10 tampoco se envía:** enviar o reenviar con `sinPersonal` responde el mismo **409 `OPERATIVO_SIN_PERSONAL`** con `motivoNoEnviarSinPersonal` («2 operativos no tienen personal asignado: OCECU-001-11-DIC-2026, OCL-001-11-DIC-2026. No se puede enviar a aprobación: asigne al menos una persona a cada operativo.») y los identificadores en `detalles`. Es el mismo conjunto: un operativo compartido sin nadie bloquea; uno que ya tiene a alguien y espera el aporte de otro departamento, no (eso sigue siendo «Dependen de otros»). Pruebas en `aprobacion-jornada.service.spec.ts` y `personal-minimo.spec.ts`.
+
+### Registrar sin personal (2026-12-04)
+
+El backend no cambió: un alta sin personas ya se admite si llega `horaInicio`/`horaFin` del operativo (camino clásico de `ventanaDelOperativo`); sin horario ni personas, 400. El Registro deja registrar sin personal donde el operativo tiene un solo código (desde el 2026-12-08 también las patrullas 4 y 9, que registran como un formulario simple: `esPatrulla` sin `variosPorPersona`) y envía el horario del paso 1. Pruebas en `operativos.service.spec.ts` («sin personal…»). El registro por zonas sigue exigiendo la persona.
+
+### Limpiaparabrisas al 2, PMO al 3 y sugerido de Limpiaparabrisas (2026-12-04)
+
+Hicimos el cambio solo con datos, con la migración `20261204120000_limpiaparabrisas_2_pmo_3` (reversión en `prisma/reversiones/`).
+
+| Pieza | Qué hicimos |
+|---|---|
+| Número y orden | `form_numero` es campo fijo en Administración y tiene índice único: la migración intercambia PMO (2) y LIMPIA (3) pasando PMO por un número libre temporal, e intercambia `form_orden`. Busca por código, solo actúa con la numeración de origen y deja traza en `t_auditoria` (usuario 0, `migracion-20261204120000`). Color, código, prefijos y operativos no cambian |
+| Transporte sugerido | LIMPIA (política NO_APLICA) pasa de PROPIOS_MEDIOS a OTRA_INSTITUCION, que ya estaba entre sus permitidos. Se edita en Administración > Formularios («Transporte por defecto al registrar») |
+| Prueba | `test/orden-formularios.integracion-spec.ts`: el bloque de la migración sobre `transportedb_pruebas`, idempotente |
+
+### «Vehículos de hoy» por conductor y taller único (2026-12-03)
+
+Plan `docs/PLAN-vehiculos-hoy-rotacion.md`. Sin migraciones. **Reemplaza lo anterior donde choca:** el modal se arma por conductor y el taller es UNO, el de Flota.
+
+| Pieza | Qué fija |
+|---|---|
+| **Regla única** | `politicas/estado-vehiculo.ts`: `estadoVehiculo` (DE_BAJA, EN_TALLER con su periodo o DISPONIBLE; en taller si desde ≤ D ≤ hasta y la cita no está LISTO), `periodosEnTaller` y `usoSemanal`. La usan `vehiculosEnTaller`, `disponibilidadDeFlota` y el resumen de Flota |
+| **Flota** | `GET /administracion/flota/resumen?fecha=`: el KPI «En taller» con la fecha de «Disponibilidad del»; los vencimientos, contra hoy |
+| **«Disponible»** | Pasa la parada a LISTO con `PATCH …/mantenimiento/:id/estado`, como «Marcar listo» en Flota (decisión A, 2026-12-03; no hay ruta de cierre) |
+| **Resumen** | `vehiculos.lista[]` suma `usoSemana` (días con salida en los 7 anteriores) y `garaje` (última guarda); `conductores[]` suma `vehiculoHabitualId` (ficha) y `sector`. `GET /vehiculos-jornada/:fecha` suma `taller` |
+| **Confirmar** | Un vehículo en taller o de baja que sale: **409 `VEHICULO_NO_DISPONIBLE`** (antes 400 y 404) |
+
+### Reporte «Distribución personal - vehicular» (2026-12-02)
+
+Plan `docs/PLAN-reporte-distribucion.md`. Migración `20261202160000_reporte_distribucion` (aditiva e idempotente). Es el formato que la DAF armaba a mano (una hoja por día). **Solo lee** lo planificado: no cambia la planificación ni las hojas de ruta. `exceljs` autorizado por el usuario para este reporte.
+
+| Pieza | Qué fija |
+|---|---|
+| **Modelo** | `politicas/reporte-distribucion.ts` (`armarDistribucion`, pura) sobre `JornadaDafService.resumen`: día = DIA/ADMINISTRATIVO, noche = NOCHE/ECU_NOCHE; la misma placa de día y de noche en una fila con «COORDINAR RECEPCIÓN CONFORME ASIGNACIÓN» y «ENTREGA A <conductor noche>»; si no, «DEJAR VEHÍCULO EN <GARAJE>» del paso 3 (fuera de garaje, «/ PARQUEADERO SEGURO»); actividad = zonal sin «Zonal» y sus horarios «09H00 A 13H00»; sin asignar con TALLER, SUPERVISOR o donde durmió; citas, notas y SIN CUBRIR |
+| **Excel y PDF** | `exportador-distribucion.ts`: el formato de `Distribucion_Personal_Vehicular_2026-12-03.xlsx` (B2:K2, 9BC2E6, D0CECE, DDEBF7, A9D08E, FFC000, 4FD14F, FFFF00, Calibri 11, bordes finos, anchos de la DAF). El PDF sale del mismo modelo con Chromium (A4 horizontal) |
+| **Rutas** | `GET /transporte/distribucion/:fecha` (modelo), `…/:fecha/xlsx`, `…/:fecha/pdf`, `…/mes/:mes/xlsx` (una hoja por día con conductores asignados; sin ninguno, 400), `GET`/`POST …/:fecha/notas`, `DELETE …/notas/:id`. Permiso `transporte:asignar` |
+| **Notas** | `t_nota_distribucion` (NOTA o CITA, conductor, placa, detalle), por jornada, con su traza en `t_auditoria` |
+| **Parámetros** | `DAF_REPORTE_SUPERVISOR`, `DAF_REPORTE_SUPERVISOR_PLACA` (`SIN_CONFIGURAR` se imprime «—»), `DAF_REPORTE_HORARIO_DIA` (08H00 - 16H30) y `DAF_REPORTE_HORARIO_NOCHE` (17H30 A 02H00), validados en `reglas-parametro.ts` |
+
+### Conductor del día en «Vehículos de hoy» (2026-12-02)
+
+Plan `docs/PLAN-vehiculos-hoy-conductor.md`. Migración `20261202150000_vehiculo_jornada_conductor` (aditiva e idempotente). El vehículo habitual es opcional y solo sugiere.
+
+| Pieza | Qué fija |
+|---|---|
+| **Dato** | `t_vehiculo_jornada.cond_id`: quién conduce el vehículo ese día. Índice único parcial `uq_vehiculo_jornada_conductor` (fecha, conductor): un conductor, un vehículo por día |
+| **`PUT /transporte/vehiculos-jornada/:fecha`** | Suma `conductores?: { vehiculoId, conductorId }[]`, opcional. Regla pura `politicas/conductor-del-dia.ts`: el vehículo sale; el conductor está activo, con turno publicado con servicio (D, N, E o A) y sin ausencia; uno a uno. Si no se cumple, **409 `CONDUCTOR_DEL_DIA_INVALIDO`** con el motivo. Se audita `conductores_del_dia` |
+| **Lecturas** | `GET /vehiculos-jornada/:fecha` suma `conductorId`; la lista del resumen suma `conductorDelDia` (`conductorHabitual` sigue siendo el de la ficha) |
+| **Paso 2** | Con pares del día, `datosDelDia` pone en `vehiculoHabitualId` el vehículo de ese día (o nulo) y el de la ficha en `vehiculoHabitualFichaId`. Sin pares, el habitual de siempre |
+| **Faltantes** | `VEHICULO_HABITUAL` salió de `faltantesDeConductor`; `vehiculoHabitualId` admite `null` para quitarlo |
+
 ### Áreas de personal admitidas: un solo recurso (2026-12-01)
 
 Plan `docs/PLAN-formularios-areas.md`. **Reemplaza lo anterior donde choca:** las áreas de un formulario se configuran en «Catálogos del cuadro» y en «Formularios del cuadro», con el mismo dato.

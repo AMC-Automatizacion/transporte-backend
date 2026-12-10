@@ -104,6 +104,7 @@ export class AprobacionController {
       cuerpo.comentario ?? null,
       usuario,
       cuerpo.asignacionIds ?? null,
+      cuerpo.alertas ?? null,
     );
   }
 

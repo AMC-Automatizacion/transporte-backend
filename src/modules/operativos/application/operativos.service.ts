@@ -85,6 +85,10 @@ import {
   motivoZonasInvalidas,
   type ZonaDelRegistro,
 } from '../domain/registro-por-zonas';
+import {
+  decidirTramites,
+  type TramiteDecidido,
+} from '../domain/tramite-por-identificador';
 import { gruposPorZonas } from '../domain/zona-principal';
 import { esExclusivoPorTipo, pideVehiculoDaf } from '../domain/tipo-transporte';
 import { UbicacionOperativa } from '../domain/ubicacion-operativa';
@@ -1123,6 +1127,18 @@ export class OperativosService {
     }
     const motivoZonas = motivoZonasInvalidas(datos.zonas);
     if (motivoZonas) throw new ValidacionError(motivoZonas);
+    if (
+      catalogos.tramitePorIdentificador &&
+      asignaciones.some((asignacion) => asignacion.tramiteInspeccion)
+    ) {
+      throw new ValidacionError(
+        'En este formulario el trámite se elige por identificador, en cada zona.',
+      );
+    }
+    const filasDeTramite = this.filasDeTramite(
+      datos.zonas,
+      catalogos.tramitePorIdentificador,
+    );
 
     const zonas = this.zonasValidadas(
       datos.zonas,
@@ -1164,6 +1180,17 @@ export class OperativosService {
       zonas,
       datos.zonas,
     );
+    if (filasDeTramite) {
+      const delId = await this.tramitesDelId(
+        filasDeTramite.flat(),
+        persona,
+        cuadro.fecha,
+        tokenAuth,
+      );
+      operativos.forEach((operativo, indice) => {
+        operativo.tramiteDelId = delId[indice];
+      });
+    }
 
     const creados = await this.repositorio.ejecutarEnTransaccion((cliente) =>
       this.crearOperativosDelRegistro(
@@ -1226,6 +1253,7 @@ export class OperativosService {
     datos: DatosEdicionPorZonas,
     autor: Autor,
     roles: readonly RolDepartamental[] = [autor.rol],
+    tokenAuth: string | null = null,
   ): Promise<OperativoCompleto[]> {
     const miembros = (
       await this.repositorio.buscarPorGrupoRegistro(grupoRegistro)
@@ -1261,6 +1289,10 @@ export class OperativosService {
       catalogos,
       primero.formulario.nombre,
     );
+    const filasDeTramite = this.filasDeTramite(
+      datos.zonas,
+      catalogos.tramitePorIdentificador,
+    );
 
     const asignacion = primero.personal[0];
     if (!asignacion) {
@@ -1290,18 +1322,35 @@ export class OperativosService {
       const clave = zonalDelOperativo(miembro);
       porZonal.set(clave, [...(porZonal.get(clave) ?? []), miembro]);
     }
-    const mantener: { miembro: OperativoCompleto; indice: number }[] = [];
+    const mantener: {
+      miembro: OperativoCompleto;
+      indice: number;
+      fila?: TramiteDecidido;
+    }[] = [];
     const retirar: OperativoCompleto[] = [];
     const crear: OperativoACrear[] = [];
+    const filasNuevas: TramiteDecidido[] = [];
     for (const [indice, zona] of datos.zonas.entries()) {
       const actuales = porZonal.get(zona.zonalId) ?? [];
       porZonal.delete(zona.zonalId);
-      for (const miembro of actuales.slice(0, zona.cantidad)) {
-        mantener.push({ miembro, indice });
+      const filas = filasDeTramite?.[indice];
+      for (const [posicion, miembro] of actuales
+        .slice(0, zona.cantidad)
+        .entries()) {
+        const fila = filas?.[posicion];
+        // La fila dice qué id editó la pantalla: si ya no es el de esa posición, cambió el registro.
+        if (fila?.operativoId != null && fila.operativoId !== miembro.id) {
+          throw new ConflictoConcurrenciaError(
+            'El registro cambió mientras lo editaba: vuelva a abrirlo para ver sus operativos.',
+            { grupoRegistro, operativoId: fila.operativoId },
+          );
+        }
+        mantener.push({ miembro, indice, fila });
       }
       // Bajar la cantidad retira los números MÁS ALTOS de la zona.
       retirar.push(...actuales.slice(zona.cantidad));
       for (let n = actuales.length; n < zona.cantidad; n += 1) {
+        if (filas) filasNuevas.push(filas[n]);
         crear.push({
           rango,
           esNocturno: primero.esNocturno,
@@ -1357,6 +1406,31 @@ export class OperativosService {
         ),
       ),
     );
+    // Los trámites de los ids que quedan y de los nuevos, ya comprobados contra Inspección.
+    const delIdMantenidos = filasDeTramite
+      ? await this.tramitesDelId(
+          mantener.map(({ fila }) => fila as TramiteDecidido),
+          persona,
+          primero.cuadro.fecha,
+          tokenAuth,
+          // El id que conserva su trámite no se vuelve a consultar en Inspección (D4).
+          mantener.map(
+            ({ miembro }) => miembro.personal[0]?.tramiteInspeccion ?? null,
+          ),
+        )
+      : [];
+    if (filasDeTramite) {
+      const delIdNuevos = await this.tramitesDelId(
+        filasNuevas,
+        persona,
+        primero.cuadro.fecha,
+        tokenAuth,
+      );
+      crear.forEach((operativo, posicion) => {
+        operativo.tramiteDelId = delIdNuevos[posicion];
+      });
+    }
+
     const liberacion = await this.exigirConfirmacionDeLiberacion(
       mantener.map(({ miembro }) => miembro),
       preparados,
@@ -1437,6 +1511,15 @@ export class OperativosService {
           autorEfectivo,
           liberacion.get(miembro.id),
         );
+        const delId = delIdMantenidos[indice];
+        if (delId) {
+          await this.escribirTramiteDelId(
+            cliente,
+            miembro,
+            delId,
+            autorEfectivo,
+          );
+        }
       }
 
       await this.repositorio.guardarRegistroPrincipal(
@@ -5294,6 +5377,159 @@ export class OperativosService {
    * UNA sola consulta para todo el registro. Si nadie eligió trámite, no se pregunta a Inspección:
    * el registro de siempre no depende de que otro sistema conteste.
    */
+  /**
+   * TRÁMITE POR IDENTIFICADOR (2026-12-10): las filas de cada zona, validadas. `null` si el
+   * formulario no lo usa; entonces no se admiten filas.
+   */
+  private filasDeTramite(
+    zonas: readonly ZonaDelRegistro[],
+    tramitePorIdentificador: boolean,
+  ): TramiteDecidido[][] | null {
+    if (!tramitePorIdentificador) {
+      if (zonas.some((zona) => (zona.tramites?.length ?? 0) > 0)) {
+        throw new ValidacionError(
+          'Este formulario no lleva trámite por identificador.',
+        );
+      }
+      return null;
+    }
+    const decision = decidirTramites(zonas);
+    if ('motivo' in decision) throw new ValidacionError(decision.motivo);
+    return decision.filas;
+  }
+
+  /**
+   * Las filas con el trámite COMPROBADO contra Inspección (debe ser de la persona del registro), en
+   * el mismo orden. Una consulta por trámite distinto; la del día queda en la caché del servicio.
+   */
+  private async tramitesDelId(
+    filas: readonly TramiteDecidido[],
+    persona: PersonaVerificada,
+    fecha: Date,
+    tokenAuth: string | null,
+    vigentes: readonly (TramiteDeInspeccion | null)[] = [],
+  ): Promise<TramiteDelId[]> {
+    const resultado: TramiteDelId[] = [];
+    for (const [indice, fila] of filas.entries()) {
+      if (!fila.codigoTramite) {
+        resultado.push({
+          tramite: null,
+          memorandoOficio: fila.memorandoOficio,
+          motivoSinTramite: fila.motivoSinTramite,
+        });
+        continue;
+      }
+      const vigente = vigentes[indice];
+      if (vigente && vigente.codigoTramite === fila.codigoTramite) {
+        resultado.push({
+          tramite: vigente,
+          memorandoOficio: null,
+          motivoSinTramite: null,
+        });
+        continue;
+      }
+      const copias = await this.tramites.copiasParaGuardar(
+        comoFecha(fecha),
+        [
+          {
+            funcionarioId: persona.id,
+            cedula: persona.cedula,
+            area: persona.area,
+            nombre: persona.nombre,
+            codigoTramite: fila.codigoTramite,
+          },
+        ],
+        tokenAuth,
+      );
+      resultado.push({
+        tramite: copias.get(persona.id) ?? null,
+        memorandoOficio: null,
+        motivoSinTramite: null,
+      });
+    }
+    return resultado;
+  }
+
+  /**
+   * Escribe el trámite de un id que ya existe: la copia en su asignación y, sin trámite, el
+   * memorando y el motivo en el operativo. Solo lo que cambia, con su traza.
+   */
+  private async escribirTramiteDelId(
+    cliente: Prisma.TransactionClient,
+    operativo: OperativoCompleto,
+    delId: TramiteDelId,
+    autor: Autor,
+  ): Promise<void> {
+    const asignacion = operativo.personal[0];
+    const codigoAnterior = asignacion?.tramiteInspeccion?.codigoTramite ?? null;
+    const codigoNuevo = delId.tramite?.codigoTramite ?? null;
+    if (asignacion && codigoAnterior !== codigoNuevo) {
+      if (delId.tramite) {
+        await this.personal.guardarTramite(
+          asignacion.id,
+          delId.tramite,
+          autor.usuarioId,
+          cliente,
+        );
+      } else {
+        await this.personal.quitarTramite(asignacion.id, cliente);
+      }
+      await this.auditoria.registrar(
+        {
+          entidad: 't_operativo_tramite_inspeccion',
+          entidadId: asignacion.id,
+          operativoId: operativo.id,
+          accion: AccionAuditoria.ACTUALIZAR,
+          usuario: autor.usuarioId,
+          rol: autor.rol,
+          cambios: [
+            {
+              campo: 'tramiteInspeccion',
+              valorAnterior: codigoAnterior ?? undefined,
+              valorNuevo: codigoNuevo ?? undefined,
+            },
+          ],
+        },
+        cliente,
+      );
+    }
+
+    const cambios: CambioCampo[] = [];
+    if ((operativo.memorandoOficio ?? null) !== delId.memorandoOficio) {
+      cambios.push({
+        campo: 'oper_memorando_oficio',
+        valorAnterior: operativo.memorandoOficio ?? undefined,
+        valorNuevo: delId.memorandoOficio ?? undefined,
+      });
+    }
+    if ((operativo.motivoSinTramite ?? null) !== delId.motivoSinTramite) {
+      cambios.push({
+        campo: 'oper_motivo_sin_tramite',
+        valorAnterior: operativo.motivoSinTramite ?? undefined,
+        valorNuevo: delId.motivoSinTramite ?? undefined,
+      });
+    }
+    if (cambios.length === 0) return;
+    await this.repositorio.fijarSinTramite(
+      operativo.id,
+      delId.memorandoOficio,
+      delId.motivoSinTramite,
+      cliente,
+    );
+    await this.auditoria.registrar(
+      {
+        entidad: 't_operativo',
+        entidadId: operativo.id,
+        operativoId: operativo.id,
+        accion: AccionAuditoria.ACTUALIZAR,
+        usuario: autor.usuarioId,
+        rol: autor.rol,
+        cambios,
+      },
+      cliente,
+    );
+  }
+
   private async adjuntarTramites(
     personal: PersonaVerificada[],
     fecha: Date,
@@ -5620,6 +5856,8 @@ export class OperativosService {
           esMacrooperativo: contexto.esMacrooperativo,
           compartirConId: contexto.compartirConId ?? null,
           justificacionExclusivo: contexto.justificacionExclusivo ?? null,
+          memorandoOficio: op.tramiteDelId?.memorandoOficio ?? null,
+          motivoSinTramite: op.tramiteDelId?.motivoSinTramite ?? null,
           rol: autor.rol,
           usuarioId: autor.usuarioId,
         },
@@ -5629,7 +5867,7 @@ export class OperativosService {
           esResponsable: false,
           horaInicio,
           horaFin,
-          tramite: persona.tramite,
+          tramite: op.tramiteDelId ? op.tramiteDelId.tramite : persona.tramite,
         })),
         autor,
         // El adicional lleva detalle en la traza (nace de una excepción); el ordinario no.
@@ -5983,6 +6221,18 @@ interface OperativoACrear {
     horaInicio: string | null;
     horaFin: string | null;
   }[];
+  /**
+   * TRÁMITE POR IDENTIFICADOR (2026-12-10): el de ESTE id, que reemplaza al de la persona. Sin él,
+   * el operativo lleva el trámite de la persona, como siempre.
+   */
+  tramiteDelId?: TramiteDelId;
+}
+
+/** El trámite de un id ya comprobado contra Inspección, o el memorando y el motivo. */
+interface TramiteDelId {
+  tramite: TramiteDeInspeccion | null;
+  memorandoOficio: string | null;
+  motivoSinTramite: string | null;
 }
 
 /** Lo que `registrarConSecuencial` necesita, ya resuelto y validado. */

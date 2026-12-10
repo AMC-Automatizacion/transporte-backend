@@ -119,6 +119,8 @@ export interface CatalogosFormularioResponseDto {
   elegirUnaArea: boolean;
   /** Registro por zonas (2026-10-28): cada zona con su lugar, control y cantidad; un transporte. */
   cantidadPorZona: boolean;
+  /** Trámite por identificador (2026-12-10): cada id con su trámite o memorando y motivo. */
+  tramitePorIdentificador: boolean;
   /** El prefijo ordinario de cada área (IG/IT en el 8): «identificador IG-» en el selector de tipo. */
   prefijosPorArea: { area: string; prefijo: string }[];
   /**
@@ -221,6 +223,7 @@ export function aCatalogosResponse(
     maxPersonas: catalogos.maxPersonas,
     elegirUnaArea: catalogos.elegirUnaArea,
     cantidadPorZona: catalogos.cantidadPorZona,
+    tramitePorIdentificador: catalogos.tramitePorIdentificador,
     configuracion: catalogos.configuracion,
   };
 }
@@ -310,6 +313,7 @@ export function aCatalogosAdminResponse(
     maxPersonas: catalogos.maxPersonas,
     elegirUnaArea: catalogos.elegirUnaArea,
     cantidadPorZona: catalogos.cantidadPorZona,
+    tramitePorIdentificador: catalogos.tramitePorIdentificador,
     areasAdmitidas: catalogos.areasAdmitidas,
     esPatrulla: catalogos.esPatrulla,
     personasPorArea: catalogos.personasPorArea,
