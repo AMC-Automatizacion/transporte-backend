@@ -38,6 +38,22 @@ export interface AporteFaltanteVista {
   texto: string;
   /** Cuántos operativos (registros) esperan el aporte. */
   operativos: number;
+  /**
+   * Lo mismo por departamento y formulario (2026-12-09), para el subtítulo corto del modal de
+   * «Devolver»: «<departamento> · <formulario> (<ids>)». Al que aporta no se le nombran los
+   * códigos ajenos (RN-48): `identificadores` llega vacío y `operativos` dice cuántos.
+   */
+  detalle: AporteFaltanteDetalle[];
+}
+
+/** Un departamento que debe aportar en un formulario compartido. */
+export interface AporteFaltanteDetalle {
+  /** El nombre del departamento que debe aportar. */
+  departamento: string;
+  formulario: string;
+  /** Los códigos del registro, solo para el dueño. */
+  identificadores: string[];
+  operativos: number;
 }
 
 /** «1 operativo» / «2 operativos». */
@@ -62,6 +78,7 @@ export function aporteFaltanteDe(
   departamento: RolDepartamental,
 ): AporteFaltanteVista | null {
   const partes: string[] = [];
+  const detalleTotal: AporteFaltanteDetalle[] = [];
   let total = 0;
 
   // Como DUEÑO: sus códigos, por el departamento que debe aportar.
@@ -79,6 +96,17 @@ export function aporteFaltanteDe(
           `${codigos.map((c) => c.identificador).join(', ')} (${codigos[0].formularioNombre})`,
       )
       .join('; ');
+    for (const [formulario, filas] of agrupar(
+      delRol,
+      (f) => f.formularioNombre,
+    )) {
+      detalleTotal.push({
+        departamento: NOMBRE_ROL[rol as RolDepartamental],
+        formulario,
+        identificadores: filas.map((f) => f.identificador),
+        operativos: new Set(filas.map((f) => f.registro)).size,
+      });
+    }
     partes.push(
       `Falta el personal que aporta ${NOMBRE_ROL[rol as RolDepartamental]} en ${operativos(registros.length)} de formulario compartido: ${detalle}.`,
     );
@@ -98,6 +126,14 @@ export function aporteFaltanteDe(
         [formulario, new Set(filas.map((f) => f.registro)).size] as const,
     );
     const cantidad = porFormulario.reduce((suma, [, n]) => suma + n, 0);
+    for (const [formulario, n] of porFormulario) {
+      detalleTotal.push({
+        departamento: NOMBRE_ROL[departamento],
+        formulario,
+        identificadores: [],
+        operativos: n,
+      });
+    }
     total += cantidad;
     partes.push(
       `${operativos(cantidad)} de formulario compartido ${cantidad === 1 ? 'espera' : 'esperan'} el personal que aporta ${NOMBRE_ROL[departamento]}: ${porFormulario
@@ -107,7 +143,7 @@ export function aporteFaltanteDe(
   }
 
   return partes.length > 0
-    ? { texto: partes.join(' '), operativos: total }
+    ? { texto: partes.join(' '), operativos: total, detalle: detalleTotal }
     : null;
 }
 

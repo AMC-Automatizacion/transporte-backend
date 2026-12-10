@@ -223,6 +223,7 @@ const armar = (
       resumenes,
       // Sin estados: todos los departamentos requieren aprobación (2026-11-19).
       estadosDelCuadro: jest.fn().mockResolvedValue([]),
+      jornadaAprobada: jest.fn().mockResolvedValue(true),
     } as unknown as AprobacionJornadaService,
   );
 

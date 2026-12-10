@@ -57,6 +57,18 @@ describe('aporteFaltanteDe · cada Aprobador ve lo suyo', () => {
       texto:
         'Falta el personal que aporta DMIT · Instrucción en 1 operativo de formulario compartido: IGNECU-001-17-NOV-2026, INECU-001-17-NOV-2026, ITNECU-001-17-NOV-2026 (PATRULLA ECU NOCTURNA).',
       operativos: 1,
+      detalle: [
+        {
+          departamento: 'DMIT · Instrucción',
+          formulario: 'PATRULLA ECU NOCTURNA',
+          identificadores: [
+            'IGNECU-001-17-NOV-2026',
+            'INECU-001-17-NOV-2026',
+            'ITNECU-001-17-NOV-2026',
+          ],
+          operativos: 1,
+        },
+      ],
     });
   });
 
@@ -75,6 +87,21 @@ describe('aporteFaltanteDe · cada Aprobador ve lo suyo', () => {
       texto:
         '2 operativos de formulario compartido esperan el personal que aporta DMIT · Instrucción: PATRULLA ECU NOCTURNA (1), PATRULLA ECU DIURNA (1).',
       operativos: 2,
+      // Al que aporta, sin los códigos ajenos (RN-48).
+      detalle: [
+        {
+          departamento: 'DMIT · Instrucción',
+          formulario: 'PATRULLA ECU NOCTURNA',
+          identificadores: [],
+          operativos: 1,
+        },
+        {
+          departamento: 'DMIT · Instrucción',
+          formulario: 'PATRULLA ECU DIURNA',
+          identificadores: [],
+          operativos: 1,
+        },
+      ],
     });
     expect(aviso?.texto).not.toMatch(/ECU-0/);
   });

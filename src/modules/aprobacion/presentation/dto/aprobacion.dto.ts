@@ -12,16 +12,44 @@
  */
 
 import { RolDepartamental } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsPositive,
   IsString,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
+
+/**
+ * Una alerta del panel «Estado de la jornada» incluida al devolver (2026-12-09): su tipo
+ * («sin-personal», «aporte-faltante»…) y los operativos que afecta, por su identificador corto.
+ */
+export class AlertaDevolucionDto {
+  @IsString({ message: 'El tipo de la alerta debe ser texto.' })
+  @IsNotEmpty({ message: 'El tipo de la alerta no puede ir vacío.' })
+  @MaxLength(40, {
+    message: 'El tipo de la alerta admite hasta 40 caracteres.',
+  })
+  tipo: string;
+
+  @IsArray({ message: 'Los operativos de la alerta deben ser una lista.' })
+  @ArrayMaxSize(300, { message: 'Demasiados operativos en una alerta.' })
+  @IsString({
+    each: true,
+    message: 'Los operativos de la alerta no son válidos.',
+  })
+  @MaxLength(60, {
+    each: true,
+    message: 'Los operativos de la alerta no son válidos.',
+  })
+  operativos: string[];
+}
 
 export class AccionAprobacionDto {
   @IsEnum(RolDepartamental, { message: 'El departamento no es válido.' })
@@ -29,7 +57,7 @@ export class AccionAprobacionDto {
 
   @IsOptional()
   @IsString({ message: 'El comentario debe ser texto.' })
-  @MaxLength(1000, { message: 'El comentario admite hasta 1000 caracteres.' })
+  @MaxLength(2000, { message: 'El comentario admite hasta 2000 caracteres.' })
   comentario?: string;
 
   /**
@@ -43,6 +71,18 @@ export class AccionAprobacionDto {
   @IsInt({ each: true, message: 'Las asignaciones no son válidas.' })
   @IsPositive({ each: true, message: 'Las asignaciones no son válidas.' })
   asignacionIds?: number[];
+
+  /**
+   * DEVOLVER CON OBSERVACIONES (2026-12-09): las alertas del panel que el Aprobador marcó. Se
+   * guardan con la observación general para que el departamento las vea marcadas. Solo cuentan al
+   * devolver; en las demás acciones se ignoran.
+   */
+  @IsOptional()
+  @IsArray({ message: 'Las alertas deben ser una lista.' })
+  @ArrayMaxSize(20, { message: 'Demasiadas alertas.' })
+  @ValidateNested({ each: true })
+  @Type(() => AlertaDevolucionDto)
+  alertas?: AlertaDevolucionDto[];
 }
 
 export class ObservacionOperativoDto {

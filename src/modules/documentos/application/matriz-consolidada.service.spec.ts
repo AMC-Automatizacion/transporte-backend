@@ -137,6 +137,8 @@ const armar = (
     sinCuadro?: Error;
     /** El estado de aprobación de los departamentos sujetos al flujo (2026-11-12). */
     aprobaciones?: unknown[];
+    /** ¿Todas las áreas aprobaron su parte? (2026-12-09). Por omisión, sí. */
+    jornadaAprobada?: boolean;
   } = {},
 ) => {
   const {
@@ -146,6 +148,7 @@ const armar = (
     flota = { declarados: 15, requeridos: 18, hayAdvertencia: true },
     sinCuadro,
     aprobaciones = [],
+    jornadaAprobada = true,
   } = opciones;
 
   const listarFormularios = jest.fn().mockResolvedValue(formularios);
@@ -206,6 +209,7 @@ const armar = (
     // La aprobación (2026-11-12): sin departamentos sujetos al flujo, salvo que la prueba lo diga.
     {
       estadosDelCuadro: jest.fn().mockResolvedValue(aprobaciones),
+      jornadaAprobada: jest.fn().mockResolvedValue(jornadaAprobada),
     } as unknown as AprobacionJornadaService,
   );
 
@@ -642,5 +646,63 @@ describe('MatrizConsolidadaService · el PDF firmado', () => {
     const documento = await servicio.exportar(JORNADA, 'xlsx');
 
     expect(documento.nombre).toMatch(/\.xlsx$/);
+  });
+});
+
+describe('MatrizConsolidadaService · la DAF espera la jornada aprobada (2026-12-09)', () => {
+  const sinConductor = (id: number) =>
+    operativo(id, 1, [
+      { codigo: 'ALV-02', campo: 'conductor' },
+      { codigo: 'ALV-03', campo: 'placa' },
+      { codigo: 'ALV-01', campo: 'personal' },
+    ] as never);
+
+  it('sin aprobar: no cuenta alerta logística, oculta las de la DAF y marca la espera', async () => {
+    const { servicio } = armar({
+      operativos: [sinConductor(10)],
+      jornadaAprobada: false,
+    });
+
+    const matriz = await servicio.componer(JORNADA);
+    const [fila] = matriz.secciones[0].filas;
+
+    expect(matriz.jornadaAprobada).toBe(false);
+    expect(matriz.totales.alertas).toBe(0);
+    expect(fila.alertas.map((a) => a.codigo)).toEqual(['ALV-01']);
+    expect(fila.esperaDaf).toBe(true);
+    expect(aMatrizResponse(matriz).cabecera.jornadaAprobada).toBe(false);
+  });
+
+  it('sin aprobar: el Excel dice «Vehículo DAF - se asigna cuando se apruebe la jornada»', async () => {
+    const { servicio } = armar({
+      operativos: [sinConductor(10)],
+      jornadaAprobada: false,
+    });
+
+    const documento = await servicio.exportar(JORNADA, 'xlsx');
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load(documento.contenido as unknown as ArrayBuffer);
+    const textos: string[] = [];
+    libro
+      .getWorksheet('Matriz')
+      ?.eachRow((fila) => fila.eachCell((celda) => textos.push(celda.text)));
+
+    expect(textos).toContain(
+      'Vehículo DAF - se asigna cuando se apruebe la jornada',
+    );
+    // El único «Sin asignar» es el de Personal (la fila de prueba no tiene personas).
+    expect(textos.filter((texto) => texto === 'Sin asignar')).toHaveLength(1);
+  });
+
+  it('aprobada por todas las áreas: la alerta logística y «Sin asignar» como siempre', async () => {
+    const { servicio } = armar({ operativos: [sinConductor(10)] });
+
+    const matriz = await servicio.componer(JORNADA);
+    const [fila] = matriz.secciones[0].filas;
+
+    expect(matriz.jornadaAprobada).toBe(true);
+    expect(matriz.totales.alertas).toBe(1);
+    expect(fila.esperaDaf).toBe(false);
+    expect(fila.alertas.map((a) => a.codigo)).toContain('ALV-02');
   });
 });
