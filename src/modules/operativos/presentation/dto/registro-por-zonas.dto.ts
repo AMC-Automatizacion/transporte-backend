@@ -38,10 +38,47 @@ import {
 import { TipoTransporte } from '@prisma/client';
 
 import { MAX_ZONAS_POR_REGISTRO } from '../../domain/registro-por-zonas';
+import {
+  MAX_MEMORANDO_OFICIO,
+  MAX_MOTIVO_SIN_TRAMITE,
+} from '../../domain/tramite-por-identificador';
 import { PersonaConHorarioDto } from './operativo.dto';
 
 const MENSAJE_TRANSPORTE =
   'El transporte admite COMPLETO, SOLO_MOVILIZACION, SOLO_INICIO, SOLO_FIN, INICIO_Y_FIN, PROPIOS_MEDIOS u OTRA_INSTITUCION.';
+
+/**
+ * TRÁMITE POR IDENTIFICADOR (2026-12-10): la fila de un id de la zona. Con `codigoTramite`, el
+ * trámite de Inspección (el servidor copia el resto); sin él, memorando u oficio y motivo. Lo que
+ * falta lo decide `decidirTramites`, que nombra la fila.
+ */
+export class TramiteDeFilaDto {
+  @IsPositive({ message: 'El operativo de la fila no es válido.' })
+  @IsInt({ message: 'El operativo de la fila no es válido.' })
+  @IsOptional()
+  operativoId?: number;
+
+  @MaxLength(60, {
+    message: 'El código del trámite de Inspección es demasiado largo.',
+  })
+  @IsString({ message: 'El código del trámite de Inspección no es válido.' })
+  @IsOptional()
+  codigoTramite?: string | null;
+
+  @MaxLength(MAX_MEMORANDO_OFICIO, {
+    message: `El memorando u oficio no puede superar los ${MAX_MEMORANDO_OFICIO} caracteres.`,
+  })
+  @IsString({ message: 'El memorando u oficio es un texto.' })
+  @IsOptional()
+  memorandoOficio?: string | null;
+
+  @MaxLength(MAX_MOTIVO_SIN_TRAMITE, {
+    message: `El motivo no puede superar los ${MAX_MOTIVO_SIN_TRAMITE} caracteres.`,
+  })
+  @IsString({ message: 'El motivo es un texto.' })
+  @IsOptional()
+  motivoSinTramite?: string | null;
+}
 
 /** Una zona del registro: su lugar, su control y cuántos identificadores genera. */
 export class ZonaDelRegistroDto {
@@ -81,6 +118,16 @@ export class ZonaDelRegistroDto {
   @ArrayNotEmpty({ message: 'Cada zona lleva al menos un tipo de control.' })
   @IsArray({ message: 'Los tipos de control se indican como una lista.' })
   tipoControlIds: number[];
+
+  /** Una fila por id, en orden (2026-12-10). Solo con `tramitePorIdentificador`. */
+  @ValidateNested({ each: true })
+  @Type(() => TramiteDeFilaDto)
+  @ArrayMaxSize(50, {
+    message: 'Una zona genera como máximo 50 identificadores.',
+  })
+  @IsArray({ message: 'Los trámites de la zona se indican como una lista.' })
+  @IsOptional()
+  tramites?: TramiteDeFilaDto[];
 }
 
 /** Lo común a las dos operaciones: zonas, transporte y macrooperativo. */

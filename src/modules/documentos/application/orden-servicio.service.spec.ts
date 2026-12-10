@@ -26,12 +26,14 @@ import type { FirmaDigitalClient } from '../infrastructure/firma-digital.client'
 import type { DatoAislado } from '../domain/dato-aislado';
 import type {
   DatosOrden,
+  AsignacionParaMemorando,
   OperativoParaOrden,
   OrdenServicioRepository,
   VigenteAnterior,
 } from '../infrastructure/orden-servicio.repository';
 import * as exportador from './exportador-orden-memorando';
 import {
+  filasDeOperativos,
   OrdenServicioService,
   tokensDeTramites,
 } from './orden-servicio.service';
@@ -1868,5 +1870,80 @@ describe('tokensDeTramites · el trámite de Inspección en la orden (2026-10-07
 
   it('sin trámites, todo vacío', () => {
     expect(tokensDeTramites([]).tramiteCodigo).toBe('');
+  });
+});
+
+/*
+  TRÁMITE POR IDENTIFICADOR (2026-12-10): MEMORANDO U OFICIO y MOTIVO por id, solo en los
+  formularios con la marca (D2 = A: con trámite, código y materia o tipo).
+*/
+describe('filasDeOperativos · trámite por identificador', () => {
+  const asignacion = (
+    identificador: string,
+    marca: boolean,
+    datos: {
+      tramite?: {
+        codigoTramite: string;
+        materia: string | null;
+        tipoTramite: string | null;
+      };
+      memorandoOficio?: string;
+      motivoSinTramite?: string;
+    },
+  ) =>
+    ({
+      horaInicio: '08:00',
+      horaFin: '16:30',
+      tramiteInspeccion: datos.tramite ?? null,
+      operativo: {
+        identificador,
+        horaInicio: '08:00',
+        horaFin: '16:30',
+        zonales: [{ zonal: { nombre: 'La Delicia' } }],
+        instituciones: [],
+        tiposControl: [],
+        tipoControl: null,
+        tipoLibre: null,
+        puntoEncuentro: null,
+        puntoLibre: null,
+        conductor: null,
+        vehiculo: null,
+        tipoTransporte: 'COMPLETO',
+        memorandoOficio: datos.memorandoOficio ?? null,
+        motivoSinTramite: datos.motivoSinTramite ?? null,
+        formulario: { tramitePorIdentificador: marca },
+      },
+    }) as unknown as AsignacionParaMemorando;
+
+  it('con la marca: el trámite (código y tipo) o el memorando y el motivo', () => {
+    const filas = filasDeOperativos([
+      asignacion('IG-001-11-DIC-2026', true, {
+        tramite: {
+          codigoTramite: 'INS-2026-004512',
+          materia: null,
+          tipoTramite: 'Licencia de funcionamiento',
+        },
+      }),
+      asignacion('IG-002-11-DIC-2026', true, {
+        memorandoOficio: 'GADDMQ-AMC-DMIP-2026-0123-M',
+        motivoSinTramite: 'Denuncia ciudadana',
+      }),
+    ]);
+
+    expect(filas.map((f) => [f.memorando, f.motivo])).toEqual([
+      ['INS-2026-004512', 'Licencia de funcionamiento'],
+      ['GADDMQ-AMC-DMIP-2026-0123-M', 'Denuncia ciudadana'],
+    ]);
+  });
+
+  it('sin la marca, las columnas no viajan (siguen en blanco)', () => {
+    const [fila] = filasDeOperativos([
+      asignacion('OCF-001-11-DIC-2026', false, {
+        tramite: { codigoTramite: 'X', materia: 'Y', tipoTramite: null },
+      }),
+    ]);
+
+    expect(fila.memorando).toBeUndefined();
+    expect(fila.motivo).toBeUndefined();
   });
 });

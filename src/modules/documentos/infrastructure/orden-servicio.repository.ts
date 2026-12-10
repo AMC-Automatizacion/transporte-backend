@@ -69,6 +69,7 @@ export type AsignacionParaMemorando = Prisma.AsignacionPersonalGetPayload<{
         tiposControl: { include: { tipo: { select: { nombre: true } } } };
         conductor: { select: { nombreCompleto: true } };
         vehiculo: { select: { placa: true } };
+        formulario: { select: { tramitePorIdentificador: true } };
       };
     };
     tramiteInspeccion: true;
@@ -583,6 +584,8 @@ export class OrdenServicioRepository extends RepositorioPrisma {
             tiposControl: { include: { tipo: { select: { nombre: true } } } },
             conductor: { select: { nombreCompleto: true } },
             vehiculo: { select: { placa: true } },
+            // Trámite por identificador (2026-12-10): MEMORANDO U OFICIO y MOTIVO.
+            formulario: { select: { tramitePorIdentificador: true } },
           },
         },
         // Trámite de Inspección copiado a la persona en cada operativo (2026-10-07).

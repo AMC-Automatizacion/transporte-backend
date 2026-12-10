@@ -10,6 +10,8 @@
  * Reglas puras: no conocen Prisma ni Nest. Las usan el alta, la edición y la DAF.
  */
 
+import type { TramiteDeFila } from './tramite-por-identificador';
+
 /** Una zona del registro, tal como llega del formulario. */
 export interface ZonaDelRegistro {
   /** Zona de la ciudad (`t_zonal.zona_id`), como el resto de los operativos. */
@@ -18,6 +20,8 @@ export interface ZonaDelRegistro {
   cantidad: number;
   institucionIds: number[];
   tipoControlIds: number[];
+  /** Trámite por identificador (2026-12-10): una fila por id. Ver `tramite-por-identificador.ts`. */
+  tramites?: TramiteDeFila[];
 }
 
 /** Tope de zonas por registro: más que las zonales de la ciudad no tiene sentido. */

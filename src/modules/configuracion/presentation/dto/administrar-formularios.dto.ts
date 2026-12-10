@@ -217,6 +217,13 @@ export class CrearFormularioDto {
   })
   @IsOptional()
   cantidadPorZona?: boolean;
+
+  /** Trámite por identificador (2026-12-10): solo con el registro por zonas. */
+  @IsBoolean({
+    message: 'La opción de trámite por identificador es verdadera o falsa.',
+  })
+  @IsOptional()
+  tramitePorIdentificador?: boolean;
 }
 
 /**
@@ -369,6 +376,13 @@ export class ActualizarFormularioDto {
   })
   @IsOptional()
   cantidadPorZona?: boolean;
+
+  /** Trámite por identificador (2026-12-10): solo con el registro por zonas. */
+  @IsBoolean({
+    message: 'La opción de trámite por identificador es verdadera o falsa.',
+  })
+  @IsOptional()
+  tramitePorIdentificador?: boolean;
 
   @IsBoolean({ message: 'El estado del formulario es verdadero o falso.' })
   @IsOptional()

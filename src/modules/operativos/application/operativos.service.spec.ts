@@ -483,6 +483,8 @@ const armar = (
   // Trámites de Inspección (2026-10-07): la copia se guarda junto a la asignación.
   const guardarTramite = jest.fn().mockResolvedValue(undefined);
   const quitarTramite = jest.fn().mockResolvedValue(true);
+  // Trámite por identificador (2026-12-10).
+  const fijarSinTramite = jest.fn().mockResolvedValue(undefined);
   const copiasParaGuardar = jest
     .fn()
     .mockImplementation(
@@ -602,6 +604,7 @@ const armar = (
       miembrosDeUnidad,
       // Registro por zonas (2026-10-28).
       guardarRegistroPrincipal,
+      fijarSinTramite,
       registrosPrincipales,
       moverTramos,
       secuencialVigenteDelFormulario,
@@ -723,6 +726,7 @@ const armar = (
     warn,
     guardarTramite,
     quitarTramite,
+    fijarSinTramite,
     copiasParaGuardar,
     tieneTransporteAsignado,
     transporteDeOperativos,
@@ -736,6 +740,43 @@ const armar = (
 };
 
 describe('OperativosService · registro', () => {
+  /*
+    SIN PERSONAL (2026-12-04): el Registro deja crear un operativo sin personas en los formularios
+    simples y entonces envía el horario del paso 1. El servidor ya lo admitía (camino clásico); sin
+    horario ni personas no hay de dónde tomar la ventana.
+  */
+  it('sin personal y con el horario del operativo, se registra', async () => {
+    const { servicio, crear } = armar();
+
+    const operativo = await servicio.registrar(
+      { ...REGISTRO_VALIDO, personal: [] },
+      AUTOR,
+    );
+
+    expect(operativo.identificador).toBe('INSP-001-05-AGO-2026');
+    expect(crear).toHaveBeenCalledWith(
+      expect.objectContaining({ horaInicio: '08:00', horaFin: '12:00' }),
+      CLIENTE,
+    );
+  });
+
+  it('sin personal ni horario, 400: no hay de dónde tomar la ventana', async () => {
+    const { servicio, crear } = armar();
+
+    await expect(
+      servicio.registrar(
+        {
+          ...REGISTRO_VALIDO,
+          horaInicio: undefined,
+          horaFin: undefined,
+          personal: [],
+        },
+        AUTOR,
+      ),
+    ).rejects.toThrow('Asigne al menos una persona con su horario');
+    expect(crear).not.toHaveBeenCalled();
+  });
+
   it('caso 1 del plan · registra y devuelve el identificador generado', async () => {
     const { servicio, crear } = armar();
 
@@ -5975,6 +6016,128 @@ describe('OperativosService · registro por zonas del formulario 8 (2026-10-28)'
     ).rejects.toThrow(/se indica en cada zona/);
   });
 
+  /*
+    TRÁMITE POR IDENTIFICADOR (2026-12-10): cada id lleva su trámite o, sin él, memorando y motivo.
+  */
+  describe('trámite por identificador', () => {
+    const CON_TRAMITE = {
+      ...CATALOGOS_POR_ZONAS,
+      tramitePorIdentificador: true,
+    };
+    const SIN = (n: number) => ({
+      memorandoOficio: `GADDMQ-AMC-DMIP-2026-012${n}-M`,
+      motivoSinTramite: 'Denuncia ciudadana',
+    });
+
+    it('guarda en cada id su trámite o su memorando y motivo, en orden', async () => {
+      const { servicio, enviados, guardarTramite, copiasParaGuardar } = armar({
+        formulario: POR_ZONAS,
+        catalogos: CON_TRAMITE,
+      });
+
+      await servicio.registrarPorZonas(
+        {
+          ...DATOS,
+          zonas: [
+            {
+              ...zona(1, 10, 2),
+              tramites: [{ codigoTramite: 'INS-1' }, SIN(1)],
+            },
+            { ...zona(2, 20, 1), tramites: [SIN(2)] },
+          ],
+        },
+        AUTOR,
+        'token',
+      );
+
+      expect(enviados).toHaveLength(3);
+      expect(
+        enviados.map((d) => [d.memorandoOficio, d.motivoSinTramite]),
+      ).toEqual([
+        [null, null],
+        ['GADDMQ-AMC-DMIP-2026-0121-M', 'Denuncia ciudadana'],
+        ['GADDMQ-AMC-DMIP-2026-0122-M', 'Denuncia ciudadana'],
+      ]);
+      // Solo el primer id lleva la copia del trámite, comprobado contra Inspección.
+      expect(copiasParaGuardar).toHaveBeenCalledTimes(1);
+      expect(guardarTramite).toHaveBeenCalledTimes(1);
+      expect(guardarTramite).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ codigoTramite: 'INS-1' }),
+        AUTOR.usuarioId,
+        CLIENTE,
+      );
+    });
+
+    it('sin trámite, el memorando y el motivo son obligatorios: 400 con la fila', async () => {
+      const { servicio, crear } = armar({
+        formulario: POR_ZONAS,
+        catalogos: CON_TRAMITE,
+      });
+
+      await expect(
+        servicio.registrarPorZonas(
+          {
+            ...DATOS,
+            zonas: [
+              {
+                ...zona(1, 10, 2),
+                tramites: [SIN(1), { memorandoOficio: 'M-1' }],
+              },
+            ],
+          },
+          AUTOR,
+        ),
+      ).rejects.toThrow(
+        /Falta el memorando u oficio y el motivo en la zona 1, fila 2/,
+      );
+      expect(crear).not.toHaveBeenCalled();
+    });
+
+    it('las filas siguen a la cantidad y el trámite no va en la persona', async () => {
+      const { servicio } = armar({
+        formulario: POR_ZONAS,
+        catalogos: CON_TRAMITE,
+      });
+
+      await expect(
+        servicio.registrarPorZonas(
+          { ...DATOS, zonas: [{ ...zona(1, 10, 2), tramites: [SIN(1)] }] },
+          AUTOR,
+        ),
+      ).rejects.toThrow(/tiene 2 operativos y llegaron 1 filas/);
+      await expect(
+        servicio.registrarPorZonas(
+          {
+            ...DATOS,
+            personal: [
+              { funcionarioId: 100, tramiteInspeccion: { codigoTramite: 'X' } },
+            ],
+            zonas: [{ ...zona(1, 10, 1), tramites: [SIN(1)] }],
+          },
+          AUTOR,
+        ),
+      ).rejects.toThrow(/se elige por identificador/);
+    });
+
+    it('un formulario sin la marca no admite filas y guarda como siempre', async () => {
+      const { servicio, enviados } = armar({
+        formulario: POR_ZONAS,
+        catalogos: CATALOGOS_POR_ZONAS,
+      });
+
+      await expect(
+        servicio.registrarPorZonas(
+          { ...DATOS, zonas: [{ ...zona(1, 10, 1), tramites: [SIN(1)] }] },
+          AUTOR,
+        ),
+      ).rejects.toThrow(/no lleva trámite por identificador/);
+
+      await servicio.registrarPorZonas(DATOS, AUTOR);
+      expect(enviados.every((d) => !d.memorandoOficio)).toBe(true);
+    });
+  });
+
   describe('edición del registro completo', () => {
     const GRUPO = '5f0c3a1e-8a59-4d0e-9a52-1d3c1f8e2b10';
     const miembro = (id: number, secuencial: number, zonalId: number) =>
@@ -6044,6 +6207,65 @@ describe('OperativosService · registro por zonas del formulario 8 (2026-10-28)'
         expect.anything(),
       );
       expect(crear).not.toHaveBeenCalled();
+    });
+
+    it('trámite por identificador: el id que queda guarda sus datos y el nuevo nace con los suyos', async () => {
+      const grupo = [miembro(1, 30, 1)];
+      const { servicio, fijarSinTramite, enviados } = armar({
+        catalogos: { ...CATALOGOS_POR_ZONAS, tramitePorIdentificador: true },
+        grupo,
+        conteoInicial: 40,
+        registrosPrincipales: new Map([[GRUPO, { zonaId: 1, puntoId: 10 }]]),
+      });
+
+      await servicio.editarPorZonas(
+        GRUPO,
+        {
+          zonas: [
+            {
+              ...zona(1, 10, 2),
+              tramites: [
+                {
+                  operativoId: 1,
+                  memorandoOficio: 'M-1',
+                  motivoSinTramite: 'Motivo 1',
+                },
+                { memorandoOficio: 'M-2', motivoSinTramite: 'Motivo 2' },
+              ],
+            },
+          ],
+        },
+        AUTOR,
+      );
+
+      // D4: el registro anterior no tenía memorando: se completa.
+      expect(fijarSinTramite).toHaveBeenCalledWith(
+        1,
+        'M-1',
+        'Motivo 1',
+        CLIENTE,
+      );
+      expect(enviados.at(-1)).toMatchObject({
+        memorandoOficio: 'M-2',
+        motivoSinTramite: 'Motivo 2',
+      });
+    });
+
+    it('trámite por identificador: sin memorando ni trámite no se guarda (D4)', async () => {
+      const grupo = [miembro(1, 30, 1)];
+      const { servicio } = armar({
+        catalogos: { ...CATALOGOS_POR_ZONAS, tramitePorIdentificador: true },
+        grupo,
+        registrosPrincipales: new Map([[GRUPO, { zonaId: 1, puntoId: 10 }]]),
+      });
+
+      await expect(
+        servicio.editarPorZonas(
+          GRUPO,
+          { zonas: [{ ...zona(1, 10, 1), tramites: [{ operativoId: 1 }] }] },
+          AUTOR,
+        ),
+      ).rejects.toThrow(/Falta el memorando u oficio y el motivo/);
     });
 
     it('si la principal cambia con transporte asignado, pide confirmar la liberación', async () => {

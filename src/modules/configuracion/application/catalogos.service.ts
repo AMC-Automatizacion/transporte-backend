@@ -110,6 +110,8 @@ export interface CatalogosDeFormulario extends CatalogosDelimitados {
   elegirUnaArea: boolean;
   /** Registro por zonas (2026-10-28): una persona, varias zonas con su cantidad, un transporte. */
   cantidadPorZona: boolean;
+  /** Trámite por identificador (2026-12-10): cada id lleva su trámite o memorando y motivo. */
+  tramitePorIdentificador: boolean;
   /** El prefijo ordinario de cada área (IG/IT en el 8). Solo en la consulta del registro. */
   prefijosPorArea: PrefijoDeArea[];
   /**
@@ -966,6 +968,7 @@ export class CatalogosService {
       maxPersonas: formulario.maxPersonas,
       elegirUnaArea: formulario.elegirUnaArea,
       cantidadPorZona: formulario.cantidadPorZona,
+      tramitePorIdentificador: formulario.tramitePorIdentificador,
       areasAdmitidas: formulario.areas.map((fila) => fila.area),
       esPatrulla: formulario.esPatrulla,
     };

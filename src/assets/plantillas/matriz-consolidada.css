@@ -70,3 +70,10 @@ table.v{width:100%;border-collapse:collapse} table.v th{background:#eef2fa;color
      de firmar.
 */
 .sello{display:block;width:210pt;height:62pt;margin:0 auto;text-decoration:none}
+
+/*
+  3. TRÁMITE POR IDENTIFICADOR (2026-12-10). Bajo el identificador de un id sin trámite va la línea
+     «Sin trámite - memorando - motivo». El identificador sigue en una línea y en monoespaciada; la
+     línea se parte y va en la letra del cuerpo, más chica.
+*/
+.mono .stm{display:block;margin-top:1px;font-family:Arial,"Liberation Sans",sans-serif;font-size:6pt;color:#5a6d99;white-space:normal;overflow-wrap:anywhere}

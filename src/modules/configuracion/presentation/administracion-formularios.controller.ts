@@ -89,6 +89,8 @@ interface FormularioResponseDto {
   elegirUnaArea: boolean;
   /** Registro por zonas (2026-10-28). */
   cantidadPorZona: boolean;
+  /** Trámite por identificador (2026-12-10). */
+  tramitePorIdentificador: boolean;
   orden: number;
   activo: boolean;
   areas: string[];
@@ -141,6 +143,7 @@ function aRespuesta(formulario: FormularioCompleto): FormularioResponseDto {
     maxPersonas: formulario.maxPersonas,
     elegirUnaArea: formulario.elegirUnaArea,
     cantidadPorZona: formulario.cantidadPorZona,
+    tramitePorIdentificador: formulario.tramitePorIdentificador,
     orden: formulario.orden,
     activo: formulario.activo,
     areas: formulario.areas.map((area) => area.area),

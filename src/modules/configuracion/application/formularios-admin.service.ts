@@ -114,6 +114,11 @@ export class FormulariosAdminService {
     const codigo = dto.codigo.trim();
     const prefijo = normalizarPrefijo(dto.prefijo);
 
+    exigirTramiteConZonas(
+      dto.tramitePorIdentificador ?? false,
+      dto.cantidadPorZona ?? false,
+      codigo,
+    );
     await this.exigirNumeroYCodigoLibres(dto.numero, codigo);
     await this.exigirPrefijoLibre(prefijo, null);
     this.exigirColorDePaleta(dto.colorFondo, dto.colorAcento, dto.colorNombre);
@@ -162,6 +167,7 @@ export class FormulariosAdminService {
       maxPersonas: dto.maxPersonas ?? null,
       elegirUnaArea: dto.elegirUnaArea ?? false,
       cantidadPorZona: dto.cantidadPorZona ?? false,
+      tramitePorIdentificador: dto.tramitePorIdentificador ?? false,
       orden: dto.orden ?? dto.numero,
     };
 
@@ -253,6 +259,12 @@ export class FormulariosAdminService {
         dto.colorNombre,
       );
     }
+
+    exigirTramiteConZonas(
+      dto.tramitePorIdentificador ?? formulario.tramitePorIdentificador,
+      dto.cantidadPorZona ?? formulario.cantidadPorZona,
+      codigo,
+    );
 
     // B5 (2026-11-24): la configuración de transporte que quedaría tras el cambio, completa.
     this.exigirTransporteCoherente(
@@ -482,6 +494,14 @@ export class FormulariosAdminService {
       'form_cantidad_por_zona',
       () => {
         data.cantidadPorZona = dto.cantidadPorZona;
+      },
+    );
+    bandera(
+      dto.tramitePorIdentificador,
+      formulario.tramitePorIdentificador,
+      'form_tramite_por_identificador',
+      () => {
+        data.tramitePorIdentificador = dto.tramitePorIdentificador;
       },
     );
     bandera(dto.activo, formulario.activo, 'form_activo', () => {
@@ -779,5 +799,22 @@ export class FormulariosAdminService {
     }
 
     return formulario;
+  }
+}
+
+/**
+ * TRÁMITE POR IDENTIFICADOR (2026-12-10): cada id del registro por zonas lleva su trámite o su
+ * memorando y motivo, así que solo tiene sentido con `cantidadPorZona`.
+ */
+function exigirTramiteConZonas(
+  tramitePorIdentificador: boolean,
+  cantidadPorZona: boolean,
+  codigo: string,
+): void {
+  if (tramitePorIdentificador && !cantidadPorZona) {
+    throw new ValidacionError(
+      'El trámite por identificador solo se usa en los formularios que registran por zonas.',
+      { codigo },
+    );
   }
 }

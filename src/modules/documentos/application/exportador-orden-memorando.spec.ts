@@ -8,6 +8,11 @@
  * Fecha: 2026-09-15
  */
 
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { PDFDocument } from 'pdf-lib';
 
 import {
@@ -684,5 +689,76 @@ describe('armado configurable por plantilla (2026-11-11)', () => {
     );
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(ubicacionFirma).not.toBeNull();
+  });
+});
+
+/*
+  TRÁMITE POR IDENTIFICADOR (2026-12-10). MEMORANDO U OFICIO y MOTIVO de la tabla inferior: con
+  trámite, su código y su materia; sin él, lo escrito. Sin los campos, en blanco como antes.
+*/
+describe('exportarOrdenMemorando · trámite por identificador', () => {
+  const CON_COLUMNAS: DatosOrdenMemorando = {
+    ...DATOS,
+    operativos: [
+      {
+        identificador: 'IG-001-11-DIC-2026',
+        horario: '08H00 A 16H30',
+        zonal: 'La Delicia',
+        memorando: 'INS-2026-004512',
+        motivo: 'Licencia de funcionamiento',
+      },
+      {
+        identificador: 'IG-002-11-DIC-2026',
+        horario: '08H00 A 16H30',
+        zonal: 'La Delicia',
+        memorando: 'GADDMQ-AMC-DMIP-2026-0123-M',
+        motivo: 'Denuncia ciudadana',
+      },
+    ],
+  };
+
+  /** El texto del PDF con `pdftotext`, en una línea; `null` si no está instalado. */
+  const textoDelPdf = (pdf: Buffer): string | null => {
+    const carpeta = mkdtempSync(path.join(tmpdir(), 'orden-'));
+    const archivo = path.join(carpeta, 'orden.pdf');
+    writeFileSync(archivo, pdf);
+    try {
+      return execFileSync('pdftotext', ['-enc', 'UTF-8', archivo, '-'], {
+        encoding: 'utf8',
+      }).replace(/\s+/g, ' ');
+    } catch {
+      return null;
+    } finally {
+      rmSync(carpeta, { recursive: true, force: true });
+    }
+  };
+
+  it('las dos columnas llevan el trámite (con trámite) y el memorando y motivo (sin él)', async () => {
+    const espia = jest.spyOn(motor, 'generarDocumento');
+    const pdf = await exportarOrdenMemorando(CON_COLUMNAS);
+    const definicion = JSON.stringify(espia.mock.calls[0][0]);
+    espia.mockRestore();
+
+    expect(definicion).toContain('"text":"INS-2026-004512"');
+    expect(definicion).toContain('"text":"Licencia de funcionamiento"');
+    expect(definicion).toContain('"text":"GADDMQ-AMC-DMIP-2026-0123-M"');
+    expect(definicion).toContain('"text":"Denuncia ciudadana"');
+
+    const texto = textoDelPdf(pdf);
+    if (texto === null) return;
+    expect(texto).toContain('INS-2026-004512');
+    expect(texto).toContain('Licencia de funcionamiento');
+    expect(texto).toContain('GADDMQ-AMC-DMIP-2026-0123-M');
+    expect(texto).toContain('Denuncia ciudadana');
+  });
+
+  it('sin los campos (otros formularios) las dos columnas quedan en blanco', async () => {
+    const espia = jest.spyOn(motor, 'generarDocumento');
+    await exportarOrdenMemorando(DATOS);
+    const definicion = JSON.stringify(espia.mock.calls[0][0]);
+    espia.mockRestore();
+
+    expect(definicion).not.toContain('Denuncia ciudadana');
+    expect(definicion).toContain('"text":"MEMORANDO U OFICIO"');
   });
 });

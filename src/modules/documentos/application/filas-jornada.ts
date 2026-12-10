@@ -55,6 +55,8 @@ import {
 import { comoHoraInstitucional } from './reglas-matriz';
 import { textoDeTipoControl } from './tipo-control-texto';
 import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
+import type { ConEsperaDaf } from '../domain/alertas-daf';
+import { sinTramiteDe } from '../../operativos/domain/tramite-por-identificador';
 
 /**
  * RN-48 (J3): los operativos que este rol ve en su jornada. Una COMPARTIDA hacia uno de fuera no
@@ -195,6 +197,16 @@ export interface FilaJornada {
   composicionPorInformar: AreaPersonal[];
   /** POL-06. Por celda: la pantalla sabe cuál marcar en Amarillo de Alerta. */
   alertas: Alerta[];
+  /**
+   * Pide vehículo DAF y la jornada aún no está aprobada por todas las áreas (2026-12-09): sus
+   * alertas de la DAF se ocultaron y las celdas de transporte dicen que se asigna después.
+   */
+  esperaDaf: boolean;
+  /**
+   * TRÁMITE POR IDENTIFICADOR (2026-12-10): el memorando y el motivo del id sin trámite, que la
+   * pantalla y las exportaciones escriben bajo el identificador. `null` en los demás.
+   */
+  sinTramite: { memorando: string; motivo: string } | null;
 }
 
 /**
@@ -231,7 +243,7 @@ export function filasDeJornada(
 }
 
 function aFilaJornada(
-  operativo: OperativoDeJornada,
+  operativo: OperativoDeJornada & ConEsperaDaf,
   seccion: SeccionJornada,
   visibles: ReadonlySet<number>,
   asignadasDelRegistro: AsignacionExistente[],
@@ -306,6 +318,8 @@ function aFilaJornada(
         ? areasPorInformar(composicionDe(seccion), asignadasDelRegistro)
         : [],
     alertas: (operativo.alertas as unknown as Alerta[] | null) ?? [],
+    esperaDaf: operativo.esperaDaf === true,
+    sinTramite: sinTramiteDe(operativo),
   };
 }
 
