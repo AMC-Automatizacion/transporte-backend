@@ -306,7 +306,14 @@ const armar = (
       }),
       declarar,
     } as unknown as CapacidadFlotaService,
-    { obtenerPorFecha } as unknown as CuadroDiarioService,
+    {
+      obtenerPorFecha,
+      estadoTransporte: jest.fn().mockResolvedValue({
+        habilitado: true,
+        registroAbierto: false,
+        departamentosPendientes: [],
+      }),
+    } as unknown as CuadroDiarioService,
     {
       obtenerEstado: jest.fn().mockResolvedValue({
         abierta: true,

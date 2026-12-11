@@ -36,6 +36,7 @@ import {
 } from '@prisma/client';
 
 import { AuditoriaService } from '../../../common/auditoria/auditoria.service';
+import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   RecursoNoEncontradoError,
@@ -392,7 +393,17 @@ export class PlanificacionTransporteService {
     private readonly operativos: OperativosService,
     private readonly auditoria: AuditoriaService,
     private readonly elegibilidad: ElegibilidadService,
+    private readonly cuadros: CuadroDiarioService,
   ) {}
+
+  /**
+   * FLUJO SECUENCIAL (2026-12-11): la DAF asigna cuando los operativos de la jornada ya están todos
+   * creados y aprobados. 409 `DAF_ESPERA_JORNADA` si no. Lo usan las escrituras de esta clase y la
+   * confirmación del optimizador.
+   */
+  async exigirTransporteHabilitado(fecha: Date): Promise<void> {
+    await this.cuadros.exigirTransporteHabilitado(fecha);
+  }
 
   // ─────────────────────────── Lectura ───────────────────────────
 
@@ -754,6 +765,7 @@ export class PlanificacionTransporteService {
     if (datos.operativoIds.length === 0) {
       throw new ValidacionError('Indique al menos un operativo.', {});
     }
+    await this.exigirTransporteHabilitado(datos.fecha);
     // REGISTRO POR ZONAS (2026-10-28): asignar a cualquier identificador del registro es asignar a
     // su representante, que lleva los tramos del registro entero.
     datos = {
@@ -1324,6 +1336,10 @@ export class PlanificacionTransporteService {
   ): Promise<{ liberados: OperativoLiberado[]; aviso: string | null }> {
     const tramo = await this.exigirTramo(tramoId);
     if (tramo.conductorId === null) return { liberados: [], aviso: null };
+    // Una TAREA de taller no es de ningún operativo: no espera a la jornada.
+    if (tramo.operativoId !== null) {
+      await this.exigirTransporteHabilitado(tramo.fecha);
+    }
     const soltados = await this.repositorio.ejecutarEnTransaccion(
       async (cliente) => {
         const invitados = await this.repositorio.liberarInvitados(
@@ -1700,6 +1716,7 @@ export class PlanificacionTransporteService {
       datos.anfitrionOperativoId,
     );
     const fecha = invitado.cuadro.fecha;
+    await this.exigirTransporteHabilitado(fecha);
     await this.asegurarTramos(fecha, [invitado.id], autor);
 
     const [dia, tramosInvitado, operativosDia, parametros] = await Promise.all([

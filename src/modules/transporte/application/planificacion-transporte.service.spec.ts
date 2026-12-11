@@ -21,6 +21,7 @@ import {
   ReglaNegocioError,
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
+import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type { OperativosService } from '../../operativos/application/operativos.service';
 import type {
   ElegibilidadService,
@@ -348,6 +349,7 @@ const armar = (
   const registrar = jest.fn().mockResolvedValue(undefined);
   const registrarVarios = jest.fn().mockResolvedValue(undefined);
 
+  const exigirTransporteHabilitado = jest.fn().mockResolvedValue(undefined);
   const servicio = new PlanificacionTransporteService(
     repositorio as unknown as PlanificacionTransporteRepository,
     {
@@ -365,10 +367,12 @@ const armar = (
         .fn()
         .mockResolvedValue(opciones.restriccion ?? (() => [])),
     } as unknown as ElegibilidadService,
+    { exigirTransporteHabilitado } as unknown as CuadroDiarioService,
   );
 
   return {
     servicio,
+    exigirTransporteHabilitado,
     repositorio,
     operativosServicio,
     registrar,
@@ -422,6 +426,25 @@ describe('Generar los tramos del día', () => {
 });
 
 describe('Asignar un bloque y sincronizar el operativo (regla 10)', () => {
+  it('flujo secuencial: mientras la jornada no está aprobada, asignar responde el 409 y no escribe', async () => {
+    const { servicio, repositorio, exigirTransporteHabilitado } = armar({
+      tramos: [tramo(10, 1, '08:00', '12:00')],
+    });
+    const espera = new Error('DAF_ESPERA_JORNADA');
+    exigirTransporteHabilitado.mockRejectedValue(espera);
+
+    const fallo = await capturar(
+      servicio.asignarBloque(
+        { fecha: FECHA, operativoIds: [1], conductorId: 7, vehiculoId: 80 },
+        AUTOR,
+      ),
+    );
+
+    expect(fallo).toBe(espera);
+    expect(exigirTransporteHabilitado).toHaveBeenCalledWith(FECHA);
+    expect(repositorio.asignarTramos).not.toHaveBeenCalled();
+  });
+
   it('asigna los tramos y el operativo toma el conductor y vehículo del primero', async () => {
     const { servicio, repositorio, operativosServicio } = armar({
       tramos: [tramo(10, 1, '08:00', '12:00')],

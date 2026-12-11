@@ -906,3 +906,53 @@ describe('CuadroDiarioService · cierre del registro por jornada', () => {
     );
   });
 });
+
+describe('CuadroDiarioService · la DAF espera los operativos aprobados (flujo secuencial)', () => {
+  const PENDIENTE = { departamentoNombre: 'DMIP · Unidad de Operativos' };
+
+  it('con el registro cerrado y todo aprobado, la DAF asigna', async () => {
+    const { servicio } = armar({ departamentalAbierta: false });
+
+    await expect(servicio.estadoTransporte(MIERCOLES)).resolves.toEqual({
+      habilitado: true,
+      registroAbierto: false,
+      departamentosPendientes: [],
+    });
+    await expect(
+      servicio.exigirTransporteHabilitado(MIERCOLES),
+    ).resolves.toBeUndefined();
+  });
+
+  it('con el registro abierto, la DAF espera', async () => {
+    const { servicio } = armar({ departamentalAbierta: true });
+
+    const estado = await servicio.estadoTransporte(MIERCOLES);
+
+    expect(estado.habilitado).toBe(false);
+    expect(estado.registroAbierto).toBe(true);
+  });
+
+  it('con un departamento sin aprobar, 409 DAF_ESPERA_JORNADA con quién falta', async () => {
+    const { servicio, pendientesDeCierre } = armar({
+      departamentalAbierta: false,
+    });
+    pendientesDeCierre.mockResolvedValue([PENDIENTE]);
+
+    const fallo = (await servicio
+      .exigirTransporteHabilitado(MIERCOLES)
+      .catch((error: unknown) => error)) as {
+      code: string;
+      message: string;
+      details: unknown;
+    };
+
+    expect(fallo.code).toBe(CODIGOS_ERROR.DAF_ESPERA_JORNADA);
+    expect(fallo.message).toContain(
+      'falta la aprobación de DMIP · Unidad de Operativos',
+    );
+    expect(fallo.details).toEqual({
+      registroAbierto: false,
+      departamentos: ['DMIP · Unidad de Operativos'],
+    });
+  });
+});

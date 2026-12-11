@@ -154,6 +154,7 @@ export class JornadaDafService {
       paradas,
       salidasSemana,
       guardasAnteriores,
+      habilitacion,
     ] = await Promise.all([
       this.preparacion.preparar(fecha),
       this.planificacion.datosDelDia(fecha),
@@ -170,6 +171,8 @@ export class JornadaDafService {
       // «Vehículos de hoy» por conductor (2026-12-03): el uso de la semana y dónde quedó cada uno.
       this.repositorio.salidasDeLaSemana(fecha),
       this.repositorio.ultimaGuardaAntesDe(fecha),
+      // Flujo secuencial (2026-12-11): la DAF asigna con los operativos creados y aprobados.
+      this.cuadros.estadoTransporte(fecha),
     ]);
     const usoDeLaSemana = usoSemanal(fecha, salidasSemana);
     const inicio = dia.parametros.inicioJornada;
@@ -429,6 +432,8 @@ export class JornadaDafService {
     return {
       fecha: fecha.toISOString().slice(0, 10),
       pasos,
+      /** Flujo secuencial (2026-12-11): si la DAF ya puede asignar y, si no, qué falta. */
+      habilitacion,
       preparacion: {
         requisitos: requisitos satisfies Requisito[],
         listos,

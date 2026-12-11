@@ -513,6 +513,45 @@ export class CuadroDiarioService {
   }
 
   /**
+   * FLUJO SECUENCIAL (2026-12-11, plan `PLAN-flujo-jornada-secuencial.md`, D3). La DAF asigna
+   * conductor y vehículo cuando los operativos ya están TODOS creados y aprobados: cerró el registro
+   * de cada departamento para esa jornada (`algunaJornadaRetiene`) y ningún departamento con
+   * operativos sigue sin aprobar (`pendientesDeCierre`, la vara de la firma). Si una jornada se
+   * reabre, la DAF vuelve a esperar.
+   */
+  async estadoTransporte(
+    fecha: Date,
+    momento: Date = new Date(),
+  ): Promise<EstadoTransporteDaf> {
+    const [registroAbierto, pendientes] = await Promise.all([
+      this.algunaJornadaRetiene(comoFecha(fecha), momento),
+      this.aprobaciones.pendientesDeCierre(fecha),
+    ]);
+    const departamentosPendientes = pendientes.map(
+      (fila) => fila.departamentoNombre,
+    );
+    return {
+      habilitado: !registroAbierto && departamentosPendientes.length === 0,
+      registroAbierto,
+      departamentosPendientes,
+    };
+  }
+
+  /** 409 `DAF_ESPERA_JORNADA` si la DAF todavía no puede asignar transporte para esa jornada. */
+  async exigirTransporteHabilitado(fecha: Date): Promise<void> {
+    const estado = await this.estadoTransporte(fecha);
+    if (estado.habilitado) return;
+    throw new ReglaNegocioError(
+      CODIGOS_ERROR.DAF_ESPERA_JORNADA,
+      `Todavía no se puede asignar transporte para el ${comoFecha(fecha)}: ${motivoEsperaDaf(estado)}.`,
+      {
+        registroAbierto: estado.registroAbierto,
+        departamentos: estado.departamentosPendientes,
+      },
+    );
+  }
+
+  /**
    * Los departamentos con operativos que no están aprobados: la MISMA regla del 409
    * `CIERRE_CON_PENDIENTES` (2026-11-23, modal «Aprobar cuadro»). Los sin Aprobador no cuentan.
    */
@@ -755,6 +794,36 @@ export class CuadroDiarioService {
     );
     return estados.some((estado) => estado.cierre !== null && estado.abierta);
   }
+}
+
+/** ¿Puede asignar la DAF? Y, si no, qué falta (flujo secuencial, 2026-12-11). */
+export interface EstadoTransporteDaf {
+  habilitado: boolean;
+  /** Algún departamento todavía puede registrar operativos para esa jornada. */
+  registroAbierto: boolean;
+  /** Los departamentos con operativos sin aprobar («DMIP · Unidad de Operativos»). */
+  departamentosPendientes: string[];
+}
+
+/** «el registro de operativos sigue abierto y falta la aprobación de A y B». */
+export function motivoEsperaDaf(
+  estado: Pick<
+    EstadoTransporteDaf,
+    'registroAbierto' | 'departamentosPendientes'
+  >,
+): string {
+  const partes: string[] = [];
+  if (estado.registroAbierto)
+    partes.push('el registro de operativos sigue abierto');
+  const deps = estado.departamentosPendientes;
+  if (deps.length > 0) {
+    const lista =
+      deps.length === 1
+        ? deps[0]
+        : `${deps.slice(0, -1).join(', ')} y ${deps[deps.length - 1]}`;
+    partes.push(`falta la aprobación de ${lista}`);
+  }
+  return partes.join(' y ');
 }
 
 function comoFecha(fecha: Date): string {

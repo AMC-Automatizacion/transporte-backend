@@ -334,6 +334,8 @@ export class OptimizacionTransporteService {
     propuesta: PropuestaAConfirmar,
     autor: Autor,
   ): Promise<ResultadoConfirmacion> {
+    // Flujo secuencial (2026-12-11): proponer solo lee; confirmar asigna y espera a la jornada.
+    await this.planificacion.exigirTransporteHabilitado(fecha);
     const correlacionId = randomUUID();
     const contexto = obtenerContexto();
     return ejecutarConContexto(

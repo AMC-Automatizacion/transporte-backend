@@ -169,6 +169,11 @@ export const CODIGOS_ERROR = {
    */
   TRANSPORTE_PENDIENTE: 'TRANSPORTE_PENDIENTE',
   /**
+   * 409 · Flujo secuencial (2026-12-11): la DAF asigna cuando cerró el registro de operativos de la
+   * jornada y todas las áreas con operativos aprobaron. Lo que falta va en `detalles`.
+   */
+  DAF_ESPERA_JORNADA: 'DAF_ESPERA_JORNADA',
+  /**
    * 409 · Flujo secuencial (2026-12-11): las órdenes de servicio se emiten y firman solo con la
    * matriz de esa fecha aprobada y firmada (PV-34).
    */

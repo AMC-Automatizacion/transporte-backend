@@ -284,6 +284,7 @@ export class TransporteService {
   ): Promise<ResultadoTransporte> {
     const operativo = await this.exigirOperativo(operativoId, autor);
     await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+    await this.cuadros.exigirTransporteHabilitado(operativo.cuadro.fecha);
 
     // Declararlo dos veces no es un error: el resultado es el mismo y rechazarlo
     // obligaría a la pantalla a comprobar el estado antes de cada clic.
@@ -343,6 +344,7 @@ export class TransporteService {
   ): Promise<ResultadoTransporte> {
     const operativo = await this.exigirOperativo(operativoId, autor);
     await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+    await this.cuadros.exigirTransporteHabilitado(operativo.cuadro.fecha);
 
     // Deshacer lo que ya está pendiente no es un error: el resultado es el mismo, y
     // rechazarlo obligaría a la pantalla a comprobar el estado antes de cada clic. Mismo

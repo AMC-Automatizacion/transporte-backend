@@ -180,7 +180,10 @@ const armar = (
         .mockResolvedValue(opciones.otrosDelRegistro ?? []),
     } as unknown as OperativosService,
     { calcularCargasConductores } as unknown as ElegibilidadService,
-    { exigirEscritura } as unknown as CuadroDiarioService,
+    {
+      exigirEscritura,
+      exigirTransporteHabilitado: jest.fn().mockResolvedValue(undefined),
+    } as unknown as CuadroDiarioService,
     { log } as unknown as LoggerService,
     {
       asignarBloque,
