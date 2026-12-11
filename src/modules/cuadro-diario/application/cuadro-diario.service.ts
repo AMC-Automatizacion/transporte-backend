@@ -18,6 +18,11 @@
  *
  * Por eso `sincronizarConVentanas()` lleva el estado guardado hasta donde dicen las
  * ventanas de M-08, **un escalón a la vez**, y el cierre exige llegar a `APROBADO`.
+ *
+ * FLUJO SECUENCIAL (2026-12-11, plan `PLAN-flujo-jornada-secuencial.md`, D4 y D6). El reloj solo
+ * lleva el cuadro hasta `EN_TRANSPORTE`: a `APROBADO` («Listo para aprobar») lo pasa la DAF con
+ * «Finalizar transporte» (`finalizarTransporte`), y si una corrección deja un operativo sin
+ * conductor o vehículo vuelve a `EN_TRANSPORTE`.
  * Así el sistema no necesita un planificador —que sería una dependencia nueva— ni un
  * endpoint de «avanzar» que el plan no contempla, y el Director no puede cerrar un
  * cuadro que la DAF todavía está completando.
@@ -55,7 +60,6 @@ import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import { LoggerService } from '../../../common/logger/logger.service';
 import { marcaDeTiempo } from '../../../common/utilidades/marca-tiempo';
 import { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
-import { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import { HistorialJornadaService } from '../../talento-operativo/application/historial-jornada.service';
 import {
   admiteEscritura,
@@ -63,7 +67,6 @@ import {
   ESTADO_TRAS_REAPERTURA,
   puedeAvanzarA,
   puedeReabrirse,
-  siguienteEstado,
 } from '../domain/estado-cuadro';
 import { semanaIso } from '../domain/semana-iso';
 import { CuadroDiarioRepository } from '../infrastructure/cuadro-diario.repository';
@@ -85,7 +88,6 @@ const ROLES_DEPARTAMENTALES: RolDepartamental[] = [
 export class CuadroDiarioService {
   constructor(
     private readonly repositorio: CuadroDiarioRepository,
-    private readonly ventanas: VentanaCargaService,
     private readonly historial: HistorialJornadaService,
     private readonly auditoria: AuditoriaService,
     private readonly logger: LoggerService,
@@ -302,13 +304,16 @@ export class CuadroDiarioService {
   /**
    * Lleva el estado guardado hasta donde dicen las ventanas de carga.
    *
-   * Avanza de uno en uno, respetando INV-03, y **nunca retrocede**: si la ventana
+   * Avanza un escalón, respetando INV-03, y no retrocede salvo por D6 (abajo): si la ventana
    * departamental sigue abierta el cuadro se queda en borrador, y si ya cerró pasa a
    * transporte. Un cuadro cerrado no se toca.
    *
    * LA DEPARTAMENTAL SE MIDE POR JORNADA (2026-12-01): el cuadro de la fecha D sigue en borrador
-   * hasta su propio cierre (D − 1 a la hora del departamento), no hasta el cierre de hoy. La de la
-   * DAF no cambia.
+   * hasta su propio cierre (D − 1 a la hora del departamento), no hasta el cierre de hoy.
+   *
+   * LA HORA DE LA DAF YA NO AVANZA EL CUADRO (2026-12-11, D4): de `EN_TRANSPORTE` a `APROBADO` solo
+   * se pasa con «Finalizar transporte». Y la única marcha atrás además de la reapertura (D6): un
+   * cuadro `APROBADO` con transporte pendiente vuelve a `EN_TRANSPORTE`.
    */
   async sincronizarConVentanas(
     fecha: Date,
@@ -317,29 +322,83 @@ export class CuadroDiarioService {
     let cuadro = await this.obtenerPorFecha(fecha);
     if (cuadro.estado === EstadoCuadro.CERRADO) return cuadro;
 
-    const departamentalRetiene = await this.algunaJornadaRetiene(
-      comoFecha(fecha),
-      momento,
-    );
-    const transporteRetiene = await this.ventanaRetiene(
-      RolDepartamental.DAF,
-      momento,
-    );
+    if (
+      cuadro.estado === EstadoCuadro.BORRADOR &&
+      !(await this.algunaJornadaRetiene(comoFecha(fecha), momento))
+    ) {
+      cuadro = await this.avanzar(fecha, EstadoCuadro.EN_TRANSPORTE);
+    }
 
-    const destino = departamentalRetiene
-      ? EstadoCuadro.BORRADOR
-      : transporteRetiene
-        ? EstadoCuadro.EN_TRANSPORTE
-        : EstadoCuadro.APROBADO;
-
-    while (cuadro.estado !== destino && siguienteEstado(cuadro.estado)) {
-      const siguiente = siguienteEstado(cuadro.estado) as EstadoCuadro;
-      if (siguiente === EstadoCuadro.CERRADO) break;
-
-      cuadro = await this.avanzar(fecha, siguiente);
+    if (
+      cuadro.estado === EstadoCuadro.APROBADO &&
+      (await this.transportePendiente(fecha)).length > 0
+    ) {
+      cuadro = await this.cambiarEstado(cuadro, EstadoCuadro.EN_TRANSPORTE);
     }
 
     return cuadro;
+  }
+
+  /**
+   * «Finalizar transporte» (2026-12-11, D4/D5): la DAF da por cargado el transporte y el cuadro pasa
+   * a `APROBADO` («Listo para aprobar»). Exige que la DAF ya pueda asignar (`DAF_ESPERA_JORNADA`) y
+   * que nada que pida vehículo siga sin conductor y placa (`TRANSPORTE_PENDIENTE`); lo marcado
+   * «Sin cubrir» con su motivo no cuenta. Finalizar dos veces no es un error.
+   */
+  async finalizarTransporte(fecha: Date): Promise<CuadroDiario> {
+    const cuadro = await this.sincronizarConVentanas(fecha);
+    if (cuadro.estado === EstadoCuadro.APROBADO) return cuadro;
+    if (cuadro.estado === EstadoCuadro.CERRADO) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CUADRO_CERRADO,
+        'El cuadro ya está aprobado y firmado: el transporte no se puede finalizar de nuevo.',
+        { estado: cuadro.estado },
+      );
+    }
+
+    await this.exigirTransporteHabilitado(fecha);
+    await this.exigirTransporteCompleto(fecha, 'finalizar el transporte');
+    return this.cambiarEstado(cuadro, EstadoCuadro.APROBADO);
+  }
+
+  /** Si la DAF ya finalizó el transporte de la jornada (`APROBADO` o `CERRADO`), con el estado al día. */
+  async transporteFinalizado(fecha: Date): Promise<boolean> {
+    if (!(await this.repositorio.buscarPorFecha(fecha))) return false;
+    const cuadro = await this.sincronizarConVentanas(fecha);
+    return (
+      cuadro.estado === EstadoCuadro.APROBADO ||
+      cuadro.estado === EstadoCuadro.CERRADO
+    );
+  }
+
+  /** Escribe el estado nuevo con su traza, en una transacción. */
+  private async cambiarEstado(
+    cuadro: CuadroDiario,
+    destino: EstadoCuadro,
+  ): Promise<CuadroDiario> {
+    return this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      const actualizado = await this.repositorio.actualizarEstado(
+        cuadro.fecha,
+        { estado: destino },
+        cliente,
+      );
+      await this.auditoria.registrar(
+        {
+          entidad: 't_cuadro_diario',
+          entidadId: cuadro.id,
+          accion: AccionAuditoria.ACTUALIZAR,
+          cambios: [
+            {
+              campo: 'cuad_estado',
+              valorAnterior: cuadro.estado,
+              valorNuevo: destino,
+            },
+          ],
+        },
+        cliente,
+      );
+      return actualizado;
+    });
   }
 
   /**
@@ -478,6 +537,17 @@ export class CuadroDiarioService {
       );
     }
 
+    // Flujo secuencial (2026-12-11): en transporte, primero lo que le falta a la DAF y, si ya cargó
+    // todo, que todavía no finaliza.
+    if (cuadro.estado === EstadoCuadro.EN_TRANSPORTE) {
+      await this.exigirTransporteCompleto(fecha, 'aprobar y firmar el cuadro');
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.TRANSPORTE_PENDIENTE,
+        'No se puede aprobar y firmar el cuadro: la DAF todavía no finaliza el transporte de esta jornada.',
+        { operativos: [] },
+      );
+    }
+
     if (cuadro.estado !== EstadoCuadro.APROBADO) {
       throw new ReglaNegocioError(
         CODIGOS_ERROR.CUADRO_CERRADO,
@@ -487,6 +557,7 @@ export class CuadroDiarioService {
     }
 
     await this.exigirCondicionanteResuelto(fecha);
+    await this.exigirTransporteCompleto(fecha, 'aprobar y firmar el cuadro');
     await this.exigirAporteCompartido(fecha);
 
     // APROBACIÓN DE LA JORNADA. Desde el 2026-11-17 la matriz solo se firma con TODOS los
@@ -509,6 +580,45 @@ export class CuadroDiarioService {
     }
 
     return { cuadro, pendientes, motivo: motivoLimpio };
+  }
+
+  /**
+   * FLUJO SECUENCIAL (2026-12-11, plan `PLAN-flujo-jornada-secuencial.md`, D3). La DAF asigna
+   * conductor y vehículo cuando los operativos ya están TODOS creados y aprobados: cerró el registro
+   * de cada departamento para esa jornada (`algunaJornadaRetiene`) y ningún departamento con
+   * operativos sigue sin aprobar (`pendientesDeCierre`, la vara de la firma). Si una jornada se
+   * reabre, la DAF vuelve a esperar.
+   */
+  async estadoTransporte(
+    fecha: Date,
+    momento: Date = new Date(),
+  ): Promise<EstadoTransporteDaf> {
+    const [registroAbierto, pendientes] = await Promise.all([
+      this.algunaJornadaRetiene(comoFecha(fecha), momento),
+      this.aprobaciones.pendientesDeCierre(fecha),
+    ]);
+    const departamentosPendientes = pendientes.map(
+      (fila) => fila.departamentoNombre,
+    );
+    return {
+      habilitado: !registroAbierto && departamentosPendientes.length === 0,
+      registroAbierto,
+      departamentosPendientes,
+    };
+  }
+
+  /** 409 `DAF_ESPERA_JORNADA` si la DAF todavía no puede asignar transporte para esa jornada. */
+  async exigirTransporteHabilitado(fecha: Date): Promise<void> {
+    const estado = await this.estadoTransporte(fecha);
+    if (estado.habilitado) return;
+    throw new ReglaNegocioError(
+      CODIGOS_ERROR.DAF_ESPERA_JORNADA,
+      `Todavía no se puede asignar transporte para el ${comoFecha(fecha)}: ${motivoEsperaDaf(estado)}.`,
+      {
+        registroAbierto: estado.registroAbierto,
+        departamentos: estado.departamentosPendientes,
+      },
+    );
   }
 
   /**
@@ -617,6 +727,46 @@ export class CuadroDiarioService {
   // ─────────────────────────── Apoyo ───────────────────────────
 
   /**
+   * Los operativos que piden vehículo a la DAF y siguen sin conductor y placa (flujo secuencial,
+   * 2026-12-11). Lo usa el resumen del modal «Aprobar cuadro» con la misma regla del 409. Los que
+   * la DAF marcó «Sin cubrir» no cuentan: van en `sinCubrir`.
+   */
+  async transportePendiente(fecha: Date): Promise<string[]> {
+    const pendientes =
+      await this.repositorio.operativosConTransportePendiente(fecha);
+    return pendientes.map((operativo) => operativo.identificador);
+  }
+
+  /** Los operativos que la DAF marcó «Sin cubrir», con su motivo (2026-12-11). Informativo. */
+  async sinCubrir(
+    fecha: Date,
+  ): Promise<{ identificador: string; motivo: string }[]> {
+    return this.repositorio.operativosSinCubrir(fecha);
+  }
+
+  /**
+   * FLUJO SECUENCIAL (2026-12-11). Primero los operativos, después la DAF, después la matriz:
+   * no se firma mientras la DAF no haya cargado conductor y vehículo en todo lo que lo pide.
+   * Va después del condicionante nocturno, que conserva su mensaje propio.
+   */
+  private async exigirTransporteCompleto(
+    fecha: Date,
+    accion: string,
+  ): Promise<void> {
+    const operativos = await this.transportePendiente(fecha);
+    if (operativos.length === 0) return;
+
+    const muestra = operativos.slice(0, 5).join(', ');
+    const resto =
+      operativos.length > 5 ? ` y ${operativos.length - 5} más` : '';
+    throw new ReglaNegocioError(
+      CODIGOS_ERROR.TRANSPORTE_PENDIENTE,
+      `No se puede ${accion}: ${operativos.length === 1 ? 'un operativo sigue' : `${operativos.length} operativos siguen`} sin conductor o vehículo de la DAF (${muestra}${resto}).`,
+      { operativos },
+    );
+  }
+
+  /**
    * INV-11. Ningún operativo con condicionante nocturno puede seguir con transporte
    * pendiente al cerrar.
    *
@@ -694,25 +844,9 @@ export class CuadroDiarioService {
   }
 
   /**
-   * Si la ventana de un rol todavía retiene el cuadro en su estado actual.
-   *
-   * NO ES LO MISMO QUE «PUEDE ESCRIBIR». Una ventana desactivada deja escribir siempre
-   * —así lo define M-08: sin restricción horaria—, pero no puede retener la jornada:
-   * si lo hiciera, desactivar la ventana de la DAF dejaría el cuadro atrapado antes de
-   * `APROBADO` y la Dirección no podría cerrarlo nunca. Solo una ventana **activa y
-   * dentro de su horario** significa «todavía están cargando».
-   */
-  private async ventanaRetiene(
-    rol: RolDepartamental,
-    momento: Date,
-  ): Promise<boolean> {
-    const estado = await this.ventanas.obtenerEstado(rol, momento);
-    return estado.activo && estado.abierta;
-  }
-
-  /**
-   * Si algún departamento todavía puede registrar para esa fecha. Como en `ventanaRetiene`, un
-   * departamento sin hora de cierre deja escribir siempre pero no retiene la jornada.
+   * Si algún departamento todavía puede registrar para esa fecha. Un departamento sin hora de
+   * cierre deja escribir siempre pero no retiene la jornada: si la retuviera, el cuadro quedaría
+   * atrapado en borrador y la Dirección no podría firmarlo nunca.
    */
   private async algunaJornadaRetiene(
     fecha: string,
@@ -725,6 +859,36 @@ export class CuadroDiarioService {
     );
     return estados.some((estado) => estado.cierre !== null && estado.abierta);
   }
+}
+
+/** ¿Puede asignar la DAF? Y, si no, qué falta (flujo secuencial, 2026-12-11). */
+export interface EstadoTransporteDaf {
+  habilitado: boolean;
+  /** Algún departamento todavía puede registrar operativos para esa jornada. */
+  registroAbierto: boolean;
+  /** Los departamentos con operativos sin aprobar («DMIP · Unidad de Operativos»). */
+  departamentosPendientes: string[];
+}
+
+/** «el registro de operativos sigue abierto y falta la aprobación de A y B». */
+export function motivoEsperaDaf(
+  estado: Pick<
+    EstadoTransporteDaf,
+    'registroAbierto' | 'departamentosPendientes'
+  >,
+): string {
+  const partes: string[] = [];
+  if (estado.registroAbierto)
+    partes.push('el registro de operativos sigue abierto');
+  const deps = estado.departamentosPendientes;
+  if (deps.length > 0) {
+    const lista =
+      deps.length === 1
+        ? deps[0]
+        : `${deps.slice(0, -1).join(', ')} y ${deps[deps.length - 1]}`;
+    partes.push(`falta la aprobación de ${lista}`);
+  }
+  return partes.join(' y ');
 }
 
 function comoFecha(fecha: Date): string {

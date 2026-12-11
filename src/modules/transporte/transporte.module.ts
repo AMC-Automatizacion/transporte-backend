@@ -26,6 +26,7 @@
 
 import { Module } from '@nestjs/common';
 
+import { CampanaModule } from '../campana/campana.module';
 import { ConfiguracionModule } from '../configuracion/configuracion.module';
 import { CuadroDiarioModule } from '../cuadro-diario/cuadro-diario.module';
 import { OperativosModule } from '../operativos/operativos.module';
@@ -77,6 +78,8 @@ import { TurnosConductoresController } from './presentation/turnos-conductores.c
     TalentoOperativoModule,
     CuadroDiarioModule,
     ConfiguracionModule,
+    // «Sin cubrir» avisa a quien registró el operativo (2026-12-11).
+    CampanaModule,
   ],
   controllers: [
     TransporteController,

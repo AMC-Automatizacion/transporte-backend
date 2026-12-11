@@ -49,6 +49,7 @@ const orden = (codigo: string, parcial: Record<string, unknown> = {}) =>
     firma: null,
     directorId: DIRECTOR,
     numeroSecuencial: 10,
+    operativo: { cuadro: { estado: 'CERRADO' } },
     ...parcial,
   }) as unknown as OrdenConOperativo;
 
@@ -170,11 +171,12 @@ describe('firmar un lote de órdenes', () => {
         orden('OS-3', { firma: { certificado: 'X' } }),
         orden('OS-4', { vigente: false }),
         orden('OS-5', { directorId: 99 }),
+        orden('OS-6', { operativo: { cuadro: { estado: 'APROBADO' } } }),
       ],
       { 'OS-2': [{ token: 'numeroMemorando' }] },
     );
     const resultado = await servicio.firmarOrdenes(
-      ['OS-2', 'OS-3', 'OS-4', 'OS-5', 'OS-9'],
+      ['OS-2', 'OS-3', 'OS-4', 'OS-5', 'OS-6', 'OS-9'],
       'clave',
       usuario,
     );
@@ -186,6 +188,8 @@ describe('firmar un lote de órdenes', () => {
       'OS-3': 'Esta orden ya está firmada.',
       'OS-4': 'Esta orden fue reemplazada por una reemisión.',
       'OS-5': 'Esta orden la generó otro Director: solo él puede firmarla.',
+      'OS-6':
+        'Las órdenes se emiten cuando la Matriz consolidada de la jornada esté aprobada y firmada.',
       'OS-9': 'No existe una orden de servicio con el código OS-9.',
     });
     expect(firma.abrirSesionDeFirma).not.toHaveBeenCalled();

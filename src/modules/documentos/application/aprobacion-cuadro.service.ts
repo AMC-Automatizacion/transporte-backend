@@ -124,6 +124,13 @@ export interface ResumenAprobacionCuadro {
   }[];
   formulariosSinInformacion: number;
   operativosConAlerta: number;
+  /**
+   * Operativos que piden vehículo a la DAF sin conductor y placa (flujo secuencial, 2026-12-11):
+   * la regla del 409 `TRANSPORTE_PENDIENTE`. Con alguno no se firma.
+   */
+  transportePendiente: string[];
+  /** Los que la DAF marcó «Sin cubrir», con su motivo: informativo, no bloquea (2026-12-11). */
+  sinCubrir: { identificador: string; motivo: string }[];
   firma: FirmaDelCuadro | null;
 }
 
@@ -148,11 +155,20 @@ export class AprobacionCuadroService {
   async resumen(fecha: Date): Promise<ResumenAprobacionCuadro> {
     // Primero el estado al día: si las ventanas ya cerraron, el cuadro pasa a «Listo para aprobar».
     await this.cuadros.sincronizarConVentanas(fecha);
-    const [matriz, firma, jornadas, pendientesDeCierre] = await Promise.all([
+    const [
+      matriz,
+      firma,
+      jornadas,
+      pendientesDeCierre,
+      transportePendiente,
+      sinCubrir,
+    ] = await Promise.all([
       this.matriz.componer(fecha),
       this.firmaVigente(fecha),
       this.cuadros.jornadasDelCuadro(fecha),
       this.cuadros.pendientesDeCierre(fecha),
+      this.cuadros.transportePendiente(fecha),
+      this.cuadros.sinCubrir(fecha),
     ]);
     const bloquean = new Set(
       pendientesDeCierre.map((fila) => fila.departamento),
@@ -213,6 +229,8 @@ export class AprobacionCuadroService {
       operativosParciales: operativosParciales(matriz.secciones),
       formulariosSinInformacion: matriz.totales.formulariosSinCarga,
       operativosConAlerta: matriz.totales.alertas,
+      transportePendiente,
+      sinCubrir,
       firma,
     };
   }

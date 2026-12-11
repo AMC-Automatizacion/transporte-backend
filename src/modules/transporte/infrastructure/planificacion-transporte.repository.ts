@@ -111,6 +111,7 @@ export type OperativoDePlanificacion = Prisma.OperativoGetPayload<{
     tipoTransporte: true;
     esMacrooperativo: true;
     transporteLiberadoEn: true;
+    sinCubrirMotivo: true;
     estadoTransporte: true;
     conductorId: true;
     vehiculoId: true;
@@ -164,6 +165,8 @@ const SELECCION_OPERATIVO = {
   esMacrooperativo: true,
   // ALV-07 (2026-10-07): el registro cambió el tipo y liberó la asignación.
   transporteLiberadoEn: true,
+  // «Sin cubrir» (2026-12-11): la DAF no pudo cubrirlo y dijo por qué.
+  sinCubrirMotivo: true,
   estadoTransporte: true,
   conductorId: true,
   vehiculoId: true,

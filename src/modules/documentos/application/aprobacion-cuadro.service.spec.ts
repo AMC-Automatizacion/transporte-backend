@@ -147,6 +147,8 @@ const armar = (
       }),
     ]),
     pendientesDeCierre: jest.fn().mockResolvedValue([]),
+    transportePendiente: jest.fn().mockResolvedValue([]),
+    sinCubrir: jest.fn().mockResolvedValue([]),
     prepararCierre: jest.fn(() =>
       opciones.falloPreparar
         ? Promise.reject(opciones.falloPreparar)

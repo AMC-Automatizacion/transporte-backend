@@ -42,6 +42,7 @@ import {
   AreaPersonal,
   EstadoCuadro,
   EstadoTransporte,
+  PoliticaVehiculo,
   Prisma,
   RolDepartamental,
   type VentanaCarga,
@@ -5164,6 +5165,67 @@ export class OperativosService {
       // corresponden. El recálculo completo es el que lo garantiza.
       return this.recalcularEn(operativoId, cliente);
     });
+  }
+
+  /**
+   * «SIN CUBRIR» (2026-12-11, plan `PLAN-flujo-jornada-secuencial.md`, fase 3). La DAF no pudo
+   * cubrir el transporte y lo dice con un motivo; `motivo: null` quita la marca. Alcanza a TODOS
+   * los códigos del registro (la patrulla 5/6 y el registro por zonas son una sola solicitud) que
+   * siguen pendientes. Solo un operativo que pide vehículo a la DAF y aún no lo tiene: si no, 409
+   * `CAMPOS_NO_PERMITIDOS`. La ventana, el cuadro y el flujo los comprueba `transporte`.
+   */
+  async marcarSinCubrir(
+    operativoId: number,
+    motivo: string | null,
+    autor: Autor,
+  ): Promise<{ operativo: OperativoCompleto; identificadores: string[] }> {
+    const operativo = await this.exigirOperativo(operativoId);
+    const pide =
+      operativo.formulario.politicaVehiculo !== PoliticaVehiculo.NO_APLICA &&
+      pideVehiculoDaf(operativo.tipoTransporte);
+    if (!pide || operativo.estadoTransporte !== EstadoTransporte.PENDIENTE) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CAMPOS_NO_PERMITIDOS,
+        `${operativo.identificador} no espera conductor ni vehículo de la DAF: no se marca «Sin cubrir».`,
+        { operativoId },
+      );
+    }
+    const codigos = (
+      await this.repositorio.buscarPorGrupoRegistro(operativo.grupoRegistro)
+    ).filter(
+      (codigo) => codigo.estadoTransporte === EstadoTransporte.PENDIENTE,
+    );
+    const ids = codigos.map((codigo) => codigo.id);
+
+    await this.repositorio.ejecutarEnTransaccion(async (cliente) => {
+      await this.repositorio.fijarSinCubrir(
+        ids,
+        motivo === null ? null : { motivo, usuarioId: autor.usuarioId },
+        cliente,
+      );
+      for (const codigo of codigos) {
+        await this.auditoria.registrar(
+          {
+            entidad: 't_operativo',
+            entidadId: codigo.id,
+            operativoId: codigo.id,
+            accion: AccionAuditoria.ACTUALIZAR,
+            cambios: this.auditoria.compararCambios(
+              { oper_sin_cubrir_motivo: codigo.sinCubrirMotivo },
+              { oper_sin_cubrir_motivo: motivo },
+            ),
+            usuario: autor.usuarioId,
+            rol: autor.rol,
+          },
+          cliente,
+        );
+      }
+    });
+
+    return {
+      operativo: await this.exigirOperativo(operativoId),
+      identificadores: codigos.map((codigo) => codigo.identificador),
+    };
   }
 
   // ─────────────────────────── Apoyo ───────────────────────────

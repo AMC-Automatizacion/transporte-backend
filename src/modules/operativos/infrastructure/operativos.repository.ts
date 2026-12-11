@@ -1177,8 +1177,33 @@ export class OperativosRepository extends RepositorioPrisma {
         vehiculoId: datos.vehiculoId,
         estadoTransporte: datos.estadoTransporte,
         asignadoEn: datos.conductorId === null ? null : new Date(),
+        // Flujo secuencial (2026-12-11): resolver el transporte borra la marca «Sin cubrir».
+        ...(datos.estadoTransporte === EstadoTransporte.PENDIENTE
+          ? {}
+          : { sinCubrirMotivo: null, sinCubrirEn: null, sinCubrirPor: null }),
       },
       include: RELACIONES,
+    });
+  }
+
+  /**
+   * «Sin cubrir» (2026-12-11): la DAF dice que no pudo cubrir el transporte, con su motivo; `null`
+   * quita la marca. Solo esas tres columnas, como `actualizarTransporte` con las suyas.
+   */
+  async fijarSinCubrir(
+    ids: readonly number[],
+    marca: { motivo: string; usuarioId: number } | null,
+    cliente: Prisma.TransactionClient,
+  ): Promise<void> {
+    await cliente.operativo.updateMany({
+      where: { id: { in: [...ids] } },
+      data: marca
+        ? {
+            sinCubrirMotivo: marca.motivo,
+            sinCubrirEn: new Date(),
+            sinCubrirPor: marca.usuarioId,
+          }
+        : { sinCubrirMotivo: null, sinCubrirEn: null, sinCubrirPor: null },
     });
   }
 

@@ -139,8 +139,12 @@ export class JornadaDafService {
 
   // ─────────────────────────── Resumen ───────────────────────────
 
-  /** Todo lo que el flujo de 4 pasos necesita, en una llamada. No escribe nada. */
+  /**
+   * Todo lo que el flujo de 4 pasos necesita, en una llamada. Solo escribe el estado del cuadro,
+   * que primero pone al día (`transporteFinalizado`, flujo secuencial del 2026-12-11).
+   */
   async resumen(fecha: Date) {
+    const finalizado = await this.cuadros.transporteFinalizado(fecha);
     const [
       preparacion,
       dia,
@@ -154,6 +158,7 @@ export class JornadaDafService {
       paradas,
       salidasSemana,
       guardasAnteriores,
+      habilitacion,
     ] = await Promise.all([
       this.preparacion.preparar(fecha),
       this.planificacion.datosDelDia(fecha),
@@ -170,6 +175,8 @@ export class JornadaDafService {
       // «Vehículos de hoy» por conductor (2026-12-03): el uso de la semana y dónde quedó cada uno.
       this.repositorio.salidasDeLaSemana(fecha),
       this.repositorio.ultimaGuardaAntesDe(fecha),
+      // Flujo secuencial (2026-12-11): la DAF asigna con los operativos creados y aprobados.
+      this.cuadros.estadoTransporte(fecha),
     ]);
     const usoDeLaSemana = usoSemanal(fecha, salidasSemana);
     const inicio = dia.parametros.inicioJornada;
@@ -210,6 +217,8 @@ export class JornadaDafService {
         zonal: o.zonales[0]?.zonal.nombre ?? null,
         zonalId: o.zonales[0]?.zonal.id ?? null,
         punto: o.puntoEncuentro?.nombre ?? null,
+        /** «Sin cubrir» (2026-12-11): el motivo con que la DAF lo dejó sin conductor, o nulo. */
+        sinCubrir: o.sinCubrirMotivo,
         /**
          * Registro agrupado (2026-10-28 el 8; 2026-11-04 la patrulla 5/6): UNA solicitud por
          * registro. Sus identificadores, las zonas que no son la principal («También atiende»), sus
@@ -429,6 +438,10 @@ export class JornadaDafService {
     return {
       fecha: fecha.toISOString().slice(0, 10),
       pasos,
+      /** Flujo secuencial (2026-12-11): si la DAF ya puede asignar y, si no, qué falta. */
+      habilitacion,
+      /** Si la DAF ya finalizó el transporte: el cuadro está «Listo para aprobar» o firmado. */
+      finalizado,
       preparacion: {
         requisitos: requisitos satisfies Requisito[],
         listos,
@@ -1107,6 +1120,14 @@ export class JornadaDafService {
         hayAdvertencia: capacidad.veredicto?.hayAdvertencia ?? false,
       },
     };
+  }
+
+  // ─────────────────────────── Finalizar ───────────────────────────
+
+  /** «Finalizar transporte» (2026-12-11): el cuadro pasa a «Listo para aprobar». */
+  async finalizar(fecha: Date) {
+    const cuadro = await this.cuadros.finalizarTransporte(fecha);
+    return { fecha: fecha.toISOString().slice(0, 10), estado: cuadro.estado };
   }
 
   // ─────────────────────────── Hojas de ruta ───────────────────────────

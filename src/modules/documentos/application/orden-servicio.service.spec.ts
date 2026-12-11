@@ -34,6 +34,7 @@ import type {
 import * as exportador from './exportador-orden-memorando';
 import {
   filasDeOperativos,
+  MOTIVO_CUADRO_SIN_FIRMAR,
   OrdenServicioService,
   tokensDeTramites,
 } from './orden-servicio.service';
@@ -94,7 +95,7 @@ const operativo = (parcial: Record<string, unknown> = {}): OperativoParaOrden =>
     horaInicio: '18:00',
     horaFin: '23:30',
     activo: true,
-    cuadro: { id: 9, fecha: JORNADA },
+    cuadro: { id: 9, fecha: JORNADA, estado: 'CERRADO' },
     personal: [persona(101, 'BENAVIDES')],
     conductor: {
       id: 70,
@@ -463,6 +464,21 @@ describe('OrdenServicioService · emisión', () => {
     expect(crear).not.toHaveBeenCalled();
   });
 
+  it('flujo secuencial · sin la matriz firmada no se emite (409 CUADRO_SIN_FIRMAR, PV-34)', async () => {
+    const { servicio, crear } = armar({
+      operativoActual: operativo({
+        cuadro: { id: 9, fecha: JORNADA, estado: 'APROBADO' },
+      }),
+    });
+
+    const fallo = await capturar(servicio.emitir(500, DIRECTOR));
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).code).toBe('CUADRO_SIN_FIRMAR');
+    expect((fallo as ReglaNegocioError).message).toBe(MOTIVO_CUADRO_SIN_FIRMAR);
+    expect(crear).not.toHaveBeenCalled();
+  });
+
   it('un operativo inexistente produce 404', async () => {
     const { servicio } = armar({ operativoActual: null });
 
@@ -750,7 +766,7 @@ describe('G · numeración AMC-OS', () => {
       // La dependencia se deriva de la dirección: con ella configurada, deja de faltar.
       direccion: RolDepartamental.DMIP_OPERATIVOS,
     },
-    operativo: { cuadro: { fecha: JORNADA } },
+    operativo: { cuadro: { fecha: JORNADA, estado: 'CERRADO' } },
     ...parcial,
   });
 
@@ -898,7 +914,7 @@ describe('Tabla de control desde la plantilla (2026-10-08)', () => {
       direccion: RolDepartamental.DMIP_OPERATIVOS,
       telefono: null,
     },
-    operativo: { cuadro: { fecha: JORNADA } },
+    operativo: { cuadro: { fecha: JORNADA, estado: 'CERRADO' } },
   });
 
   it('la fila sale con la acción, quién elabora y las siglas de la plantilla, y la fecha de emisión', async () => {
@@ -1180,7 +1196,7 @@ describe('F · el firmante de la plantilla promueve los borradores al guardarla'
       cargo: 'Agente de control',
       direccion: RolDepartamental.DMIP_OPERATIVOS,
     },
-    operativo: { cuadro: { fecha: JORNADA } },
+    operativo: { cuadro: { fecha: JORNADA, estado: 'CERRADO' } },
   });
 
   it('re-sella el firmante incompleto de un borrador y lo promueve a Vigente con su número', async () => {
@@ -1497,7 +1513,7 @@ describe('Formato por departamento (2026-10-27)', () => {
             cargo: null,
             direccion: RolDepartamental.DMIP_OPERATIVOS,
           },
-          operativo: { cuadro: { fecha: JORNADA } },
+          operativo: { cuadro: { fecha: JORNADA, estado: 'CERRADO' } },
         },
       ],
     });
@@ -1638,7 +1654,7 @@ describe('Propiedad de la orden (2026-10-05)', () => {
       direccion: RolDepartamental.DMIP_OPERATIVOS,
       telefono: null,
     },
-    operativo: { cuadro: { fecha: JORNADA } },
+    operativo: { cuadro: { fecha: JORNADA, estado: 'CERRADO' } },
   });
 
   it('otro Director NO puede completar los datos de la orden (403) y no se escribe nada', async () => {

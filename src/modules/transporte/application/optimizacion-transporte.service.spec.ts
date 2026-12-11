@@ -146,6 +146,7 @@ const armar = (
   const declarar = jest.fn().mockResolvedValue(undefined);
 
   const planificacion = {
+    exigirTransporteHabilitado: jest.fn().mockResolvedValue(undefined),
     datosDelDia: jest.fn().mockResolvedValue(datos),
     generarTramosDelDia: jest.fn().mockResolvedValue({ generados: 0 }),
     evaluarConductor,

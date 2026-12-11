@@ -20,6 +20,7 @@ import {
   ReglaNegocioError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
+import type { NotificacionesService } from '../../campana/application/notificaciones.service';
 import type { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import type { OperativosService } from '../../operativos/application/operativos.service';
 import type { OperativoCompleto } from '../../operativos/infrastructure/operativos.repository';
@@ -180,7 +181,10 @@ const armar = (
         .mockResolvedValue(opciones.otrosDelRegistro ?? []),
     } as unknown as OperativosService,
     { calcularCargasConductores } as unknown as ElegibilidadService,
-    { exigirEscritura } as unknown as CuadroDiarioService,
+    {
+      exigirEscritura,
+      exigirTransporteHabilitado: jest.fn().mockResolvedValue(undefined),
+    } as unknown as CuadroDiarioService,
     { log } as unknown as LoggerService,
     {
       asignarBloque,
@@ -664,5 +668,103 @@ describe('TransporteService · bandeja de corrección', () => {
       JORNADA,
       false,
     );
+  });
+});
+
+describe('TransporteService · «Sin cubrir» (flujo secuencial, 2026-12-11)', () => {
+  const armarSinCubrir = (habilitado = true) => {
+    const marcarSinCubrir = jest
+      .fn()
+      .mockResolvedValue({ identificadores: ['OCPMO-001-09-DIC-2026'] });
+    const notificar = jest.fn().mockResolvedValue(undefined);
+    const resolver = jest.fn().mockResolvedValue(undefined);
+    const exigirTransporteHabilitado = jest
+      .fn()
+      .mockImplementation(() =>
+        habilitado
+          ? Promise.resolve()
+          : Promise.reject(new Error('DAF_ESPERA_JORNADA')),
+      );
+    const servicio = new TransporteService(
+      {} as unknown as FlotaRepository,
+      {
+        obtener: jest.fn().mockResolvedValue({
+          id: 1,
+          identificador: 'OCPMO-001-09-DIC-2026',
+          grupoRegistro: 'g-1',
+          creadoPor: 55,
+          creadoPorRol: 'DMIP_OPERATIVOS',
+          cuadro: { id: 9, fecha: new Date('2026-12-09T00:00:00.000Z') },
+        }),
+        marcarSinCubrir,
+      } as unknown as OperativosService,
+      {} as unknown as ElegibilidadService,
+      {
+        exigirEscritura: jest.fn().mockResolvedValue({ id: 9 }),
+        exigirTransporteHabilitado,
+      } as unknown as CuadroDiarioService,
+      { log: jest.fn() } as unknown as LoggerService,
+      {} as unknown as PlanificacionTransporteService,
+      { notificar, resolver } as unknown as NotificacionesService,
+    );
+    return { servicio, marcarSinCubrir, notificar, resolver };
+  };
+  const DAF = { usuarioId: 7, rol: 'DAF' } as const;
+
+  it('marca con el motivo y avisa a quien registró, pidiéndole revisarlo', async () => {
+    const { servicio, marcarSinCubrir, notificar } = armarSinCubrir();
+
+    const resultado = await servicio.marcarSinCubrir(
+      1,
+      '  Sin conductores libres en la tarde  ',
+      DAF,
+    );
+
+    expect(resultado.motivo).toBe('Sin conductores libres en la tarde');
+    expect(marcarSinCubrir).toHaveBeenCalledWith(
+      1,
+      'Sin conductores libres en la tarde',
+      DAF,
+    );
+    expect(notificar).toHaveBeenCalledWith(
+      [55],
+      expect.objectContaining({
+        texto: 'La DAF no pudo cubrir el transporte de OCPMO-001-09-DIC-2026',
+        detalle: 'Jornada 09/12 · «Sin conductores libres en la tarde»',
+        tipo: 'SIN_TRANSPORTE',
+        clave: 'sin-transporte:2026-12-09:g-1',
+        requiereAccionPara: [55],
+        enlace: '/cuadro/mis-operativos?fecha=2026-12-09',
+      }),
+    );
+  });
+
+  it('un motivo en blanco es 400 y no marca nada', async () => {
+    const { servicio, marcarSinCubrir } = armarSinCubrir();
+
+    const fallo = await capturar(servicio.marcarSinCubrir(1, '   ', DAF));
+
+    expect((fallo as { code: string }).code).toBe('VALIDACION');
+    expect(marcarSinCubrir).not.toHaveBeenCalled();
+  });
+
+  it('antes de que las áreas aprueben, espera como asignar', async () => {
+    const { servicio, marcarSinCubrir } = armarSinCubrir(false);
+
+    await expect(servicio.marcarSinCubrir(1, 'motivo', DAF)).rejects.toThrow(
+      'DAF_ESPERA_JORNADA',
+    );
+    expect(marcarSinCubrir).not.toHaveBeenCalled();
+  });
+
+  it('quitar la marca resuelve el aviso de quien registró', async () => {
+    const { servicio, marcarSinCubrir, resolver } = armarSinCubrir();
+
+    await servicio.quitarSinCubrir(1, DAF);
+
+    expect(marcarSinCubrir).toHaveBeenCalledWith(1, null, DAF);
+    expect(resolver).toHaveBeenCalledWith('sin-transporte:2026-12-09:g-1', [
+      'SIN_TRANSPORTE',
+    ]);
   });
 });

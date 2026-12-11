@@ -19,13 +19,18 @@
  * viernes se evalúa como `DIARIO`. No hay calendario de feriados en el sistema: un feriado entre
  * semana se evalúa como un día laborable más.
  *
+ * LA DAF NO TIENE HORA DE CIERRE (2026-12-11, plan `PLAN-flujo-jornada-secuencial.md`, D4). Su
+ * ventana solo dice desde qué hora asigna: después de la hora de cierre todavía puede asignar y
+ * finalizar el transporte, porque el cuadro pasa a «Listo para aprobar» solo con «Finalizar
+ * transporte». Lo que la detiene es esperar a que las áreas cierren y aprueben (`DAF_ESPERA_JORNADA`).
+ *
  * Se expone como clase propia y no como método privado de la guarda para que el
  * `VentanaCargaService` del submódulo `configuracion` (M-08) la reutilice en lugar
  * de reimplementarla.
  */
 
 import { Injectable } from '@nestjs/common';
-import type { VentanaCarga } from '@prisma/client';
+import { RolDepartamental, type VentanaCarga } from '@prisma/client';
 
 import { diaIsoEnZona, horaEnZona } from '../../utilidades/marca-tiempo';
 
@@ -83,10 +88,10 @@ export class VentanaCargaEvaluador {
       ventana.horaApertura,
       usaDias ? ventana.diaApertura : null,
     );
-    const cierre = componer(
-      ventana.horaCierre,
-      usaDias ? ventana.diaCierre : null,
-    );
+    const cierre =
+      ventana.rol === RolDepartamental.DAF
+        ? null
+        : componer(ventana.horaCierre, usaDias ? ventana.diaCierre : null);
 
     const dentro = estaDentro(actual, apertura, cierre);
 

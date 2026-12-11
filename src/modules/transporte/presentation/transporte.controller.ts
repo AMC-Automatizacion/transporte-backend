@@ -21,10 +21,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseIntPipe,
   Patch,
+  Post,
   Put,
   Query,
   UseGuards,
@@ -46,6 +50,7 @@ import {
 import { TransporteService } from '../application/transporte.service';
 import {
   ActualizarTransporteDto,
+  MarcarSinCubrirDto,
   aDestinoResponse,
   aPendienteResponse,
   aTransporteResponse,
@@ -206,6 +211,31 @@ export class TransporteController {
       resultado.conductor,
       resultado.vehiculo,
     );
+  }
+
+  /**
+   * «Sin cubrir» (2026-12-11): la DAF no puede cubrir el transporte y lo dice con un motivo. Avisa
+   * a quien registró el operativo. 409 `DAF_ESPERA_JORNADA` antes de que las áreas aprueben.
+   */
+  @Post('operativos/:id/sin-cubrir')
+  @HttpCode(HttpStatus.OK)
+  @RequierePermiso('transporte:asignar')
+  async marcarSinCubrir(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: MarcarSinCubrirDto,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ) {
+    return this.transporte.marcarSinCubrir(id, dto.motivo, comoAutor(usuario));
+  }
+
+  /** Quita la marca «Sin cubrir»: el operativo vuelve a esperar conductor y vehículo. */
+  @Delete('operativos/:id/sin-cubrir')
+  @RequierePermiso('transporte:asignar')
+  async quitarSinCubrir(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioActual() usuario: UsuarioAutenticado,
+  ) {
+    return this.transporte.quitarSinCubrir(id, comoAutor(usuario));
   }
 
   /**

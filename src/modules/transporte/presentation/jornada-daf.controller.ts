@@ -19,6 +19,10 @@
  * `GET /transporte/conductores/:id/huecos-libres?fecha=` son LECTURAS (sin ventana, igual que el
  * resumen) con `transporte:asignar`.
  *
+ * «FINALIZAR TRANSPORTE» (2026-12-11, flujo secuencial): `POST /transporte/jornada-daf/:fecha/finalizar`
+ * pasa el cuadro a «Listo para aprobar». Sin ventana, como el resto: la DAF puede finalizar tarde
+ * (D4); lo que exige lo valida `CuadroDiarioService.finalizarTransporte`.
+ *
  * PERMISOS QUE YA EXISTEN: `transporte:asignar` (resumen, candidatos, huecos, emitir) y
  * `flota:capacidad:ver` / `flota:capacidad:declarar` (vehículos que salen). No hay permiso nuevo.
  */
@@ -62,6 +66,14 @@ export class JornadaDafController {
   @RequierePermiso('transporte:asignar')
   async resumen(@Param('fecha') fecha: string) {
     return this.jornada.resumen(exigirFecha(fecha));
+  }
+
+  /** «Finalizar transporte»: el cuadro pasa a «Listo para aprobar» (flujo secuencial, 2026-12-11). */
+  @Post('jornada-daf/:fecha/finalizar')
+  @HttpCode(HttpStatus.OK)
+  @RequierePermiso('transporte:asignar')
+  async finalizar(@Param('fecha') fecha: string) {
+    return this.jornada.finalizar(exigirFecha(fecha));
   }
 
   /** Conductores para un operativo, por categoría y con su motivo. */

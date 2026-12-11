@@ -24,7 +24,6 @@ import {
   ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import type { LoggerService } from '../../../common/logger/logger.service';
-import type { VentanaCargaService } from '../../configuracion/application/ventana-carga.service';
 import type { VentanaJornadaService } from '../../../common/auth/application/ventana-jornada.service';
 import type { HistorialJornadaService } from '../../talento-operativo/application/historial-jornada.service';
 import type {
@@ -58,11 +57,12 @@ const armar = (
   opciones: {
     existente?: CuadroDiario | null;
     departamentalAbierta?: boolean;
-    transporteAbierta?: boolean;
     ventanasActivas?: boolean;
     pendientes?: OperativoSinTransporte[];
     /** Patrullas compartidas sin el aporte del departamento que lo pone. */
     sinAporte?: OperativoSinAporte[];
+    /** Operativos que piden vehículo a la DAF sin conductor y placa (flujo secuencial). */
+    sinTransporte?: OperativoSinTransporte[];
     /** El registro de esa jornada ya cerró para quien escribe (RN-56 por jornada). */
     jornadaCerrada?: { fecha: string; mensaje: string } | null;
     /** El Aprobador devolvió la jornada de ese departamento. */
@@ -72,10 +72,10 @@ const armar = (
   const {
     existente = null,
     departamentalAbierta = false,
-    transporteAbierta = false,
     ventanasActivas = true,
     pendientes = [],
     sinAporte = [],
+    sinTransporte = [],
     jornadaCerrada = null,
     jornadaDevuelta = false,
   } = opciones;
@@ -107,17 +107,6 @@ const armar = (
   const anularFirmas = jest.fn().mockResolvedValue(0);
   const crearFirma = jest.fn().mockResolvedValue({ id: 1 });
 
-  // Se devuelven ventanas ACTIVAS: lo que se está probando aquí es el horario, no la
-  // desactivación. El caso de la ventana desactivada tiene su propia prueba.
-  const obtenerEstado = jest.fn().mockImplementation((rol: RolDepartamental) =>
-    Promise.resolve({
-      rol,
-      activo: ventanasActivas,
-      abierta:
-        rol === RolDepartamental.DAF ? transporteAbierta : departamentalAbierta,
-    }),
-  );
-
   const estadoDeJornada = jest.fn().mockImplementation(() =>
     Promise.resolve({
       abierta: departamentalAbierta,
@@ -138,6 +127,9 @@ const armar = (
         .fn()
         .mockResolvedValue(pendientes),
       operativosSinAporteCompartido: jest.fn().mockResolvedValue(sinAporte),
+      operativosConTransportePendiente: jest
+        .fn()
+        .mockResolvedValue(sinTransporte),
       contarOperativos: jest.fn().mockResolvedValue(3),
       anularFirmas,
       crearFirma,
@@ -148,7 +140,6 @@ const armar = (
           operacion(CLIENTE),
         ),
     } as unknown as CuadroDiarioRepository,
-    { obtenerEstado } as unknown as VentanaCargaService,
     {
       consolidarJornada,
       descartarJornada,
@@ -343,42 +334,52 @@ describe('CuadroDiarioService · el estado sigue a las ventanas', () => {
     expect(actualizarEstado).not.toHaveBeenCalled();
   });
 
-  it('cerrada la departamental y abierta la de transporte, pasa a EN_TRANSPORTE', async () => {
-    const { servicio } = armar({
-      existente: cuadro(),
-      transporteAbierta: true,
+  it('cerrada la departamental pasa a EN_TRANSPORTE y ahí se queda: la hora de la DAF ya no lo aprueba (D4)', async () => {
+    const { servicio, actualizarEstado } = armar({ existente: cuadro() });
+
+    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.EN_TRANSPORTE);
+    expect(actualizarEstado).toHaveBeenCalledTimes(1);
+  });
+
+  it('D6 · un cuadro listo para aprobar con transporte pendiente vuelve a EN_TRANSPORTE, con su traza', async () => {
+    const { servicio, registrar } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      sinTransporte: [{ identificador: 'OCPMO-001' } as OperativoSinTransporte],
     });
 
     const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
 
     expect(resultado.estado).toBe(EstadoCuadro.EN_TRANSPORTE);
-  });
-
-  it('con las dos ventanas vencidas llega hasta APROBADO, sin saltarse EN_TRANSPORTE', async () => {
-    const { servicio, actualizarEstado } = armar({ existente: cuadro() });
-
-    const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
-
-    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
-    // Dos escalones, uno por llamada: INV-03 se respeta también aquí.
-    expect(actualizarEstado).toHaveBeenCalledTimes(2);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cambios: [
+          {
+            campo: 'cuad_estado',
+            valorAnterior: EstadoCuadro.APROBADO,
+            valorNuevo: EstadoCuadro.EN_TRANSPORTE,
+          },
+        ],
+      }),
+      CLIENTE,
+    );
   });
 
   it('una ventana DESACTIVADA no retiene el cuadro, aunque deje escribir', async () => {
     // M-08: la ventana desactivada significa «sin restricción horaria», y su evaluador
     // devuelve que se puede escribir siempre. Si eso retuviera la jornada, desactivar
-    // la ventana de la DAF dejaría el cuadro sin poder llegar nunca a APROBADO y la
-    // Dirección no podría cerrarlo.
+    // el registro de un departamento dejaría el cuadro atrapado en borrador y la DAF no
+    // podría finalizar ni la Dirección cerrar.
     const { servicio } = armar({
       existente: cuadro(),
       departamentalAbierta: true,
-      transporteAbierta: true,
       ventanasActivas: false,
     });
 
     const resultado = await servicio.sincronizarConVentanas(MIERCOLES);
 
-    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
+    expect(resultado.estado).toBe(EstadoCuadro.EN_TRANSPORTE);
   });
 
   it('nunca retrocede: un cuadro aprobado no vuelve a borrador', async () => {
@@ -456,6 +457,42 @@ describe('CuadroDiarioService · cierre', () => {
     expect((fallo as ReglaNegocioError).message).toContain('ICNECU-001');
     expect((fallo as ReglaNegocioError).message).toContain('sin conductor');
     expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  it('flujo secuencial · no se firma mientras la DAF no cargue conductor y vehículo (409)', async () => {
+    const { servicio, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      sinTransporte: [
+        { identificador: 'OCPMO-001', horaInicio: '08:00', horaFin: '16:00' },
+        { identificador: 'OCL-001', horaInicio: '09:00', horaFin: '13:00' },
+      ],
+    });
+
+    const fallo: unknown = await servicio
+      .prepararCierre(MIERCOLES)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).code).toBe(
+      CODIGOS_ERROR.TRANSPORTE_PENDIENTE,
+    );
+    expect((fallo as ReglaNegocioError).message).toContain(
+      '2 operativos siguen sin conductor o vehículo de la DAF (OCPMO-001, OCL-001)',
+    );
+    expect((fallo as ReglaNegocioError).details).toEqual({
+      operativos: ['OCPMO-001', 'OCL-001'],
+    });
+    expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  it('flujo secuencial · con el transporte completo, el cierre sigue', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+
+    await expect(servicio.prepararCierre(MIERCOLES)).resolves.toMatchObject({
+      pendientes: [],
+    });
   });
 
   /**
@@ -862,5 +899,125 @@ describe('CuadroDiarioService · cierre del registro por jornada', () => {
       '2026-08-05',
       expect.any(Date),
     );
+  });
+});
+
+describe('CuadroDiarioService · «Finalizar transporte» (flujo secuencial, D4)', () => {
+  it('con todo cargado, el cuadro pasa a «Listo para aprobar» con su traza', async () => {
+    const { servicio, registrar } = armar({
+      existente: cuadro({ estado: EstadoCuadro.EN_TRANSPORTE }),
+    });
+
+    const resultado = await servicio.finalizarTransporte(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cambios: [
+          {
+            campo: 'cuad_estado',
+            valorAnterior: EstadoCuadro.EN_TRANSPORTE,
+            valorNuevo: EstadoCuadro.APROBADO,
+          },
+        ],
+      }),
+      CLIENTE,
+    );
+    await expect(servicio.transporteFinalizado(MIERCOLES)).resolves.toBe(true);
+  });
+
+  it('con un operativo sin conductor ni vehículo, 409 TRANSPORTE_PENDIENTE y no avanza', async () => {
+    const { servicio, actualizarEstado } = armar({
+      existente: cuadro({ estado: EstadoCuadro.EN_TRANSPORTE }),
+      sinTransporte: [{ identificador: 'OCPMO-001' } as OperativoSinTransporte],
+    });
+
+    const fallo = (await servicio
+      .finalizarTransporte(MIERCOLES)
+      .catch((error: unknown) => error)) as ReglaNegocioError;
+
+    expect(fallo.code).toBe(CODIGOS_ERROR.TRANSPORTE_PENDIENTE);
+    expect(fallo.message).toContain('No se puede finalizar el transporte');
+    expect(actualizarEstado).not.toHaveBeenCalled();
+  });
+
+  it('con el registro de un área abierto, la DAF espera (409 DAF_ESPERA_JORNADA)', async () => {
+    const { servicio } = armar({
+      existente: cuadro(),
+      departamentalAbierta: true,
+    });
+
+    const fallo = (await servicio
+      .finalizarTransporte(MIERCOLES)
+      .catch((error: unknown) => error)) as ReglaNegocioError;
+
+    expect(fallo.code).toBe(CODIGOS_ERROR.DAF_ESPERA_JORNADA);
+  });
+
+  it('finalizar dos veces no es un error ni escribe de nuevo', async () => {
+    const { servicio, actualizarEstado } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+
+    const resultado = await servicio.finalizarTransporte(MIERCOLES);
+
+    expect(resultado.estado).toBe(EstadoCuadro.APROBADO);
+    expect(actualizarEstado).not.toHaveBeenCalled();
+  });
+
+  it('sin cuadro, no está finalizado', async () => {
+    const { servicio } = armar();
+
+    await expect(servicio.transporteFinalizado(MIERCOLES)).resolves.toBe(false);
+  });
+});
+
+describe('CuadroDiarioService · la DAF espera los operativos aprobados (flujo secuencial)', () => {
+  const PENDIENTE = { departamentoNombre: 'DMIP · Unidad de Operativos' };
+
+  it('con el registro cerrado y todo aprobado, la DAF asigna', async () => {
+    const { servicio } = armar({ departamentalAbierta: false });
+
+    await expect(servicio.estadoTransporte(MIERCOLES)).resolves.toEqual({
+      habilitado: true,
+      registroAbierto: false,
+      departamentosPendientes: [],
+    });
+    await expect(
+      servicio.exigirTransporteHabilitado(MIERCOLES),
+    ).resolves.toBeUndefined();
+  });
+
+  it('con el registro abierto, la DAF espera', async () => {
+    const { servicio } = armar({ departamentalAbierta: true });
+
+    const estado = await servicio.estadoTransporte(MIERCOLES);
+
+    expect(estado.habilitado).toBe(false);
+    expect(estado.registroAbierto).toBe(true);
+  });
+
+  it('con un departamento sin aprobar, 409 DAF_ESPERA_JORNADA con quién falta', async () => {
+    const { servicio, pendientesDeCierre } = armar({
+      departamentalAbierta: false,
+    });
+    pendientesDeCierre.mockResolvedValue([PENDIENTE]);
+
+    const fallo = (await servicio
+      .exigirTransporteHabilitado(MIERCOLES)
+      .catch((error: unknown) => error)) as {
+      code: string;
+      message: string;
+      details: unknown;
+    };
+
+    expect(fallo.code).toBe(CODIGOS_ERROR.DAF_ESPERA_JORNADA);
+    expect(fallo.message).toContain(
+      'falta la aprobación de DMIP · Unidad de Operativos',
+    );
+    expect(fallo.details).toEqual({
+      registroAbierto: false,
+      departamentos: ['DMIP · Unidad de Operativos'],
+    });
   });
 });
