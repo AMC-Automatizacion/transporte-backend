@@ -139,8 +139,12 @@ export class JornadaDafService {
 
   // ─────────────────────────── Resumen ───────────────────────────
 
-  /** Todo lo que el flujo de 4 pasos necesita, en una llamada. No escribe nada. */
+  /**
+   * Todo lo que el flujo de 4 pasos necesita, en una llamada. Solo escribe el estado del cuadro,
+   * que primero pone al día (`transporteFinalizado`, flujo secuencial del 2026-12-11).
+   */
   async resumen(fecha: Date) {
+    const finalizado = await this.cuadros.transporteFinalizado(fecha);
     const [
       preparacion,
       dia,
@@ -436,6 +440,8 @@ export class JornadaDafService {
       pasos,
       /** Flujo secuencial (2026-12-11): si la DAF ya puede asignar y, si no, qué falta. */
       habilitacion,
+      /** Si la DAF ya finalizó el transporte: el cuadro está «Listo para aprobar» o firmado. */
+      finalizado,
       preparacion: {
         requisitos: requisitos satisfies Requisito[],
         listos,
@@ -1114,6 +1120,14 @@ export class JornadaDafService {
         hayAdvertencia: capacidad.veredicto?.hayAdvertencia ?? false,
       },
     };
+  }
+
+  // ─────────────────────────── Finalizar ───────────────────────────
+
+  /** «Finalizar transporte» (2026-12-11): el cuadro pasa a «Listo para aprobar». */
+  async finalizar(fecha: Date) {
+    const cuadro = await this.cuadros.finalizarTransporte(fecha);
+    return { fecha: fecha.toISOString().slice(0, 10), estado: cuadro.estado };
   }
 
   // ─────────────────────────── Hojas de ruta ───────────────────────────

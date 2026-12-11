@@ -94,8 +94,8 @@ describe('VentanaCargaEvaluador', () => {
       expect(evaluador.evaluar(daf, A_LAS(15, 30)).puedeEscribir).toBe(true);
     });
 
-    it('rechaza a las 17H00, pasado el cierre', () => {
-      expect(evaluador.evaluar(daf, A_LAS(17)).puedeEscribir).toBe(false);
+    it('a las 17H00, pasado el cierre, todavía asigna y finaliza (D4, 2026-12-11)', () => {
+      expect(evaluador.evaluar(daf, A_LAS(17)).puedeEscribir).toBe(true);
     });
   });
 

@@ -151,6 +151,10 @@ const armar = (
     veredicto: { hayAdvertencia: false },
   });
   const obtenerPorFecha = jest.fn().mockResolvedValue({ id: 1 });
+  const transporteFinalizado = jest.fn().mockResolvedValue(false);
+  const finalizarTransporte = jest
+    .fn()
+    .mockResolvedValue({ estado: 'APROBADO' });
   const operativos = [
     {
       id: 1,
@@ -308,6 +312,8 @@ const armar = (
     } as unknown as CapacidadFlotaService,
     {
       obtenerPorFecha,
+      transporteFinalizado,
+      finalizarTransporte,
       estadoTransporte: jest.fn().mockResolvedValue({
         habilitado: true,
         registroAbierto: false,
@@ -330,6 +336,8 @@ const armar = (
   );
   return {
     servicio,
+    transporteFinalizado,
+    finalizarTransporte,
     repartoDeConductores,
     registrar,
     guardarVehiculoJornada,
@@ -343,6 +351,28 @@ const capturar = async (promesa: Promise<unknown>): Promise<unknown> =>
   promesa.catch((error: unknown) => error);
 
 describe('JornadaDafService · resumen', () => {
+  it('dice si la DAF ya finalizó el transporte, con el cuadro al día (2026-12-11)', async () => {
+    const { servicio, transporteFinalizado } = armar(
+      dia({ tramosHoy: [tramo(1)] }),
+    );
+    transporteFinalizado.mockResolvedValue(true);
+
+    const r = await servicio.resumen(FECHA);
+
+    expect(r.finalizado).toBe(true);
+    expect(transporteFinalizado).toHaveBeenCalledWith(FECHA);
+  });
+
+  it('«Finalizar transporte» delega en el cuadro y devuelve su estado (2026-12-11)', async () => {
+    const { servicio, finalizarTransporte } = armar(dia({ tramosHoy: [] }));
+
+    await expect(servicio.finalizar(FECHA)).resolves.toEqual({
+      fecha: FECHA.toISOString().slice(0, 10),
+      estado: 'APROBADO',
+    });
+    expect(finalizarTransporte).toHaveBeenCalledWith(FECHA);
+  });
+
   it('el vehículo de otra institución no pide transporte y se cuenta aparte (2026-10-23)', async () => {
     const { servicio } = armar(dia({ tramosHoy: [tramo(1)] }), {
       operativosExtra: [
