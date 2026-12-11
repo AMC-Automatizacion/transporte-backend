@@ -161,7 +161,10 @@ export function datosDeClave(clave: string | null | undefined): {
       departamento: jornada[2] as RolDepartamental,
     };
   }
-  const compartido = /^compartido:(\d{4}-\d{2}-\d{2}):/.exec(clave ?? '');
+  // El operativo compartido y el «Sin cubrir» de la DAF (2026-12-11) llevan la jornada igual.
+  const compartido = /^(?:compartido|sin-transporte):(\d{4}-\d{2}-\d{2}):/.exec(
+    clave ?? '',
+  );
   return { fechaJornada: compartido?.[1] ?? null, departamento: null };
 }
 

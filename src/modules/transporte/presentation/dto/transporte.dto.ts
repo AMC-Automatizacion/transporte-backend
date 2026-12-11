@@ -87,6 +87,14 @@ export class ActualizarTransporteDto {
   vehiculoId: number;
 }
 
+/** «Sin cubrir» (2026-12-11): por qué la DAF no pudo cubrir el transporte. Obligatorio. */
+export class MarcarSinCubrirDto {
+  @MaxLength(250, { message: 'El motivo no supera los 250 caracteres.' })
+  @IsString({ message: 'El motivo debe ser texto.' })
+  @IsNotEmpty({ message: 'Indique por qué no se puede cubrir el transporte.' })
+  motivo: string;
+}
+
 // ─────────────────── Administración de la flota ───────────────────
 
 export class CrearConductorDto {

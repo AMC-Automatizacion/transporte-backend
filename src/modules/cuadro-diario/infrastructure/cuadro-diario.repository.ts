@@ -176,7 +176,8 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
    * Flujo secuencial (2026-12-11). Los operativos que piden vehículo a la DAF y siguen sin
    * conductor y placa: la misma regla de las alertas ALV-02/03 (`alertas-operativo.ts`): el
    * formulario habilita vehículo, el tipo lo pide y el transporte sigue PENDIENTE (ASIGNADO
-   * exige los dos campos). Sin alguno de estos no se firma la matriz.
+   * exige los dos campos). Sin alguno de estos no se firma la matriz. Lo que la DAF marcó «Sin
+   * cubrir» (con su motivo) ya está resuelto: no cuenta.
    */
   async operativosConTransportePendiente(
     fecha: Date,
@@ -188,10 +189,30 @@ export class CuadroDiarioRepository extends RepositorioPrisma {
         estadoTransporte: EstadoTransporte.PENDIENTE,
         tipoTransporte: { notIn: [...TIPOS_SIN_VEHICULO_DAF] },
         formulario: { politicaVehiculo: { not: PoliticaVehiculo.NO_APLICA } },
+        sinCubrirMotivo: null,
       },
       select: { identificador: true, horaInicio: true, horaFin: true },
       orderBy: { identificador: 'asc' },
     });
+  }
+
+  /** Los operativos activos que la DAF marcó «Sin cubrir» (2026-12-11), con su motivo. */
+  async operativosSinCubrir(
+    fecha: Date,
+  ): Promise<{ identificador: string; motivo: string }[]> {
+    const filas = await this.prisma.operativo.findMany({
+      where: {
+        activo: true,
+        cuadro: { fecha },
+        sinCubrirMotivo: { not: null },
+      },
+      select: { identificador: true, sinCubrirMotivo: true },
+      orderBy: { identificador: 'asc' },
+    });
+    return filas.map((fila) => ({
+      identificador: fila.identificador,
+      motivo: fila.sinCubrirMotivo ?? '',
+    }));
   }
 
   /**

@@ -657,21 +657,21 @@ export class CuadroDiarioService {
   // ─────────────────────────── Apoyo ───────────────────────────
 
   /**
-   * INV-11. Ningún operativo con condicionante nocturno puede seguir con transporte
-   * pendiente al cerrar.
-   *
-   * PV-05: la verificación se hace **al cerrar y no al registrar**, porque el conductor
-   * lo asigna la DAF después. Registrar el operativo nocturno sin conductor es normal;
-   * cerrar la jornada dejándolo así, no.
-   */
-  /**
    * Los operativos que piden vehículo a la DAF y siguen sin conductor y placa (flujo secuencial,
-   * 2026-12-11). Lo usa el resumen del modal «Aprobar cuadro» con la misma regla del 409.
+   * 2026-12-11). Lo usa el resumen del modal «Aprobar cuadro» con la misma regla del 409. Los que
+   * la DAF marcó «Sin cubrir» no cuentan: van en `sinCubrir`.
    */
   async transportePendiente(fecha: Date): Promise<string[]> {
     const pendientes =
       await this.repositorio.operativosConTransportePendiente(fecha);
     return pendientes.map((operativo) => operativo.identificador);
+  }
+
+  /** Los operativos que la DAF marcó «Sin cubrir», con su motivo (2026-12-11). Informativo. */
+  async sinCubrir(
+    fecha: Date,
+  ): Promise<{ identificador: string; motivo: string }[]> {
+    return this.repositorio.operativosSinCubrir(fecha);
   }
 
   /**
@@ -693,6 +693,14 @@ export class CuadroDiarioService {
     );
   }
 
+  /**
+   * INV-11. Ningún operativo con condicionante nocturno puede seguir con transporte
+   * pendiente al cerrar.
+   *
+   * PV-05: la verificación se hace **al cerrar y no al registrar**, porque el conductor
+   * lo asigna la DAF después. Registrar el operativo nocturno sin conductor es normal;
+   * cerrar la jornada dejándolo así, no.
+   */
   private async exigirCondicionanteResuelto(fecha: Date): Promise<void> {
     const pendientes =
       await this.repositorio.operativosConCondicionantePendiente(fecha);

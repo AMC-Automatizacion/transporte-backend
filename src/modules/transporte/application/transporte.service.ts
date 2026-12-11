@@ -34,6 +34,7 @@ import { Injectable } from '@nestjs/common';
 import {
   EstadoTransporte,
   PoliticaVehiculo,
+  TipoNotificacion,
   type Conductor,
   type Vehiculo,
 } from '@prisma/client';
@@ -42,8 +43,10 @@ import { CODIGOS_ERROR } from '../../../common/errors/codigos-error';
 import {
   RecursoNoEncontradoError,
   ReglaNegocioError,
+  ValidacionError,
 } from '../../../common/errors/errores-dominio';
 import { LoggerService } from '../../../common/logger/logger.service';
+import { NotificacionesService } from '../../campana/application/notificaciones.service';
 import { CuadroDiarioService } from '../../cuadro-diario/application/cuadro-diario.service';
 import {
   OperativosService,
@@ -111,6 +114,7 @@ export class TransporteService {
     private readonly cuadros: CuadroDiarioService,
     private readonly logger: LoggerService,
     private readonly planificacion: PlanificacionTransporteService,
+    private readonly notificaciones: NotificacionesService,
   ) {}
 
   // ─────────────────────────── Consulta ───────────────────────────
@@ -379,6 +383,70 @@ export class TransporteService {
     return { operativo: actualizado, conductor: null, vehiculo: null };
   }
 
+  /**
+   * «SIN CUBRIR» (2026-12-11, plan `PLAN-flujo-jornada-secuencial.md`, fase 3). La DAF no puede
+   * cubrir el transporte y lo deja dicho con un motivo: el operativo deja de bloquear la firma de la
+   * Matriz y quien lo registró recibe un aviso que le pide revisarlo. Con la jornada aprobada (el
+   * mismo candado que asignar) y el cuadro abierto.
+   */
+  async marcarSinCubrir(
+    operativoId: number,
+    motivo: string,
+    autor: Autor,
+  ): Promise<{ identificadores: string[]; motivo: string }> {
+    const texto = motivo.trim();
+    if (texto === '') {
+      throw new ValidacionError(
+        'Indique por qué no se puede cubrir el transporte.',
+        { operativoId },
+      );
+    }
+    const operativo = await this.exigirParaSinCubrir(operativoId, autor);
+    const { identificadores } = await this.operativos.marcarSinCubrir(
+      operativoId,
+      texto,
+      autor,
+    );
+    await this.notificaciones.notificar([operativo.creadoPor], {
+      texto: `La DAF no pudo cubrir el transporte de ${compactar(identificadores)}`,
+      detalle: `Jornada ${fechaCorta(operativo.cuadro.fecha)} · «${texto}»`,
+      tipo: TipoNotificacion.SIN_TRANSPORTE,
+      enlace: `/cuadro/mis-operativos?fecha=${aIso(operativo.cuadro.fecha)}`,
+      clave: claveSinTransporte(operativo),
+      excluir: autor.usuarioId,
+      requiereAccionPara: [operativo.creadoPor],
+      departamento: operativo.creadoPorRol,
+    });
+    return { identificadores, motivo: texto };
+  }
+
+  /** Quita la marca «Sin cubrir» y resuelve el aviso a quien registró. */
+  async quitarSinCubrir(
+    operativoId: number,
+    autor: Autor,
+  ): Promise<{ identificadores: string[] }> {
+    const operativo = await this.exigirParaSinCubrir(operativoId, autor);
+    const { identificadores } = await this.operativos.marcarSinCubrir(
+      operativoId,
+      null,
+      autor,
+    );
+    await this.notificaciones.resolver(claveSinTransporte(operativo), [
+      TipoNotificacion.SIN_TRANSPORTE,
+    ]);
+    return { identificadores };
+  }
+
+  private async exigirParaSinCubrir(
+    operativoId: number,
+    autor: Autor,
+  ): Promise<OperativoCompleto> {
+    const operativo = await this.exigirOperativo(operativoId, autor);
+    await this.cuadros.exigirEscritura(operativo.cuadro.fecha);
+    await this.cuadros.exigirTransporteHabilitado(operativo.cuadro.fecha);
+    return operativo;
+  }
+
   // ─────────────────────────── Apoyo ───────────────────────────
 
   /**
@@ -495,3 +563,21 @@ function comoConductorDisponible(
       : null,
   };
 }
+
+const aIso = (fecha: Date): string => fecha.toISOString().slice(0, 10);
+
+/** «09/12». */
+const fechaCorta = (fecha: Date): string => {
+  const [, mes, dia] = aIso(fecha).split('-');
+  return `${dia}/${mes}`;
+};
+
+/** «OCPMO-001-09-DIC-2026» o «IGECU-001-09-DIC-2026 y 2 más». */
+const compactar = (identificadores: readonly string[]): string =>
+  identificadores.length <= 1
+    ? (identificadores[0] ?? '')
+    : `${identificadores[0]} y ${identificadores.length - 1} más`;
+
+/** Una clave por registro: marcar otra vez deja obsoleto el aviso anterior. */
+const claveSinTransporte = (operativo: OperativoCompleto): string =>
+  `sin-transporte:${aIso(operativo.cuadro.fecha)}:${operativo.grupoRegistro}`;

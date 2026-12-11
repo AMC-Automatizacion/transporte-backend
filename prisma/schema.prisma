@@ -290,6 +290,8 @@ enum TipoNotificacion {
   PARCIAL
   CAMBIO
   RETIRO
+  /// La DAF no pudo cubrir el transporte de un operativo (2026-12-11): aviso a quien lo registró.
+  SIN_TRANSPORTE
 
   @@map("e_tipo_notificacion")
 }
@@ -1177,6 +1179,12 @@ model Operativo {
   conductorId            Int?             @map("cond_id")
   vehiculoId             Int?             @map("vehi_id")
   asignadoEn             DateTime?        @map("oper_asignado_en") @db.Timestamptz(3)
+  /// SIN CUBRIR (2026-12-11, migración 20261211120000): la DAF no pudo cubrir el transporte y lo
+  /// dice con un motivo. No bloquea la firma de la Matriz; asignar conductor y placa la borra. Los
+  /// tres o ninguno (ck_operativo_sin_cubrir). Sin FK en `sinCubrirPor`, como `creadoPor`.
+  sinCubrirMotivo        String?          @map("oper_sin_cubrir_motivo") @db.VarChar(250)
+  sinCubrirEn            DateTime?        @map("oper_sin_cubrir_en") @db.Timestamptz(3)
+  sinCubrirPor           Int?             @map("oper_sin_cubrir_por")
 
   /// Derivado: permite filtrar sin abrir el documento JSON.
   alertaActiva Boolean @default(true) @map("oper_alerta_activa")

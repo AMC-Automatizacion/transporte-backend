@@ -213,6 +213,8 @@ export class JornadaDafService {
         zonal: o.zonales[0]?.zonal.nombre ?? null,
         zonalId: o.zonales[0]?.zonal.id ?? null,
         punto: o.puntoEncuentro?.nombre ?? null,
+        /** «Sin cubrir» (2026-12-11): el motivo con que la DAF lo dejó sin conductor, o nulo. */
+        sinCubrir: o.sinCubrirMotivo,
         /**
          * Registro agrupado (2026-10-28 el 8; 2026-11-04 la patrulla 5/6): UNA solicitud por
          * registro. Sus identificadores, las zonas que no son la principal («También atiende»), sus
