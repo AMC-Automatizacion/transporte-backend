@@ -487,6 +487,7 @@ export class CuadroDiarioService {
     }
 
     await this.exigirCondicionanteResuelto(fecha);
+    await this.exigirTransporteCompleto(fecha);
     await this.exigirAporteCompartido(fecha);
 
     // APROBACIÓN DE LA JORNADA. Desde el 2026-11-17 la matriz solo se firma con TODOS los
@@ -624,6 +625,35 @@ export class CuadroDiarioService {
    * lo asigna la DAF después. Registrar el operativo nocturno sin conductor es normal;
    * cerrar la jornada dejándolo así, no.
    */
+  /**
+   * Los operativos que piden vehículo a la DAF y siguen sin conductor y placa (flujo secuencial,
+   * 2026-12-11). Lo usa el resumen del modal «Aprobar cuadro» con la misma regla del 409.
+   */
+  async transportePendiente(fecha: Date): Promise<string[]> {
+    const pendientes =
+      await this.repositorio.operativosConTransportePendiente(fecha);
+    return pendientes.map((operativo) => operativo.identificador);
+  }
+
+  /**
+   * FLUJO SECUENCIAL (2026-12-11). Primero los operativos, después la DAF, después la matriz:
+   * no se firma mientras la DAF no haya cargado conductor y vehículo en todo lo que lo pide.
+   * Va después del condicionante nocturno, que conserva su mensaje propio.
+   */
+  private async exigirTransporteCompleto(fecha: Date): Promise<void> {
+    const operativos = await this.transportePendiente(fecha);
+    if (operativos.length === 0) return;
+
+    const muestra = operativos.slice(0, 5).join(', ');
+    const resto =
+      operativos.length > 5 ? ` y ${operativos.length - 5} más` : '';
+    throw new ReglaNegocioError(
+      CODIGOS_ERROR.TRANSPORTE_PENDIENTE,
+      `No se puede aprobar y firmar el cuadro: ${operativos.length === 1 ? 'un operativo sigue' : `${operativos.length} operativos siguen`} sin conductor o vehículo de la DAF (${muestra}${resto}).`,
+      { operativos },
+    );
+  }
+
   private async exigirCondicionanteResuelto(fecha: Date): Promise<void> {
     const pendientes =
       await this.repositorio.operativosConCondicionantePendiente(fecha);

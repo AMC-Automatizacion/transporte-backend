@@ -164,6 +164,16 @@ export const CODIGOS_ERROR = {
    */
   CIERRE_CON_PENDIENTES: 'CIERRE_CON_PENDIENTES',
   /**
+   * 409 · Flujo secuencial (2026-12-11): la matriz no se firma mientras un operativo que pide
+   * vehículo a la DAF siga sin conductor y placa. Los identificadores van en `detalles.operativos`.
+   */
+  TRANSPORTE_PENDIENTE: 'TRANSPORTE_PENDIENTE',
+  /**
+   * 409 · Flujo secuencial (2026-12-11): las órdenes de servicio se emiten y firman solo con la
+   * matriz de esa fecha aprobada y firmada (PV-34).
+   */
+  CUADRO_SIN_FIRMAR: 'CUADRO_SIN_FIRMAR',
+  /**
    * 409 · Ya existe ese valor de catálogo —zonal, punto en su zonal, tipo, sigla o denominación—
    * (2026-10-12; antes era un 400). La comparación ignora tildes, mayúsculas y espacios.
    */

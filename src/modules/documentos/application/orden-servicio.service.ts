@@ -30,6 +30,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccionAuditoria,
+  EstadoCuadro,
   type AreaPersonal,
   type Prisma,
   type RolDepartamental,
@@ -109,6 +110,10 @@ import {
 import { textoDeTipoControl } from './tipo-control-texto';
 import { celdasDeOtraInstitucion } from './transporte-otra-institucion';
 import { columnasDeOrden } from '../../operativos/domain/tramite-por-identificador';
+
+/** Flujo secuencial (2026-12-11): sin la matriz firmada no se emiten ni firman órdenes. */
+export const MOTIVO_CUADRO_SIN_FIRMAR =
+  'Las órdenes se emiten cuando la Matriz consolidada de la jornada esté aprobada y firmada.';
 
 /** «15/11/2026»: la fecha de emisión que imprime la orden (la de su jornada). */
 const fechaCorta = (fecha: Date): string => {
@@ -931,6 +936,9 @@ export class OrdenServicioService {
   ): string | null {
     if (!orden.vigente) return 'Esta orden fue reemplazada por una reemisión.';
     if (orden.firma) return 'Esta orden ya está firmada.';
+    if (orden.operativo.cuadro.estado !== EstadoCuadro.CERRADO) {
+      return MOTIVO_CUADRO_SIN_FIRMAR;
+    }
     if (orden.directorId !== null && orden.directorId !== usuarioId) {
       return 'Esta orden la generó otro Director: solo él puede firmarla.';
     }
@@ -1753,6 +1761,15 @@ export class OrdenServicioService {
     }
 
     const operativo = await this.exigirOperativo(operativoId);
+
+    // FLUJO SECUENCIAL (2026-12-11, PV-34): las órdenes salen de la matriz aprobada y firmada.
+    if (operativo.cuadro.estado !== EstadoCuadro.CERRADO) {
+      throw new ReglaNegocioError(
+        CODIGOS_ERROR.CUADRO_SIN_FIRMAR,
+        MOTIVO_CUADRO_SIN_FIRMAR,
+        { operativoId },
+      );
+    }
 
     if (operativo.personal.length === 0) {
       throw new ReglaNegocioError(

@@ -63,6 +63,8 @@ const armar = (
     pendientes?: OperativoSinTransporte[];
     /** Patrullas compartidas sin el aporte del departamento que lo pone. */
     sinAporte?: OperativoSinAporte[];
+    /** Operativos que piden vehículo a la DAF sin conductor y placa (flujo secuencial). */
+    sinTransporte?: OperativoSinTransporte[];
     /** El registro de esa jornada ya cerró para quien escribe (RN-56 por jornada). */
     jornadaCerrada?: { fecha: string; mensaje: string } | null;
     /** El Aprobador devolvió la jornada de ese departamento. */
@@ -76,6 +78,7 @@ const armar = (
     ventanasActivas = true,
     pendientes = [],
     sinAporte = [],
+    sinTransporte = [],
     jornadaCerrada = null,
     jornadaDevuelta = false,
   } = opciones;
@@ -138,6 +141,9 @@ const armar = (
         .fn()
         .mockResolvedValue(pendientes),
       operativosSinAporteCompartido: jest.fn().mockResolvedValue(sinAporte),
+      operativosConTransportePendiente: jest
+        .fn()
+        .mockResolvedValue(sinTransporte),
       contarOperativos: jest.fn().mockResolvedValue(3),
       anularFirmas,
       crearFirma,
@@ -456,6 +462,42 @@ describe('CuadroDiarioService · cierre', () => {
     expect((fallo as ReglaNegocioError).message).toContain('ICNECU-001');
     expect((fallo as ReglaNegocioError).message).toContain('sin conductor');
     expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  it('flujo secuencial · no se firma mientras la DAF no cargue conductor y vehículo (409)', async () => {
+    const { servicio, consolidarJornada } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+      sinTransporte: [
+        { identificador: 'OCPMO-001', horaInicio: '08:00', horaFin: '16:00' },
+        { identificador: 'OCL-001', horaInicio: '09:00', horaFin: '13:00' },
+      ],
+    });
+
+    const fallo: unknown = await servicio
+      .prepararCierre(MIERCOLES)
+      .catch((error: unknown) => error);
+
+    expect(fallo).toBeInstanceOf(ReglaNegocioError);
+    expect((fallo as ReglaNegocioError).code).toBe(
+      CODIGOS_ERROR.TRANSPORTE_PENDIENTE,
+    );
+    expect((fallo as ReglaNegocioError).message).toContain(
+      '2 operativos siguen sin conductor o vehículo de la DAF (OCPMO-001, OCL-001)',
+    );
+    expect((fallo as ReglaNegocioError).details).toEqual({
+      operativos: ['OCPMO-001', 'OCL-001'],
+    });
+    expect(consolidarJornada).not.toHaveBeenCalled();
+  });
+
+  it('flujo secuencial · con el transporte completo, el cierre sigue', async () => {
+    const { servicio } = armar({
+      existente: cuadro({ estado: EstadoCuadro.APROBADO }),
+    });
+
+    await expect(servicio.prepararCierre(MIERCOLES)).resolves.toMatchObject({
+      pendientes: [],
+    });
   });
 
   /**
